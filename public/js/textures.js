@@ -566,27 +566,37 @@ export async function createAllTextures(onProgress) {
     assetList.map(
       ([key, url, isFace]) =>
         new Promise((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            done++;
+            if (onProgress) onProgress(done / assetList.length);
+            resolve();
+          };
+          const timer = setTimeout(finish, 6000);
           loader.load(
             url,
             (tex) => {
-              if (isFace && tex.image) {
-                TEX[key] = enhanceFaceTexture(tex.image, key);
-                tex.dispose();
-              } else {
-                tex.colorSpace = THREE.SRGBColorSpace;
-                tex.anisotropy = 4;
-                TEX[key] = tex;
+              if (!settled) {
+                try {
+                  if (isFace && tex.image) {
+                    TEX[key] = enhanceFaceTexture(tex.image, key);
+                    tex.dispose();
+                  } else {
+                    tex.colorSpace = THREE.SRGBColorSpace;
+                    tex.anisotropy = 4;
+                    TEX[key] = tex;
+                  }
+                } catch {
+                  TEX[key] = tex;
+                }
               }
-              done++;
-              if (onProgress) onProgress(done / assetList.length);
-              resolve();
+              finish();
             },
             undefined,
-            () => {
-              done++;
-              if (onProgress) onProgress(done / assetList.length);
-              resolve();
-            }
+            finish
           );
         })
     )

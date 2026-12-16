@@ -3756,6 +3756,9 @@ async function boot() {
 
   minimap = new TacticalMinimap($('minimap-canvas'));
   cctv = new LiveCCTVSystem($('cctv-canvas'));
+  if (screen === 'lobby') {
+    engine.rebuildLobbyAvatars(lobbyMembers, profile.code);
+  }
   requestAnimationFrame(animate);
 }
 

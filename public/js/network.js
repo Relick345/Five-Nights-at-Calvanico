@@ -1,5 +1,13 @@
 const PEER_PREFIX = 'fnac-calv-v3-';
 
+function toPeerId(code) {
+  const clean = String(code || 'PLAYER')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '_');
+  return PEER_PREFIX + (clean || 'PLAYER');
+}
+
 const ICE_CONFIG = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
@@ -179,12 +187,12 @@ export class CalvanicoNetwork {
       this._connectWs();
     } else {
       this.transport = 'p2p';
-      this._initPeer(PEER_PREFIX + this.code);
+      this._initPeer(toPeerId(this.code));
     }
   }
 
   async _probeBackendServer() {
-    if (location.protocol === 'file:') return false;
+    if (location.protocol === 'file:' || /\.github\.io$/i.test(location.hostname)) return false;
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 2200);
@@ -393,12 +401,12 @@ export class CalvanicoNetwork {
       if (err && err.type === 'unavailable-id') {
         this.idRetryCount++;
         if (this.idRetryCount <= 2) {
-          setTimeout(() => this._initPeer(PEER_PREFIX + this.code), 1500);
+          setTimeout(() => this._initPeer(toPeerId(this.code)), 1500);
         } else {
           const altCode = `${this.code.slice(0, 5)}-${Math.floor(1000 + Math.random() * 9000)}`;
           this.code = altCode;
           this._resetToSoloHostRoom();
-          this._initPeer(PEER_PREFIX + this.code);
+          this._initPeer(toPeerId(this.code));
         }
       } else if (err && err.type === 'peer-unavailable') {
         this._emit({ type: 'JOIN_REJECTED', reason: 'Amico offline o codice non raggiungibile.' });
@@ -650,7 +658,7 @@ export class CalvanicoNetwork {
 
     this.isHost = false;
     this.roomId = cleanTarget;
-    const conn = this.peer.connect(PEER_PREFIX + cleanTarget, { reliable: true });
+    const conn = this.peer.connect(toPeerId(cleanTarget), { reliable: true });
     this.hostConn = conn;
 
     const joinTimeout = setTimeout(() => {
@@ -742,7 +750,7 @@ export class CalvanicoNetwork {
       }
 
       let done = false;
-      const pConn = this.peer.connect(PEER_PREFIX + uc, { reliable: true });
+      const pConn = this.peer.connect(toPeerId(uc), { reliable: true });
       const timer = setTimeout(() => {
         if (done) return;
         done = true;
@@ -840,10 +848,22 @@ export class CalvanicoNetwork {
       this._emit({ type: 'ONLINE_LIST', players: [] });
       return true;
     }
+    if (t === 'RENAME_NICK') {
+      const nextName = String(payload.name || '').trim().replace(/\s+/g, ' ').slice(0, 16);
+      if (nextName.length >= 2) {
+        this.name = nextName;
+        const m = this.members.find((x) => x.code === this.code);
+        if (m) m.name = nextName;
+        this._emit({ type: 'NICK_RENAMED', code: this.code, name: nextName });
+        this._emitLobbyState();
+      }
+      return true;
+    }
     if (['INVITE', 'INVITE_DECLINED', 'FRIEND_REQUEST', 'FRIEND_ACCEPT', 'FRIEND_DECLINE'].includes(t)) {
       if (!this.peer || !this.connected) return false;
-      const toCode = String(payload.toCode || '').toUpperCase();
-      const ic = this.peer.connect(PEER_PREFIX + toCode, { reliable: true });
+      const toCode = String(payload.toCode || payload.toName || payload.fromCode || '').trim().toUpperCase();
+      if (!toCode) return false;
+      const ic = this.peer.connect(toPeerId(toCode), { reliable: true });
       ic.on('open', () => {
         ic.send({
           ...payload,

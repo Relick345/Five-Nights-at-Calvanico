@@ -4,16 +4,32 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Five Nights at Calvanico</title>
+  <meta name="description" content="Five Nights at Calvanico - Co-op 3D Horror Survival" />
+  <meta property="og:title" content="Five Nights at Calvanico" />
+  <meta property="og:description" content="Five Nights at Calvanico - Co-op 3D Horror Survival" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css" />
+  <link rel="stylesheet" href="./css/style.css?v=20261216a" />
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+        "./js/ai.js": "./js/ai.js?v=20261216a",
+        "./js/audio.js": "./js/audio.js?v=20261216a",
+        "./js/cctv.js": "./js/cctv.js?v=20261216a",
+        "./js/config.js": "./js/config.js?v=20261216a",
+        "./js/engine.js": "./js/engine.js?v=20261216a",
+        "./js/game_state.js": "./js/game_state.js?v=20261216a",
+        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261216a",
+        "./js/minimap.js": "./js/minimap.js?v=20261216a",
+        "./js/models.js": "./js/models.js?v=20261216a",
+        "./js/network.js": "./js/network.js?v=20261216a",
+        "./js/props_combat.js": "./js/props_combat.js?v=20261216a",
+        "./js/textures.js": "./js/textures.js?v=20261216a",
+        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261216a"
       }
     }
   </script>
@@ -35,7 +51,7 @@
   </div>
 
   <!-- 2. Match Loading Video Screen -->
-  <div id="match-loading-screen" class="video-screen">
+  <div id="match-loading-screen" class="video-screen" style="display:none;">
     <video id="match-loading-video" src="./assets/videos/loading_cinematic.mp4" muted loop playsinline preload="auto"></video>
     <div class="vhs-scanlines"></div>
     <div class="loading-hud">
@@ -52,7 +68,7 @@
   </div>
 
   <!-- 3. Primo Accesso / Nickname Unico -->
-  <div id="login-screen">
+  <div id="login-screen" style="display:none;">
     <h1 class="glitch-title" style="font-size:2.4rem;">FIVE NIGHTS AT CALVANICO</h1>
     <p style="color:#cbd5e1; max-width:480px; margin-bottom:20px; line-height:1.5;">
       Scegli il tuo <strong>nickname unico</strong>: nessun altro giocatore potrà usare lo stesso nome. I tuoi amici, l'Armadietto 3D e le Notti sbloccate restano salvati.
@@ -80,7 +96,7 @@
   </div>
 
   <!-- 4. Lobby 3D -->
-  <div id="lobby-ui">
+  <div id="lobby-ui" style="display:none;">
     <div class="lobby-panel" id="left-panel">
       <div class="panel-box">
         <h3>
@@ -189,7 +205,7 @@
   <div id="lobby-context-menu" class="context-menu" style="display:none;"></div>
 
   <!-- Armadietto 3D Personalizzazione Skin (Locker Panel) -->
-  <div id="locker-panel">
+  <div id="locker-panel" style="display:none;">
     <div class="locker-box">
       <div class="locker-header">
         <strong style="color:#f5c518; font-size:1.05rem; letter-spacing:1px;">🎨 ARMADIETTO CALVANICO</strong>
@@ -230,7 +246,7 @@
   </div>
 
   <!-- Bottom Lobby Controls -->
-  <div id="bottom-center-lobby">
+  <div id="bottom-center-lobby" style="display:none;">
     <div id="night-lock-hint" style="display:none; font-size:0.76rem; color:#fbbf24; background:rgba(12,10,18,0.92); padding:4px 12px; border-radius:6px; border:1px solid #d97706;"></div>
     <div class="night-bar">
       <label for="night-select" style="font-size:0.74rem; color:#cbd5e1;">Notte:</label>
@@ -266,7 +282,7 @@
   </div>
 
   <!-- 30-Second Pre-Match Armory Draft Overlay -->
-  <div id="draft-screen">
+  <div id="draft-screen" style="display:none;">
     <div class="draft-container">
       <div class="draft-header">
         <div>
@@ -313,7 +329,7 @@
   </div>
 
   <!-- Invite Popup -->
-  <div id="invite-popup">
+  <div id="invite-popup" style="display:none;">
     <div>
       <div style="font-weight:bold; color:#f5c518;">INVITO IN SQUADRA</div>
       <div id="invite-text" style="font-size:0.9rem; margin-top:3px;"></div>
@@ -323,7 +339,7 @@
   </div>
 
   <!-- Friend Request Popup -->
-  <div id="friend-req-popup">
+  <div id="friend-req-popup" style="display:none;">
     <div>
       <div style="font-weight:bold; color:#38bdf8;">RICHIESTA DI AMICIZIA</div>
       <div id="friend-req-text" style="font-size:0.9rem; margin-top:3px;"></div>
@@ -335,13 +351,13 @@
   <div id="toast-box"></div>
 
   <!-- 5. HUD In-Game -->
-  <div id="locker-overlay"></div>
+  <div id="locker-overlay" style="display:none;"></div>
   <div id="flash-overlay"></div>
   <div id="blood-overlay"></div>
   <div id="danger-vignette"></div>
 
   <!-- Live 3D CCTV Tablet (Full-Screen Zero-Freeze WebGL Feed) -->
-  <div id="tablet-overlay">
+  <div id="tablet-overlay" style="display:none;">
     <div id="tablet-header">
       <span>● SISTEMA CCTV CALVANICO — LIVE HD</span>
       <span id="tablet-close-btn" style="cursor:pointer; color:#facc15; font-weight:800;">[TAB / M] CHIUDI TABLET</span>
@@ -357,7 +373,7 @@
     </div>
   </div>
 
-  <div id="hud">
+  <div id="hud" style="display:none;">
     <div id="objectives">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
         <h3 style="margin:0;">Obiettivi Fuga</h3>
@@ -377,7 +393,7 @@
 
     <div id="pause-banner">Clicca sullo schermo per mirare · [1-4] Armi/Utility/Oggetto · [E] Afferra/Interagisci · [R] Lancia · [F] Torcia · [P] Menu Impostazioni</div>
 
-    <div id="held-prop-hud">
+    <div id="held-prop-hud" style="display:none;">
       <span id="held-prop-label">🪑 SEDIA IN MANO</span>
       <span style="color:#f5c518; font-size:0.76rem; margin-left:8px;">[Click SX / R] LANCIA · [E] Posalo</span>
     </div>
@@ -457,7 +473,7 @@
   </div>
 
   <!-- Fortnite-Style In-Game Pause / Settings / Friends / Lobby Menu ([P]) -->
-  <div id="ingame-menu-overlay">
+  <div id="ingame-menu-overlay" style="display:none;">
     <div class="ig-menu-panel">
       <div class="ig-menu-header">
         <div>
@@ -515,7 +531,7 @@
   </div>
 
   <!-- Upgraded Full-Screen Horror Jumpscare HUD -->
-  <div id="jumpscare-hud">
+  <div id="jumpscare-hud" style="display:none;">
     <div class="jumpscare-strobe"></div>
     <img id="jumpscare-portrait" src="" alt="" />
     <div class="jumpscare-caption">
@@ -525,7 +541,7 @@
   </div>
 
   <!-- Upgraded End Screen with Time-Based Rank Card & Squad Breakdown -->
-  <div id="end-screen">
+  <div id="end-screen" style="display:none;">
     <div class="end-card" id="end-card">
       <div class="end-hero">
         <div id="end-rank-badge" style="display:none;">S+</div>
@@ -545,6 +561,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js"></script>
+  <script type="module" src="./js/main.js?v=20261216a"></script>
 </body>
 </html>
