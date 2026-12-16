@@ -1,0 +1,14 @@
+{
+  "name": "five-nights-at-calvanico",
+  "version": "1.0.0",
+  "description": "Five Nights at Calvanico - Co-op 3D Horror Survival",
+  "type": "commonjs",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node tests/multiplayer.test.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
