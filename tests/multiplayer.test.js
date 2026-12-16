@@ -142,6 +142,71 @@ async function testMapAndAStar() {
   assert.strictEqual(caughtCount, 1, 'Must catch after >= 0.22s lunge confirmation');
 
   console.log('✓ Map geometry, A* pathfinding & anti-wallhack/vent/lunge tests passed');
+
+  // Verify Sound Lure (including wall-adjacent CCTV camera CAM-02 at x=74.5, z=5.0)
+  const lureEnt = ai.createEntityState('gaudieri');
+  // Place Gaudieri at row 3, col 15 (x=62, z=14) and a distant player at x=62, z=30 (16m away)
+  lureEnt.x = 62.0;
+  lureEnt.z = 14.0;
+  lureEnt.mode = 'CHASE';
+  const distantPlayer = { code: 'FAR1', alive: true, downed: false, hiding: false, invulnTimer: 0, x: 62.0, z: 30.0, noise: 0, flashlight: false };
+  const cam2 = cfg.CCTV_CAMERAS[1]; // CAM-02 near wall
+  const lureRes = ai.applySoundLure([lureEnt], cam2.x, cam2.z, 55, 8.5, openDoors);
+  assert.ok(lureRes.luredIds.includes('gaudieri'), 'Gaudieri must hear sound lure within range');
+  assert.strictEqual(lureEnt.mode, 'LURED', 'Sound lure must switch entity to LURED mode');
+  const startLureDist = Math.hypot(lureEnt.x - lureRes.snapped.x, lureEnt.z - lureRes.snapped.z);
+  for (let step = 0; step < 30; step++) {
+    ai.stepEntitiesAI({
+      entities: [lureEnt],
+      players: { FAR1: distantPlayer },
+      doors: openDoors,
+      dt: 0.05,
+    });
+  }
+  const endLureDist = Math.hypot(lureEnt.x - lureRes.snapped.x, lureEnt.z - lureRes.snapped.z);
+  assert.ok(endLureDist < startLureDist - 1.5, `Lured entity must actively move toward lure (start=${startLureDist.toFixed(2)}, end=${endLureDist.toFixed(2)})`);
+
+  // Verify Combat Damage, KO, and Revival
+  const combatEnt = ai.createEntityState('neko');
+  const initialHp = combatEnt.hp;
+  const hit1 = ai.damageEntity(combatEnt, 35, 0.5, 0, 0, openDoors);
+  assert.strictEqual(hit1.hit, true);
+  assert.strictEqual(hit1.ko, false);
+  assert.strictEqual(combatEnt.hp, initialHp - 35);
+  assert.strictEqual(combatEnt.mode, 'STUNNED');
+
+  const hitKO = ai.damageEntity(combatEnt, 999, 0.5, 0, 0, openDoors);
+  assert.strictEqual(hitKO.ko, true);
+  assert.strictEqual(combatEnt.mode, 'KO');
+  assert.ok(combatEnt.koTimer > 0, 'KO must set koTimer');
+  // Tick past KO duration to confirm revival
+  combatEnt.koTimer = 0.04;
+  ai.stepEntitiesAI({ entities: [combatEnt], players: { FAR1: distantPlayer }, doors: openDoors, dt: 0.05 });
+  assert.strictEqual(combatEnt.mode, 'PATROL', 'Entity must revive to PATROL after KO timer expires');
+  assert.strictEqual(combatEnt.hp, combatEnt.maxHp, 'Entity must revive with full HP');
+
+  // Verify Shock Trap pinning & damage
+  const trapEnt = ai.createEntityState('ziobenni');
+  trapEnt.x = 22.0;
+  trapEnt.z = 42.0;
+  const hpBeforeTrap = trapEnt.hp;
+  const traps = { t1: { id: 't1', x: 22.4, z: 42.0, triggered: false, expireTimer: 90 } };
+  let trapFired = false;
+  ai.stepEntitiesAI({
+    entities: [trapEnt],
+    players: { FAR1: distantPlayer },
+    doors: openDoors,
+    traps,
+    dt: 0.05,
+    onTrapTrigger: () => { trapFired = true; },
+  });
+  assert.strictEqual(trapFired, true, 'Shock trap must trigger when animatronic steps near it');
+  assert.strictEqual(traps.t1.triggered, true);
+  assert.strictEqual(trapEnt.mode, 'TRAPPED');
+  assert.ok(trapEnt.trappedTimer >= 5.5, 'Shock trap must pin entity for ~6s');
+  assert.strictEqual(trapEnt.hp, hpBeforeTrap - 45, 'Shock trap must deal 45 damage');
+
+  console.log('✓ Sound lure, weapon combat/KO & shock trap AI tests passed');
 }
 
 async function testMultiplayerServer() {
@@ -150,12 +215,16 @@ async function testMultiplayerServer() {
   const { port } = srv.httpServer.address();
 
   try {
-    // 1. Check /api/status and video range request
+    // 1. Check /api/status, /api/health and video range request
     const statusRes = await httpGet(`http://127.0.0.1:${port}/api/status`);
     assert.strictEqual(statusRes.status, 200);
     const statusJson = JSON.parse(statusRes.body.toString('utf8'));
     assert.strictEqual(statusJson.ok, true);
     assert.strictEqual(statusJson.serverName, 'Five Nights at Calvanico');
+
+    const healthRes = await httpGet(`http://127.0.0.1:${port}/api/health`);
+    assert.strictEqual(healthRes.status, 200);
+    assert.strictEqual(JSON.parse(healthRes.body.toString('utf8')).ok, true);
 
     const videoRangeRes = await new Promise((resolve, reject) => {
       http.get(`http://127.0.0.1:${port}/assets/videos/loading_vhs.mp4`, { headers: { Range: 'bytes=0-1023' } }, (res) => {
@@ -219,24 +288,41 @@ async function testMultiplayerServer() {
     const setState = await guest1.waitFor((m) => m.type === 'LOBBY_STATE' && m.settings.night === 3);
     assert.deepStrictEqual(setState.settings.activeEntities, ['gaudieri', 'votozero', 'diva']);
 
-    // 7. Start game & gameplay relays
+    // 7. Start game & gameplay relays (including fast tick, combat, blood, pickups)
     host.sendJson({ type: 'START_GAME', initState: { keys: {}, doors: {}, players: {} } });
     const startG1 = await guest1.waitFor((m) => m.type === 'START_GAME');
     const startG2 = await guest2.waitFor((m) => m.type === 'START_GAME');
     assert.strictEqual(startG1.settings.night, 3);
     assert.strictEqual(startG2.settings.night, 3);
 
-    guest1.sendJson({ type: 'PLAYER_MOVE', x: 12.5, z: 14.0, yaw: 0.4, flashlight: true });
+    guest1.sendJson({ type: 'PLAYER_MOVE', x: 12.5, z: 14.0, yaw: 0.4, flashlight: true, weapon: 'shotgun' });
     const moveMsg = await host.waitFor((m) => m.type === 'PLAYER_MOVE' && m.code === 'GUE1-2002');
     assert.strictEqual(moveMsg.x, 12.5);
+    assert.strictEqual(moveMsg.weapon, 'shotgun');
+
+    guest2.sendJson({ type: 'WEAPON_FIRE', weapon: 'shotgun', origin: { x: 10, y: 1.5, z: 10 }, dir: { x: 1, y: 0, z: 0 } });
+    const fireMsg = await host.waitFor((m) => m.type === 'WEAPON_FIRE' && m.code === 'GUE2-3003');
+    assert.strictEqual(fireMsg.weapon, 'shotgun');
 
     guest2.sendJson({ type: 'FUSE_PROGRESS', fuseId: 'f0' });
     const fuseMsg = await host.waitFor((m) => m.type === 'FUSE_PROGRESS' && m.code === 'GUE2-3003');
     assert.strictEqual(fuseMsg.fuseId, 'f0');
 
-    host.sendJson({ type: 'GAME_STATE', tick: 1, players: {}, entities: [] });
-    const stateG1 = await guest1.waitFor((m) => m.type === 'GAME_STATE');
-    assert.strictEqual(stateG1.tick, 1);
+    host.sendJson({ type: 'FAST_TICK', tick: 7, players: {}, entities: [] });
+    const fastG1 = await guest1.waitFor((m) => m.type === 'FAST_TICK');
+    assert.strictEqual(fastG1.tick, 7);
+
+    host.sendJson({ type: 'BLOOD_EVENT', x: 20, y: 1.2, z: 20, count: 14, color: 'blood' });
+    const bloodG1 = await guest1.waitFor((m) => m.type === 'BLOOD_EVENT');
+    assert.strictEqual(bloodG1.count, 14);
+
+    host.sendJson({ type: 'GIVE_AMMO', targetCode: 'GUE1-2002', shotgun: 4, taser: 2, traps: 1 });
+    const ammoG1 = await guest1.waitFor((m) => m.type === 'GIVE_AMMO');
+    assert.strictEqual(ammoG1.shotgun, 4);
+
+    host.sendJson({ type: 'PLAYER_HIT', targetCode: 'GUE1-2002', damage: 50, hp: 50, entityId: 'gaudieri' });
+    const hitG1 = await guest1.waitFor((m) => m.type === 'PLAYER_HIT');
+    assert.strictEqual(hitG1.hp, 50);
 
     // 8. Graceful guest disconnect
     guest2.close();
@@ -245,7 +331,7 @@ async function testMultiplayerServer() {
 
     host.close();
     guest1.close();
-    console.log('✓ WebSocket multiplayer & HTTP range server tests passed');
+    console.log('✓ WebSocket multiplayer, combat relay & HTTP range server tests passed');
   } finally {
     await srv.close();
   }

@@ -6,6 +6,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "build": "node --check server.js && node -e \"const fs=require('fs'),cp=require('child_process');for(const f of fs.readdirSync('public/js').filter(x=>x.endsWith('.js')))cp.execFileSync(process.execPath,['--check','public/js/'+f],{stdio:'inherit'});\"",
+    "lint": "node --check server.js && node -e \"const fs=require('fs'),cp=require('child_process');for(const f of fs.readdirSync('public/js').filter(x=>x.endsWith('.js')))cp.execFileSync(process.execPath,['--check','public/js/'+f],{stdio:'inherit'});\"",
     "test": "node tests/multiplayer.test.js"
   },
   "dependencies": {

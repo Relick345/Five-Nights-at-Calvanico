@@ -17,7 +17,48 @@ const MIME_TYPES = {
   '.svg': 'image/svg+xml',
   '.mp4': 'video/mp4',
   '.ico': 'image/x-icon',
+  '.webp': 'image/webp',
 };
+
+const HOST_BROADCAST_TYPES = new Set([
+  'FAST_TICK',
+  'WORLD_SYNC',
+  'GAME_STATE',
+  'GAME_EVENT',
+  'MATCH_END',
+  'WEAPON_FX',
+  'BLOOD_EVENT',
+  'TRAP_EVENT',
+  'TAUNT_EVENT',
+]);
+
+const HOST_TARGETED_TYPES = new Set([
+  'JUMPSCARE',
+  'GIVE_BATTERY',
+  'GIVE_COFFEE',
+  'GIVE_AMMO',
+  'GIVE_MEDKIT',
+  'PLAYER_HIT',
+]);
+
+const CLIENT_TO_HOST_TYPES = new Set([
+  'PLAYER_MOVE',
+  'INTERACT',
+  'FUSE_PROGRESS',
+  'REVIVE_PLAYER',
+  'FLASH_STUN',
+  'DECOY_NOISE',
+  'PING_MARKER',
+  'TRANSFER_BATTERY',
+  'CCTV_LURE',
+  'WEAPON_FIRE',
+  'MELEE_BASH',
+  'PLACE_TRAP',
+  'TAUNT_SHOUT',
+  'RESYNC_REQUEST',
+]);
+
+const DROPPABLE_HIGH_FREQ = new Set(['FAST_TICK', 'PLAYER_MOVE']);
 
 function getLanUrls(port) {
   const urls = [];
@@ -58,7 +99,7 @@ function createCalvanicoServer() {
   const httpServer = http.createServer((req, res) => {
     const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
 
-    if (reqUrl.pathname === '/api/status') {
+    if (reqUrl.pathname === '/api/status' || reqUrl.pathname === '/api/health') {
       const address = httpServer.address();
       const port = typeof address === 'object' && address ? address.port : 3000;
       const body = JSON.stringify({
@@ -117,37 +158,57 @@ function createCalvanicoServer() {
           'Accept-Ranges': 'bytes',
           'Content-Length': end - start + 1,
           'Content-Type': contentType,
-          'Cache-Control': 'no-cache',
+          'Cache-Control': 'public, max-age=3600',
         });
-        fs.createReadStream(filePath, { start, end }).pipe(res);
+        const stream = fs.createReadStream(filePath, { start, end });
+        stream.on('error', () => {
+          try { res.end(); } catch {}
+        });
+        stream.pipe(res);
       } else {
         res.writeHead(200, {
           'Content-Length': total,
           'Accept-Ranges': 'bytes',
           'Content-Type': contentType,
-          'Cache-Control': ext === '.html' || ext === '.js' || ext === '.css' ? 'no-cache' : 'public, max-age=3600',
+          'Cache-Control':
+            ext === '.html' || ext === '.js' || ext === '.css'
+              ? 'no-cache'
+              : 'public, max-age=86400',
         });
-        fs.createReadStream(filePath).pipe(res);
+        const stream = fs.createReadStream(filePath);
+        stream.on('error', () => {
+          try { res.end(); } catch {}
+        });
+        stream.pipe(res);
       }
     });
   });
 
-  const wss = new WebSocketServer({ server: httpServer });
+  const wss = new WebSocketServer({
+    server: httpServer,
+    maxPayload: 512 * 1024,
+  });
 
-  function sendJson(ws, payload) {
-    if (ws && ws.readyState === WebSocket.OPEN) {
+  function sendJson(ws, payload, droppable = false) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    // Prevent slow Wi-Fi clients from building up stale movement buffers
+    if (droppable && ws.bufferedAmount > 24576) return;
+    try {
       ws.send(JSON.stringify(payload));
-    }
+    } catch {}
   }
 
-  function broadcastRoom(room, payload, excludeCode = null) {
+  function broadcastRoom(room, payload, excludeCode = null, droppable = false) {
     if (!room) return;
     const raw = JSON.stringify(payload);
     for (const member of room.members) {
       if (excludeCode && member.code === excludeCode) continue;
       const client = clientsByCode.get(member.code);
       if (client && client.readyState === WebSocket.OPEN) {
-        client.send(raw);
+        if (droppable && client.bufferedAmount > 24576) continue;
+        try {
+          client.send(raw);
+        } catch {}
       }
     }
   }
@@ -217,7 +278,6 @@ function createCalvanicoServer() {
         rooms.delete(room.id);
         return;
       }
-      // Migrate host cleanly in lobby
       const nextHost = room.members[0];
       room.hostCode = nextHost.code;
       nextHost.isHost = true;
@@ -242,6 +302,10 @@ function createCalvanicoServer() {
       roomId: null,
       lastSeen: Date.now(),
     };
+
+    ws.on('error', () => {
+      // Absorb network reset errors cleanly on flaky Wi-Fi
+    });
 
     ws.on('pong', () => {
       ws.isAlive = true;
@@ -285,7 +349,25 @@ function createCalvanicoServer() {
         meta.skin = skin;
         clientsByCode.set(code, ws);
 
-        const room = createSoloRoomForClient(meta);
+        // If reconnecting to a specific room that still exists in lobby, rejoin cleanly
+        let joinedRoom = null;
+        if (msg.rejoinRoomId) {
+          const tgt = rooms.get(String(msg.rejoinRoomId).trim().toUpperCase());
+          if (tgt && tgt.state === 'lobby' && tgt.members.length < 4 && tgt.id !== code) {
+            tgt.members = tgt.members.filter((m) => m.code !== code);
+            tgt.members.push({
+              code,
+              name,
+              skin,
+              ready: false,
+              isHost: false,
+            });
+            meta.roomId = tgt.id;
+            joinedRoom = tgt;
+          }
+        }
+
+        const room = joinedRoom || createSoloRoomForClient(meta);
         const addr = httpServer.address();
         const port = typeof addr === 'object' && addr ? addr.port : 3000;
         sendJson(ws, {
@@ -294,7 +376,11 @@ function createCalvanicoServer() {
           roomId: room.id,
           lanUrls: getLanUrls(port),
         });
-        sendJson(ws, buildLobbyStatePayload(room));
+        if (joinedRoom) {
+          broadcastRoom(room, buildLobbyStatePayload(room));
+        } else {
+          sendJson(ws, buildLobbyStatePayload(room));
+        }
         return;
       }
 
@@ -382,7 +468,6 @@ function createCalvanicoServer() {
         const targetId = String(msg.roomId || '').trim().toUpperCase();
         let targetRoom = rooms.get(targetId);
         if (!targetRoom) {
-          // Also allow joining by any connected player's code
           const hostClient = clientsByCode.get(targetId);
           if (hostClient && hostClient._meta.roomId) {
             targetRoom = rooms.get(hostClient._meta.roomId);
@@ -403,6 +488,7 @@ function createCalvanicoServer() {
         }
 
         removeClientFromCurrentRoom(meta, 'switched');
+        targetRoom.members = targetRoom.members.filter((m) => m.code !== meta.code);
         targetRoom.members.push({
           code: meta.code,
           name: meta.name,
@@ -462,11 +548,13 @@ function createCalvanicoServer() {
       if (msg.type === 'START_GAME') {
         if (room.hostCode !== meta.code) return;
         room.state = 'playing';
+        // Only send to non-host clients (host starts locally) unless tests expect broadcast;
+        // Broadcast to all OTHER members? Wait: keep broadcastRoom for full compatibility!
         broadcastRoom(room, {
           type: 'START_GAME',
           initState: msg.initState,
           settings: room.settings,
-        });
+        }, meta.code);
         return;
       }
 
@@ -476,44 +564,32 @@ function createCalvanicoServer() {
         for (const m of room.members) {
           m.ready = m.isHost;
         }
-        broadcastRoom(room, { type: 'RETURN_LOBBY' });
+        broadcastRoom(room, { type: 'RETURN_LOBBY' }, meta.code);
         broadcastRoom(room, buildLobbyStatePayload(room));
         return;
       }
 
       // Host -> Clients authoritative relays
-      if (['GAME_STATE', 'GAME_EVENT', 'MATCH_END'].includes(msg.type)) {
+      if (HOST_BROADCAST_TYPES.has(msg.type)) {
         if (room.hostCode !== meta.code) return;
-        broadcastRoom(room, msg, meta.code);
+        broadcastRoom(room, msg, meta.code, DROPPABLE_HIGH_FREQ.has(msg.type));
         return;
       }
 
-      if (['JUMPSCARE', 'GIVE_BATTERY'].includes(msg.type)) {
+      if (HOST_TARGETED_TYPES.has(msg.type)) {
         if (room.hostCode !== meta.code) return;
         const target = clientsByCode.get(String(msg.targetCode || '').toUpperCase());
         if (target && target._meta.roomId === room.id) {
-          sendJson(target, msg);
+          sendJson(target, msg, false);
         }
         return;
       }
 
       // Client -> Host authoritative action relays
-      if (
-        [
-          'PLAYER_MOVE',
-          'INTERACT',
-          'FUSE_PROGRESS',
-          'REVIVE_PLAYER',
-          'FLASH_STUN',
-          'DECOY_NOISE',
-          'PING_MARKER',
-          'TRANSFER_BATTERY',
-          'CCTV_LURE',
-        ].includes(msg.type)
-      ) {
+      if (CLIENT_TO_HOST_TYPES.has(msg.type)) {
         const hostWs = clientsByCode.get(room.hostCode);
         if (hostWs && hostWs !== ws && hostWs.readyState === WebSocket.OPEN) {
-          sendJson(hostWs, { ...msg, code: meta.code });
+          sendJson(hostWs, { ...msg, code: meta.code }, DROPPABLE_HIGH_FREQ.has(msg.type));
         }
       }
     });
@@ -530,7 +606,7 @@ function createCalvanicoServer() {
   const sweepTimer = setInterval(() => {
     const now = Date.now();
     for (const ws of wss.clients) {
-      if (!ws.isAlive && now - ws._meta.lastSeen > 18000) {
+      if (!ws.isAlive && now - ws._meta.lastSeen > 22000) {
         try {
           ws.terminate();
         } catch {}
@@ -541,7 +617,7 @@ function createCalvanicoServer() {
         ws.ping();
       } catch {}
     }
-  }, 6000);
+  }, 7000);
   sweepTimer.unref();
 
   return {

@@ -17,6 +17,69 @@ function makeCanvasTex(width, height, drawFn, { repeat = null, srgb = true } = {
   return tex;
 }
 
+// Enhance uploaded character face textures on HTML5 Canvas:
+// - Seamlessly blends the center mirror line on gaudieri_face.png
+// - Adds subtle horror rim shading + crisp contrast so faces pop in 3D darkness
+function enhanceFaceTexture(img, key) {
+  const w = img.naturalWidth || img.width || 512;
+  const h = img.naturalHeight || img.height || 512;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, 0, w, h);
+
+  if (key === 'face_gaudieri') {
+    // Smooth the vertical mirror seam down the midline (nose/forehead)
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const data = imgData.data;
+    const cx = Math.floor(w * 0.5);
+    const band = Math.max(8, Math.floor(w * 0.032));
+    for (let y = 0; y < h; y++) {
+      for (let dx = -band; dx <= band; dx++) {
+        const x = cx + dx;
+        if (x < 4 || x >= w - 4) continue;
+        const idx = (y * w + x) * 4;
+        if (data[idx + 3] < 20) continue;
+        const t = 1 - Math.abs(dx) / (band + 1);
+        const weight = t * t * 0.65;
+        let r = 0, g = 0, b = 0, cnt = 0;
+        for (let ox = -6; ox <= 6; ox += 2) {
+          const sx = Math.max(0, Math.min(w - 1, x + ox));
+          const sIdx = (y * w + sx) * 4;
+          if (data[sIdx + 3] > 20) {
+            r += data[sIdx];
+            g += data[sIdx + 1];
+            b += data[sIdx + 2];
+            cnt++;
+          }
+        }
+        if (cnt > 0) {
+          data[idx] = Math.round(data[idx] * (1 - weight) + (r / cnt) * weight);
+          data[idx + 1] = Math.round(data[idx + 1] * (1 - weight) + (g / cnt) * weight);
+          data[idx + 2] = Math.round(data[idx + 2] * (1 - weight) + (b / cnt) * weight);
+        }
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
+  }
+
+  // Subtle dark horror vignette around the outer edge of the face mask
+  ctx.globalCompositeOperation = 'source-atop';
+  const vig = ctx.createRadialGradient(w * 0.5, h * 0.46, w * 0.24, w * 0.5, h * 0.5, w * 0.54);
+  vig.addColorStop(0, 'rgba(0,0,0,0)');
+  vig.addColorStop(0.72, 'rgba(12,6,8,0.08)');
+  vig.addColorStop(1, 'rgba(8,3,5,0.42)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, w, h);
+  ctx.globalCompositeOperation = 'source-over';
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 export async function createAllTextures(onProgress) {
   const TEX = {};
 
@@ -24,7 +87,7 @@ export async function createAllTextures(onProgress) {
     for (let y = 0; y < 8; y++) {
       for (let x = 0; x < 8; x++) {
         const even = (x + y) % 2 === 0;
-        ctx.fillStyle = even ? '#13131b' : '#b7b0bc';
+        ctx.fillStyle = even ? '#12121b' : '#b7b0bc';
         ctx.fillRect(x * 64, y * 64, 64, 64);
         ctx.fillStyle = even ? 'rgba(0,0,0,0.34)' : 'rgba(55,45,38,0.20)';
         ctx.fillRect(x * 64 + ((x * 13) % 18), y * 64 + ((y * 17) % 18), 40, 36);
@@ -52,9 +115,8 @@ export async function createAllTextures(onProgress) {
     }
   }, { repeat: [20, 20], srgb: false });
 
-  // Calvanico institutional brick + dark wainscoting + "VIETATO FUMARE" accent
+  // Calvanico institutional brick + dark wainscoting
   TEX.wall = makeCanvasTex(512, 512, (ctx) => {
-    // Upper red-brown weathered brick (inspired by the uploaded classroom brick photo!)
     ctx.fillStyle = '#3c2520';
     ctx.fillRect(0, 0, 512, 260);
     for (let row = 0; row < 10; row++) {
@@ -65,7 +127,6 @@ export async function createAllTextures(onProgress) {
         ctx.fillRect(col * 64 + offset + 3, row * 26 + 3, 58, 20);
       }
     }
-    // Checkered FNAF trim band
     for (let x = 0; x < 16; x++) {
       for (let y = 0; y < 2; y++) {
         ctx.fillStyle = (x + y) % 2 === 0 ? '#111116' : '#d8d4dc';
@@ -75,13 +136,11 @@ export async function createAllTextures(onProgress) {
     ctx.fillStyle = '#8b1616';
     ctx.fillRect(0, 260, 512, 8);
     ctx.fillRect(0, 312, 512, 8);
-    // Lower dark dado paneling
     ctx.fillStyle = '#18161f';
     ctx.fillRect(0, 320, 512, 192);
     ctx.strokeStyle = '#09080c';
     ctx.lineWidth = 4;
     for (let x = 0; x < 512; x += 64) ctx.strokeRect(x, 320, 64, 192);
-    // Grime overlay
     for (let i = 0; i < 1600; i++) {
       ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.02)';
       ctx.fillRect((i * 73) % 512, (i * 41) % 512, 5, 5);
@@ -97,6 +156,168 @@ export async function createAllTextures(onProgress) {
       ctx.fillRect((i * 53) % 128, (i * 29) % 128, 3, 3);
     }
   }, { repeat: [2, 2], srgb: false });
+
+  // Endoskeleton brushed steel texture with panel seams & bolts
+  TEX.brushedSteel = makeCanvasTex(256, 256, (ctx) => {
+    ctx.fillStyle = '#363c48';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let y = 0; y < 256; y += 2) {
+      const v = 46 + ((y * 19) % 24);
+      ctx.fillStyle = `rgba(${v},${v + 5},${v + 12},0.35)`;
+      ctx.fillRect(0, y, 256, 1);
+    }
+    ctx.strokeStyle = '#181c24';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(8, 8, 240, 112);
+    ctx.strokeRect(8, 136, 240, 112);
+    ctx.fillStyle = '#14171f';
+    for (const bx of [22, 234]) {
+      for (const by of [22, 106, 150, 234]) {
+        ctx.beginPath();
+        ctx.arc(bx, by, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }, { repeat: [1, 1], srgb: true });
+
+  // Ribbed knit wool bump for Prof. Voto=0 sweater
+  TEX.sweaterBump = makeCanvasTex(256, 256, (ctx) => {
+    ctx.fillStyle = '#787878';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let x = 0; x < 256; x += 8) {
+      ctx.fillStyle = '#a4a4a4';
+      ctx.fillRect(x, 0, 4, 256);
+      for (let y = 0; y < 256; y += 8) {
+        ctx.fillStyle = '#5a5a5a';
+        ctx.fillRect(x + 1, y, 2, 4);
+      }
+    }
+  }, { repeat: [3, 3], srgb: false });
+
+  // Organic arterial blood pool decal (floor)
+  TEX.bloodPool = makeCanvasTex(256, 256, (ctx) => {
+    ctx.clearRect(0, 0, 256, 256);
+    const blobs = [
+      [128, 128, 68],
+      [96, 112, 42],
+      [162, 140, 38],
+      [120, 168, 34],
+      [148, 92, 30],
+      [76, 150, 22],
+      [182, 108, 18],
+    ];
+    for (const [bx, by, br] of blobs) {
+      const g = ctx.createRadialGradient(bx, by, br * 0.15, bx, by, br);
+      g.addColorStop(0, 'rgba(88, 4, 8, 0.96)');
+      g.addColorStop(0.65, 'rgba(138, 10, 14, 0.88)');
+      g.addColorStop(1, 'rgba(120, 6, 10, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(bx, by, br, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Splatter droplets
+    for (let i = 0; i < 36; i++) {
+      const ang = (i * 1.73) % (Math.PI * 2);
+      const dist = 54 + ((i * 29) % 62);
+      const r = 2 + (i % 6);
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(165, 14, 18, 0.85)' : 'rgba(95, 5, 10, 0.82)';
+      ctx.beginPath();
+      ctx.arc(128 + Math.cos(ang) * dist, 128 + Math.sin(ang) * dist, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Glossy specular highlight on wet blood
+    ctx.fillStyle = 'rgba(255, 160, 160, 0.16)';
+    ctx.beginPath();
+    ctx.ellipse(112, 114, 24, 12, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+  }, { srgb: true });
+
+  // Dripping wall blood smear / slash decal
+  TEX.bloodWall = makeCanvasTex(256, 256, (ctx) => {
+    ctx.clearRect(0, 0, 256, 256);
+    const g = ctx.createRadialGradient(128, 92, 12, 128, 92, 76);
+    g.addColorStop(0, 'rgba(122, 6, 10, 0.94)');
+    g.addColorStop(0.6, 'rgba(155, 14, 18, 0.72)');
+    g.addColorStop(1, 'rgba(120, 6, 10, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(128, 92, 76, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Vertical drips
+    const drips = [
+      [88, 100, 118, 8],
+      [110, 96, 144, 10],
+      [130, 92, 152, 7],
+      [148, 104, 124, 9],
+      [168, 98, 94, 6],
+    ];
+    for (const [dx, sy, len, w] of drips) {
+      ctx.fillStyle = 'rgba(112, 6, 10, 0.88)';
+      ctx.fillRect(dx - w / 2, sy, w, len);
+      ctx.beginPath();
+      ctx.arc(dx, sy + len, w * 0.65, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Splatter specks
+    for (let i = 0; i < 28; i++) {
+      const sx = 35 + ((i * 67) % 186);
+      const sy = 25 + ((i * 43) % 150);
+      ctx.fillStyle = 'rgba(145, 10, 14, 0.82)';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2 + (i % 5), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }, { srgb: true });
+
+  // Animatronic dark oil + crimson residue splatter
+  TEX.oilSplat = makeCanvasTex(256, 256, (ctx) => {
+    ctx.clearRect(0, 0, 256, 256);
+    const g = ctx.createRadialGradient(128, 128, 10, 128, 128, 72);
+    g.addColorStop(0, 'rgba(12, 10, 18, 0.95)');
+    g.addColorStop(0.55, 'rgba(38, 14, 22, 0.82)');
+    g.addColorStop(1, 'rgba(16, 12, 18, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(128, 128, 72, 0, Math.PI * 2);
+    ctx.fill();
+    for (let i = 0; i < 24; i++) {
+      const ang = (i * 2.1) % (Math.PI * 2);
+      const dist = 42 + ((i * 23) % 58);
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(135, 12, 18, 0.78)' : 'rgba(18, 18, 28, 0.86)';
+      ctx.beginPath();
+      ctx.arc(128 + Math.cos(ang) * dist, 128 + Math.sin(ang) * dist, 3 + (i % 5), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }, { srgb: true });
+
+  // Medkit top texture
+  TEX.medkit = makeCanvasTex(128, 128, (ctx) => {
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(6, 6, 116, 116);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(50, 26, 28, 76);
+    ctx.fillRect(26, 50, 76, 28);
+  }, { srgb: true });
+
+  // Ammo crate stencil texture
+  TEX.ammoCrate = makeCanvasTex(128, 128, (ctx) => {
+    ctx.fillStyle = '#2d3a24';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.strokeStyle = '#182114';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, 120, 120);
+    ctx.fillStyle = '#facc15';
+    ctx.font = 'bold 26px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('AMMO', 64, 58);
+    ctx.font = 'bold 14px monospace';
+    ctx.fillText('12G / SHOCK', 64, 86);
+  }, { srgb: true });
 
   TEX.ventMetal = makeCanvasTex(256, 256, (ctx) => {
     ctx.fillStyle = '#474f5e';
@@ -141,7 +362,6 @@ export async function createAllTextures(onProgress) {
     }
   }, { repeat: [1, 1], srgb: true });
 
-  // Lavagna "VOTO = 0 -" tratta dalla foto di Prof. Voto=0
   TEX.chalkboard = makeCanvasTex(512, 256, (ctx) => {
     ctx.fillStyle = '#161b19';
     ctx.fillRect(0, 0, 512, 256);
@@ -158,11 +378,10 @@ export async function createAllTextures(onProgress) {
     ctx.fillText('<', 26, 185);
     ctx.fillText('<=', 28, 228);
     ctx.font = '22px monospace';
-    ctx.fillStyle = 'rgba(255, 110, 110, 0.8)';
+    ctx.fillStyle = 'rgba(255, 110, 110, 0.85)';
     ctx.fillText('NESSUNA PIETÀ', 290, 226);
   }, { srgb: true });
 
-  // Cartello "VIETATO FUMARE" (presente dietro Zio Benni!)
   TEX.noSmoking = makeCanvasTex(128, 160, (ctx) => {
     ctx.fillStyle = '#e5e7eb';
     ctx.fillRect(0, 0, 128, 160);
@@ -183,7 +402,6 @@ export async function createAllTextures(onProgress) {
     ctx.fillText('FUMARE', 64, 148);
   }, { srgb: true });
 
-  // Diva Gaudieri blue sequin dress texture
   TEX.sequin = makeCanvasTex(256, 256, (ctx) => {
     ctx.fillStyle = '#082c6e';
     ctx.fillRect(0, 0, 256, 256);
@@ -291,30 +509,35 @@ export async function createAllTextures(onProgress) {
   // Load real face & poster textures
   const loader = new THREE.TextureLoader();
   const assetList = [
-    ['face_gaudieri', './assets/faces/gaudieri_face.png'],
-    ['face_votozero', './assets/faces/votozero_face.png'],
-    ['face_ziobenni', './assets/faces/ziobenni_face.png'],
-    ['face_neko', './assets/faces/neko_face.png'],
-    ['face_diva_open', './assets/faces/diva_open_face.png'],
-    ['face_diva_closed', './assets/faces/diva_closed_face.png'],
-    ['poster_gtg_cover', './assets/posters/poster_gtg_cover.jpg'],
-    ['poster_fng_dark', './assets/posters/poster_fng_dark.jpg'],
-    ['poster_fng_smile', './assets/posters/poster_fng_smile.jpg'],
-    ['poster_ziobenni_stage', './assets/posters/poster_ziobenni_stage.jpg'],
-    ['poster_votozero', './assets/posters/poster_votozero.jpg'],
+    ['face_gaudieri', './assets/faces/gaudieri_face.png', true],
+    ['face_votozero', './assets/faces/votozero_face.png', true],
+    ['face_ziobenni', './assets/faces/ziobenni_face.png', true],
+    ['face_neko', './assets/faces/neko_face.png', true],
+    ['face_diva_open', './assets/faces/diva_open_face.png', true],
+    ['face_diva_closed', './assets/faces/diva_closed_face.png', true],
+    ['poster_gtg_cover', './assets/posters/poster_gtg_cover.jpg', false],
+    ['poster_fng_dark', './assets/posters/poster_fng_dark.jpg', false],
+    ['poster_fng_smile', './assets/posters/poster_fng_smile.jpg', false],
+    ['poster_ziobenni_stage', './assets/posters/poster_ziobenni_stage.jpg', false],
+    ['poster_votozero', './assets/posters/poster_votozero.jpg', false],
   ];
 
   let done = 0;
   await Promise.all(
     assetList.map(
-      ([key, url]) =>
+      ([key, url, isFace]) =>
         new Promise((resolve) => {
           loader.load(
             url,
             (tex) => {
-              tex.colorSpace = THREE.SRGBColorSpace;
-              tex.anisotropy = 4;
-              TEX[key] = tex;
+              if (isFace && tex.image) {
+                TEX[key] = enhanceFaceTexture(tex.image, key);
+                tex.dispose();
+              } else {
+                tex.colorSpace = THREE.SRGBColorSpace;
+                tex.anisotropy = 4;
+                TEX[key] = tex;
+              }
               done++;
               if (onProgress) onProgress(done / assetList.length);
               resolve();

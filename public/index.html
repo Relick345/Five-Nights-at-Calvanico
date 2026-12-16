@@ -16,14 +16,14 @@
   </script>
 </head>
 <body>
-  <!-- 1. Splash Video Screen (Video 2 VHS Intro) -->
+  <!-- 1. Splash Video Screen -->
   <div id="splash-screen" class="video-screen" style="display:flex;">
     <video id="splash-video" src="./assets/videos/loading_vhs.mp4" autoplay muted loop playsinline preload="auto"></video>
     <div id="splash-title-mask"></div>
     <div class="vhs-scanlines"></div>
     <div class="splash-overlay">
       <h1 class="glitch-title">FIVE NIGHTS AT CALVANICO</h1>
-      <p class="splash-sub">TURN0 NOTTURNO ISTITUTO CALVANICO · CO-OP HORROR 3D</p>
+      <p class="splash-sub">TURNO NOTTURNO ISTITUTO CALVANICO · CO-OP HORROR &amp; SURVIVAL 3D</p>
       <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center;">
         <button id="enter-game-btn" class="btn-red" style="padding:13px 32px; font-size:1.05rem;">&gt;&gt; ENTRA NEL TURNO</button>
         <button id="splash-mute-btn" class="btn-dark">🔇 Audio Video: OFF</button>
@@ -31,17 +31,17 @@
     </div>
   </div>
 
-  <!-- 2. Match Loading Video Screen (Video 1 Cinematic) -->
+  <!-- 2. Match Loading Video Screen -->
   <div id="match-loading-screen" class="video-screen">
     <video id="match-loading-video" src="./assets/videos/loading_cinematic.mp4" muted loop playsinline preload="auto"></video>
     <div class="vhs-scanlines"></div>
     <div class="loading-hud">
       <div class="rec-row">
-        <span><span class="rec-dot">● REC</span> CALVANICO SECURITY SYSTEM</span>
+        <span><span class="rec-dot">● REC</span> <span id="load-stage">CALVANICO SECURITY SYSTEM</span></span>
         <span id="load-pct">0%</span>
       </div>
       <div class="load-bar-bg"><div id="load-bar-fill"></div></div>
-      <div id="load-tip" class="load-tip">Caricamento mappa e modelli di Calvanico...</div>
+      <div id="load-tip" class="load-tip">Preparazione mappa, armi e modelli di Calvanico...</div>
       <div style="margin-top:10px; display:flex; justify-content:flex-end;">
         <button id="skip-load-btn" class="btn-dark" style="display:none; padding:6px 14px; font-size:0.78rem;">ENTRA ORA [SPAZIO]</button>
       </div>
@@ -57,6 +57,18 @@
     <div class="card" style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center;">
       <input type="text" id="login-nick" placeholder="Il tuo nickname..." maxlength="14" />
       <button class="btn-primary" id="login-save-btn">ENTRA NELLA LOBBY</button>
+    </div>
+  </div>
+
+  <!-- Inline Rename Modal (replaces browser prompt) -->
+  <div id="nick-modal" style="display:none;">
+    <div class="card" style="display:flex; flex-direction:column; gap:10px; min-width:300px;">
+      <strong style="color:#f5c518; font-size:0.95rem;">CAMBIA NICKNAME</strong>
+      <input type="text" id="rename-nick-input" placeholder="Nuovo nickname..." maxlength="14" />
+      <div style="display:flex; gap:8px; justify-content:flex-end;">
+        <button class="btn-dark" id="rename-cancel-btn">Annulla</button>
+        <button class="btn-primary" id="rename-save-btn">Salva</button>
+      </div>
     </div>
   </div>
 
@@ -82,7 +94,7 @@
           <button class="btn-dark" id="fullscreen-btn" style="flex:1; font-size:0.74rem;">⛶ Fullscreen</button>
           <button class="btn-dark" id="mute-btn" style="font-size:0.74rem;">🔊 Audio</button>
         </div>
-        <div id="net-status" style="margin-top:7px; font-size:0.74rem; color:#f5c518;">● Connessione WebSocket...</div>
+        <div id="net-status" style="margin-top:7px; font-size:0.74rem; color:#f5c518;">● Connessione Server...</div>
       </div>
 
       <div class="panel-box">
@@ -170,6 +182,7 @@
   <!-- 5. HUD In-Game -->
   <div id="locker-overlay"></div>
   <div id="flash-overlay"></div>
+  <div id="blood-overlay"></div>
   <div id="danger-vignette"></div>
 
   <!-- Live 3D CCTV Tablet -->
@@ -181,7 +194,7 @@
     <canvas id="cctv-canvas" width="320" height="200"></canvas>
     <div class="cctv-controls" id="cctv-btn-row"></div>
     <button id="cctv-lure-btn" class="btn-primary" style="margin-top:8px; padding:6px 14px; font-size:0.78rem;">
-      🔊 Attiva Esca Audio su questa Telecamera [R]
+      🔊 Attiva Sirena Allarme su questa Telecamera [R]
     </button>
   </div>
 
@@ -203,16 +216,25 @@
       <canvas id="minimap-canvas" width="188" height="188"></canvas>
     </div>
 
-    <div id="pause-banner">Clicca sullo schermo per bloccare il mouse · [TAB/M] CCTV · [ESC] Libera mouse</div>
+    <div id="pause-banner">Clicca sullo schermo per mirare e sparare · [1-4] Armi · [TAB/M] CCTV · [ESC] Libera mouse</div>
 
     <div id="downed-banner">
-      <div style="font-size:1.25rem; font-weight:bold; color:#fff;">SEI A TERRA! (<span id="bleedout-sec">35</span>s)</div>
-      <div style="font-size:0.84rem; color:#ffcccc;">Striscia al riparo: un compagno può rianimarti tenendo premuto [E]!</div>
+      <div style="font-size:1.25rem; font-weight:bold; color:#fff;">SEI A TERRA SANGUINANTE! (<span id="bleedout-sec">35</span>s)</div>
+      <div style="font-size:0.84rem; color:#ffcccc;">Striscia lentamente al riparo: un compagno può rianimarti tenendo premuto [E]!</div>
+    </div>
+
+    <div id="spectator-hud">
+      <div style="font-size:1.05rem; font-weight:900; color:#ff4242; letter-spacing:1.2px;">SEI STATO CATTURATO — MODALITÀ SPETTATORE</div>
+      <div style="font-size:0.84rem; color:#e2e8f0; margin-top:4px;">
+        Stai guardando: <strong id="spectator-target-name" style="color:#4ade80;">---</strong>
+      </div>
+      <button id="spectator-next-btn" class="btn-dark" style="margin-top:8px; padding:5px 12px; font-size:0.76rem;">[SPAZIO] Cambia Visuale</button>
     </div>
 
     <div id="feed"></div>
     <div id="threat-arc"></div>
     <div id="crosshair"></div>
+    <div id="hitmarker">✕</div>
     <div id="prompt">[E] Interagisci</div>
     <div id="hold-bar-wrap">
       <div id="hold-bar-label" style="font-size:0.8rem; color:#4ade80; margin-bottom:3px;">Azione in corso...</div>
@@ -220,6 +242,8 @@
     </div>
 
     <div id="bars">
+      <div class="bar-label"><span>Salute (HP)</span><span id="hp-txt" style="color:#ef4444; font-weight:bold;">100 HP</span></div>
+      <div class="bar-bg"><div id="hp-fill" class="bar-fill"></div></div>
       <div class="bar-label"><span>Rumore</span><span id="noise-txt">Silenzio</span></div>
       <div class="bar-bg"><div id="noise-fill" class="bar-fill"></div></div>
       <div class="bar-label"><span>Stamina (Shift)</span><span id="boost-txt"></span></div>
@@ -232,44 +256,83 @@
       </div>
     </div>
 
-    <div id="abilities">
-      <div class="ab-box">
-        <div class="ab-key">[C] / [X]</div>
-        <div id="crouch-status" class="ab-status">In piedi</div>
+    <div id="bottom-hud-center">
+      <div id="weapon-hotbar">
+        <div class="wp-slot active" data-weapon="flashlight">
+          <div class="wp-key">1</div>
+          <div class="wp-name">TORCIA</div>
+          <div id="ammo-flashlight" class="wp-ammo">Colpo</div>
+        </div>
+        <div class="wp-slot" data-weapon="taser">
+          <div class="wp-key">2</div>
+          <div class="wp-name">TASER</div>
+          <div id="ammo-taser" class="wp-ammo">6</div>
+        </div>
+        <div class="wp-slot" data-weapon="shotgun">
+          <div class="wp-key">3</div>
+          <div class="wp-name">POMPA</div>
+          <div id="ammo-shotgun" class="wp-ammo">4</div>
+        </div>
+        <div class="wp-slot" data-weapon="trap">
+          <div class="wp-key">4</div>
+          <div class="wp-name">TRAPPOLA</div>
+          <div id="ammo-trap" class="wp-ammo">2</div>
+        </div>
       </div>
-      <div class="ab-box">
-        <div class="ab-key">[TAB] / [M]</div>
-        <div id="tablet-status" class="ab-status">CCTV Live</div>
-      </div>
-      <div class="ab-box">
-        <div class="ab-key">[Q] Stun</div>
-        <div id="stun-status" class="ab-status">Pronto (-35%)</div>
-      </div>
-      <div class="ab-box">
-        <div class="ab-key">[G] Esca</div>
-        <div id="decoy-status" class="ab-status">Pronto</div>
-      </div>
-      <div class="ab-box">
-        <div class="ab-key">[V] Ping</div>
-        <div id="ping-status" class="ab-status">Segnala</div>
+
+      <div id="abilities">
+        <div class="ab-box">
+          <div class="ab-key">[C] Condotti</div>
+          <div id="crouch-status" class="ab-status">In piedi</div>
+        </div>
+        <div class="ab-box">
+          <div class="ab-key">[TAB] CCTV</div>
+          <div id="tablet-status" class="ab-status">Live</div>
+        </div>
+        <div class="ab-box">
+          <div class="ab-key">[Q] Stun</div>
+          <div id="stun-status" class="ab-status">Pronto</div>
+        </div>
+        <div class="ab-box">
+          <div class="ab-key">[G] Lancia Esca</div>
+          <div id="decoy-status" class="ab-status">Pronto</div>
+        </div>
+        <div class="ab-box">
+          <div class="ab-key">[H] Provoca</div>
+          <div id="taunt-status" class="ab-status">Urla!</div>
+        </div>
+        <div class="ab-box">
+          <div class="ab-key">[V] Ping</div>
+          <div id="ping-status" class="ab-status">Segnala</div>
+        </div>
       </div>
     </div>
 
     <div id="controls-hint">
-      WASD: Muovi · Shift: Corri · C/X: Condotti · TAB/M: CCTV · N: Espandi Mappa<br>
-      E (Premi/Tieni): Chiavi/Porte/Quadri(F)/Armadietti/Rianima · B: Dai Batteria · V: Ping
+      Click SX: Spara / Colpisci / Piazza Trappola · [1-4] o Rotella: Cambia Arma<br>
+      WASD + Shift · [G] Lancia Esca Sonora · [H] Urlo Provocazione · [E] Interagisci/Rianima
     </div>
   </div>
 
+  <!-- Jumpscare Full-Screen Horror Capture HUD -->
   <div id="jumpscare-hud">
-    <h2 id="jumpscare-name">CATTURATO!</h2>
-    <p id="jumpscare-quote" style="color:#ffd166; font-size:1.15rem; font-weight:700; margin:6px 0 0 0;"></p>
+    <img id="jumpscare-portrait" src="" alt="" />
+    <div class="jumpscare-caption">
+      <h2 id="jumpscare-name">CATTURATO!</h2>
+      <p id="jumpscare-quote" style="color:#ffd166; font-size:1.18rem; font-weight:800; margin:6px 0 0 0;"></p>
+    </div>
   </div>
 
+  <!-- End Screen / Match Summary -->
   <div id="end-screen">
+    <img id="end-killer-img" src="" alt="" style="display:none;" />
     <h2 id="end-title">FINE PARTITA</h2>
-    <p id="end-msg" style="font-size:1.12rem; color:#cbd5e1;"></p>
-    <button class="btn-primary" id="back-lobby-btn" style="display:none; padding:12px 28px; font-size:1.05rem;">TORNA IN LOBBY CON LA SQUADRA</button>
+    <p id="end-msg" style="font-size:1.12rem; color:#cbd5e1; max-width:540px; margin:0;"></p>
+    <div id="end-stats" class="end-stats-row"></div>
+    <div style="display:flex; gap:12px; flex-wrap:wrap; justify-content:center; margin-top:6px;">
+      <button class="btn-red" id="replay-btn" style="display:none; padding:12px 28px; font-size:1.04rem;">RIGIOCA SUBITO</button>
+      <button class="btn-primary" id="back-lobby-btn" style="display:none; padding:12px 28px; font-size:1.04rem;">TORNA IN LOBBY</button>
+    </div>
   </div>
 
   <script type="module" src="./js/main.js"></script>

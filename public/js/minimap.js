@@ -51,6 +51,10 @@ export class TacticalMinimap {
     keys,
     doors,
     fuses,
+    ammos,
+    medkits,
+    traps,
+    decoys,
     entities,
     pings,
     radarPingMap,
@@ -65,7 +69,6 @@ export class TacticalMinimap {
     ctx.fillStyle = '#040a0e';
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle CAD grid
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
     ctx.lineWidth = 1;
     for (let i = 0; i <= MAP_COLS; i++) {
@@ -80,7 +83,6 @@ export class TacticalMinimap {
       ctx.stroke();
     }
 
-    // Draw map architecture (dim blueprint if unexplored, bright if explored)
     for (let r = 0; r < MAP_ROWS; r++) {
       for (let c = 0; c < MAP_COLS; c++) {
         const ch = RAW_MAP[r][c];
@@ -117,7 +119,6 @@ export class TacticalMinimap {
       }
     }
 
-    // Zone labels (shown on explored areas or when expanded)
     ctx.font = this.expanded ? 'bold 9px monospace' : 'bold 7px monospace';
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(148, 163, 184, 0.72)';
@@ -127,7 +128,7 @@ export class TacticalMinimap {
       }
     }
 
-    // Battery Recharger icon
+    // Battery Recharger
     const cx = (CHARGE_STATION.x / TILE_SIZE) * cell;
     const cz = (CHARGE_STATION.z / TILE_SIZE) * cell;
     ctx.fillStyle = '#22c55e';
@@ -145,7 +146,67 @@ export class TacticalMinimap {
       }
     }
 
-    // Uncollected Keys (revealed once tile explored or close)
+    // Ammo crates & Medikits (when explored)
+    if (ammos) {
+      ctx.fillStyle = '#facc15';
+      for (const a of ammos) {
+        if (!a.available) continue;
+        const ag = worldToGrid(a.x, a.z);
+        if (!this.explored.has(`${ag.col},${ag.row}`)) continue;
+        ctx.fillRect((a.x / TILE_SIZE) * cell - 2.2, (a.z / TILE_SIZE) * cell - 2.2, 4.4, 4.4);
+      }
+    }
+    if (medkits) {
+      ctx.fillStyle = '#ef4444';
+      for (const m of medkits) {
+        if (!m.available) continue;
+        const mg = worldToGrid(m.x, m.z);
+        if (!this.explored.has(`${mg.col},${mg.row}`)) continue;
+        const mx = (m.x / TILE_SIZE) * cell;
+        const mz = (m.z / TILE_SIZE) * cell;
+        ctx.fillRect(mx - 3, mz - 1, 6, 2);
+        ctx.fillRect(mx - 1, mz - 3, 2, 6);
+      }
+    }
+
+    // Placed Shock Traps
+    if (traps) {
+      for (const t of Object.values(traps)) {
+        const tx = (t.x / TILE_SIZE) * cell;
+        const tz = (t.z / TILE_SIZE) * cell;
+        ctx.strokeStyle = t.triggered ? '#38bdf8' : '#facc15';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(tx, tz - 3.5);
+        ctx.lineTo(tx + 3.5, tz);
+        ctx.lineTo(tx, tz + 3.5);
+        ctx.lineTo(tx - 3.5, tz);
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+
+    // Active Acoustic Decoys / Lures (pulsing golden rings!)
+    if (decoys) {
+      for (const dec of decoys) {
+        const age = (now - dec.createdAt) / 1000;
+        if (age > 8.5) continue;
+        const dx = (dec.x / TILE_SIZE) * cell;
+        const dz = (dec.z / TILE_SIZE) * cell;
+        const pulse = (age * 2.2) % 1;
+        ctx.strokeStyle = `rgba(250, 204, 21, ${1 - pulse})`;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(dx, dz, 3 + pulse * 14, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(dx, dz, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Keys
     if (keys) {
       for (const k of Object.values(keys)) {
         if (k.collected) continue;
@@ -176,27 +237,35 @@ export class TacticalMinimap {
       }
     }
 
-    // Motion sensor pings for Calvanico entities within 26m
+    // Motion sensor pings for Calvanico entities within 28m
     let closestEnemyDist = Infinity;
     if (entities) {
       for (const ent of entities) {
         const d = Math.hypot(ent.x - localPlayer.x, ent.z - localPlayer.z);
-        if (d < closestEnemyDist) closestEnemyDist = d;
+        if (ent.mode !== 'KO' && d < closestEnemyDist) closestEnemyDist = d;
         const pingData = radarPingMap.get(ent.id);
-        if (!pingData || d > 26) continue;
+        if (!pingData || d > 28) continue;
         const age = (now - pingData.time) / 1000;
-        if (age < 1.25) {
+        if (age < 1.35) {
           const ax = (pingData.x / TILE_SIZE) * cell;
           const az = (pingData.z / TILE_SIZE) * cell;
-          const alpha = Math.max(0, 1 - age / 1.25);
+          const alpha = Math.max(0, 1 - age / 1.35);
           const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
-          ctx.strokeStyle = spec.cssColor;
+          const col =
+            ent.mode === 'KO'
+              ? '#94a3b8'
+              : ent.mode === 'LURED'
+                ? '#facc15'
+                : ent.mode === 'TRAPPED'
+                  ? '#38bdf8'
+                  : spec.cssColor;
+          ctx.strokeStyle = col;
           ctx.globalAlpha = alpha;
           ctx.lineWidth = 1.6;
           ctx.beginPath();
-          ctx.arc(ax, az, 3 + age * 9, 0, Math.PI * 2);
+          ctx.arc(ax, az, 3 + age * 8.5, 0, Math.PI * 2);
           ctx.stroke();
-          ctx.fillStyle = spec.cssColor;
+          ctx.fillStyle = col;
           ctx.beginPath();
           ctx.arc(ax, az, 3, 0, Math.PI * 2);
           ctx.fill();
@@ -219,22 +288,23 @@ export class TacticalMinimap {
     }
 
     // Local Player Arrow + Vision Cone
-    const lx = (localPlayer.x / TILE_SIZE) * cell;
-    const lz = (localPlayer.z / TILE_SIZE) * cell;
-    const dirAngle = Math.atan2(-Math.cos(localPlayer.yaw), -Math.sin(localPlayer.yaw));
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
-    ctx.beginPath();
-    ctx.moveTo(lx, lz);
-    ctx.arc(lx, lz, 18, dirAngle - 0.42, dirAngle + 0.42);
-    ctx.closePath();
-    ctx.fill();
+    if (localPlayer.alive) {
+      const lx = (localPlayer.x / TILE_SIZE) * cell;
+      const lz = (localPlayer.z / TILE_SIZE) * cell;
+      const dirAngle = Math.atan2(-Math.cos(localPlayer.yaw), -Math.sin(localPlayer.yaw));
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.beginPath();
+      ctx.moveTo(lx, lz);
+      ctx.arc(lx, lz, 18, dirAngle - 0.42, dirAngle + 0.42);
+      ctx.closePath();
+      ctx.fill();
 
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(lx, lz, 3.8, 0, Math.PI * 2);
-    ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(lx, lz, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
-    // VHS static interference when an enemy is very close (< 7m)
     if (closestEnemyDist < 7.5) {
       const staticCount = Math.floor(((7.5 - closestEnemyDist) / 7.5) * 45);
       ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';

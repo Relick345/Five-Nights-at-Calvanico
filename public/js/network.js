@@ -1,14 +1,17 @@
-const PEER_PREFIX = 'fnac-calv-v2-';
+const PEER_PREFIX = 'fnac-calv-v3-';
 
 const ICE_CONFIG = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun3.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
   ],
-  iceCandidatePoolSize: 4,
+  iceCandidatePoolSize: 6,
 };
+
+const HIGH_FREQ_TYPES = new Set(['FAST_TICK', 'PLAYER_MOVE']);
 
 function sendUnreliableFast(conn, payload) {
   if (!conn || !conn.open) return false;
@@ -42,9 +45,10 @@ export function createUnthrottledTicker(callback, intervalMs = 50) {
 export class CalvanicoNetwork {
   constructor(handlers) {
     this.handlers = handlers || {};
-    this.peer = null;
+    this.transport = 'detecting'; // 'ws' | 'p2p'
     this.connected = false;
     this.rttMs = null;
+    this.destroyed = false;
 
     this.code = '';
     this.name = 'Giocatore';
@@ -60,22 +64,51 @@ export class CalvanicoNetwork {
       publicRoom: true,
     };
 
+    // Primary WebSocket state (works across all Wi-Fi / 4G / NAT / firewalls)
+    this.ws = null;
+    this.wsReconnectTimer = null;
+    this.wsReconnectAttempt = 0;
+    this.wsOutQueue = [];
+    this.wsPingTimer = null;
+
+    // Fallback PeerJS P2P state (for static hosting without server.js)
+    this.peer = null;
     this.hostConn = null;
     this.clientConns = new Map();
-    this.pingTimer = null;
+    this.p2pPingTimer = null;
     this.idRetryCount = 0;
 
-    // Optional local WS for LAN room browser when running server.js
-    this.localWs = null;
-
+    this._onOnline = () => {
+      if (this.destroyed || !this.code) return;
+      if (this.transport === 'ws' && (!this.ws || this.ws.readyState !== WebSocket.OPEN)) {
+        this.wsReconnectAttempt = 0;
+        this._connectWs();
+      } else if (this.transport === 'p2p' && this.peer && this.peer.disconnected && !this.peer.destroyed) {
+        try { this.peer.reconnect(); } catch {}
+      }
+    };
+    window.addEventListener('online', this._onOnline);
     window.addEventListener('pagehide', () => this.destroy());
-    window.addEventListener('beforeunload', () => this.destroy());
   }
 
   destroy() {
-    if (this.pingTimer) {
-      clearInterval(this.pingTimer);
-      this.pingTimer = null;
+    this.destroyed = true;
+    window.removeEventListener('online', this._onOnline);
+    if (this.wsReconnectTimer) {
+      clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = null;
+    }
+    if (this.wsPingTimer) {
+      clearInterval(this.wsPingTimer);
+      this.wsPingTimer = null;
+    }
+    if (this.p2pPingTimer) {
+      clearInterval(this.p2pPingTimer);
+      this.p2pPingTimer = null;
+    }
+    if (this.ws) {
+      try { this.ws.close(1000, 'Leaving'); } catch {}
+      this.ws = null;
     }
     if (this.hostConn) {
       try { this.hostConn.close(); } catch {}
@@ -89,52 +122,213 @@ export class CalvanicoNetwork {
       try { this.peer.destroy(); } catch {}
       this.peer = null;
     }
-    if (this.localWs) {
-      try { this.localWs.close(); } catch {}
-      this.localWs = null;
-    }
   }
 
-  connect({ code, name, skin }) {
+  async connect({ code, name, skin }) {
+    this.destroyed = false;
     this.code = String(code || '').trim().toUpperCase();
     this.name = String(name || this.code).trim().slice(0, 16);
     this.skin = skin || 'guard';
     this.idRetryCount = 0;
+    this.wsReconnectAttempt = 0;
 
-    this._resetToSoloHostRoom();
-    this._initPeer(PEER_PREFIX + this.code);
-    this._tryConnectLocalWs();
+    this._resetToSoloHostRoom(false);
+    this._notifyConn(false, null, 'Connessione al server...');
+
+    // Detect if our WebSocket server is live on the current host (fixes all cross-WiFi / NAT issues!)
+    const hasServer = await this._probeBackendServer();
+    if (this.destroyed) return;
+
+    if (hasServer) {
+      this.transport = 'ws';
+      this._connectWs();
+    } else {
+      this.transport = 'p2p';
+      this._initPeer(PEER_PREFIX + this.code);
+    }
   }
 
-  _tryConnectLocalWs() {
-    const isLocalHost =
-      location.hostname === 'localhost' ||
-      location.hostname === '127.0.0.1' ||
-      location.port === '3000';
-    if (!isLocalHost) return;
+  async _probeBackendServer() {
+    if (location.protocol === 'file:') return false;
     try {
-      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${proto}//${location.host}`);
-      this.localWs = ws;
-      ws.onopen = () => {
-        ws.send(JSON.stringify({ type: 'REGISTER', code: this.code, name: this.name, skin: this.skin }));
-      };
-      ws.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(ev.data);
-          if (msg.type === 'ROOMS_LIST') this._emit(msg);
-        } catch {}
-      };
-      ws.onerror = () => {};
-    } catch {}
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 2200);
+      const res = await fetch('/api/status', { cache: 'no-store', signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!res.ok) return false;
+      const data = await res.json();
+      return Boolean(data && data.ok);
+    } catch {
+      return false;
+    }
   }
 
+  // =========================================================
+  // PRIMARY TRANSPORT: RELIABLE WEBSOCKET (WORKS ON ANY WI-FI)
+  // =========================================================
+  _connectWs() {
+    if (this.destroyed) return;
+    if (this.wsReconnectTimer) {
+      clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws.onopen = null;
+        this.ws.onmessage = null;
+        this.ws.onclose = null;
+        this.ws.onerror = null;
+        this.ws.close();
+      } catch {}
+      this.ws = null;
+    }
+
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${proto}//${location.host}`;
+
+    let ws;
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch {
+      this._scheduleWsReconnect();
+      return;
+    }
+    this.ws = ws;
+
+    const connectGuard = setTimeout(() => {
+      if (ws.readyState !== WebSocket.OPEN) {
+        try { ws.close(); } catch {}
+      }
+    }, 6000);
+
+    ws.onopen = () => {
+      clearTimeout(connectGuard);
+      this.connected = true;
+      this.wsReconnectAttempt = 0;
+      const rejoinRoomId = !this.isHost && this.roomId && this.roomId !== this.code ? this.roomId : undefined;
+      ws.send(
+        JSON.stringify({
+          type: 'REGISTER',
+          code: this.code,
+          name: this.name,
+          skin: this.skin,
+          rejoinRoomId,
+        })
+      );
+      this._flushWsQueue();
+      this._startWsPing();
+      this._notifyConn(true, this.rttMs, 'Server Online (Wi-Fi stabile)');
+    };
+
+    ws.onmessage = (ev) => {
+      let msg;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg.type !== 'string') return;
+
+      if (msg.type === 'PONG') {
+        if (typeof msg.ts === 'number') {
+          this.rttMs = Math.max(1, Date.now() - msg.ts);
+          this._notifyConn(true, this.rttMs, 'Server Online (Wi-Fi stabile)');
+        }
+        return;
+      }
+
+      if (msg.type === 'LOBBY_STATE') {
+        this.roomId = msg.roomId || this.code;
+        this.isHost = msg.hostCode === this.code;
+        this.roomState = msg.state || 'lobby';
+        this.members = msg.members || [];
+        if (msg.settings) this.settings = msg.settings;
+      } else if (msg.type === 'START_GAME') {
+        this.roomState = 'playing';
+      } else if (msg.type === 'RETURN_LOBBY') {
+        this.roomState = 'lobby';
+      }
+
+      this._emit(msg);
+    };
+
+    ws.onerror = () => {
+      // Handled cleanly in onclose
+    };
+
+    ws.onclose = (ev) => {
+      clearTimeout(connectGuard);
+      if (this.ws !== ws) return;
+      this.connected = false;
+      this.rttMs = null;
+      if (this.wsPingTimer) {
+        clearInterval(this.wsPingTimer);
+        this.wsPingTimer = null;
+      }
+      if (this.destroyed || ev.code === 4000) return;
+      this._notifyConn(false, null, 'Riconnessione Wi-Fi in corso...');
+      this._scheduleWsReconnect();
+    };
+  }
+
+  _scheduleWsReconnect() {
+    if (this.destroyed || this.wsReconnectTimer) return;
+    this.wsReconnectAttempt++;
+    const delay = Math.min(5000, 600 * Math.pow(1.5, Math.min(this.wsReconnectAttempt, 6)));
+    this.wsReconnectTimer = setTimeout(() => {
+      this.wsReconnectTimer = null;
+      this._connectWs();
+    }, delay);
+  }
+
+  _startWsPing() {
+    if (this.wsPingTimer) clearInterval(this.wsPingTimer);
+    this.wsPingTimer = setInterval(() => {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ type: 'PING', ts: Date.now() }));
+      }
+    }, 2500);
+  }
+
+  _flushWsQueue() {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    while (this.wsOutQueue.length > 0) {
+      const payload = this.wsOutQueue.shift();
+      try {
+        this.ws.send(JSON.stringify(payload));
+      } catch {
+        break;
+      }
+    }
+  }
+
+  _sendWs(payload) {
+    const isHighFreq = HIGH_FREQ_TYPES.has(payload.type);
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      if (!isHighFreq && this.wsOutQueue.length < 30) {
+        this.wsOutQueue.push(payload);
+      }
+      return false;
+    }
+    if (isHighFreq && this.ws.bufferedAmount > 16384) return false;
+    try {
+      this.ws.send(JSON.stringify(payload));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // =========================================================
+  // FALLBACK TRANSPORT: PEERJS P2P (STATIC HOSTING ONLY)
+  // =========================================================
   _initPeer(peerId) {
     if (this.peer) {
       try { this.peer.destroy(); } catch {}
     }
     if (typeof window.Peer !== 'function') {
-      this._notifyConn(false, null, 'PeerJS non caricato');
+      this._notifyConn(false, null, 'Modalità Offline (Solo)');
+      this._emit({ type: 'REGISTERED', code: this.code, roomId: this.roomId });
       return;
     }
 
@@ -147,15 +341,15 @@ export class CalvanicoNetwork {
     peer.on('open', () => {
       this.connected = true;
       this.idRetryCount = 0;
-      this._notifyConn(true, this.rttMs);
-      this._startPingLoop();
+      this._notifyConn(true, this.rttMs, 'Connesso P2P (Cross-WiFi)');
+      this._startP2PPingLoop();
       this._emit({ type: 'REGISTERED', code: this.code, roomId: this.roomId });
     });
 
     peer.on('disconnected', () => {
       this.connected = false;
-      this._notifyConn(false, null);
-      if (this.peer && !this.peer.destroyed) {
+      this._notifyConn(false, null, 'Riconnessione P2P...');
+      if (this.peer && !this.peer.destroyed && !this.destroyed) {
         setTimeout(() => {
           try { this.peer.reconnect(); } catch {}
         }, 1200);
@@ -183,9 +377,9 @@ export class CalvanicoNetwork {
     });
   }
 
-  _startPingLoop() {
-    if (this.pingTimer) clearInterval(this.pingTimer);
-    this.pingTimer = setInterval(() => {
+  _startP2PPingLoop() {
+    if (this.p2pPingTimer) clearInterval(this.p2pPingTimer);
+    this.p2pPingTimer = setInterval(() => {
       const ts = Date.now();
       if (!this.isHost && this.hostConn && this.hostConn.open) {
         sendUnreliableFast(this.hostConn, { type: 'P2P_PING', ts });
@@ -195,14 +389,14 @@ export class CalvanicoNetwork {
         }
       } else {
         this.rttMs = null;
-        this._notifyConn(this.connected, null);
+        this._notifyConn(this.connected, null, 'Connesso P2P (Cross-WiFi)');
       }
     }, 2000);
   }
 
-  _notifyConn(connected, rttMs) {
+  _notifyConn(connected, rttMs, label = '') {
     if (this.handlers.onConnectionChange) {
-      this.handlers.onConnectionChange(connected, rttMs);
+      this.handlers.onConnectionChange(connected, rttMs, label);
     }
   }
 
@@ -210,7 +404,7 @@ export class CalvanicoNetwork {
     if (this.handlers.onMessage) this.handlers.onMessage(msg);
   }
 
-  _resetToSoloHostRoom() {
+  _resetToSoloHostRoom(emitNow = true) {
     if (this.hostConn) {
       try { this.hostConn.close(); } catch {}
       this.hostConn = null;
@@ -231,7 +425,7 @@ export class CalvanicoNetwork {
         isHost: true,
       },
     ];
-    this._emitLobbyState();
+    if (emitNow) this._emitLobbyState();
   }
 
   _buildLobbyState() {
@@ -270,7 +464,7 @@ export class CalvanicoNetwork {
       }
       if (data.type === 'P2P_PONG') {
         this.rttMs = Math.max(1, Date.now() - data.ts);
-        this._notifyConn(this.connected, this.rttMs);
+        this._notifyConn(this.connected, this.rttMs, 'Connesso P2P (Cross-WiFi)');
         return;
       }
       if (data.type === 'ONLINE_PROBE') {
@@ -372,7 +566,6 @@ export class CalvanicoNetwork {
         return;
       }
 
-      // Game action relays from Client -> Host
       this._emit({ ...data, code: senderCode });
     });
 
@@ -411,7 +604,7 @@ export class CalvanicoNetwork {
 
     const joinTimeout = setTimeout(() => {
       if (!conn.open && this.hostConn === conn) {
-        this._emit({ type: 'JOIN_REJECTED', reason: `Impossibile connettersi a ${cleanTarget} (controlla il codice o riprova).` });
+        this._emit({ type: 'JOIN_REJECTED', reason: `Impossibile connettersi a ${cleanTarget}.` });
         this._resetToSoloHostRoom();
       }
     }, 8000);
@@ -435,7 +628,7 @@ export class CalvanicoNetwork {
       }
       if (data.type === 'P2P_PONG') {
         this.rttMs = Math.max(1, Date.now() - data.ts);
-        this._notifyConn(this.connected, this.rttMs);
+        this._notifyConn(this.connected, this.rttMs, 'Connesso P2P (Cross-WiFi)');
         return;
       }
       if (data.type === 'LOBBY_STATE') {
@@ -477,9 +670,7 @@ export class CalvanicoNetwork {
 
     const finishOne = () => {
       pending--;
-      if (pending <= 0) {
-        this._emit({ type: 'ONLINE_STATUS', statuses });
-      }
+      if (pending <= 0) this._emit({ type: 'ONLINE_STATUS', statuses });
     };
 
     for (const rawCode of codes) {
@@ -507,9 +698,7 @@ export class CalvanicoNetwork {
         finishOne();
       }, 1800);
 
-      pConn.on('open', () => {
-        pConn.send({ type: 'ONLINE_PROBE' });
-      });
+      pConn.on('open', () => pConn.send({ type: 'ONLINE_PROBE' }));
       pConn.on('data', (d) => {
         if (!done && d && d.type === 'ONLINE_PROBE_ACK') {
           done = true;
@@ -534,6 +723,11 @@ export class CalvanicoNetwork {
     if (name) this.name = String(name).trim().slice(0, 16);
     if (skin) this.skin = skin;
 
+    if (this.transport === 'ws') {
+      this._sendWs({ type: 'UPDATE_PROFILE', name: this.name, skin: this.skin });
+      return;
+    }
+
     if (this.isHost) {
       const m = this.members.find((x) => x.code === this.code);
       if (m) {
@@ -544,15 +738,19 @@ export class CalvanicoNetwork {
     } else if (this.hostConn && this.hostConn.open) {
       this.hostConn.send({ type: 'UPDATE_PROFILE', name: this.name, skin: this.skin });
     }
-    if (this.localWs && this.localWs.readyState === WebSocket.OPEN) {
-      this.localWs.send(JSON.stringify({ type: 'UPDATE_PROFILE', name: this.name, skin: this.skin }));
-    }
   }
 
   send(payload) {
     if (!payload || !payload.type) return false;
-    const t = payload.type;
 
+    if (this.transport === 'ws') {
+      if (payload.type === 'START_GAME') this.roomState = 'playing';
+      if (payload.type === 'RETURN_LOBBY') this.roomState = 'lobby';
+      return this._sendWs(payload);
+    }
+
+    // P2P fallback routing
+    const t = payload.type;
     if (t === 'JOIN_ROOM') {
       this._joinHostPeer(payload.roomId);
       return true;
@@ -566,11 +764,7 @@ export class CalvanicoNetwork {
       return true;
     }
     if (t === 'LIST_ROOMS') {
-      if (this.localWs && this.localWs.readyState === WebSocket.OPEN) {
-        this.localWs.send(JSON.stringify({ type: 'LIST_ROOMS' }));
-      } else {
-        this._emit({ type: 'ROOMS_LIST', rooms: [] });
-      }
+      this._emit({ type: 'ROOMS_LIST', rooms: [] });
       return true;
     }
     if (t === 'INVITE' || t === 'INVITE_DECLINED') {
@@ -638,7 +832,6 @@ export class CalvanicoNetwork {
       return true;
     }
 
-    // Host -> Clients
     if (t === 'START_GAME') {
       if (!this.isHost) return false;
       this.roomState = 'playing';
@@ -658,21 +851,29 @@ export class CalvanicoNetwork {
       this._broadcastClients(payload, null, true);
       return true;
     }
-    if (['WORLD_SYNC', 'GAME_STATE', 'GAME_EVENT', 'MATCH_END'].includes(t)) {
+    if (
+      [
+        'WORLD_SYNC',
+        'GAME_STATE',
+        'GAME_EVENT',
+        'MATCH_END',
+        'WEAPON_FX',
+        'BLOOD_EVENT',
+        'TRAP_EVENT',
+        'TAUNT_EVENT',
+      ].includes(t)
+    ) {
       if (!this.isHost) return false;
       this._broadcastClients(payload, null, false);
       return true;
     }
-    if (t === 'JUMPSCARE' || t === 'GIVE_BATTERY') {
+    if (['JUMPSCARE', 'GIVE_BATTERY', 'GIVE_COFFEE', 'GIVE_AMMO', 'GIVE_MEDKIT', 'PLAYER_HIT'].includes(t)) {
       if (!this.isHost) return false;
       const targetConn = this.clientConns.get(String(payload.targetCode || '').toUpperCase());
-      if (targetConn && targetConn.open) {
-        targetConn.send(payload);
-      }
+      if (targetConn && targetConn.open) targetConn.send(payload);
       return true;
     }
 
-    // Client -> Host
     if (!this.isHost && this.hostConn && this.hostConn.open) {
       if (t === 'PLAYER_MOVE') {
         return sendUnreliableFast(this.hostConn, { ...payload, code: this.code });

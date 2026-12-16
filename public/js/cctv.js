@@ -11,6 +11,7 @@ export class LiveCCTVSystem {
     this.rt = new THREE.WebGLRenderTarget(320, 200);
     this.pixelBuf = new Uint8Array(320 * 200 * 4);
     this.imgData = this.ctx.createImageData(320, 200);
+    this.nightFog = new THREE.FogExp2(0x031108, 0.036);
     this.lastRenderTime = 0;
   }
 
@@ -24,8 +25,8 @@ export class LiveCCTVSystem {
   }
 
   renderLiveFeed(renderer, scene, now, hasSignalInterference = false) {
-    // Throttle offscreen readback to ~14 FPS for crisp zero-lag performance
-    if (now - this.lastRenderTime < 70) return;
+    // Throttle offscreen readback to ~12 FPS for crisp zero-lag performance
+    if (now - this.lastRenderTime < 82) return;
     this.lastRenderTime = now;
 
     const cfg = CCTV_CAMERAS[this.activeCamIndex];
@@ -36,8 +37,7 @@ export class LiveCCTVSystem {
 
     const prevTarget = renderer.getRenderTarget();
     const prevFog = scene.fog;
-    // Slightly boost visibility on night-vision CCTV
-    if (scene.fog) scene.fog = new THREE.FogExp2(0x031108, 0.036);
+    if (scene.fog) scene.fog = this.nightFog;
 
     renderer.setRenderTarget(this.rt);
     renderer.clear();
@@ -47,7 +47,6 @@ export class LiveCCTVSystem {
     scene.fog = prevFog;
     renderer.setRenderTarget(prevTarget);
 
-    // Flip Y & apply green night-vision CRT + scanlines
     const dst = this.imgData.data;
     const src = this.pixelBuf;
     for (let y = 0; y < 200; y++) {
@@ -68,8 +67,7 @@ export class LiveCCTVSystem {
     }
     this.ctx.putImageData(this.imgData, 0, 0);
 
-    // Overlay REC HUD
-    this.ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    this.ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
     this.ctx.fillRect(0, 0, 320, 22);
     this.ctx.fillStyle = '#4eff8f';
     this.ctx.font = 'bold 11px monospace';

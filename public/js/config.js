@@ -10,6 +10,74 @@ export const SKINS = [
   { id: 'cyborg', name: 'Cyborg', shirt: 0x64748b, pants: 0x334155, hat: 'none', hatCol: 0x475569, visor: 0x38bdf8 },
 ];
 
+export const WEAPONS = {
+  flashlight: {
+    id: 'flashlight',
+    key: '1',
+    name: 'Torcia & Colpo',
+    shortName: 'TORCIA',
+    damage: 22,
+    stunSec: 1.25,
+    range: 3.3,
+    cooldown: 0.72,
+    knockback: 2.8,
+    melee: true,
+    noiseRange: 10,
+  },
+  taser: {
+    id: 'taser',
+    key: '2',
+    name: 'Taser Calvanico',
+    shortName: 'TASER',
+    damage: 38,
+    stunSec: 3.6,
+    range: 18.0,
+    cooldown: 1.05,
+    knockback: 2.6,
+    startAmmo: 6,
+    maxAmmo: 12,
+    noiseRange: 20,
+  },
+  shotgun: {
+    id: 'shotgun',
+    key: '3',
+    name: 'Pompa Scaccia-Prof',
+    shortName: 'POMPA',
+    damage: 72,
+    stunSec: 2.3,
+    range: 14.5,
+    cooldown: 1.15,
+    knockback: 6.4,
+    startAmmo: 4,
+    maxAmmo: 10,
+    noiseRange: 34,
+  },
+  trap: {
+    id: 'trap',
+    key: '4',
+    name: 'Trappola Shock',
+    shortName: 'TRAPPOLA',
+    damage: 45,
+    stunSec: 6.0,
+    range: 3.5,
+    cooldown: 0.9,
+    startAmmo: 2,
+    maxAmmo: 4,
+    noiseRange: 8,
+  },
+};
+
+export const WEAPON_ORDER = ['flashlight', 'taser', 'shotgun', 'trap'];
+
+export const TAUNT_LINES = [
+  'PROF, NON MI PUÒ INTERROGARE!',
+  'HO GIUSTIFICATO SUL REGISTRO!',
+  'VIENI QUI SE HAI CORAGGIO!',
+  'ZIO BENNI, UN CAFFÈ AL VOLO!',
+  'NON METTERMI VOTO ZERO!',
+  'CALVANICO NON MI FERMERÀ!',
+];
+
 export const ENTITIES = {
   gaudieri: {
     id: 'gaudieri',
@@ -22,11 +90,14 @@ export const ENTITIES = {
     cardImg: './assets/faces/gaudieri_card.jpg',
     accentColor: 0xff2b2b,
     cssColor: '#ff4242',
-    patrolSpeed: 3.15,
-    chaseSpeed: 4.55,
+    patrolSpeed: 3.1,
+    chaseSpeed: 4.5,
     sightRange: 25,
-    hearingMult: 1.0,
+    hearingMult: 1.05,
     stunMult: 1.0,
+    maxHp: 125,
+    koDuration: 14,
+    attackDamage: 50,
     spawnTile: { col: 8, row: 14 },
   },
   votozero: {
@@ -34,7 +105,7 @@ export const ENTITIES = {
     name: 'Prof. Voto=0',
     role: 'Il Giudice',
     archetype: 'Udito assoluto',
-    desc: 'Sente ogni passo e controlla gli armadietti se non trattieni il respiro.',
+    desc: 'Sente ogni passo e corre subito verso esche sonore e allarmi CCTV.',
     catchphrase: 'VOTO = 0! RIMANDATO!',
     faceTex: './assets/faces/votozero_face.png',
     cardImg: './assets/faces/votozero_card.jpg',
@@ -44,7 +115,10 @@ export const ENTITIES = {
     chaseSpeed: 4.05,
     sightRange: 18,
     hearingMult: 1.55,
-    stunMult: 0.9,
+    stunMult: 0.95,
+    maxHp: 135,
+    koDuration: 15,
+    attackDamage: 55,
     spawnTile: { col: 3, row: 14 },
   },
   ziobenni: {
@@ -52,17 +126,20 @@ export const ENTITIES = {
     name: 'Zio Benni',
     role: 'Il Custode',
     archetype: 'Velocista',
-    desc: 'Scatta nei corridoi a velocità folle, ma si distrae facilmente con le esche.',
+    desc: 'Scatta nei corridoi a velocità folle, ma cade facilmente nelle esche e trappole.',
     catchphrase: 'TAPPA FISSA DA ZIO BENNI!',
     faceTex: './assets/faces/ziobenni_face.png',
     cardImg: './assets/faces/ziobenni_card.jpg',
     accentColor: 0xdc2626,
     cssColor: '#ef4444',
-    patrolSpeed: 3.3,
-    chaseSpeed: 5.15,
+    patrolSpeed: 3.25,
+    chaseSpeed: 5.05,
     sightRange: 20,
-    hearingMult: 1.25,
-    stunMult: 1.0,
+    hearingMult: 1.35,
+    stunMult: 1.05,
+    maxHp: 115,
+    koDuration: 13,
+    attackDamage: 50,
     spawnTile: { col: 15, row: 14 },
   },
   neko: {
@@ -70,17 +147,20 @@ export const ENTITIES = {
     name: 'Neko Gaudieri',
     role: "L'Ombra",
     archetype: 'Imboscata silenziosa',
-    desc: 'Quasi silenziosa, attacca al buio e alle spalle. Debole al Flash Stun [Q].',
+    desc: 'Quasi silenziosa, attacca al buio. Debole a Flash Stun [Q] e Taser [2].',
     catchphrase: 'MIAO... TI HO TROVATO!',
     faceTex: './assets/faces/neko_face.png',
     cardImg: './assets/faces/neko_card.jpg',
     accentColor: 0xf97316,
     cssColor: '#fb923c',
-    patrolSpeed: 3.45,
-    chaseSpeed: 4.75,
+    patrolSpeed: 3.4,
+    chaseSpeed: 4.7,
     sightRange: 22,
-    hearingMult: 1.1,
-    stunMult: 1.6,
+    hearingMult: 1.15,
+    stunMult: 1.55,
+    maxHp: 95,
+    koDuration: 13,
+    attackDamage: 48,
     spawnTile: { col: 9, row: 18 },
   },
   diva: {
@@ -96,10 +176,13 @@ export const ENTITIES = {
     accentColor: 0x38bdf8,
     cssColor: '#38bdf8',
     patrolSpeed: 2.95,
-    chaseSpeed: 4.9,
+    chaseSpeed: 4.85,
     sightRange: 23,
-    hearingMult: 0.95,
-    stunMult: 1.1,
+    hearingMult: 1.0,
+    stunMult: 1.15,
+    maxHp: 110,
+    koDuration: 14,
+    attackDamage: 52,
     spawnTile: { col: 16, row: 10 },
   },
 };
@@ -176,6 +259,19 @@ export const COFFEE_SPOTS = [
   { id: 2, x: 38.0, z: 70.0 },
 ];
 
+export const AMMO_SPOTS = [
+  { id: 0, x: 26.0, z: 6.0 },
+  { id: 1, x: 58.0, z: 10.0 },
+  { id: 2, x: 18.0, z: 30.0 },
+  { id: 3, x: 58.0, z: 58.0 },
+];
+
+export const MEDKIT_SPOTS = [
+  { id: 0, x: 10.0, z: 10.0 },
+  { id: 1, x: 58.0, z: 26.0 },
+  { id: 2, x: 30.0, z: 66.0 },
+];
+
 export const CHARGE_STATION = { x: 6.0, z: 4.42 };
 
 export const CCTV_CAMERAS = [
@@ -187,13 +283,13 @@ export const CCTV_CAMERAS = [
 ];
 
 export const SURVIVAL_TIPS = [
-  'Prof. Voto=0 ha un udito micidiale: premi [SPAZIO] dentro gli armadietti per trattenere il respiro!',
-  'Diva Gaudieri pattuglia ad occhi chiusi. Guardarla la rallenta ma distorce la tua visuale!',
-  'Ripara entrambi i Quadri Elettrici (F) tenendo premuto [E] per dare energia al cancello di uscita.',
-  'Usa il Tablet CCTV [TAB / M] per spiare i corridoi in diretta e attivare esche sonore a distanza.',
-  'Neko Gaudieri si nasconde negli angoli bui ed è vulnerabile al Flash Stun [Q].',
-  'Bevi il Caffè di Zio Benni sui tavoli per ricaricare al 100% la stamina e correre più veloce!',
-  'Premi [V] per piazzare un Ping Tattico visibile sulla minimappa di tutta la squadra.',
+  'Usa [1] Torcia, [2] Taser, [3] Fucile a Pompa e [4] Trappola Shock con Click Sinistro per respingere o mandare KO gli animatronic!',
+  'Premi [G] per lanciare una sirena esca lungo la mira: attirerà gli animatronic anche durante un inseguimento!',
+  'Premi [H] per urlare una provocazione e attirare i nemici lontano dai compagni feriti!',
+  'Raccogli Casse Munizioni e Medikit nei corridoi per ricaricare Taser, Pompa e curare le ferite sanguinanti.',
+  'Usa il Tablet CCTV [TAB / M] e premi [R] per far suonare l’allarme di una telecamera e svuotare una zona.',
+  'Ripara entrambi i Quadri Elettrici (F) tenendo premuto [E] e raccogli le 3 Chiavi per sbloccare il Cancello Sud.',
+  'Diva Gaudieri pattuglia ad occhi chiusi: fissarla la rallenta ma distorce la visuale!',
 ];
 
 export function tileCenter(col, row) {
@@ -209,6 +305,41 @@ export function getTileAt(x, z) {
   const row = Math.floor(z / TILE_SIZE);
   if (row < 0 || row >= MAP_ROWS || col < 0 || col >= MAP_COLS) return '#';
   return RAW_MAP[row][col];
+}
+
+export function isWalkableTile(col, row, doors = null) {
+  if (row < 0 || row >= MAP_ROWS || col < 0 || col >= MAP_COLS) return false;
+  const ch = RAW_MAP[row][col];
+  if (ch === '#' || ch === 'V') return false;
+  if (ch === 'R' && doors && !doors.red) return false;
+  if (ch === 'B' && doors && !doors.blue) return false;
+  if (ch === 'E' && doors && !doors.exit) return false;
+  return true;
+}
+
+export function findNearestWalkableTile(x, z, doors = null) {
+  const base = worldToGrid(x, z);
+  const clampedCol = Math.max(1, Math.min(MAP_COLS - 2, base.col));
+  const clampedRow = Math.max(1, Math.min(MAP_ROWS - 2, base.row));
+  if (isWalkableTile(clampedCol, clampedRow, doors)) {
+    const ctr = tileCenter(clampedCol, clampedRow);
+    return { col: clampedCol, row: clampedRow, x: ctr.x, z: ctr.z };
+  }
+  for (let rad = 1; rad <= 5; rad++) {
+    for (let dr = -rad; dr <= rad; dr++) {
+      for (let dc = -rad; dc <= rad; dc++) {
+        if (Math.abs(dr) !== rad && Math.abs(dc) !== rad) continue;
+        const c = clampedCol + dc;
+        const r = clampedRow + dr;
+        if (isWalkableTile(c, r, doors)) {
+          const ctr = tileCenter(c, r);
+          return { col: c, row: r, x: ctr.x, z: ctr.z };
+        }
+      }
+    }
+  }
+  const fb = tileCenter(9, 10);
+  return { col: 9, row: 10, x: fb.x, z: fb.z };
 }
 
 export function findAllTiles(ch) {

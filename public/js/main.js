@@ -1,20 +1,35 @@
 import * as THREE from 'three';
 import {
+  applySoundLure,
   createEntityState,
+  damageEntity,
+  hasLineOfSight,
   isPlayerLookingAt,
   stepEntitiesAI,
 } from './ai.js';
 import {
   ensureAudio,
   getMuted,
+  playAmmoPickup,
+  playBloodHit,
   playCharacterCue,
+  playDecoyAlarm,
+  playEntityKO,
+  playHeartbeat,
   playJumpscareSound,
+  playMedkitUse,
+  playMeleeWhoosh,
+  playShotgunBlast,
+  playTaserZap,
+  playTauntHorn,
   playTone,
+  playTrapSnap,
   toggleMute,
   updateHorrorMusic,
 } from './audio.js';
 import { LiveCCTVSystem } from './cctv.js';
 import {
+  AMMO_SPOTS,
   BATTERY_SPOTS,
   CCTV_CAMERAS,
   CHARGE_STATION,
@@ -25,10 +40,14 @@ import {
   LOCKERS,
   MAP_COLS,
   MAP_ROWS,
+  MEDKIT_SPOTS,
   RAW_MAP,
   SKINS,
   SURVIVAL_TIPS,
+  TAUNT_LINES,
   TILE_SIZE,
+  WEAPONS,
+  WEAPON_ORDER,
   ZONES,
   findAllTiles,
   findTile,
@@ -81,7 +100,7 @@ function showToast(msg, color = '#fff') {
 }
 
 // =========================================================
-// 2. STATO APPLICAZIONE & RETE WEBSOCKET
+// 2. STATO APPLICAZIONE & RETE DUAL-TRANSPORT
 // =========================================================
 let TEX = null;
 let engine = null;
@@ -107,9 +126,13 @@ let gameDoors = {};
 let gameFuses = {};
 let gameBatteries = [];
 let gameCoffees = [];
+let gameAmmos = [];
+let gameMedkits = [];
+let gameTraps = {};
 let gameEntities = [];
 let gamePlayers = {};
 let activePings = [];
+let activeDecoys = [];
 let hostLoopStop = null;
 let fastTickSeq = 0;
 let lastFastTickSeq = 0;
@@ -117,49 +140,77 @@ let worldDirty = true;
 let lastWorldSyncAt = 0;
 let camSwayX = 0;
 let camSwayY = 0;
+let camShake = 0;
+let bloodFlash = 0;
+let hitmarkerTimer = 0;
+let lastKillerId = 'gaudieri';
+let matchStartTime = 0;
+let matchStats = { hits: 0, kos: 0, revives: 0 };
+let spectatorIndex = 0;
+let lastBleedDripAt = 0;
+let isMatchLoading = false;
 
 const radarPingMap = new Map();
 let lastRadarSweep = 0;
 
-let localPlayer = {
-  x: 6,
-  y: 1.7,
-  z: 6,
-  yaw: 0,
-  pitch: 0,
-  stamina: 100,
-  battery: 100,
-  breath: 100,
-  holdingBreath: false,
-  speedBoostTimer: 0,
-  flashlightOn: true,
-  crouching: false,
-  hidingLockerId: -1,
-  tabletOpen: false,
-  alive: true,
-  downed: false,
-  bleedout: 35,
-  stunCd: 0,
-  decoyCd: 0,
-  pingCd: 0,
-  lureCd: 0,
-  holdProgress: 0,
-  holdKind: null,
-  jumpscareTimer: 0,
-};
+let localPlayer = createDefaultLocalPlayer(6, 6);
+
+function createDefaultLocalPlayer(x, z) {
+  return {
+    x,
+    y: 1.7,
+    z,
+    vx: 0,
+    vz: 0,
+    yaw: 0,
+    pitch: 0,
+    hp: 100,
+    stamina: 100,
+    battery: 100,
+    breath: 100,
+    holdingBreath: false,
+    speedBoostTimer: 0,
+    flashlightOn: true,
+    crouching: false,
+    hidingLockerId: -1,
+    tabletOpen: false,
+    alive: true,
+    downed: false,
+    bleedout: 35,
+    weaponId: 'flashlight',
+    ammo: {
+      taser: WEAPONS.taser.startAmmo,
+      shotgun: WEAPONS.shotgun.startAmmo,
+      trap: WEAPONS.trap.startAmmo,
+    },
+    weaponCd: 0,
+    stunCd: 0,
+    decoyCd: 0,
+    tauntCd: 0,
+    pingCd: 0,
+    lureCd: 0,
+    holdProgress: 0,
+    holdKind: null,
+    jumpscareTimer: 0,
+  };
+}
+
 const keysPressed = {};
 
 const network = new CalvanicoNetwork({
-  onConnectionChange(connected, rttMs) {
+  onConnectionChange(connected, rttMs, label) {
     const netEl = document.getElementById('net-status');
     const pingEl = document.getElementById('ping-badge');
     if (connected) {
-      netEl.textContent = '● Connesso P2P (Cross-WiFi)';
+      netEl.textContent = `● ${label || 'Connesso (Wi-Fi stabile)'}`;
       netEl.style.color = '#4ade80';
       pingEl.textContent = rttMs ? `${rttMs} ms` : 'ONLINE';
       pingEl.style.color = rttMs && rttMs > 160 ? '#facc15' : '#4ade80';
+      if (currentScreen === 'game' && !isHost) {
+        network.send({ type: 'RESYNC_REQUEST' });
+      }
     } else {
-      netEl.textContent = '● Connessione P2P in corso...';
+      netEl.textContent = `● ${label || 'Riconnessione Wi-Fi...'}`;
       netEl.style.color = '#f59e0b';
       pingEl.textContent = '-- ms';
       pingEl.style.color = '#f87171';
@@ -293,8 +344,39 @@ function handleServerMessage(msg) {
       break;
     }
 
+    case 'WEAPON_FX': {
+      if (currentScreen === 'game') renderWeaponFX(msg);
+      break;
+    }
+
+    case 'BLOOD_EVENT': {
+      if (currentScreen === 'game' && engine) {
+        engine.spawnBloodDecal(msg.x, 0.02, msg.z, 'floor', msg.scale || 1.0, !!msg.isOil);
+        engine.spawnImpactBurst(msg.x, msg.y || 1.2, msg.z, msg.isOil ? 0x26121a : 0xb91c1c, msg.count || 14);
+      }
+      break;
+    }
+
+    case 'PLAYER_HIT': {
+      if (currentScreen === 'game') {
+        localPlayer.hp = Math.max(0, msg.hp ?? localPlayer.hp - 50);
+        bloodFlash = 1.0;
+        camShake = 0.28;
+        playBloodHit();
+        if (msg.knockX || msg.knockZ) {
+          const canCrawl = localPlayer.crouching || localPlayer.downed;
+          if (canMoveTo(localPlayer.x + (msg.knockX || 0), localPlayer.z, canCrawl)) localPlayer.x += msg.knockX || 0;
+          if (canMoveTo(localPlayer.x, localPlayer.z + (msg.knockZ || 0), canCrawl)) localPlayer.z += msg.knockZ || 0;
+        }
+        const spec = ENTITIES[msg.entityId] || ENTITIES.gaudieri;
+        addFeed(`🩸 ${spec.name} ti ha colpito! (${Math.ceil(localPlayer.hp)} HP rimasti)`, 'danger');
+      }
+      break;
+    }
+
     case 'JUMPSCARE': {
-      triggerLocalJumpscare(msg.entityId || 'gaudieri');
+      lastKillerId = msg.entityId || 'gaudieri';
+      triggerLocalJumpscare(lastKillerId);
       break;
     }
 
@@ -305,15 +387,46 @@ function handleServerMessage(msg) {
       break;
     }
 
+    case 'GIVE_COFFEE': {
+      localPlayer.stamina = 100;
+      localPlayer.speedBoostTimer = msg.duration || 10;
+      playTone(920, 0.18, 'triangle', 0.24);
+      addFeed('☕ Caffè di Zio Benni! +28% velocità per 10s!', 'key');
+      break;
+    }
+
+    case 'GIVE_AMMO': {
+      localPlayer.ammo.taser = Math.min(WEAPONS.taser.maxAmmo, localPlayer.ammo.taser + (msg.taser || 3));
+      localPlayer.ammo.shotgun = Math.min(WEAPONS.shotgun.maxAmmo, localPlayer.ammo.shotgun + (msg.shotgun || 2));
+      localPlayer.ammo.trap = Math.min(WEAPONS.trap.maxAmmo, localPlayer.ammo.trap + (msg.trap || 1));
+      updateWeaponHotbarUI();
+      playAmmoPickup();
+      addFeed('📦 Munizioni raccolte! (+3 Taser, +2 Pompa, +1 Trappola)', 'key');
+      break;
+    }
+
+    case 'GIVE_MEDKIT': {
+      localPlayer.hp = Math.min(100, localPlayer.hp + (msg.amount || 60));
+      playMedkitUse();
+      addFeed(`🩹 Medikit usato! Salute: ${Math.round(localPlayer.hp)} HP`, 'key');
+      break;
+    }
+
     case 'MATCH_END': {
+      if (msg.killerId) lastKillerId = msg.killerId;
       setTimeout(
         () => showEndScreen(msg.status, msg.message),
-        localPlayer.jumpscareTimer > 0 ? 2200 : 100
+        localPlayer.jumpscareTimer > 0 ? 2250 : 120
       );
       break;
     }
 
     // Host receives client actions
+    case 'RESYNC_REQUEST': {
+      if (isHost && currentScreen === 'game') worldDirty = true;
+      break;
+    }
+
     case 'PLAYER_MOVE': {
       if (!isHost || currentScreen !== 'game') break;
       const p = gamePlayers[msg.code];
@@ -367,6 +480,23 @@ function handleServerMessage(msg) {
 
     case 'PING_MARKER': {
       if (isHost && currentScreen === 'game') handlePingMarker(msg.code, msg.x, msg.z);
+      break;
+    }
+
+    case 'WEAPON_FIRE': {
+      if (isHost && currentScreen === 'game') {
+        handleWeaponFire(msg.code, msg.weaponId, msg.x, msg.y, msg.z, msg.yaw, msg.pitch);
+      }
+      break;
+    }
+
+    case 'PLACE_TRAP': {
+      if (isHost && currentScreen === 'game') handlePlaceTrap(msg.code, msg.x, msg.z);
+      break;
+    }
+
+    case 'TAUNT_SHOUT': {
+      if (isHost && currentScreen === 'game') handleTauntShout(msg.code, msg.x, msg.z, msg.line);
       break;
     }
 
@@ -427,7 +557,7 @@ function renderRosterCards() {
     `;
     card.onclick = () => {
       if (!isHost) {
-        showToast('Solo l\'Host può modificare il roster.', '#f59e0b');
+        showToast("Solo l'Host può modificare il roster.", '#f59e0b');
         return;
       }
       const next = new Set(roomSettings.activeEntities || ['gaudieri']);
@@ -590,17 +720,24 @@ function appendChatMessage(author, text) {
 }
 
 // =========================================================
-// 4. VIDEO LOADING & BOOTSTRAP
+// 4. ZERO-STUTTER MATCH LOADING & PRE-WARMING
 // =========================================================
 let assetsPromise = null;
+
+function setLoadingProgress(pct, stageText) {
+  const fill = document.getElementById('load-bar-fill');
+  const lbl = document.getElementById('load-pct');
+  const stg = document.getElementById('load-stage');
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  if (fill) fill.style.width = `${clamped}%`;
+  if (lbl) lbl.textContent = `${clamped}%`;
+  if (stg && stageText) stg.textContent = stageText;
+}
 
 function ensureAssetsLoaded() {
   if (!assetsPromise) {
     assetsPromise = createAllTextures((pct) => {
-      const fill = document.getElementById('load-bar-fill');
-      const lbl = document.getElementById('load-pct');
-      if (fill) fill.style.width = `${Math.round(pct * 100)}%`;
-      if (lbl) lbl.textContent = `${Math.round(pct * 100)}%`;
+      if (isMatchLoading) setLoadingProgress(pct * 35, 'CARICAMENTO TEXTURE & VOLTI');
     }).then((loadedTex) => {
       TEX = loadedTex;
       engine = new CalvanicoEngine(TEX);
@@ -635,38 +772,59 @@ function selectCCTVCamera(idx) {
 
 let skipLoadResolver = null;
 async function playMatchLoadingThenEnter(initState) {
+  if (isMatchLoading) return;
+  isMatchLoading = true;
+
   const loadEl = document.getElementById('match-loading-screen');
   const vid = document.getElementById('match-loading-video');
   const skipBtn = document.getElementById('skip-load-btn');
   const tipEl = document.getElementById('load-tip');
 
-  // Alternate video if returning after match
-  vid.src = './assets/videos/loading_cinematic.mp4';
-  vid.currentTime = 0;
-  vid.muted = getMuted();
-  vid.play().catch(() => {
-    vid.muted = true;
-    vid.play().catch(() => {});
-  });
-
-  tipEl.textContent = SURVIVAL_TIPS[Math.floor(Math.random() * SURVIVAL_TIPS.length)];
-  skipBtn.style.display = 'none';
   document.getElementById('lobby-ui').style.display = 'none';
   document.getElementById('bottom-center-lobby').style.display = 'none';
+  document.getElementById('end-screen').style.display = 'none';
+
+  loadEl.style.opacity = '1';
   loadEl.style.display = 'flex';
+  skipBtn.style.display = 'none';
+  tipEl.textContent = SURVIVAL_TIPS[Math.floor(Math.random() * SURVIVAL_TIPS.length)];
+  setLoadingProgress(10, 'CONNESSIONE AL SISTEMA CALVANICO');
+
+  try {
+    vid.currentTime = 0;
+    vid.muted = getMuted();
+    await vid.play().catch(() => {
+      vid.muted = true;
+      return vid.play().catch(() => {});
+    });
+  } catch {}
 
   await ensureAssetsLoaded();
+  setLoadingProgress(45, 'COSTRUZIONE ISTITUTO & ANIMATRONIC 3D');
+  await new Promise((r) => requestAnimationFrame(r));
+
+  // Build world & set camera BEFORE revealing canvas so zero hitches occur on entry!
+  prepareGameWorld(initState);
+  setLoadingProgress(75, 'PRE-COMPILAZIONE SHADER & LUCI GPU');
+
+  await engine.prewarmWorld();
+  setLoadingProgress(100, 'TURNO PRONTO!');
   skipBtn.style.display = 'inline-block';
 
   await new Promise((resolve) => {
     skipLoadResolver = resolve;
-    setTimeout(resolve, 2100);
+    setTimeout(resolve, 950);
   });
   skipLoadResolver = null;
 
+  // Reveal pre-warmed game smoothly
+  activateLoadedGame();
+  loadEl.style.opacity = '0';
+  await new Promise((r) => setTimeout(r, 260));
   vid.pause();
   loadEl.style.display = 'none';
-  setupAndEnterGame(initState);
+  loadEl.style.opacity = '1';
+  isMatchLoading = false;
 }
 
 function enterLobbyScreen() {
@@ -695,7 +853,7 @@ function enterLobbyScreen() {
 }
 
 // =========================================================
-// 5. LOGICA PARTITA & MECCANICHE CO-OP
+// 5. LOGICA PARTITA, COMBATTIMENTO, SANGUE & MECCANICHE CO-OP
 // =========================================================
 function createInitialGameState() {
   const sp = findTile('P');
@@ -716,6 +874,7 @@ function createInitialGameState() {
       vx: 0,
       vz: 0,
       yaw: 0,
+      hp: 100,
       flashlight: true,
       sprinting: false,
       crouching: false,
@@ -726,13 +885,13 @@ function createInitialGameState() {
       downed: false,
       bleedout: 35,
       invulnTimer: 4.0,
+      killerId: null,
     };
   });
 
   const fusesObj = {};
   fuseTiles.forEach((ft, idx) => {
     const c = tileCenter(ft.col, ft.row);
-    // Snap fuse panel cleanly near tile edge
     fusesObj[`f${idx}`] = {
       id: `f${idx}`,
       col: ft.col,
@@ -763,6 +922,9 @@ function createInitialGameState() {
     fuses: fusesObj,
     batteries: BATTERY_SPOTS.map((b) => ({ ...b, available: true, respawnTimer: 0 })),
     coffees: COFFEE_SPOTS.map((c) => ({ ...c, available: true, respawnTimer: 0 })),
+    ammos: AMMO_SPOTS.map((a) => ({ ...a, available: true, respawnTimer: 0 })),
+    medkits: MEDKIT_SPOTS.map((m) => ({ ...m, available: true, respawnTimer: 0 })),
+    traps: {},
     entities: entIds.map((id) => createEntityState(id)),
     players: playersObj,
   };
@@ -779,41 +941,42 @@ let lastPromptText = '';
 let lastNoiseBucket = -1;
 let lastStaminaPct = -1;
 let lastBatPct = -1;
+let lastHpPct = -1;
 let lastCrouchLabel = '';
 let lastStunLabel = '';
 let lastDecoyLabel = '';
+let lastTauntLabel = '';
 
-function setupAndEnterGame(initState) {
-  currentScreen = 'game';
+function prepareGameWorld(initState) {
   gameStatus = 'playing';
   gameKeys = initState.keys;
   gameDoors = initState.doors;
   gameFuses = initState.fuses || {};
   gameBatteries = initState.batteries || [];
   gameCoffees = initState.coffees || [];
+  gameAmmos = initState.ammos || [];
+  gameMedkits = initState.medkits || [];
+  gameTraps = initState.traps || {};
   gameEntities = initState.entities || [];
   gamePlayers = initState.players;
   activePings = [];
+  activeDecoys = [];
   radarPingMap.clear();
+  matchStartTime = performance.now();
+  matchStats = { hits: 0, kos: 0, revives: 0 };
+  lastKillerId = 'gaudieri';
+  bloodFlash = 0;
+  camShake = 0;
+  spectatorIndex = 0;
 
   lastTeamHtml = '';
   lastPromptText = '';
   lastNoiseBucket = -1;
-
-  document.getElementById('lobby-ui').style.display = 'none';
-  document.getElementById('bottom-center-lobby').style.display = 'none';
-  document.getElementById('end-screen').style.display = 'none';
-  document.getElementById('jumpscare-hud').style.display = 'none';
-  document.getElementById('locker-overlay').style.display = 'none';
-  document.getElementById('tablet-overlay').style.display = 'none';
-  document.getElementById('downed-banner').style.display = 'none';
-  document.getElementById('danger-vignette').style.opacity = '0';
-  document.getElementById('hud').style.display = 'block';
-  document.getElementById('feed').innerHTML = '';
+  lastHpPct = -1;
 
   engine.lobbyGroup.visible = false;
   engine.gameGroup.visible = true;
-  engine.scene.fog = new THREE.FogExp2(0x040408, 0.052);
+  engine.scene.fog = new THREE.FogExp2(0x05050a, 0.045);
   engine.stopJumpscare();
   engine.buildGameWorld(initState, profile.code);
   minimap.reset();
@@ -824,39 +987,33 @@ function setupAndEnterGame(initState) {
   lastWorldSyncAt = performance.now();
 
   const me = gamePlayers[profile.code];
-  localPlayer = {
-    x: me ? me.x : 6,
-    y: 1.7,
-    z: me ? me.z : 6,
-    vx: 0,
-    vz: 0,
-    yaw: 0,
-    pitch: 0,
-    stamina: 100,
-    battery: 100,
-    breath: 100,
-    holdingBreath: false,
-    speedBoostTimer: 0,
-    flashlightOn: true,
-    crouching: false,
-    hidingLockerId: -1,
-    tabletOpen: false,
-    alive: true,
-    downed: false,
-    bleedout: 35,
-    stunCd: 0,
-    decoyCd: 0,
-    pingCd: 0,
-    lureCd: 0,
-    holdProgress: 0,
-    holdKind: null,
-    jumpscareTimer: 0,
-  };
+  localPlayer = createDefaultLocalPlayer(me ? me.x : 6, me ? me.z : 6);
+  engine.camera.position.set(localPlayer.x, localPlayer.y, localPlayer.z);
+  engine.camera.rotation.set(0, 0, 0);
+  engine.setActiveWeapon('flashlight');
 
   syncRemotePlayerMeshes();
   syncGameVisuals();
+  updateWeaponHotbarUI();
+}
+
+function activateLoadedGame() {
+  currentScreen = 'game';
+  document.getElementById('lobby-ui').style.display = 'none';
+  document.getElementById('bottom-center-lobby').style.display = 'none';
+  document.getElementById('end-screen').style.display = 'none';
+  document.getElementById('jumpscare-hud').style.display = 'none';
+  document.getElementById('locker-overlay').style.display = 'none';
+  document.getElementById('tablet-overlay').style.display = 'none';
+  document.getElementById('downed-banner').style.display = 'none';
+  document.getElementById('spectator-hud').style.display = 'none';
+  document.getElementById('danger-vignette').style.opacity = '0';
+  document.getElementById('blood-overlay').style.opacity = '0';
+  document.getElementById('hud').style.display = 'block';
+  document.getElementById('feed').innerHTML = '';
+
   safeLockPointer(engine.renderer.domElement);
-  addFeed('Trova le 3 Chiavi, ripara i 2 Quadri (F) e fuggi da Calvanico!', 'door');
+  addFeed('Trova le 3 Chiavi, ripara i 2 Quadri (F) e usa [1-4] per difenderti!', 'door');
 
   if (isHost) {
     if (hostLoopStop) hostLoopStop();
@@ -876,11 +1033,13 @@ function exitGameToLobby() {
   engine.stopJumpscare();
   engine.flashlight.intensity = 0;
   engine.flashVolCone.visible = false;
-  if (engine.flashlightVM) engine.flashlightVM.group.visible = false;
+  Object.values(engine.weaponVMs).forEach((vm) => {
+    vm.group.visible = false;
+  });
   document.getElementById('threat-arc').style.opacity = '0';
   engine.gameGroup.visible = false;
   engine.lobbyGroup.visible = true;
-  engine.scene.fog = new THREE.FogExp2(0x040408, 0.045);
+  engine.scene.fog = new THREE.FogExp2(0x05050a, 0.042);
 
   document.getElementById('hud').style.display = 'none';
   document.getElementById('end-screen').style.display = 'none';
@@ -888,7 +1047,9 @@ function exitGameToLobby() {
   document.getElementById('locker-overlay').style.display = 'none';
   document.getElementById('tablet-overlay').style.display = 'none';
   document.getElementById('downed-banner').style.display = 'none';
+  document.getElementById('spectator-hud').style.display = 'none';
   document.getElementById('danger-vignette').style.opacity = '0';
+  document.getElementById('blood-overlay').style.opacity = '0';
   document.getElementById('lobby-ui').style.display = 'flex';
   document.getElementById('bottom-center-lobby').style.display = 'flex';
   updateLobbyUI();
@@ -903,6 +1064,282 @@ function areAllFusesFixed() {
 function broadcastEvent(ev) {
   handleGameEvent(ev);
   if (isHost) network.send(ev);
+}
+
+function broadcastBlood(x, y, z, scale = 1.0, isOil = false, count = 14) {
+  if (engine) {
+    engine.spawnBloodDecal(x, 0.02, z, 'floor', scale, isOil);
+    engine.spawnImpactBurst(x, y, z, isOil ? 0x26121a : 0xb91c1c, count);
+  }
+  if (isHost) {
+    network.send({ type: 'BLOOD_EVENT', x, y, z, scale, isOil, count });
+  }
+}
+
+function triggerHitmarker(isKO = false) {
+  const hm = document.getElementById('hitmarker');
+  if (!hm) return;
+  hm.classList.remove('ko');
+  if (isKO) hm.classList.add('ko');
+  hm.classList.add('show');
+  hitmarkerTimer = isKO ? 0.42 : 0.2;
+}
+
+function selectWeapon(weaponId) {
+  if (!WEAPONS[weaponId] || localPlayer.downed || !localPlayer.alive) return;
+  localPlayer.weaponId = weaponId;
+  if (engine) engine.setActiveWeapon(weaponId);
+  updateWeaponHotbarUI();
+  playTone(520, 0.04, 'triangle', 0.1);
+}
+
+function updateWeaponHotbarUI() {
+  document.querySelectorAll('#weapon-hotbar .wp-slot').forEach((slot) => {
+    slot.classList.toggle('active', slot.dataset.weapon === localPlayer.weaponId);
+  });
+  const tEl = document.getElementById('ammo-taser');
+  const sEl = document.getElementById('ammo-shotgun');
+  const trEl = document.getElementById('ammo-trap');
+  if (tEl) tEl.textContent = `${localPlayer.ammo.taser}/${WEAPONS.taser.maxAmmo}`;
+  if (sEl) sEl.textContent = `${localPlayer.ammo.shotgun}/${WEAPONS.shotgun.maxAmmo}`;
+  if (trEl) trEl.textContent = `${localPlayer.ammo.trap}/${WEAPONS.trap.maxAmmo}`;
+}
+
+function fireLocalWeapon() {
+  if (
+    currentScreen !== 'game' ||
+    gameStatus !== 'playing' ||
+    !localPlayer.alive ||
+    localPlayer.downed ||
+    localPlayer.hidingLockerId !== -1 ||
+    localPlayer.tabletOpen ||
+    localPlayer.jumpscareTimer > 0
+  ) {
+    return;
+  }
+  if (localPlayer.weaponCd > 0) return;
+
+  const wId = localPlayer.weaponId;
+  const spec = WEAPONS[wId];
+  if (!spec) return;
+
+  if (wId === 'trap') {
+    if (localPlayer.ammo.trap <= 0) {
+      showToast('Nessuna Trappola! Raccogli Casse Munizioni.', '#ef4444');
+      return;
+    }
+    const tx = localPlayer.x - Math.sin(localPlayer.yaw) * 1.45;
+    const tz = localPlayer.z - Math.cos(localPlayer.yaw) * 1.45;
+    if (!canMoveTo(tx, tz, false, 0.3)) {
+      showToast('Spazio bloccato davanti a te!', '#f59e0b');
+      return;
+    }
+    localPlayer.ammo.trap--;
+    localPlayer.weaponCd = spec.cooldown;
+    updateWeaponHotbarUI();
+    engine.triggerWeaponRecoil('trap');
+    playTone(340, 0.12, 'square', 0.22);
+    if (isHost) handlePlaceTrap(profile.code, tx, tz);
+    else network.send({ type: 'PLACE_TRAP', x: tx, z: tz });
+    return;
+  }
+
+  if (wId === 'taser') {
+    if (localPlayer.ammo.taser <= 0) {
+      showToast('Taser scarico! Raccogli Casse Munizioni.', '#ef4444');
+      playTone(180, 0.08, 'square', 0.12);
+      return;
+    }
+    localPlayer.ammo.taser--;
+    updateWeaponHotbarUI();
+    playTaserZap();
+  } else if (wId === 'shotgun') {
+    if (localPlayer.ammo.shotgun <= 0) {
+      showToast('Pompa scarico! Raccogli Casse Munizioni.', '#ef4444');
+      playTone(180, 0.08, 'square', 0.12);
+      return;
+    }
+    localPlayer.ammo.shotgun--;
+    camShake = 0.22;
+    updateWeaponHotbarUI();
+    playShotgunBlast();
+  } else {
+    playMeleeWhoosh();
+  }
+
+  localPlayer.weaponCd = spec.cooldown;
+  engine.triggerWeaponRecoil(wId);
+
+  if (isHost) {
+    handleWeaponFire(
+      profile.code,
+      wId,
+      localPlayer.x,
+      localPlayer.y,
+      localPlayer.z,
+      localPlayer.yaw,
+      localPlayer.pitch
+    );
+  } else {
+    network.send({
+      type: 'WEAPON_FIRE',
+      weaponId: wId,
+      x: localPlayer.x,
+      y: localPlayer.y,
+      z: localPlayer.z,
+      yaw: localPlayer.yaw,
+      pitch: localPlayer.pitch,
+    });
+  }
+}
+
+function renderWeaponFX(fx) {
+  if (!engine) return;
+  if (fx.shooterCode !== profile.code) {
+    if (fx.weaponId === 'shotgun') playShotgunBlast();
+    else if (fx.weaponId === 'taser') playTaserZap();
+  }
+  if (fx.weaponId === 'taser') {
+    engine.spawnTracer(fx.x1, fx.y1, fx.z1, fx.x2, fx.y2, fx.z2, 0x38bdf8, true);
+    if (fx.hit) engine.spawnImpactBurst(fx.x2, fx.y2, fx.z2, 0x38bdf8, 14);
+  } else if (fx.weaponId === 'shotgun') {
+    for (let p = 0; p < 4; p++) {
+      engine.spawnTracer(
+        fx.x1,
+        fx.y1,
+        fx.z1,
+        fx.x2 + (Math.random() - 0.5) * 0.65,
+        fx.y2 + (Math.random() - 0.5) * 0.45,
+        fx.z2 + (Math.random() - 0.5) * 0.65,
+        0xffd166,
+        false
+      );
+    }
+  }
+  if (fx.hit && fx.shooterCode === profile.code) {
+    triggerHitmarker(!!fx.ko);
+    if (fx.ko) playEntityKO();
+    else playBloodHit();
+  }
+}
+
+function handleWeaponFire(code, weaponId, px, py, pz, yaw, pitch) {
+  const p = gamePlayers[code];
+  const w = WEAPONS[weaponId];
+  if (!p || !w || !p.alive || p.downed || gameStatus !== 'playing') return;
+
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  const fy = Math.sin(pitch || 0);
+
+  // Noise alerts nearby animatronics
+  if (w.noiseRange > 14) {
+    gameEntities.forEach((ent) => {
+      if (ent.koTimer <= 0 && !ent.lureTarget && Math.hypot(ent.x - px, ent.z - pz) < w.noiseRange) {
+        ent.investigatePos = { x: px, z: pz };
+        ent.searchTimer = 4.0;
+      }
+    });
+  }
+
+  // Find best hit entity inside weapon cone & range with clear LOS
+  const minDot = weaponId === 'shotgun' ? 0.84 : weaponId === 'flashlight' ? 0.72 : 0.91;
+  let hitEnt = null;
+  let bestDist = w.range;
+
+  for (const ent of gameEntities) {
+    if (ent.koTimer > 0) continue;
+    const dx = ent.x - px;
+    const dz = ent.z - pz;
+    const dist = Math.hypot(dx, dz);
+    if (dist > bestDist || dist < 0.15) continue;
+    const dot = (dx / dist) * fx + (dz / dist) * fz;
+    if (dot < minDot) continue;
+    if (!hasLineOfSight(px, pz, ent.x, ent.z, gameDoors)) continue;
+    bestDist = dist;
+    hitEnt = ent;
+  }
+
+  let endX = px + fx * Math.min(w.range, 12);
+  let endY = Math.max(0.4, py + fy * 6);
+  let endZ = pz + fz * Math.min(w.range, 12);
+  let didHit = false;
+  let didKO = false;
+
+  if (hitEnt) {
+    didHit = true;
+    endX = hitEnt.x;
+    endY = 1.35;
+    endZ = hitEnt.z;
+    const dist = Math.max(0.5, Math.hypot(hitEnt.x - px, hitEnt.z - pz));
+    const falloff = weaponId === 'shotgun' ? Math.max(0.55, 1.15 - dist / (w.range * 1.15)) : 1.0;
+    const dmg = Math.round(w.damage * falloff);
+    const kbX = ((hitEnt.x - px) / dist) * w.knockback;
+    const kbZ = ((hitEnt.z - pz) / dist) * w.knockback;
+
+    const res = damageEntity(hitEnt, dmg, w.stunSec, kbX, kbZ, gameDoors);
+    didKO = res.ko;
+    matchStats.hits++;
+    if (res.ko) matchStats.kos++;
+
+    // Blood + animatronic oil splatter!
+    broadcastBlood(hitEnt.x, 1.35, hitEnt.z, weaponId === 'shotgun' ? 1.35 : 0.85, true, weaponId === 'shotgun' ? 20 : 12);
+    broadcastBlood(hitEnt.x + (Math.random() - 0.5) * 0.5, 1.2, hitEnt.z + (Math.random() - 0.5) * 0.5, 0.9, false, 10);
+
+    const spec = ENTITIES[hitEnt.id] || ENTITIES.gaudieri;
+    if (res.ko) {
+      broadcastEvent({
+        type: 'GAME_EVENT',
+        kind: 'key',
+        text: `💥 ${p.name} ha mandato KO ${spec.name} per ${spec.koDuration}s!`,
+      });
+    } else if (weaponId === 'taser') {
+      broadcastEvent({
+        type: 'GAME_EVENT',
+        kind: 'door',
+        text: `⚡ ${p.name} ha folgorato ${spec.name} (${res.hp}/${hitEnt.maxHp} HP)!`,
+      });
+    }
+  }
+
+  const fxPayload = {
+    type: 'WEAPON_FX',
+    shooterCode: code,
+    weaponId,
+    x1: px + fx * 0.5,
+    y1: py - 0.14,
+    z1: pz + fz * 0.5,
+    x2: endX,
+    y2: endY,
+    z2: endZ,
+    hit: didHit,
+    ko: didKO,
+  };
+  renderWeaponFX(fxPayload);
+  network.send(fxPayload);
+}
+
+function handlePlaceTrap(code, tx, tz) {
+  const p = gamePlayers[code];
+  if (!p || !p.alive || p.downed || gameStatus !== 'playing') return;
+  const id = `tr_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`;
+  gameTraps[id] = { id, x: tx, z: tz, owner: p.name, triggered: false, expireTimer: 90 };
+  worldDirty = true;
+  if (engine) engine.syncShockTraps(gameTraps);
+  broadcastEvent({ type: 'GAME_EVENT', kind: 'door', text: `⚙️ ${p.name} ha piazzato una Trappola Shock!` });
+}
+
+function handleTauntShout(code, px, pz, line) {
+  const p = gamePlayers[code];
+  if (!p || !p.alive || p.downed || gameStatus !== 'playing') return;
+  const { luredIds } = applySoundLure(gameEntities, px, pz, 40, 6.5, gameDoors);
+  const countTxt = luredIds.length > 0 ? ` (${luredIds.length} attirati!)` : '';
+  broadcastEvent({
+    type: 'GAME_EVENT',
+    kind: 'locked',
+    text: `📢 ${p.name}: "${line}"${countTxt}`,
+    isTaunt: true,
+  });
 }
 
 function handlePlayerInteract(code) {
@@ -980,8 +1417,10 @@ function handleRevivePlayer(reviverCode, targetCode) {
   if (!rev || !tgt || !rev.alive || rev.downed || !tgt.alive || !tgt.downed) return;
   if (Math.hypot(rev.x - tgt.x, rev.z - tgt.z) < 3.3) {
     tgt.downed = false;
+    tgt.hp = 75;
     tgt.bleedout = 35;
     tgt.invulnTimer = 4.0;
+    matchStats.revives++;
     broadcastEvent({ type: 'GAME_EVENT', kind: 'key', text: `💚 ${rev.name} ha rianimato ${tgt.name}!` });
   }
 }
@@ -993,13 +1432,14 @@ function handleFlashStun(code, px, pz, yaw) {
   const fx = -Math.sin(yaw);
   const fz = -Math.cos(yaw);
   for (const ent of gameEntities) {
+    if (ent.koTimer > 0) continue;
     const dx = ent.x - px;
     const dz = ent.z - pz;
     const dist = Math.hypot(dx, dz);
     const dot = dist > 0.01 ? (dx / dist) * fx + (dz / dist) * fz : 1;
-    if (dist < 13 && dot > 0.28) {
+    if (dist < 13.5 && dot > 0.28) {
       const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
-      ent.stunTimer = 3.5 * spec.stunMult;
+      ent.stunTimer = 3.6 * spec.stunMult;
       ent.mode = 'STUNNED';
       stunnedAny = true;
     }
@@ -1009,30 +1449,44 @@ function handleFlashStun(code, px, pz, yaw) {
   }
 }
 
+// FIXED SOUND LURE: snapped to walkable tile, overrides chases & announces who was lured!
 function handleDecoyNoise(code, px, pz) {
   const p = gamePlayers[code];
   if (!p || !p.alive || gameStatus !== 'playing') return;
-  gameEntities.forEach((ent) => {
-    const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
-    if (Math.hypot(ent.x - px, ent.z - pz) < 38 * spec.hearingMult) {
-      ent.investigatePos = { x: px, z: pz };
-      ent.searchTimer = 4.0;
-    }
+  const { snapped, luredIds } = applySoundLure(gameEntities, px, pz, 54, 9.0, gameDoors);
+  const luredNames = luredIds.map((id) => (ENTITIES[id] ? ENTITIES[id].name.replace('Prof. ', '') : id)).join(', ');
+  const msgText =
+    luredIds.length > 0
+      ? `🔊 ${p.name} ha lanciato un'esca! Attirati: ${luredNames}`
+      : `🔊 ${p.name} ha lanciato un'esca sonora (nessuno a portata)`;
+  broadcastEvent({
+    type: 'GAME_EVENT',
+    kind: 'locked',
+    text: msgText,
+    x: snapped.x,
+    z: snapped.z,
+    isDecoy: true,
   });
-  broadcastEvent({ type: 'GAME_EVENT', kind: 'locked', text: `🔊 ${p.name} ha lanciato un'esca sonora!`, x: px, z: pz, isDecoy: true });
 }
 
 function handleCCTVLure(code, camId) {
   const cam = CCTV_CAMERAS.find((c) => c.id === camId);
   const p = gamePlayers[code];
   if (!cam || !p) return;
-  gameEntities.forEach((ent) => {
-    if (Math.hypot(ent.x - cam.x, ent.z - cam.z) < 42) {
-      ent.investigatePos = { x: cam.x, z: cam.z };
-      ent.searchTimer = 5.0;
-    }
+  const { snapped, luredIds } = applySoundLure(gameEntities, cam.x, cam.z, 60, 9.5, gameDoors);
+  const luredNames = luredIds.map((id) => (ENTITIES[id] ? ENTITIES[id].name.replace('Prof. ', '') : id)).join(', ');
+  const msgText =
+    luredIds.length > 0
+      ? `📡 Allarme ${cam.name}! Attirati: ${luredNames}`
+      : `📡 ${p.name} ha attivato la sirena su ${cam.name}!`;
+  broadcastEvent({
+    type: 'GAME_EVENT',
+    kind: 'locked',
+    text: msgText,
+    x: snapped.x,
+    z: snapped.z,
+    isDecoy: true,
   });
-  broadcastEvent({ type: 'GAME_EVENT', kind: 'locked', text: `📡 ${p.name} ha attivato l'allarme su ${cam.name}!`, x: cam.x, z: cam.z, isDecoy: true });
 }
 
 function handlePingMarker(code, px, pz) {
@@ -1065,22 +1519,71 @@ function checkGameOver() {
   const list = Object.values(gamePlayers);
   if (list.length > 0 && !list.some((p) => p.alive && !p.downed)) {
     gameStatus = 'gameover';
-    const msg = 'Nessuno è sopravvissuto al turno notturno a Calvanico!';
-    network.send({ type: 'MATCH_END', status: 'gameover', message: msg });
-    setTimeout(() => showEndScreen('gameover', msg), localPlayer.jumpscareTimer > 0 ? 2200 : 100);
+    const spec = ENTITIES[lastKillerId] || ENTITIES.gaudieri;
+    const msg = `Nessuno è sopravvissuto al turno notturno! Ultima cattura: ${spec.name}.`;
+    network.send({ type: 'MATCH_END', status: 'gameover', message: msg, killerId: lastKillerId });
+    setTimeout(() => showEndScreen('gameover', msg), localPlayer.jumpscareTimer > 0 ? 2250 : 120);
   }
 }
 
 function catchPlayerByEntity(p, ent) {
+  const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
+  const dmg = spec.attackDamage || 50;
+  p.hp = Math.max(0, (p.hp ?? 100) - dmg);
+  p.hiding = false;
+  lastKillerId = ent.id;
+
+  // Arterial blood pool + droplets on every hit!
+  broadcastBlood(p.x, 1.25, p.z, 1.15, false, 18);
+
+  // If player still has HP left (non-fatal slash) -> wounded knockback + brief escape window
+  if (p.hp > 0) {
+    p.invulnTimer = 2.2;
+    ent.stunTimer = Math.max(ent.stunTimer || 0, 1.05);
+    const dx = p.x - ent.x;
+    const dz = p.z - ent.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const knockX = (dx / d) * 1.15;
+    const knockZ = (dz / d) * 1.15;
+
+    if (p.code === profile.code) {
+      localPlayer.hp = p.hp;
+      localPlayer.hidingLockerId = -1;
+      document.getElementById('locker-overlay').style.display = 'none';
+      document.getElementById('breath-row').style.display = 'none';
+      bloodFlash = 1.0;
+      camShake = 0.28;
+      playBloodHit();
+      const canCrawl = localPlayer.crouching || localPlayer.downed;
+      if (canMoveTo(localPlayer.x + knockX, localPlayer.z, canCrawl)) localPlayer.x += knockX;
+      if (canMoveTo(localPlayer.x, localPlayer.z + knockZ, canCrawl)) localPlayer.z += knockZ;
+      addFeed(`🩸 ${spec.name} ti ha ferito! (${Math.ceil(p.hp)} HP rimasti — cerca un Medikit!)`, 'danger');
+    } else {
+      network.send({
+        type: 'PLAYER_HIT',
+        targetCode: p.code,
+        hp: p.hp,
+        entityId: ent.id,
+        knockX,
+        knockZ,
+      });
+    }
+    return;
+  }
+
+  // Fatal hit (0 HP): Downed if teammate standing, otherwise Captured with full Jumpscare!
   const standing = Object.values(gamePlayers).filter((o) => o.alive && !o.downed);
   const otherStanding = standing.some((o) => o.code !== p.code);
-  const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
 
   if (otherStanding) {
     p.downed = true;
+    p.hp = 0;
     p.bleedout = 35;
     p.hiding = false;
-    ent.stunTimer = 2.2;
+    ent.stunTimer = 2.4;
+    if (p.code === profile.code) {
+      syncLocalStateFromAuthoritative(p);
+    }
     broadcastEvent({
       type: 'GAME_EVENT',
       kind: 'danger',
@@ -1089,8 +1592,13 @@ function catchPlayerByEntity(p, ent) {
   } else {
     p.alive = false;
     p.downed = false;
-    if (p.code === profile.code) triggerLocalJumpscare(ent.id);
-    else network.send({ type: 'JUMPSCARE', targetCode: p.code, entityId: ent.id });
+    p.hp = 0;
+    p.killerId = ent.id;
+    if (p.code === profile.code) {
+      triggerLocalJumpscare(ent.id);
+    } else {
+      network.send({ type: 'JUMPSCARE', targetCode: p.code, entityId: ent.id });
+    }
     broadcastEvent({
       type: 'GAME_EVENT',
       kind: 'danger',
@@ -1098,6 +1606,28 @@ function catchPlayerByEntity(p, ent) {
     });
     checkGameOver();
   }
+}
+
+// CRITICAL FIX: Keep localPlayer synced with authoritative gamePlayers on BOTH Host and Clients!
+function syncLocalStateFromAuthoritative(me) {
+  if (!me) return;
+  if (me.downed && !localPlayer.downed) {
+    localPlayer.hidingLockerId = -1;
+    localPlayer.tabletOpen = false;
+    document.getElementById('locker-overlay').style.display = 'none';
+    document.getElementById('tablet-overlay').style.display = 'none';
+    document.getElementById('breath-row').style.display = 'none';
+    bloodFlash = 1.0;
+    camShake = 0.3;
+    playBloodHit();
+  }
+  if (!me.alive && localPlayer.alive && localPlayer.jumpscareTimer <= 0) {
+    triggerLocalJumpscare(me.killerId || lastKillerId || 'gaudieri');
+  }
+  localPlayer.hp = me.hp ?? localPlayer.hp;
+  localPlayer.alive = me.alive;
+  localPlayer.downed = me.downed;
+  localPlayer.bleedout = me.bleedout;
 }
 
 function hostGameTick() {
@@ -1132,7 +1662,7 @@ function hostGameTick() {
     }
   });
 
-  // Zio Benni's Coffee pickups
+  // Zio Benni's Coffee (now works for BOTH Host AND Clients!)
   gameCoffees.forEach((c) => {
     if (!c.available) {
       c.respawnTimer -= dt;
@@ -1151,12 +1681,83 @@ function hostGameTick() {
             localPlayer.speedBoostTimer = 10;
             playTone(920, 0.18, 'triangle', 0.24);
             addFeed('☕ Caffè di Zio Benni! +28% velocità per 10s!', 'key');
+          } else {
+            network.send({ type: 'GIVE_COFFEE', targetCode: p.code, duration: 10 });
           }
           break;
         }
       }
     }
   });
+
+  // Ammo Crates (Host + Clients)
+  gameAmmos.forEach((a) => {
+    if (!a.available) {
+      a.respawnTimer -= dt;
+      if (a.respawnTimer <= 0) {
+        a.available = true;
+        worldDirty = true;
+      }
+    } else {
+      for (const p of Object.values(gamePlayers)) {
+        if (p.alive && !p.downed && Math.hypot(p.x - a.x, p.z - a.z) < 1.4) {
+          a.available = false;
+          a.respawnTimer = 42;
+          worldDirty = true;
+          if (p.code === profile.code) {
+            localPlayer.ammo.taser = Math.min(WEAPONS.taser.maxAmmo, localPlayer.ammo.taser + 3);
+            localPlayer.ammo.shotgun = Math.min(WEAPONS.shotgun.maxAmmo, localPlayer.ammo.shotgun + 2);
+            localPlayer.ammo.trap = Math.min(WEAPONS.trap.maxAmmo, localPlayer.ammo.trap + 1);
+            updateWeaponHotbarUI();
+            playAmmoPickup();
+            addFeed('📦 Munizioni raccolte! (+3 Taser, +2 Pompa, +1 Trappola)', 'key');
+          } else {
+            network.send({ type: 'GIVE_AMMO', targetCode: p.code, taser: 3, shotgun: 2, trap: 1 });
+          }
+          break;
+        }
+      }
+    }
+  });
+
+  // Medikits (Host + Clients)
+  gameMedkits.forEach((m) => {
+    if (!m.available) {
+      m.respawnTimer -= dt;
+      if (m.respawnTimer <= 0) {
+        m.available = true;
+        worldDirty = true;
+      }
+    } else {
+      for (const p of Object.values(gamePlayers)) {
+        if (p.alive && !p.downed && (p.hp ?? 100) < 98 && Math.hypot(p.x - m.x, p.z - m.z) < 1.4) {
+          m.available = false;
+          m.respawnTimer = 48;
+          p.hp = Math.min(100, (p.hp ?? 100) + 60);
+          worldDirty = true;
+          if (p.code === profile.code) {
+            localPlayer.hp = p.hp;
+            playMedkitUse();
+            addFeed(`🩹 Medikit usato! Salute: ${Math.round(p.hp)} HP`, 'key');
+          } else {
+            network.send({ type: 'GIVE_MEDKIT', targetCode: p.code, amount: 60 });
+          }
+          break;
+        }
+      }
+    }
+  });
+
+  // Expire triggered traps
+  for (const [id, trap] of Object.entries(gameTraps)) {
+    if (trap.triggered) {
+      trap.expireTimer -= dt;
+      if (trap.expireTimer <= 0) {
+        delete gameTraps[id];
+        worldDirty = true;
+      }
+    }
+  }
 
   // Grace shield & Bleedout
   Object.values(gamePlayers).forEach((p) => {
@@ -1166,9 +1767,10 @@ function hostGameTick() {
       if (p.bleedout <= 0) {
         p.alive = false;
         p.downed = false;
-        if (p.code === profile.code) triggerLocalJumpscare('gaudieri');
-        else network.send({ type: 'JUMPSCARE', targetCode: p.code, entityId: 'gaudieri' });
-        broadcastEvent({ type: 'GAME_EVENT', kind: 'danger', text: `${p.name} non è stato rianimato in tempo!` });
+        p.killerId = lastKillerId || 'gaudieri';
+        if (p.code === profile.code) triggerLocalJumpscare(p.killerId);
+        else network.send({ type: 'JUMPSCARE', targetCode: p.code, entityId: p.killerId });
+        broadcastEvent({ type: 'GAME_EVENT', kind: 'danger', text: `${p.name} è morto dissanguato!` });
         checkGameOver();
       }
     }
@@ -1178,9 +1780,10 @@ function hostGameTick() {
     entities: gameEntities,
     players: gamePlayers,
     doors: gameDoors,
+    traps: gameTraps,
     speedMult: diff.speedMult,
     dt,
-    onLungeStart(p, ent) {
+    onLungeStart(p) {
       if (p.code === profile.code) playTone(220, 0.14, 'sawtooth', 0.24);
     },
     onCatchPlayer: catchPlayerByEntity,
@@ -1188,9 +1791,23 @@ function hostGameTick() {
       p.hiding = false;
       catchPlayerByEntity(p, ent);
     },
+    onTrapTrigger(trap, ent) {
+      worldDirty = true;
+      playTrapSnap();
+      broadcastBlood(ent.x, 1.0, ent.z, 1.0, true, 16);
+      const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
+      broadcastEvent({
+        type: 'GAME_EVENT',
+        kind: 'key',
+        text: `⚡ ${spec.name} è caduto nella Trappola Shock di ${trap.owner} (bloccato 6s)!`,
+      });
+    },
   });
 
-  // Compact 20Hz FAST_TICK for smooth cross-Wi-Fi P2P movement
+  // Sync host localPlayer from authoritative state!
+  syncLocalStateFromAuthoritative(gamePlayers[profile.code]);
+
+  // Compact 20Hz FAST_TICK
   const q2 = (v) => Math.round((v || 0) * 100) / 100;
   const q3 = (v) => Math.round((v || 0) * 1000) / 1000;
   fastTickSeq++;
@@ -1204,6 +1821,7 @@ function hostGameTick() {
       vx: q2(p.vx),
       vz: q2(p.vz),
       y: q3(p.yaw),
+      hp: Math.round(p.hp ?? 100),
       b: Math.ceil(p.bleedout || 0),
       f:
         (p.alive ? 1 : 0) |
@@ -1222,6 +1840,8 @@ function hostGameTick() {
       vz: q2(ent.vz),
       y: q3(ent.yaw),
       m: ent.mode,
+      hp: Math.round(ent.hp ?? 100),
+      hf: q2(ent.hitFlash || 0),
       s: q2(ent.stunTimer),
       o: ent.eyesOpen ? 1 : 0,
       g: ent.gazeSlowed ? 1 : 0,
@@ -1239,6 +1859,9 @@ function hostGameTick() {
       fuses: gameFuses,
       batteries: gameBatteries,
       coffees: gameCoffees,
+      ammos: gameAmmos,
+      medkits: gameMedkits,
+      traps: gameTraps,
       players: gamePlayers,
       entities: gameEntities,
     });
@@ -1291,6 +1914,7 @@ function applyFastTick(msg) {
       p.vx = sp.vx || 0;
       p.vz = sp.vz || 0;
       p.yaw = sp.y;
+      if (typeof sp.hp === 'number') p.hp = sp.hp;
       p.bleedout = sp.b;
       p.alive = Boolean(sp.f & 1);
       p.downed = Boolean(sp.f & 2);
@@ -1312,6 +1936,8 @@ function applyFastTick(msg) {
       ent.vz = se.vz || 0;
       ent.yaw = se.y;
       ent.mode = se.m;
+      if (typeof se.hp === 'number') ent.hp = se.hp;
+      ent.hitFlash = se.hf || 0;
       ent.stunTimer = se.s;
       ent.eyesOpen = Boolean(se.o);
       ent.gazeSlowed = Boolean(se.g);
@@ -1319,19 +1945,7 @@ function applyFastTick(msg) {
     }
   }
 
-  const me = gamePlayers[profile.code];
-  if (me) {
-    if (me.downed && !localPlayer.downed) {
-      localPlayer.hidingLockerId = -1;
-      document.getElementById('locker-overlay').style.display = 'none';
-      document.getElementById('breath-row').style.display = 'none';
-      playTone(110, 0.4, 'sawtooth', 0.3);
-    }
-    localPlayer.alive = me.alive;
-    localPlayer.downed = me.downed;
-    localPlayer.bleedout = me.bleedout;
-  }
-
+  syncLocalStateFromAuthoritative(gamePlayers[profile.code]);
   syncRemotePlayerMeshes();
   syncGameVisuals();
 }
@@ -1344,20 +1958,11 @@ function applyServerGameState(st) {
   if (st.players) gamePlayers = st.players;
   if (st.batteries) gameBatteries = st.batteries;
   if (st.coffees) gameCoffees = st.coffees;
+  if (st.ammos) gameAmmos = st.ammos;
+  if (st.medkits) gameMedkits = st.medkits;
+  if (st.traps) gameTraps = st.traps;
 
-  const me = gamePlayers[profile.code];
-  if (me) {
-    if (me.downed && !localPlayer.downed) {
-      localPlayer.hidingLockerId = -1;
-      document.getElementById('locker-overlay').style.display = 'none';
-      document.getElementById('breath-row').style.display = 'none';
-      playTone(110, 0.4, 'sawtooth', 0.3);
-    }
-    localPlayer.alive = me.alive;
-    localPlayer.downed = me.downed;
-    localPlayer.bleedout = me.bleedout;
-  }
-
+  syncLocalStateFromAuthoritative(gamePlayers[profile.code]);
   syncRemotePlayerMeshes();
   syncGameVisuals();
 }
@@ -1371,7 +1976,7 @@ function syncGameVisuals() {
         ? `<span style="color:#ff9f1c; font-weight:bold;">SOS (${Math.ceil(p.bleedout)}s)</span>`
         : p.hiding
           ? '<span style="color:#38bdf8">Armadietto</span>'
-          : '<span style="color:#4ade80">Vivo</span>';
+          : `<span style="color:#4ade80">${Math.round(p.hp ?? 100)} HP</span>`;
     teamHtml += `<div class="mate-row"><span>${p.name}</span>${st}</div>`;
   });
   if (teamHtml !== lastTeamHtml) {
@@ -1417,6 +2022,13 @@ function syncGameVisuals() {
   gameCoffees.forEach((c) => {
     if (engine.coffeeMeshes[c.id]) engine.coffeeMeshes[c.id].visible = c.available;
   });
+  gameAmmos.forEach((a) => {
+    if (engine.ammoMeshes[a.id]) engine.ammoMeshes[a.id].visible = a.available;
+  });
+  gameMedkits.forEach((m) => {
+    if (engine.medkitMeshes[m.id]) engine.medkitMeshes[m.id].visible = m.available;
+  });
+  if (engine) engine.syncShockTraps(gameTraps);
 }
 
 function addFeed(text, kind = 'info') {
@@ -1434,8 +2046,13 @@ function handleGameEvent(ev) {
   addFeed(ev.text, ev.kind);
   if (ev.kind === 'key') playTone(660, 0.25, 'triangle', 0.25);
   if (ev.kind === 'door') playTone(180, 0.45, 'sawtooth', 0.22);
-  if (ev.kind === 'locked') playTone(130, 0.2, 'sawtooth', 0.15);
-  if (ev.isDecoy && engine) engine.spawnDecoyEffect(ev.x, ev.z);
+  if (ev.kind === 'locked' && !ev.isDecoy && !ev.isTaunt) playTone(130, 0.2, 'sawtooth', 0.15);
+  if (ev.isTaunt) playTauntHorn();
+  if (ev.isDecoy && engine) {
+    engine.spawnDecoyEffect(ev.x, ev.z);
+    activeDecoys.push({ x: ev.x, z: ev.z, createdAt: performance.now() });
+    playDecoyAlarm();
+  }
   if (ev.isPing && engine) {
     engine.spawnPingBeacon(ev.x, ev.z, ev.labelText);
     activePings.push({ x: ev.x, z: ev.z, createdAt: performance.now() });
@@ -1443,23 +2060,31 @@ function handleGameEvent(ev) {
 }
 
 function triggerLocalJumpscare(entityId = 'gaudieri') {
+  if (localPlayer.jumpscareTimer > 0) return;
   const spec = ENTITIES[entityId] || ENTITIES.gaudieri;
+  lastKillerId = spec.id;
   localPlayer.alive = false;
   localPlayer.downed = false;
+  localPlayer.hp = 0;
   localPlayer.hidingLockerId = -1;
   localPlayer.tabletOpen = false;
-  localPlayer.jumpscareTimer = 2.2;
+  localPlayer.jumpscareTimer = 2.25;
+  bloodFlash = 1.0;
 
   document.getElementById('locker-overlay').style.display = 'none';
   document.getElementById('tablet-overlay').style.display = 'none';
   document.getElementById('downed-banner').style.display = 'none';
+  document.getElementById('spectator-hud').style.display = 'none';
   document.getElementById('danger-vignette').style.opacity = '0';
+
+  const portrait = document.getElementById('jumpscare-portrait');
+  if (portrait) portrait.src = spec.cardImg;
   document.getElementById('jumpscare-name').textContent = `${spec.name.toUpperCase()} TI HA PRESO!`;
   document.getElementById('jumpscare-quote').textContent = `"${spec.catchphrase}"`;
   document.getElementById('jumpscare-hud').style.display = 'flex';
 
-  engine.startJumpscare(entityId);
-  playJumpscareSound(entityId);
+  engine.startJumpscare(spec.id);
+  playJumpscareSound(spec.id);
 }
 
 function showEndScreen(status, message) {
@@ -1468,14 +2093,42 @@ function showEndScreen(status, message) {
   document.getElementById('locker-overlay').style.display = 'none';
   document.getElementById('tablet-overlay').style.display = 'none';
   document.getElementById('jumpscare-hud').style.display = 'none';
+  document.getElementById('spectator-hud').style.display = 'none';
+  document.getElementById('downed-banner').style.display = 'none';
   engine.stopJumpscare();
-  document.getElementById('end-screen').style.display = 'flex';
+
+  const endEl = document.getElementById('end-screen');
+  endEl.style.display = 'flex';
   const title = document.getElementById('end-title');
-  title.textContent = status === 'victory' ? 'SIETE FUGGITI DA CALVANICO!' : 'GAME OVER';
+  title.textContent = status === 'victory' ? 'SIETE FUGGITI DA CALVANICO!' : 'SEI STATO CATTURATO — GAME OVER';
   title.style.color = status === 'victory' ? '#4ade80' : '#ff3b3b';
-  document.getElementById('end-msg').textContent = message;
+
+  const killerImg = document.getElementById('end-killer-img');
+  if (status !== 'victory') {
+    const spec = ENTITIES[lastKillerId] || ENTITIES.gaudieri;
+    killerImg.src = spec.cardImg;
+    killerImg.style.display = 'block';
+  } else {
+    killerImg.style.display = 'none';
+  }
+
+  const elapsedSec = Math.max(1, Math.round((performance.now() - matchStartTime) / 1000));
+  const mins = Math.floor(elapsedSec / 60);
+  const secs = String(elapsedSec % 60).padStart(2, '0');
+  const keysDone = Object.values(gameKeys).filter((k) => k.collected).length;
+
+  document.getElementById('end-stats').innerHTML = `
+    <div class="end-stat-box"><div class="end-stat-val">${mins}:${secs}</div><div class="end-stat-lbl">Tempo</div></div>
+    <div class="end-stat-box"><div class="end-stat-val">${keysDone}/3</div><div class="end-stat-lbl">Chiavi</div></div>
+    <div class="end-stat-box"><div class="end-stat-val">${matchStats.hits}</div><div class="end-stat-lbl">Colpi</div></div>
+    <div class="end-stat-box"><div class="end-stat-val">${matchStats.kos}</div><div class="end-stat-lbl">Nemici KO</div></div>
+  `;
+
+  document.getElementById('end-msg').textContent = isHost
+    ? message
+    : `${message} (In attesa dell'Host...)`;
+  document.getElementById('replay-btn').style.display = isHost ? 'inline-block' : 'none';
   document.getElementById('back-lobby-btn').style.display = isHost ? 'inline-block' : 'none';
-  if (!isHost) document.getElementById('end-msg').textContent += " (In attesa che l'Host torni in lobby...)";
 }
 
 // =========================================================
@@ -1519,6 +2172,24 @@ function isInsideVent(x, z) {
   );
 }
 
+// Compute safe throw landing spot along player aim direction (up to 8.5m, stops before walls)
+function computeThrownSpot(x, z, yaw, maxDist = 8.5) {
+  const fx = -Math.sin(yaw);
+  const fz = -Math.cos(yaw);
+  let lastX = x;
+  let lastZ = z;
+  const steps = Math.ceil(maxDist / 0.35);
+  for (let i = 1; i <= steps; i++) {
+    const d = (i / steps) * maxDist;
+    const nx = x + fx * d;
+    const nz = z + fz * d;
+    if (isSolidAt(nx, nz, false)) break;
+    lastX = nx;
+    lastZ = nz;
+  }
+  return { x: lastX, z: lastZ };
+}
+
 function safeLockPointer(el) {
   if (!el || !el.requestPointerLock) return;
   try {
@@ -1528,7 +2199,7 @@ function safeLockPointer(el) {
 }
 
 function toggleCCTVTablet() {
-  if (localPlayer.downed) return;
+  if (localPlayer.downed || !localPlayer.alive) return;
   if (localPlayer.battery > 1 || localPlayer.tabletOpen) {
     localPlayer.tabletOpen = !localPlayer.tabletOpen;
     document.getElementById('tablet-overlay').style.display = localPlayer.tabletOpen ? 'flex' : 'none';
@@ -1546,26 +2217,48 @@ document.addEventListener('pointerlockchange', () => {
   if (!pauseEl) return;
   const locked = engine && document.pointerLockElement === engine.renderer.domElement;
   pauseEl.style.display =
-    currentScreen === 'game' && gameStatus === 'playing' && !locked && !localPlayer.tabletOpen
+    currentScreen === 'game' &&
+    gameStatus === 'playing' &&
+    localPlayer.alive &&
+    !locked &&
+    !localPlayer.tabletOpen
       ? 'block'
       : 'none';
 });
 
-document.addEventListener('click', (e) => {
+document.addEventListener('mousedown', (e) => {
   if (
     currentScreen === 'game' &&
     gameStatus === 'playing' &&
     !localPlayer.tabletOpen &&
     engine &&
-    e.target === engine.renderer.domElement
+    e.target === engine.renderer.domElement &&
+    e.button === 0
   ) {
     ensureAudio();
-    safeLockPointer(engine.renderer.domElement);
+    const locked = document.pointerLockElement === engine.renderer.domElement;
+    if (!locked) {
+      safeLockPointer(engine.renderer.domElement);
+    }
+    if (localPlayer.alive && !localPlayer.downed) {
+      fireLocalWeapon();
+    }
   }
 });
 
+window.addEventListener(
+  'wheel',
+  (e) => {
+    if (currentScreen !== 'game' || gameStatus !== 'playing' || !localPlayer.alive || localPlayer.downed || localPlayer.tabletOpen) return;
+    const idx = WEAPON_ORDER.indexOf(localPlayer.weaponId);
+    const nextIdx = (idx + (e.deltaY > 0 ? 1 : -1) + WEAPON_ORDER.length) % WEAPON_ORDER.length;
+    selectWeapon(WEAPON_ORDER[nextIdx]);
+  },
+  { passive: true }
+);
+
 document.addEventListener('mousemove', (e) => {
-  if (currentScreen !== 'game' || !engine || localPlayer.tabletOpen) return;
+  if (currentScreen !== 'game' || !engine || localPlayer.tabletOpen || !localPlayer.alive) return;
   const locked = document.pointerLockElement === engine.renderer.domElement;
   const dragging = !locked && (e.buttons & 1) === 1;
   if (!locked && !dragging) return;
@@ -1590,11 +2283,30 @@ window.addEventListener('keydown', (e) => {
   }
   keysPressed[e.code] = true;
 
-  if (currentScreen !== 'game' || !localPlayer.alive || gameStatus !== 'playing') return;
+  if (currentScreen !== 'game' || gameStatus !== 'playing') return;
+
+  // Spectator switch target
+  if (!localPlayer.alive && localPlayer.jumpscareTimer <= 0) {
+    if (e.code === 'Space' && !e.repeat) {
+      spectatorIndex++;
+      playTone(540, 0.05, 'sine', 0.12);
+    }
+    return;
+  }
+
+  if (!localPlayer.alive) return;
 
   if (e.code === 'KeyN' && !e.repeat) {
     minimap.toggleExpand();
     return;
+  }
+
+  // Weapon switching [1-4] when CCTV tablet is closed
+  if (!localPlayer.tabletOpen && !localPlayer.downed && !e.repeat) {
+    if (e.code === 'Digit1') selectWeapon('flashlight');
+    if (e.code === 'Digit2') selectWeapon('taser');
+    if (e.code === 'Digit3') selectWeapon('shotgun');
+    if (e.code === 'Digit4') selectWeapon('trap');
   }
 
   if ((e.code === 'KeyC' || e.code === 'KeyX') && !e.repeat && !localPlayer.downed && localPlayer.hidingLockerId === -1) {
@@ -1636,6 +2348,17 @@ window.addEventListener('keydown', (e) => {
     }
   }
 
+  if (e.code === 'KeyH' && !e.repeat && !localPlayer.downed && localPlayer.hidingLockerId === -1) {
+    if (localPlayer.tauntCd > 0) {
+      showToast(`Provocazione in ricarica (${Math.ceil(localPlayer.tauntCd)}s)`, '#f59e0b');
+    } else {
+      localPlayer.tauntCd = 9;
+      const line = TAUNT_LINES[Math.floor(Math.random() * TAUNT_LINES.length)];
+      if (isHost) handleTauntShout(profile.code, localPlayer.x, localPlayer.z, line);
+      else network.send({ type: 'TAUNT_SHOUT', x: localPlayer.x, z: localPlayer.z, line });
+    }
+  }
+
   if (e.code === 'KeyB' && !e.repeat && !localPlayer.downed && localPlayer.battery >= 30) {
     for (const p of Object.values(gamePlayers)) {
       if (p.code !== profile.code && p.alive && Math.hypot(localPlayer.x - p.x, localPlayer.z - p.z) < 3.4) {
@@ -1654,7 +2377,7 @@ window.addEventListener('keydown', (e) => {
     else if (localPlayer.battery < 35) showToast('Serve almeno il 35% di batteria!', '#ef4444');
     else {
       localPlayer.battery -= 35;
-      localPlayer.stunCd = 16;
+      localPlayer.stunCd = 15;
       localPlayer.flashlightOn = true;
       const fl = document.getElementById('flash-overlay');
       fl.style.opacity = '0.85';
@@ -1667,14 +2390,15 @@ window.addEventListener('keydown', (e) => {
     }
   }
 
+  // THROWN SOUND DECOY [G] — throws forward along aim ray so enemies run away from YOU!
   if (e.code === 'KeyG' && !e.repeat && !localPlayer.downed) {
-    if (localPlayer.decoyCd > 0) showToast(`Esca in ricarica (${Math.ceil(localPlayer.decoyCd)}s)`, '#f59e0b');
-    else {
-      localPlayer.decoyCd = 10;
-      playTone(750, 0.12, 'square', 0.3);
-      setTimeout(() => playTone(980, 0.16, 'square', 0.25), 90);
-      if (isHost) handleDecoyNoise(profile.code, localPlayer.x, localPlayer.z);
-      else network.send({ type: 'DECOY_NOISE', x: localPlayer.x, z: localPlayer.z });
+    if (localPlayer.decoyCd > 0) {
+      showToast(`Esca in ricarica (${Math.ceil(localPlayer.decoyCd)}s)`, '#f59e0b');
+    } else {
+      localPlayer.decoyCd = 9;
+      const spot = computeThrownSpot(localPlayer.x, localPlayer.z, localPlayer.yaw, 8.5);
+      if (isHost) handleDecoyNoise(profile.code, spot.x, spot.z);
+      else network.send({ type: 'DECOY_NOISE', x: spot.x, z: spot.z });
     }
   }
 
@@ -1723,16 +2447,14 @@ function triggerCCTVLure() {
     showToast(`Allarme CCTV in ricarica (${Math.ceil(localPlayer.lureCd)}s)`, '#f59e0b');
     return;
   }
-  localPlayer.lureCd = 14;
+  localPlayer.lureCd = 12;
   const cam = cctv.getActiveCamera();
-  playTone(950, 0.16, 'square', 0.22);
   if (isHost) handleCCTVLure(profile.code, cam.id);
   else network.send({ type: 'CCTV_LURE', camId: cam.id });
 }
 
 let lastT = performance.now();
 let lastSend = 0;
-let lastBeat = 0;
 let lastStepSfx = 0;
 let lastCueSfx = 0;
 let walkBobPhase = 0;
@@ -1773,39 +2495,64 @@ function animate(now) {
     let dangerLevel = 0;
     let jumpscareAmt = 0;
 
+    if (localPlayer.weaponCd > 0) localPlayer.weaponCd = Math.max(0, localPlayer.weaponCd - dt);
     if (localPlayer.stunCd > 0) localPlayer.stunCd = Math.max(0, localPlayer.stunCd - dt);
     if (localPlayer.decoyCd > 0) localPlayer.decoyCd = Math.max(0, localPlayer.decoyCd - dt);
+    if (localPlayer.tauntCd > 0) localPlayer.tauntCd = Math.max(0, localPlayer.tauntCd - dt);
     if (localPlayer.pingCd > 0) localPlayer.pingCd = Math.max(0, localPlayer.pingCd - dt);
     if (localPlayer.lureCd > 0) localPlayer.lureCd = Math.max(0, localPlayer.lureCd - dt);
     if (localPlayer.speedBoostTimer > 0) localPlayer.speedBoostTimer = Math.max(0, localPlayer.speedBoostTimer - dt);
+    if (bloodFlash > 0) bloodFlash = Math.max(0, bloodFlash - dt * 1.8);
+    if (camShake > 0) camShake = Math.max(0, camShake - dt * 1.4);
+    if (hitmarkerTimer > 0) {
+      hitmarkerTimer -= dt;
+      if (hitmarkerTimer <= 0) document.getElementById('hitmarker').classList.remove('show', 'ko');
+    }
+
+    // Expire old minimap decoy markers
+    activeDecoys = activeDecoys.filter((d) => (now - d.createdAt) / 1000 < 8.6);
+
+    const lowHpBlood = localPlayer.alive
+      ? Math.max(0, (100 - localPlayer.hp) / 100) * 0.72 + (localPlayer.downed ? 0.45 : 0)
+      : 0.45;
+    const bloodIntensity = Math.min(1, Math.max(bloodFlash, lowHpBlood * (0.75 + Math.sin(now * 0.006) * 0.25)));
+    document.getElementById('blood-overlay').style.opacity = bloodIntensity.toFixed(2);
 
     if (localPlayer.jumpscareTimer > 0) {
       localPlayer.jumpscareTimer -= dt;
       jumpscareAmt = 1.0;
-      const t = 2.2 - localPlayer.jumpscareTimer;
-      const lungeZ = -1.35 + Math.min(1, t * 4.5) * 0.52;
+      const t = 2.25 - localPlayer.jumpscareTimer;
+      const lungeZ = -1.28 + Math.min(1, t * 5.0) * 0.56;
       const rig = engine.jumpscareRigs[engine.activeJumpscareId];
       if (rig) {
-        rig.position.set((Math.random() - 0.5) * 0.09, -1.78 + (Math.random() - 0.5) * 0.09, lungeZ);
-        rig.rotation.z = (Math.random() - 0.5) * 0.16;
+        rig.position.set((Math.random() - 0.5) * 0.1, -1.74 + (Math.random() - 0.5) * 0.1, lungeZ);
+        rig.rotation.z = (Math.random() - 0.5) * 0.18;
         const ju = rig.userData;
-        ju.armL.shoulder.rotation.x = -1.25;
-        ju.armR.shoulder.rotation.x = -1.25;
+        ju.armL.shoulder.rotation.x = -1.35;
+        ju.armR.shoulder.rotation.x = -1.35;
+        if (ju.jawGroup) ju.jawGroup.rotation.x = 0.25 + Math.abs(Math.sin(now * 0.04)) * 0.45;
       }
-      engine.jumpscareLight.intensity = Math.floor(now / 55) % 2 === 0 ? 18 : 5;
-      engine.jumpscareLight.color.setHex(Math.floor(now / 70) % 2 === 0 ? 0xff2222 : 0xffffff);
+      engine.jumpscareLight.intensity = Math.floor(now / 50) % 2 === 0 ? 22 : 6;
+      engine.jumpscareLight.color.setHex(Math.floor(now / 65) % 2 === 0 ? 0xff2222 : 0xffffff);
 
       if (localPlayer.jumpscareTimer <= 0) {
         engine.stopJumpscare();
         document.getElementById('jumpscare-hud').style.display = 'none';
       }
     } else if (localPlayer.alive && gameStatus === 'playing') {
+      document.getElementById('spectator-hud').style.display = 'none';
       const isHiding = localPlayer.hidingLockerId !== -1;
       const diff = DIFFICULTIES.find((d) => d.night === roomSettings.night) || DIFFICULTIES[0];
 
       const nearMate = Object.values(gamePlayers).some(
         (p) => p.code !== profile.code && p.alive && !p.downed && Math.hypot(localPlayer.x - p.x, localPlayer.z - p.z) < 8.0
       );
+
+      // Bleeding floor blood trail when downed or critically wounded
+      if ((localPlayer.downed || localPlayer.hp <= 45) && now - lastBleedDripAt > (localPlayer.downed ? 750 : 2100)) {
+        lastBleedDripAt = now;
+        engine.spawnBloodDecal(localPlayer.x, 0.02, localPlayer.z, 'floor', localPlayer.downed ? 0.65 : 0.42, false);
+      }
 
       if (isHiding) {
         if (keysPressed['Space'] && localPlayer.breath > 2) {
@@ -1837,9 +2584,10 @@ function animate(now) {
           localPlayer.stamina = Math.min(100, localPlayer.stamina + (nearMate ? 21 : 14) * dt);
         }
 
-        const boostMult = localPlayer.speedBoostTimer > 0 ? 1.28 : 1.0;
+        const boostMult = localPlayer.speedBoostTimer > 0 && !localPlayer.downed ? 1.28 : 1.0;
+        // Downed crawl speed is STRICTLY slow (1.42) — never normal walk speed!
         const speed =
-          (localPlayer.downed ? 1.55 : localPlayer.crouching ? 2.85 : sprinting ? 7.1 : 4.55) * boostMult;
+          (localPlayer.downed ? 1.42 : localPlayer.crouching ? 2.85 : sprinting ? 7.15 : 4.55) * boostMult;
 
         if (moving) {
           const prevX = localPlayer.x;
@@ -1888,10 +2636,11 @@ function animate(now) {
         localPlayer.battery = Math.min(100, localPlayer.battery + 3.8 * dt);
       }
 
-      // Closest enemy calculations for flicker, audio cues & Diva sanity
+      // Closest active enemy
       let minDist = Infinity;
       let closestEnt = null;
       for (const ent of gameEntities) {
+        if (ent.mode === 'KO') continue;
         const d = Math.hypot(localPlayer.x - ent.x, localPlayer.z - ent.z);
         if (d < minDist) {
           minDist = d;
@@ -1902,16 +2651,15 @@ function animate(now) {
         }
       }
 
-      // Flashlight physical intensity + flicker near danger or low battery
       const flashActive = localPlayer.flashlightOn && !localPlayer.downed && !isHiding;
       let flashFlicker = 1.0;
       if (flashActive && (minDist < 8.5 || localPlayer.battery < 14)) {
         flashFlicker = Math.sin(now * 0.045) * Math.sin(now * 0.09) > 0.55 ? 0.22 : 1.0;
       }
-      engine.flashlight.intensity = flashActive ? 58 * flashFlicker : 0;
-      engine.flashVolCone.visible = flashActive && flashFlicker > 0.5;
+      engine.flashlight.intensity = flashActive ? 60 * flashFlicker : 0;
+      engine.flashVolCone.visible = flashActive && flashFlicker > 0.5 && localPlayer.weaponId === 'flashlight';
 
-      // Camera positioning with subtle walking head-bob + 3D flashlight viewmodel
+      // Camera positioning + head-bob + weapon viewmodels + recoil/hit shake
       const baseTargetY = isHiding ? 1.55 : localPlayer.downed ? 0.52 : localPlayer.crouching ? 0.74 : 1.7;
       localPlayer.y += (baseTargetY - localPlayer.y) * (1 - Math.exp(-14 * dt));
       const bob = !isHiding && currentNoise > 2 ? Math.sin(walkBobPhase) * 0.032 : 0;
@@ -1919,15 +2667,29 @@ function animate(now) {
       const vmBobY = !isHiding && currentNoise > 2 ? Math.abs(Math.sin(walkBobPhase)) * -0.018 : 0;
       camSwayX *= Math.exp(-10 * dt);
       camSwayY *= Math.exp(-10 * dt);
-      if (engine.flashlightVM) {
-        engine.flashlightVM.group.visible = !isHiding && !localPlayer.downed && !localPlayer.tabletOpen;
-        engine.updateFlashlightViewmodel(flashActive && flashFlicker > 0.5, localPlayer.battery, vmBobX, vmBobY, camSwayX, camSwayY);
-      }
-      engine.camera.position.set(localPlayer.x, localPlayer.y + bob, localPlayer.z);
+
+      const hasAmmo =
+        localPlayer.weaponId === 'flashlight' || (localPlayer.ammo[localPlayer.weaponId] || 0) > 0;
+      engine.updateWeaponViewmodels(now, dt, {
+        weaponId: localPlayer.weaponId,
+        flashOn: flashActive && flashFlicker > 0.5,
+        battery: localPlayer.battery,
+        hasAmmo,
+        bobX: vmBobX,
+        bobY: vmBobY,
+        swayX: camSwayX,
+        swayY: camSwayY,
+        visible: !isHiding && !localPlayer.downed && !localPlayer.tabletOpen,
+      });
+
+      const shakeX = camShake > 0 ? (Math.random() - 0.5) * camShake * 0.28 : 0;
+      const shakeY = camShake > 0 ? (Math.random() - 0.5) * camShake * 0.28 : 0;
+      engine.camera.position.set(localPlayer.x + shakeX, localPlayer.y + bob + shakeY, localPlayer.z);
       engine.camera.rotation.y = localPlayer.yaw;
       engine.camera.rotation.x = localPlayer.pitch;
+      engine.camera.rotation.z = localPlayer.downed ? 0.14 : camShake > 0 ? (Math.random() - 0.5) * camShake * 0.22 : 0;
 
-      // Hold [E] actions: Revive downed teammate OR Repair Circuit Breaker (F)
+      // Hold [E]: Revive or Repair Fuse
       let reviveTarget = null;
       if (!localPlayer.downed && !isHiding) {
         for (const p of Object.values(gamePlayers)) {
@@ -2043,7 +2805,7 @@ function animate(now) {
       }
       document.getElementById('zone-label').textContent = zoneName;
 
-      if (now - lastRadarSweep > 1150) {
+      if (now - lastRadarSweep > 1100) {
         lastRadarSweep = now;
         for (const ent of gameEntities) {
           radarPingMap.set(ent.id, { x: ent.x, z: ent.z, time: now });
@@ -2058,6 +2820,10 @@ function animate(now) {
         keys: gameKeys,
         doors: gameDoors,
         fuses: gameFuses,
+        ammos: gameAmmos,
+        medkits: gameMedkits,
+        traps: gameTraps,
+        decoys: activeDecoys,
         entities: gameEntities,
         pings: activePings,
         radarPingMap,
@@ -2074,12 +2840,8 @@ function animate(now) {
         dangerLevel = Math.max(0, 1 - minDist / 16);
         chaseIntensity =
           closestEnt && closestEnt.mode === 'CHASE' ? Math.max(0.45, dangerLevel) : dangerLevel * 0.55;
-        dv.style.opacity = (dangerLevel * 0.9).toFixed(2);
-        const iv = Math.max(270, minDist * 65);
-        if (now - lastBeat > iv) {
-          lastBeat = now;
-          playTone(55, 0.12, 'sine', 0.15 + dangerLevel * 0.22);
-        }
+        dv.style.opacity = (dangerLevel * 0.85).toFixed(2);
+        playHeartbeat(now, Math.max(dangerLevel, (100 - localPlayer.hp) / 100));
         if (closestEnt && minDist < 11 && now - lastCueSfx > 5200) {
           lastCueSfx = now;
           playCharacterCue(closestEnt.id);
@@ -2095,10 +2857,22 @@ function animate(now) {
       } else {
         dv.style.opacity = '0';
         threatEl.style.opacity = '0';
+        if (localPlayer.hp <= 55) playHeartbeat(now, (100 - localPlayer.hp) / 120);
         if (gameEntities.some((e) => e.mode === 'CHASE')) chaseIntensity = 0.22;
       }
 
       // HUD bars
+      const hpPct = Math.round(localPlayer.hp);
+      if (hpPct !== lastHpPct) {
+        lastHpPct = hpPct;
+        const hf = document.getElementById('hp-fill');
+        hf.style.width = `${hpPct}%`;
+        hf.style.background = hpPct > 55 ? 'linear-gradient(90deg, #16a34a, #22c55e)' : hpPct > 30 ? '#f59e0b' : '#dc2626';
+        const ht = document.getElementById('hp-txt');
+        ht.textContent = `${hpPct} HP`;
+        ht.style.color = hpPct > 55 ? '#4ade80' : hpPct > 30 ? '#facc15' : '#ff4242';
+      }
+
       const nBucket = Math.round((currentNoise / 22) * 100);
       if (nBucket !== lastNoiseBucket) {
         lastNoiseBucket = nBucket;
@@ -2130,17 +2904,12 @@ function animate(now) {
         cs.style.color = localPlayer.crouching ? '#38bdf8' : '#cbd5e1';
       }
       const sLbl =
-        localPlayer.stunCd > 0
-          ? `${Math.ceil(localPlayer.stunCd)}s`
-          : localPlayer.battery < 35
-            ? 'Poca bat.'
-            : 'Pronto (-35%)';
+        localPlayer.stunCd > 0 ? `${Math.ceil(localPlayer.stunCd)}s` : localPlayer.battery < 35 ? 'Poca bat.' : 'Pronto';
       if (sLbl !== lastStunLabel) {
         lastStunLabel = sLbl;
         const ss = document.getElementById('stun-status');
         ss.textContent = sLbl;
-        ss.style.color =
-          localPlayer.stunCd > 0 ? '#f59e0b' : localPlayer.battery < 35 ? '#ef4444' : '#4ade80';
+        ss.style.color = localPlayer.stunCd > 0 ? '#f59e0b' : localPlayer.battery < 35 ? '#ef4444' : '#4ade80';
       }
       const dLbl = localPlayer.decoyCd > 0 ? `${Math.ceil(localPlayer.decoyCd)}s` : 'Pronto';
       if (dLbl !== lastDecoyLabel) {
@@ -2148,6 +2917,13 @@ function animate(now) {
         const ds = document.getElementById('decoy-status');
         ds.textContent = dLbl;
         ds.style.color = localPlayer.decoyCd > 0 ? '#f59e0b' : '#4ade80';
+      }
+      const tLbl = localPlayer.tauntCd > 0 ? `${Math.ceil(localPlayer.tauntCd)}s` : 'Urla!';
+      if (tLbl !== lastTauntLabel) {
+        lastTauntLabel = tLbl;
+        const ts = document.getElementById('taunt-status');
+        ts.textContent = tLbl;
+        ts.style.color = localPlayer.tauntCd > 0 ? '#f59e0b' : '#4ade80';
       }
 
       // Network player sync
@@ -2184,17 +2960,42 @@ function animate(now) {
           noise: currentNoise,
         });
       }
-    } else if (!localPlayer.alive && gameEntities.length > 0) {
-      // Spectator cam follows lead entity
-      const targetEnt = gameEntities[0];
-      engine.camera.position.set(targetEnt.x, 6.8, targetEnt.z + 4.8);
-      engine.camera.lookAt(targetEnt.x, 1.5, targetEnt.z);
+    } else if (!localPlayer.alive && gameStatus === 'playing') {
+      // FIXED SPECTATOR CAMERA: Inside corridors (y = 1.95, NEVER above ceiling y = 3.8!) following teammates or entities
+      document.getElementById('spectator-hud').style.display = 'block';
       engine.flashlight.intensity = 0;
       engine.flashVolCone.visible = false;
-      if (engine.flashlightVM) engine.flashlightVM.group.visible = false;
+      Object.values(engine.weaponVMs).forEach((vm) => {
+        vm.group.visible = false;
+      });
+
+      const aliveMates = Object.values(gamePlayers).filter((p) => p.alive && p.code !== profile.code);
+      const targets = aliveMates.length > 0 ? aliveMates : gameEntities;
+      if (targets.length > 0) {
+        const tgt = targets[spectatorIndex % targets.length];
+        const tgtName = tgt.name || (ENTITIES[tgt.id] ? ENTITIES[tgt.id].name : 'Istituto Calvanico');
+        document.getElementById('spectator-target-name').textContent = tgtName;
+
+        // Place spectator camera cleanly behind target at indoor shoulder height (y = 1.95) with wall clamping
+        const backYaw = tgt.yaw || 0;
+        const backDist = 2.6;
+        let camX = tgt.x;
+        let camZ = tgt.z;
+        for (let step = 1; step <= 8; step++) {
+          const d = (step / 8) * backDist;
+          const cx = tgt.x + Math.sin(backYaw) * d;
+          const cz = tgt.z + Math.cos(backYaw) * d;
+          if (isSolidAt(cx, cz, false)) break;
+          camX = cx;
+          camZ = cz;
+        }
+        engine.camera.position.set(camX, 1.95, camZ);
+        engine.camera.lookAt(tgt.x, 1.45, tgt.z);
+        engine.camera.rotation.z = 0;
+      }
     }
 
-    // Animate remote players with dead-reckoning velocity extrapolation + shortest-angle yaw
+    // Animate remote players
     const smooth = 1 - Math.exp(-15 * dt);
     for (const rm of Object.values(engine.remoteMeshes)) {
       const u = rm.userData;
@@ -2224,7 +3025,7 @@ function animate(now) {
       }
     }
 
-    // Animate Calvanico Entities with dead-reckoning + player head-tracking
+    // Animate Calvanico Animatronics (including KO collapse, Trapped convulsions, Lured sprint & Jaw snapping!)
     for (const ent of gameEntities) {
       const mesh = engine.entityMeshes[ent.id];
       if (!mesh) continue;
@@ -2239,39 +3040,67 @@ function animate(now) {
       if (ent.id === 'diva' && u.setEyesOpen) {
         u.setEyesOpen(Boolean(ent.eyesOpen));
       }
+      if (u.setCombatState) {
+        u.setCombatState({
+          chasing: ent.mode === 'CHASE',
+          hitFlash: ent.hitFlash || 0,
+          ko: ent.mode === 'KO',
+          trapped: ent.mode === 'TRAPPED',
+          lured: ent.mode === 'LURED',
+        });
+      }
 
-      if (ent.mode === 'STUNNED') {
-        u.headGroup.rotation.z = Math.sin(now * 0.05) * 0.35;
-        u.headGroup.rotation.y *= 0.85;
-        u.torso.rotation.x = -0.15;
-        u.armL.shoulder.rotation.x = -1.3;
-        u.armR.shoulder.rotation.x = -1.3;
-        if (u.aura) u.aura.color.setHex(Math.floor(now / 80) % 2 === 0 ? 0xffffff : 0x38bdf8);
+      if (ent.mode === 'KO') {
+        // Collapsed on the floor sparking while KO'd
+        mesh.rotation.x += (-Math.PI / 2.08 - mesh.rotation.x) * smooth;
+        mesh.position.y += (0.24 - mesh.position.y) * smooth;
+        if (u.aura) u.aura.intensity = 0.2;
       } else {
-        const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
-        if (u.aura) u.aura.color.setHex(spec.accentColor);
-        const chase = ent.mode === 'CHASE';
-        const phase = now * (chase ? 0.014 : 0.0085);
-        const s = Math.sin(phase);
-        u.pelvis.position.y = 1.02 + Math.abs(Math.cos(phase)) * 0.06;
-        u.torso.rotation.z = s * 0.05;
-        u.torso.rotation.x = chase ? 0.14 : 0.04;
-        u.legL.hip.rotation.x = s * 0.58;
-        u.legR.hip.rotation.x = -s * 0.58;
-        u.legL.knee.rotation.x = Math.max(0, -s * 0.65);
-        u.legR.knee.rotation.x = Math.max(0, s * 0.65);
-        u.armL.shoulder.rotation.x = chase ? -0.9 + s * 0.25 : -s * 0.45;
-        u.armR.shoulder.rotation.x = chase ? -0.9 - s * 0.25 : s * 0.45;
-        u.headGroup.rotation.z = Math.sin(now * 0.003) * 0.08;
-
-        // Creepy head-tracking toward local player within 14m
-        const distPlayer = Math.hypot(localPlayer.x - mesh.position.x, localPlayer.z - mesh.position.z);
-        if (distPlayer < 14 && localPlayer.alive) {
-          const desiredWorld = Math.atan2(localPlayer.x - mesh.position.x, localPlayer.z - mesh.position.z);
-          const relYaw = Math.max(-0.65, Math.min(0.65, wrapAngleDelta(desiredWorld - mesh.rotation.y)));
-          u.headGroup.rotation.y += (relYaw - u.headGroup.rotation.y) * smooth;
+        mesh.rotation.x += (0 - mesh.rotation.x) * smooth;
+        mesh.position.y += (0 - mesh.position.y) * smooth;
+        if (ent.mode === 'STUNNED' || ent.mode === 'TRAPPED') {
+          u.headGroup.rotation.z = Math.sin(now * 0.055) * 0.38;
+          u.headGroup.rotation.y *= 0.85;
+          u.torso.rotation.x = -0.18;
+          u.armL.shoulder.rotation.x = -1.35 + Math.sin(now * 0.07) * 0.25;
+          u.armR.shoulder.rotation.x = -1.35 - Math.sin(now * 0.07) * 0.25;
+          if (u.jawGroup) u.jawGroup.rotation.x = 0.35;
+          if (u.aura) {
+            u.aura.intensity = 3.2;
+            u.aura.color.setHex(Math.floor(now / 70) % 2 === 0 ? 0xffffff : 0x38bdf8);
+          }
+          if (u.trapCage && ent.mode === 'TRAPPED') u.trapCage.rotation.z += 10 * dt;
         } else {
-          u.headGroup.rotation.y *= 0.9;
+          const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
+          if (u.aura) {
+            u.aura.intensity = ent.mode === 'CHASE' ? 3.0 : 1.9;
+            u.aura.color.setHex(ent.mode === 'LURED' ? 0xfacc15 : spec.accentColor);
+          }
+          const fast = ent.mode === 'CHASE' || ent.mode === 'LURED';
+          const phase = now * (fast ? 0.015 : 0.0085);
+          const s = Math.sin(phase);
+          u.pelvis.position.y = 1.02 + Math.abs(Math.cos(phase)) * 0.06;
+          u.torso.rotation.z = s * 0.05;
+          u.torso.rotation.x = fast ? 0.16 : 0.04;
+          u.legL.hip.rotation.x = s * 0.62;
+          u.legR.hip.rotation.x = -s * 0.62;
+          u.legL.knee.rotation.x = Math.max(0, -s * 0.65);
+          u.legR.knee.rotation.x = Math.max(0, s * 0.65);
+          u.armL.shoulder.rotation.x = ent.mode === 'CHASE' ? -0.95 + s * 0.28 : -s * 0.45;
+          u.armR.shoulder.rotation.x = ent.mode === 'CHASE' ? -0.95 - s * 0.28 : s * 0.45;
+          u.headGroup.rotation.z = Math.sin(now * 0.003) * 0.09;
+          if (u.jawGroup) {
+            u.jawGroup.rotation.x = ent.mode === 'CHASE' ? 0.14 + Math.abs(Math.sin(now * 0.018)) * 0.28 : 0.03;
+          }
+
+          const distPlayer = Math.hypot(localPlayer.x - mesh.position.x, localPlayer.z - mesh.position.z);
+          if (distPlayer < 14 && localPlayer.alive) {
+            const desiredWorld = Math.atan2(localPlayer.x - mesh.position.x, localPlayer.z - mesh.position.z);
+            const relYaw = Math.max(-0.65, Math.min(0.65, wrapAngleDelta(desiredWorld - mesh.rotation.y)));
+            u.headGroup.rotation.y += (relYaw - u.headGroup.rotation.y) * smooth;
+          } else {
+            u.headGroup.rotation.y *= 0.9;
+          }
         }
       }
     }
@@ -2280,6 +3109,7 @@ function animate(now) {
       danger: dangerLevel,
       sanity: divaSanity,
       jumpscare: jumpscareAmt,
+      blood: bloodIntensity,
       doors: gameDoors,
       fuses: gameFuses,
       allFusesFixed: areAllFusesFixed(),
@@ -2324,23 +3154,36 @@ document.getElementById('login-save-btn').onclick = async () => {
   enterLobbyScreen();
 };
 
+// Inline Rename Modal (no window.prompt!)
 document.getElementById('change-nick-btn').onclick = () => {
-  const n = prompt('Nuovo nickname:', profile.nickname);
-  if (n && n.trim()) {
-    profile.nickname = n.trim().slice(0, 14);
+  const modal = document.getElementById('nick-modal');
+  const inp = document.getElementById('rename-nick-input');
+  inp.value = profile.nickname;
+  modal.style.display = 'flex';
+  inp.focus();
+};
+document.getElementById('rename-cancel-btn').onclick = () => {
+  document.getElementById('nick-modal').style.display = 'none';
+};
+document.getElementById('rename-save-btn').onclick = () => {
+  const n = document.getElementById('rename-nick-input').value.trim();
+  if (n) {
+    profile.nickname = n.slice(0, 14);
     saveProfile();
     network.updateProfile({ name: profile.nickname });
     updateLobbyUI();
+    showToast(`Nickname aggiornato: ${profile.nickname}`, '#4ade80');
   }
+  document.getElementById('nick-modal').style.display = 'none';
 };
 
 document.getElementById('copy-code-btn').onclick = () => {
-  navigator.clipboard.writeText(profile.code);
+  navigator.clipboard.writeText(profile.code).catch(() => {});
   showToast('Codice Amico copiato!', '#4ade80');
 };
 
 document.getElementById('copy-link-btn').onclick = () => {
-  navigator.clipboard.writeText(`${location.origin}${location.pathname}?join=${profile.code}`);
+  navigator.clipboard.writeText(`${location.origin}${location.pathname}?join=${profile.code}`).catch(() => {});
   showToast('Link invito copiato! Mandalo agli amici.', '#4ade80');
 };
 
@@ -2453,6 +3296,11 @@ document.getElementById('start-btn').onclick = () => {
   if (isHost) startHostGame();
 };
 
+document.getElementById('replay-btn').onclick = () => {
+  ensureAudio();
+  if (isHost) startHostGame();
+};
+
 document.getElementById('back-lobby-btn').onclick = () => {
   if (isHost) {
     network.send({ type: 'RETURN_LOBBY' });
@@ -2462,6 +3310,11 @@ document.getElementById('back-lobby-btn').onclick = () => {
 
 document.getElementById('skip-load-btn').onclick = () => {
   if (skipLoadResolver) skipLoadResolver();
+};
+
+document.getElementById('spectator-next-btn').onclick = () => {
+  spectatorIndex++;
+  playTone(540, 0.05, 'sine', 0.12);
 };
 
 document.getElementById('minimap-wrap').onclick = () => {
@@ -2479,6 +3332,13 @@ document.getElementById('cctv-lure-btn').onclick = () => {
 document.getElementById('quality-select').onchange = (e) => {
   if (engine) engine.setQuality(e.target.value);
 };
+
+document.querySelectorAll('#weapon-hotbar .wp-slot').forEach((slot) => {
+  slot.onclick = (e) => {
+    e.stopPropagation();
+    selectWeapon(slot.dataset.weapon);
+  };
+});
 
 // Start preloading textures immediately in the background during splash video
 ensureAssetsLoaded();
