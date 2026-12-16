@@ -1,24 +1,37 @@
 import * as THREE from 'three';
-import {
-  applySoundLure,
-  createEntityState,
-  damageEntity,
-  hasLineOfSight,
-  isPlayerLookingAt,
-  stepEntitiesAI,
-} from './ai.js';
+import { applySoundLure, stepEntitiesAI } from './ai.js';
 import {
   ensureAudio,
   getMuted,
   playAmmoPickup,
+  playBatCrack,
   playBloodHit,
+  playBowRelease,
   playCharacterCue,
+  playCrowbarSwing,
+  playDaggerSlash,
   playDecoyAlarm,
+  playDoubleBarrelBlast,
+  playDraftTick,
+  playEMPPulse,
+  playEnergyDrinkPop,
   playEntityKO,
+  playFlashbangBoom,
+  playFriendNotify,
+  playFriendlyFireAlert,
+  playFusePowerOn,
+  playGiantStomp,
   playHeartbeat,
   playJumpscareSound,
+  playKnucklesPunch,
   playMedkitUse,
-  playMeleeWhoosh,
+  playPropGrab,
+  playPropShatter,
+  playPropThrow,
+  playRPGExplosion,
+  playRPGLaunch,
+  playSMGShot,
+  playSelfReviveComplete,
   playShotgunBlast,
   playTaserZap,
   playTauntHorn,
@@ -29,98 +42,171 @@ import {
 } from './audio.js';
 import { LiveCCTVSystem } from './cctv.js';
 import {
-  AMMO_SPOTS,
-  BATTERY_SPOTS,
   CCTV_CAMERAS,
   CHARGE_STATION,
-  COFFEE_SPOTS,
+  DEFAULT_CUSTOM,
+  DEFAULT_LOADOUT_CONFIG,
   DIFFICULTIES,
+  DRAFT_DURATION_SEC,
   ENTITIES,
-  ENTITY_ORDER,
+  GAME_DIFFICULTIES,
   LOCKERS,
   MAP_COLS,
   MAP_ROWS,
-  MEDKIT_SPOTS,
   RAW_MAP,
-  SKINS,
   SURVIVAL_TIPS,
-  TAUNT_LINES,
+  THROWABLE_PROP_TYPES,
   TILE_SIZE,
   WEAPONS,
-  WEAPON_ORDER,
   ZONES,
-  findAllTiles,
-  findTile,
+  getGroupKeyFromMembers,
   getTileAt,
+  getTimeBasedEnding,
+  isNightUnlockedForSquad,
   isVentNorthSouth,
+  setActiveNightMap,
   tileCenter,
   worldToGrid,
 } from './config.js';
 import { CalvanicoEngine } from './engine.js';
+import {
+  buildStartAmmoMap,
+  createInitialGameState,
+  findNearestInteractable,
+  getWeaponMaxAmmo,
+  renderObjectivesHUD,
+  renderTeamHUD,
+  renderWeaponHotbar,
+} from './game_state.js';
+import {
+  escapeHtml,
+  formatClock,
+  getLoadoutArray,
+  populateNightSelect,
+  renderDraftSquadStatus,
+  renderDraftUI,
+  renderLockerUI,
+  renderOnlinePlayersList,
+  renderPublicRoomsList,
+  renderRosterCards,
+  renderSkinGrid,
+  sanitizeClearedNights,
+  sanitizeCustom,
+  sanitizeLoadoutConfig,
+} from './lobby_ui.js';
 import { TacticalMinimap } from './minimap.js';
 import { CalvanicoNetwork, createUnthrottledTicker } from './network.js';
+import {
+  hostPickupOrDropProp,
+  hostProcessWeaponAction,
+  hostStepFlyingProps,
+  hostThrowHeldProp,
+} from './props_combat.js';
 import { createAllTextures } from './textures.js';
 
-// =========================================================
-// 1. PROFILO PERSISTENTE
-// =========================================================
-const STORAGE_KEY = 'fnac_calvanico_profile_v2';
-let profile = loadProfile();
+const STORAGE_KEY = 'fnac_calvanico_profile_v4';
+const LEGACY_KEY = 'fnac_calvanico_profile_v3';
+const $ = (id) => document.getElementById(id);
+
+function createClientToken() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `tok_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+}
 
 function loadProfile() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_KEY);
     if (raw) {
       const p = JSON.parse(raw);
-      if (!p.skin) p.skin = 'guard';
-      if (!Array.isArray(p.friends)) p.friends = [];
-      return p;
+      const name = String(p.name || '').trim().slice(0, 16);
+      const token = String(p.token || '').trim() || createClientToken();
+      return {
+        name,
+        code: name ? name.toUpperCase() : '',
+        token,
+        skin: p.skin || 'guard',
+        custom: sanitizeCustom(p.custom),
+        loadoutCfg: sanitizeLoadoutConfig(p.loadoutCfg),
+        clearedNights: sanitizeClearedNights(p.clearedNights),
+        groupCleared: p.groupCleared && typeof p.groupCleared === 'object' ? p.groupCleared : {},
+        quality: ['low', 'medium', 'high'].includes(p.quality) ? p.quality : 'high',
+      };
     }
   } catch {}
-  return { nickname: '', code: '', skin: 'guard', friends: [] };
+  return {
+    name: '',
+    code: '',
+    token: createClientToken(),
+    skin: 'guard',
+    custom: { ...DEFAULT_CUSTOM },
+    loadoutCfg: { ...DEFAULT_LOADOUT_CONFIG, weapons: [...DEFAULT_LOADOUT_CONFIG.weapons] },
+    clearedNights: [],
+    groupCleared: {},
+    quality: 'high',
+  };
 }
 
+let profile = loadProfile();
 function saveProfile() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
-}
-
-function generateFriendCode(nick) {
-  const clean = nick.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5) || 'CALV';
-  return `${clean}-${Math.floor(1000 + Math.random() * 9000)}`;
-}
-
-function showToast(msg, color = '#fff') {
-  const box = document.getElementById('toast-box');
-  const el = document.createElement('div');
-  el.className = 'toast';
-  el.style.color = color;
-  el.textContent = msg;
-  box.appendChild(el);
-  setTimeout(() => el.remove(), 3500);
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
+  } catch {}
 }
 
 // =========================================================
-// 2. STATO APPLICAZIONE & RETE DUAL-TRANSPORT
+// CORE STATE
 // =========================================================
-let TEX = null;
-let engine = null;
-let minimap = null;
-let cctv = null;
-
-let currentScreen = 'splash';
+let screen = 'splash'; // splash | login | lobby | draft | loading | game | end
 let isHost = true;
-let roomId = '';
+let myRoomId = '';
+let lobbyRoomState = 'lobby';
 let lobbyMembers = [];
 let roomSettings = {
   night: 1,
-  activeEntities: [...DIFFICULTIES[0].defaultEntities],
+  difficulty: 'normal',
+  friendlyFire: true,
+  activeEntities: ['gaudieri', 'ziobenni'],
   publicRoom: true,
 };
-let onlineFriendsMap = {};
+let socialState = {
+  friends: [],
+  incomingRequests: [],
+  outgoingRequests: [],
+  pendingInvites: [],
+};
+let onlinePlayers = [];
+let publicRooms = [];
 let pendingInvite = null;
-let pendingJoinCode = new URLSearchParams(window.location.search).get('join');
+let pendingFriendReq = null;
+let lockerOpen = false;
+let lockerAngle = 0;
+let ingameMenuOpen = false;
+const seenChatIds = new Set();
+let chatSeq = 0;
+const _camTargetPos = new THREE.Vector3();
 
-let gameStatus = 'playing';
+// 30s Draft state
+let draftActive = false;
+let draftSeconds = DRAFT_DURATION_SEC;
+let draftReadySet = new Set();
+let draftTimerInterval = null;
+let draftLocalLocked = false;
+
+// Engine & Systems
+let TEX = null;
+let engine = null;
+let net = null;
+let minimap = null;
+let cctv = null;
+
+// Game State
+let hostState = null;
+let hostTicker = null;
+let clientMoveTimer = null;
+let clientPlayers = {};
+let clientEntities = [];
 let gameKeys = {};
 let gameDoors = {};
 let gameFuses = {};
@@ -128,3218 +214,3549 @@ let gameBatteries = [];
 let gameCoffees = [];
 let gameAmmos = [];
 let gameMedkits = [];
+let gameProps = {};
 let gameTraps = {};
-let gameEntities = [];
-let gamePlayers = {};
-let activePings = [];
-let activeDecoys = [];
-let hostLoopStop = null;
-let fastTickSeq = 0;
-let lastFastTickSeq = 0;
-let worldDirty = true;
-let lastWorldSyncAt = 0;
-let camSwayX = 0;
-let camSwayY = 0;
-let camShake = 0;
-let bloodFlash = 0;
-let hitmarkerTimer = 0;
-let lastKillerId = 'gaudieri';
-let matchStartTime = 0;
-let matchStats = { hits: 0, kos: 0, revives: 0 };
-let spectatorIndex = 0;
-let lastBleedDripAt = 0;
-let isMatchLoading = false;
+let gameDecoys = [];
+let matchStartedAt = 0;
+let gameStatus = 'lobby';
+let lastFixedFusesCount = 0;
 
-const radarPingMap = new Map();
-let lastRadarSweep = 0;
+// Local Player
+const localPlayer = {
+  x: 6,
+  z: 6,
+  yaw: 0,
+  pitch: 0,
+  alive: true,
+  downed: false,
+  bleedout: 28,
+  hp: 100,
+  selfRevives: 1,
+  caughtBy: null,
+  crouching: false,
+  hiding: false,
+  flashOn: true,
+  battery: 100,
+  stamina: 100,
+  breath: 100,
+  noise: 0,
+  speedBoostUntil: 0,
+  heldPropId: null,
+  heldPropType: null,
+};
 
-let localPlayer = createDefaultLocalPlayer(6, 6);
+let activeLoadout = getLoadoutArray(profile.loadoutCfg);
+let activeSlot = 0;
+let localAmmo = {};
+let weaponCooldowns = {};
+let pingCooldownUntil = 0;
+let inLocker = false;
+let lockerRef = null;
+let preLockerPos = null;
+let tabletOpen = false;
+let pointerLocked = false;
 
-function createDefaultLocalPlayer(x, z) {
-  return {
-    x,
-    y: 1.7,
-    z,
-    vx: 0,
-    vz: 0,
-    yaw: 0,
-    pitch: 0,
-    hp: 100,
-    stamina: 100,
-    battery: 100,
-    breath: 100,
-    holdingBreath: false,
-    speedBoostTimer: 0,
-    flashlightOn: true,
-    crouching: false,
-    hidingLockerId: -1,
-    tabletOpen: false,
-    alive: true,
-    downed: false,
-    bleedout: 35,
-    weaponId: 'flashlight',
-    ammo: {
-      taser: WEAPONS.taser.startAmmo,
-      shotgun: WEAPONS.shotgun.startAmmo,
-      trap: WEAPONS.trap.startAmmo,
-    },
-    weaponCd: 0,
-    stunCd: 0,
-    decoyCd: 0,
-    tauntCd: 0,
-    pingCd: 0,
-    lureCd: 0,
-    holdProgress: 0,
-    holdKind: null,
-    jumpscareTimer: 0,
-  };
+function refreshHotbar(now = performance.now()) {
+  renderWeaponHotbar($('weapon-hotbar'), activeLoadout, activeSlot, localAmmo, weaponCooldowns, now, (idx) => {
+    if (idx >= 0 && idx < activeLoadout.length) {
+      activeSlot = idx;
+      refreshHotbar(performance.now());
+    }
+  });
 }
 
+function safeRequestPointerLock() {
+  const el = engine?.renderer?.domElement;
+  if (!el || typeof el.requestPointerLock !== 'function') return;
+  try {
+    const res = el.requestPointerLock();
+    if (res && typeof res.catch === 'function') {
+      res.catch(() => {});
+    }
+  } catch {}
+}
+let mouseDown = false;
+let isHoldingE = false;
+let holdProgress = 0;
+let holdTargetType = null;
+let jumpscareEndAt = 0;
+let jumpscareEntityId = null;
+let bloodFlash = 0;
+let screenShake = 0;
+let hitmarkerUntil = 0;
+let lastStompAt = 0;
+let spectatorTargetCode = null;
+let skipLoadingNow = false;
 const keysPressed = {};
 
-const network = new CalvanicoNetwork({
-  onConnectionChange(connected, rttMs, label) {
-    const netEl = document.getElementById('net-status');
-    const pingEl = document.getElementById('ping-badge');
-    if (connected) {
-      netEl.textContent = `● ${label || 'Connesso (Wi-Fi stabile)'}`;
-      netEl.style.color = '#4ade80';
-      pingEl.textContent = rttMs ? `${rttMs} ms` : 'ONLINE';
-      pingEl.style.color = rttMs && rttMs > 160 ? '#facc15' : '#4ade80';
-      if (currentScreen === 'game' && !isHost) {
-        network.send({ type: 'RESYNC_REQUEST' });
-      }
-    } else {
-      netEl.textContent = `● ${label || 'Riconnessione Wi-Fi...'}`;
-      netEl.style.color = '#f59e0b';
-      pingEl.textContent = '-- ms';
-      pingEl.style.color = '#f87171';
-    }
-  },
-  onMessage(msg) {
-    handleServerMessage(msg);
-  },
-});
-
-function addFriendLocal(name, code) {
-  const cleanCode = String(code || '').trim().toUpperCase();
-  if (!cleanCode || cleanCode === profile.code) return;
-  const ex = profile.friends.find((f) => f.code === cleanCode);
-  if (!ex) {
-    profile.friends.push({ name: name || cleanCode, code: cleanCode });
-    saveProfile();
-    renderFriends();
-  } else if (name && ex.name === ex.code && name !== cleanCode) {
-    ex.name = name;
-    saveProfile();
-    renderFriends();
-  }
+// =========================================================
+// UI HELPERS (TOAST, FEED, AUDIO)
+// =========================================================
+function showToast(msg, color = '#f5c518') {
+  const box = $('toast-box');
+  if (!box) return;
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.style.borderLeftColor = color;
+  el.textContent = msg;
+  box.appendChild(el);
+  setTimeout(() => el.remove(), 4200);
 }
 
-function handleServerMessage(msg) {
-  switch (msg.type) {
-    case 'REGISTERED': {
-      if (pendingJoinCode && pendingJoinCode.toUpperCase() !== profile.code) {
-        const tgt = pendingJoinCode.toUpperCase();
-        pendingJoinCode = null;
-        window.history.replaceState({}, '', window.location.pathname);
-        network.send({ type: 'JOIN_ROOM', roomId: tgt });
-      }
-      if (profile.friends.length > 0) {
-        network.send({ type: 'CHECK_ONLINE', codes: profile.friends.map((f) => f.code) });
-      }
-      break;
-    }
+function addFeed(msg, color = '#e2e8f0') {
+  const feed = $('feed');
+  if (!feed) return;
+  const el = document.createElement('div');
+  el.className = 'feed-item';
+  el.style.color = color;
+  el.textContent = msg;
+  feed.appendChild(el);
+  while (feed.children.length > 5) feed.firstChild.remove();
+  setTimeout(() => el.remove(), 6000);
+}
 
-    case 'ONLINE_STATUS': {
-      onlineFriendsMap = msg.statuses || {};
-      renderFriends();
-      break;
-    }
-
-    case 'ROOMS_LIST': {
-      renderPublicRooms(msg.rooms || []);
-      break;
-    }
-
-    case 'LOBBY_STATE': {
-      roomId = msg.roomId;
-      isHost = msg.hostCode === profile.code;
-      lobbyMembers = msg.members || [];
-      if (msg.settings) roomSettings = msg.settings;
-      updateLobbyUI();
-      if (engine) engine.rebuildLobbyAvatars(lobbyMembers);
-      break;
-    }
-
-    case 'JOIN_REJECTED': {
-      showToast(msg.reason || 'Impossibile entrare nella stanza.', '#ef4444');
-      break;
-    }
-
-    case 'INVITE': {
-      pendingInvite = msg;
-      document.getElementById('invite-text').textContent = `${msg.fromName} (${msg.fromCode}) ti ha invitato a Calvanico!`;
-      document.getElementById('invite-popup').style.display = 'flex';
-      ensureAudio();
-      playTone(587, 0.14, 'triangle', 0.25);
-      setTimeout(() => playTone(880, 0.2, 'triangle', 0.25), 120);
-      break;
-    }
-
-    case 'INVITE_DECLINED': {
-      showToast(`${msg.fromName} ha rifiutato l'invito.`, '#f59e0b');
-      break;
-    }
-
-    case 'INVITE_ERROR': {
-      showToast(msg.reason || 'Invito fallito.', '#ef4444');
-      break;
-    }
-
-    case 'LOBBY_CHAT': {
-      appendChatMessage(msg.fromName, msg.text);
-      break;
-    }
-
-    case 'PLAYER_LEFT': {
-      if (currentScreen === 'game' && isHost) {
-        delete gamePlayers[msg.code];
-        checkGameOver();
-      }
-      showToast(`${msg.name || msg.code} ha lasciato la squadra.`, '#facc15');
-      break;
-    }
-
-    case 'HOST_LEFT': {
-      showToast(msg.reason || "L'Host ha lasciato la partita.", '#ef4444');
-      if (currentScreen === 'game') exitGameToLobby();
-      break;
-    }
-
-    case 'START_GAME': {
-      if (msg.settings) roomSettings = msg.settings;
-      playMatchLoadingThenEnter(msg.initState);
-      break;
-    }
-
-    case 'RETURN_LOBBY': {
-      exitGameToLobby();
-      break;
-    }
-
-    case 'FAST_TICK': {
-      if (!isHost && currentScreen === 'game') applyFastTick(msg);
-      break;
-    }
-
-    case 'WORLD_SYNC':
-    case 'GAME_STATE': {
-      if (!isHost && currentScreen === 'game') applyServerGameState(msg);
-      break;
-    }
-
-    case 'GAME_EVENT': {
-      handleGameEvent(msg);
-      break;
-    }
-
-    case 'WEAPON_FX': {
-      if (currentScreen === 'game') renderWeaponFX(msg);
-      break;
-    }
-
-    case 'BLOOD_EVENT': {
-      if (currentScreen === 'game' && engine) {
-        engine.spawnBloodDecal(msg.x, 0.02, msg.z, 'floor', msg.scale || 1.0, !!msg.isOil);
-        engine.spawnImpactBurst(msg.x, msg.y || 1.2, msg.z, msg.isOil ? 0x26121a : 0xb91c1c, msg.count || 14);
-      }
-      break;
-    }
-
-    case 'PLAYER_HIT': {
-      if (currentScreen === 'game') {
-        localPlayer.hp = Math.max(0, msg.hp ?? localPlayer.hp - 50);
-        bloodFlash = 1.0;
-        camShake = 0.28;
-        playBloodHit();
-        if (msg.knockX || msg.knockZ) {
-          const canCrawl = localPlayer.crouching || localPlayer.downed;
-          if (canMoveTo(localPlayer.x + (msg.knockX || 0), localPlayer.z, canCrawl)) localPlayer.x += msg.knockX || 0;
-          if (canMoveTo(localPlayer.x, localPlayer.z + (msg.knockZ || 0), canCrawl)) localPlayer.z += msg.knockZ || 0;
-        }
-        const spec = ENTITIES[msg.entityId] || ENTITIES.gaudieri;
-        addFeed(`🩸 ${spec.name} ti ha colpito! (${Math.ceil(localPlayer.hp)} HP rimasti)`, 'danger');
-      }
-      break;
-    }
-
-    case 'JUMPSCARE': {
-      lastKillerId = msg.entityId || 'gaudieri';
-      triggerLocalJumpscare(lastKillerId);
-      break;
-    }
-
-    case 'GIVE_BATTERY': {
-      localPlayer.battery = Math.min(100, localPlayer.battery + (msg.amount || 25));
-      playTone(740, 0.15, 'sine', 0.2);
-      addFeed(`🔋 ${msg.fromName} ti ha passato +${msg.amount}% batteria!`, 'key');
-      break;
-    }
-
-    case 'GIVE_COFFEE': {
-      localPlayer.stamina = 100;
-      localPlayer.speedBoostTimer = msg.duration || 10;
-      playTone(920, 0.18, 'triangle', 0.24);
-      addFeed('☕ Caffè di Zio Benni! +28% velocità per 10s!', 'key');
-      break;
-    }
-
-    case 'GIVE_AMMO': {
-      localPlayer.ammo.taser = Math.min(WEAPONS.taser.maxAmmo, localPlayer.ammo.taser + (msg.taser || 3));
-      localPlayer.ammo.shotgun = Math.min(WEAPONS.shotgun.maxAmmo, localPlayer.ammo.shotgun + (msg.shotgun || 2));
-      localPlayer.ammo.trap = Math.min(WEAPONS.trap.maxAmmo, localPlayer.ammo.trap + (msg.trap || 1));
-      updateWeaponHotbarUI();
-      playAmmoPickup();
-      addFeed('📦 Munizioni raccolte! (+3 Taser, +2 Pompa, +1 Trappola)', 'key');
-      break;
-    }
-
-    case 'GIVE_MEDKIT': {
-      localPlayer.hp = Math.min(100, localPlayer.hp + (msg.amount || 60));
-      playMedkitUse();
-      addFeed(`🩹 Medikit usato! Salute: ${Math.round(localPlayer.hp)} HP`, 'key');
-      break;
-    }
-
-    case 'MATCH_END': {
-      if (msg.killerId) lastKillerId = msg.killerId;
-      setTimeout(
-        () => showEndScreen(msg.status, msg.message),
-        localPlayer.jumpscareTimer > 0 ? 2250 : 120
-      );
-      break;
-    }
-
-    // Host receives client actions
-    case 'RESYNC_REQUEST': {
-      if (isHost && currentScreen === 'game') worldDirty = true;
-      break;
-    }
-
-    case 'PLAYER_MOVE': {
-      if (!isHost || currentScreen !== 'game') break;
-      const p = gamePlayers[msg.code];
-      if (p && p.alive) {
-        p.x = msg.x;
-        p.z = msg.z;
-        p.vx = Number(msg.vx) || 0;
-        p.vz = Number(msg.vz) || 0;
-        p.yaw = msg.yaw;
-        p.flashlight = !!msg.flashlight;
-        p.sprinting = !!msg.sprinting;
-        p.crouching = !!msg.crouching;
-        p.hiding = !!msg.hiding;
-        p.holdingBreath = !!msg.holdingBreath;
-        p.noise = Number(msg.noise) || 0;
-        syncRemotePlayerMeshes();
-        if (!p.downed) checkWinCondition(p);
-      }
-      break;
-    }
-
-    case 'INTERACT': {
-      if (isHost && currentScreen === 'game') handlePlayerInteract(msg.code);
-      break;
-    }
-
-    case 'FUSE_PROGRESS': {
-      if (isHost && currentScreen === 'game') handleFuseComplete(msg.code, msg.fuseId);
-      break;
-    }
-
-    case 'REVIVE_PLAYER': {
-      if (isHost && currentScreen === 'game') handleRevivePlayer(msg.code, msg.targetCode);
-      break;
-    }
-
-    case 'FLASH_STUN': {
-      if (isHost && currentScreen === 'game') handleFlashStun(msg.code, msg.x, msg.z, msg.yaw);
-      break;
-    }
-
-    case 'DECOY_NOISE': {
-      if (isHost && currentScreen === 'game') handleDecoyNoise(msg.code, msg.x, msg.z);
-      break;
-    }
-
-    case 'CCTV_LURE': {
-      if (isHost && currentScreen === 'game') handleCCTVLure(msg.code, msg.camId);
-      break;
-    }
-
-    case 'PING_MARKER': {
-      if (isHost && currentScreen === 'game') handlePingMarker(msg.code, msg.x, msg.z);
-      break;
-    }
-
-    case 'WEAPON_FIRE': {
-      if (isHost && currentScreen === 'game') {
-        handleWeaponFire(msg.code, msg.weaponId, msg.x, msg.y, msg.z, msg.yaw, msg.pitch);
-      }
-      break;
-    }
-
-    case 'PLACE_TRAP': {
-      if (isHost && currentScreen === 'game') handlePlaceTrap(msg.code, msg.x, msg.z);
-      break;
-    }
-
-    case 'TAUNT_SHOUT': {
-      if (isHost && currentScreen === 'game') handleTauntShout(msg.code, msg.x, msg.z, msg.line);
-      break;
-    }
-
-    case 'TRANSFER_BATTERY': {
-      if (!isHost || currentScreen !== 'game') break;
-      if (msg.targetCode === profile.code) {
-        localPlayer.battery = Math.min(100, localPlayer.battery + msg.amount);
-        playTone(740, 0.15, 'sine', 0.2);
-        addFeed(`🔋 ${msg.fromName} ti ha passato +${msg.amount}% batteria!`, 'key');
-      } else {
-        network.send({
-          type: 'GIVE_BATTERY',
-          targetCode: msg.targetCode,
-          fromName: msg.fromName,
-          amount: msg.amount,
-        });
-      }
-      break;
+function addChatLine(sender, text, isSystem = false, msgId = null) {
+  if (msgId) {
+    if (seenChatIds.has(msgId)) return;
+    seenChatIds.add(msgId);
+    if (seenChatIds.size > 200) {
+      const first = seenChatIds.values().next().value;
+      if (first) seenChatIds.delete(first);
     }
   }
-}
+  const html = isSystem
+    ? `<span style="color:#f5c518;">${escapeHtml(text)}</span>`
+    : `<strong style="color:#38bdf8;">${escapeHtml(sender)}:</strong> ${escapeHtml(text)}`;
 
-// =========================================================
-// 3. UI LOBBY, ROSTER, STANZE & CHAT
-// =========================================================
-function renderSkinButtons() {
-  const box = document.getElementById('skin-selector');
-  box.innerHTML = '';
-  SKINS.forEach((sk) => {
-    const btn = document.createElement('button');
-    btn.className = 'skin-btn' + (profile.skin === sk.id ? ' active' : '');
-    btn.textContent = sk.name;
-    btn.onclick = () => {
-      ensureAudio();
-      profile.skin = sk.id;
-      saveProfile();
-      renderSkinButtons();
-      network.updateProfile({ skin: sk.id });
-      network.send({ type: 'CHANGE_SKIN', skin: sk.id });
-    };
-    box.appendChild(btn);
-  });
-}
-
-function renderRosterCards() {
-  const grid = document.getElementById('roster-grid');
-  grid.innerHTML = '';
-  const activeSet = new Set(roomSettings.activeEntities || []);
-  ENTITY_ORDER.forEach((id) => {
-    const ent = ENTITIES[id];
-    const isActive = activeSet.has(id);
-    const card = document.createElement('div');
-    card.className = `roster-card ${isActive ? 'active' : 'inactive'}`;
-    card.title = `${ent.name} (${ent.archetype})\n${ent.desc}`;
-    card.innerHTML = `
-      <img src="${ent.cardImg}" alt="${ent.name}" />
-      <div class="roster-name">${ent.name.replace('Prof. ', '')}</div>
-    `;
-    card.onclick = () => {
-      if (!isHost) {
-        showToast("Solo l'Host può modificare il roster.", '#f59e0b');
-        return;
-      }
-      const next = new Set(roomSettings.activeEntities || ['gaudieri']);
-      if (next.has(id)) {
-        if (next.size <= 1) {
-          showToast('Serve almeno 1 personaggio attivo!', '#ef4444');
-          return;
-        }
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
-      roomSettings.activeEntities = Array.from(next);
-      network.send({ type: 'SET_SETTINGS', activeEntities: roomSettings.activeEntities });
-      renderRosterCards();
-    };
-    grid.appendChild(card);
-  });
-}
-
-function populateNightSelect() {
-  const sel = document.getElementById('night-select');
-  sel.innerHTML = '';
-  DIFFICULTIES.forEach((d) => {
-    const opt = document.createElement('option');
-    opt.value = String(d.night);
-    opt.textContent = d.label;
-    sel.appendChild(opt);
-  });
-}
-
-function updateLobbyUI() {
-  document.getElementById('my-nick-display').textContent = profile.nickname;
-  document.getElementById('my-code-display').textContent = profile.code;
-  document.getElementById('squad-count').textContent = lobbyMembers.length;
-
-  const squadEl = document.getElementById('squad-list');
-  squadEl.innerHTML = '';
-  lobbyMembers.forEach((m) => {
+  for (const elId of ['chat-log', 'ig-chat-log']) {
+    const log = $(elId);
+    if (!log) continue;
     const div = document.createElement('div');
-    div.className = 'squad-member';
-    div.innerHTML = `
-      <span><strong>${m.name}</strong> ${m.isHost ? '👑' : ''}</span>
-      <span class="${m.ready || m.isHost ? 'tag-ready' : 'tag-wait'}">
-        ${m.isHost ? 'HOST' : m.ready ? 'PRONTO' : 'IN ATTESA'}
-      </span>
-    `;
-    squadEl.appendChild(div);
-  });
-
-  const nightSel = document.getElementById('night-select');
-  const pubChk = document.getElementById('public-room-chk');
-  nightSel.value = String(roomSettings.night || 1);
-  nightSel.disabled = !isHost;
-  pubChk.checked = !!roomSettings.publicRoom;
-  pubChk.disabled = !isHost;
-
-  renderRosterCards();
-
-  const startBtn = document.getElementById('start-btn');
-  const readyBtn = document.getElementById('ready-btn');
-  const leaveBtn = document.getElementById('leave-lobby-btn');
-
-  if (isHost) {
-    startBtn.style.display = 'inline-block';
-    readyBtn.style.display = 'none';
-    leaveBtn.style.display = lobbyMembers.length > 1 ? 'block' : 'none';
-  } else {
-    startBtn.style.display = 'none';
-    readyBtn.style.display = 'inline-block';
-    leaveBtn.style.display = 'block';
-    const me = lobbyMembers.find((m) => m.code === profile.code);
-    readyBtn.textContent = me && me.ready ? 'ANNULLA PRONTO' : 'PRONTO';
-    readyBtn.className = me && me.ready ? 'btn-dark' : 'btn-green';
+    div.style.marginBottom = '4px';
+    div.innerHTML = html;
+    log.appendChild(div);
+    log.scrollTop = log.scrollHeight;
   }
 }
 
-function renderFriends() {
-  const listEl = document.getElementById('friends-list');
-  listEl.innerHTML = '';
-  if (profile.friends.length === 0) {
-    listEl.innerHTML = '<div style="color:#64748b; font-size:0.8rem;">Nessun amico salvato. Inserisci un codice sopra!</div>';
-    return;
-  }
-  profile.friends.forEach((f) => {
-    const st = onlineFriendsMap[f.code];
-    const online = st && st.online;
-    const row = document.createElement('div');
-    row.className = 'friend-row';
-    row.innerHTML = `
-      <div class="friend-info">
-        <span class="friend-name">
-          <span class="${online ? 'dot-online' : 'dot-offline'}"></span>
-          ${st && st.name ? st.name : f.name}
-        </span>
-        <span class="friend-code">${f.code}${online ? (st.inGame ? ' · In partita' : ' · Online') : ''}</span>
-      </div>
-      <div class="friend-actions">
-        <button class="btn-blue" data-invite="${f.code}">Invita</button>
-        <button class="btn-green" data-join="${f.code}">Entra</button>
-        <button class="btn-dark" data-del="${f.code}">×</button>
-      </div>
-    `;
-    row.querySelector('[data-invite]').onclick = () => {
-      addFriendLocal(f.name, f.code);
-      network.send({ type: 'INVITE', toCode: f.code, hostCode: roomId || profile.code });
-      showToast(`Invito inviato a ${f.code}!`, '#4ade80');
-    };
-    row.querySelector('[data-join]').onclick = () => {
-      network.send({ type: 'JOIN_ROOM', roomId: f.code });
-    };
-    row.querySelector('[data-del]').onclick = () => {
-      profile.friends = profile.friends.filter((x) => x.code !== f.code);
-      saveProfile();
-      renderFriends();
-    };
-    listEl.appendChild(row);
-  });
+function sendSquadChatFromInput(inputEl) {
+  if (!inputEl) return;
+  const txt = inputEl.value.trim().slice(0, 160);
+  if (!txt) return;
+  const msgId = `${profile.code}_${Date.now()}_${++chatSeq}`;
+  addChatLine(profile.name, txt, false, msgId);
+  net?.send({ type: 'LOBBY_CHAT', text: txt, msgId });
+  inputEl.value = '';
 }
 
-function renderPublicRooms(rooms) {
-  const box = document.getElementById('rooms-list');
-  box.innerHTML = '';
-  const others = rooms.filter((r) => r.roomId !== roomId);
-  if (others.length === 0) {
-    box.innerHTML = '<div style="color:#64748b; font-size:0.8rem;">Nessuna altra stanza pubblica aperta ora.</div>';
-    return;
+function triggerHitmarker(big = false) {
+  hitmarkerUntil = performance.now() + (big ? 280 : 180);
+  const hm = $('hitmarker');
+  if (hm) {
+    hm.style.display = 'block';
+    hm.style.color = big ? '#facc15' : '#ef4444';
+    hm.style.transform = `translate(-50%,-50%) scale(${big ? 1.45 : 1.08})`;
   }
-  others.forEach((r) => {
-    const row = document.createElement('div');
-    row.className = 'friend-row';
-    row.innerHTML = `
-      <div class="friend-info">
-        <span class="friend-name">${r.hostName} (Notte ${r.night})</span>
-        <span class="friend-code">${r.roomId} · ${r.count}/${r.max} giocatori</span>
-      </div>
-      <div class="friend-actions">
-        <button class="btn-green">Unisciti</button>
-      </div>
-    `;
-    row.querySelector('button').onclick = () => {
-      network.send({ type: 'JOIN_ROOM', roomId: r.roomId });
-    };
-    box.appendChild(row);
-  });
 }
 
-function appendChatMessage(author, text) {
-  const log = document.getElementById('chat-log');
-  const row = document.createElement('div');
-  row.style.marginBottom = '3px';
-  const strong = document.createElement('strong');
-  strong.style.color = '#facc15';
-  strong.textContent = `${author}: `;
-  const span = document.createElement('span');
-  span.textContent = text;
-  row.append(strong, span);
-  log.appendChild(row);
-  log.scrollTop = log.scrollHeight;
+function playWeaponSound(weaponId) {
+  if (weaponId === 'shotgun') playShotgunBlast();
+  else if (weaponId === 'double_barrel') playDoubleBarrelBlast();
+  else if (weaponId === 'auto_shotgun') playShotgunBlast();
+  else if (weaponId === 'rpg') playRPGLaunch();
+  else if (weaponId === 'smg') playSMGShot();
+  else if (weaponId === 'bow') playBowRelease();
+  else if (weaponId === 'dagger') playDaggerSlash();
+  else if (weaponId === 'knuckles') playKnucklesPunch();
+  else if (weaponId === 'bat') playBatCrack();
+  else if (weaponId === 'crowbar') playCrowbarSwing();
+  else if (weaponId === 'taser') playTaserZap();
+  else if (weaponId === 'flashbang') playFlashbangBoom();
+  else if (weaponId === 'emp') playEMPPulse();
+  else if (weaponId === 'decoy') playDecoyAlarm();
+  else if (weaponId === 'energy_drink') playEnergyDrinkPop();
+  else if (weaponId === 'medkit_bag' || weaponId === 'adrenaline') playMedkitUse();
+  else if (weaponId === 'ammo_pouch' || weaponId === 'battery_pack') playAmmoPickup();
+  else playTone(420, 0.1, 'triangle', 0.15);
 }
 
 // =========================================================
-// 4. ZERO-STUTTER MATCH LOADING & PRE-WARMING
+// COLLISION & MAP HELPERS
 // =========================================================
-let assetsPromise = null;
-
-function setLoadingProgress(pct, stageText) {
-  const fill = document.getElementById('load-bar-fill');
-  const lbl = document.getElementById('load-pct');
-  const stg = document.getElementById('load-stage');
-  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
-  if (fill) fill.style.width = `${clamped}%`;
-  if (lbl) lbl.textContent = `${clamped}%`;
-  if (stg && stageText) stg.textContent = stageText;
-}
-
-function ensureAssetsLoaded() {
-  if (!assetsPromise) {
-    assetsPromise = createAllTextures((pct) => {
-      if (isMatchLoading) setLoadingProgress(pct * 35, 'CARICAMENTO TEXTURE & VOLTI');
-    }).then((loadedTex) => {
-      TEX = loadedTex;
-      engine = new CalvanicoEngine(TEX);
-      minimap = new TacticalMinimap(document.getElementById('minimap-canvas'));
-      cctv = new LiveCCTVSystem(document.getElementById('cctv-canvas'));
-      buildCCTVButtons();
-      return loadedTex;
-    });
+function isSolidAt(x, z, crouching = false) {
+  const r = 0.34;
+  const pts = [
+    [x - r, z - r],
+    [x + r, z - r],
+    [x - r, z + r],
+    [x + r, z + r],
+  ];
+  for (const [px, pz] of pts) {
+    const ch = getTileAt(px, pz);
+    if (ch === '#') return true;
+    if (ch === 'V') {
+      if (!crouching) return true;
+      const col = Math.floor(px / TILE_SIZE);
+      const row = Math.floor(pz / TILE_SIZE);
+      const lx = px - (col + 0.5) * TILE_SIZE;
+      const lz = pz - (row + 0.5) * TILE_SIZE;
+      const isNS = isVentNorthSouth(col, row);
+      if (isNS ? Math.abs(lx) > 1.18 : Math.abs(lz) > 1.18) return true;
+    }
+    if (ch === 'a') {
+      const col = Math.floor(px / TILE_SIZE);
+      const row = Math.floor(pz / TILE_SIZE);
+      const lx = px - (col + 0.5) * TILE_SIZE;
+      const lz = pz - (row + 0.5) * TILE_SIZE;
+      const isNS = isVentNorthSouth(col, row);
+      // Narrow alley side masonry pillars sit at ±0.78m..±2.0m off-axis
+      if (isNS ? Math.abs(lx) > 0.72 : Math.abs(lz) > 0.72) return true;
+    }
+    if ((ch === 'R' || ch === 'B' || ch === 'G' || ch === 'E') && gameDoors[ch] && !gameDoors[ch].unlocked) {
+      return true;
+    }
   }
-  return assetsPromise;
+  return false;
 }
 
-function buildCCTVButtons() {
-  const row = document.getElementById('cctv-btn-row');
+function isInsideVentBounds(x, z) {
+  const r = 0.34;
+  const pts = [
+    [x, z],
+    [x - r, z - r],
+    [x + r, z - r],
+    [x - r, z + r],
+    [x + r, z + r],
+  ];
+  for (const [px, pz] of pts) {
+    if (getTileAt(px, pz) === 'V') return true;
+  }
+  return false;
+}
+
+function updateZoneLabel() {
+  const zl = $('zone-label');
+  if (!zl) return;
+  const g = worldToGrid(localPlayer.x, localPlayer.z);
+  const found = ZONES.find((z) => g.col >= z.c1 && g.col <= z.c2 && g.row >= z.r1 && g.row <= z.r2);
+  zl.textContent = found ? found.name : 'CORRIDOIO';
+}
+
+function rebuildCCTVButtons() {
+  const row = $('cctv-btn-row');
+  if (!row || !cctv) return;
   row.innerHTML = '';
-  CCTV_CAMERAS.forEach((c, idx) => {
+  CCTV_CAMERAS.forEach((cam, idx) => {
     const b = document.createElement('button');
-    b.className = 'cam-btn' + (idx === 0 ? ' active' : '');
-    b.textContent = `[${idx + 1}] CAM-0${idx + 1}`;
-    b.onclick = () => selectCCTVCamera(idx);
+    b.className = 'cctv-btn' + (idx === cctv.activeCamIndex ? ' active' : '');
+    b.textContent = cam.name.split(' ')[0];
+    b.title = cam.name;
+    b.onclick = () => {
+      cctv.setCamera(idx);
+      rebuildCCTVButtons();
+      playTone(640, 0.05, 'square', 0.09);
+    };
     row.appendChild(b);
   });
 }
 
-function selectCCTVCamera(idx) {
-  if (!cctv) return;
-  cctv.setCamera(idx);
-  const btns = document.querySelectorAll('#cctv-btn-row .cam-btn');
-  btns.forEach((b, i) => b.classList.toggle('active', i === cctv.activeCamIndex));
-  playTone(620, 0.05, 'sine', 0.12);
+// =========================================================
+// LOBBY & LOCKER UI SYNC
+// =========================================================
+function refreshSkinAndLockerUI() {
+  renderSkinGrid($('skin-selector'), profile.skin, (skinId) => {
+    profile.skin = skinId;
+    saveProfile();
+    refreshSkinAndLockerUI();
+    net?.send({ type: 'CHANGE_SKIN', skin: profile.skin, custom: profile.custom });
+    playTone(520, 0.06, 'sine', 0.1);
+  });
+  renderLockerUI({
+    skinsEl: $('locker-skins'),
+    hatsEl: $('locker-hats'),
+    glassesEl: $('locker-glasses'),
+    backsEl: $('locker-backs'),
+    colorsEl: $('locker-colors'),
+    profile,
+    onSelectSkin: (skinId) => {
+      profile.skin = skinId;
+      saveProfile();
+      refreshSkinAndLockerUI();
+      net?.send({ type: 'CHANGE_SKIN', skin: profile.skin, custom: profile.custom });
+      playTone(540, 0.06, 'sine', 0.1);
+    },
+    onSelectCustom: (newCustom) => {
+      profile.custom = sanitizeCustom(newCustom);
+      saveProfile();
+      refreshSkinAndLockerUI();
+      net?.send({ type: 'CHANGE_SKIN', skin: profile.skin, custom: profile.custom });
+      playTone(680, 0.06, 'triangle', 0.1);
+    },
+  });
 }
 
-let skipLoadResolver = null;
-async function playMatchLoadingThenEnter(initState) {
-  if (isMatchLoading) return;
-  isMatchLoading = true;
+function setLockerPanelOpen(open) {
+  lockerOpen = !!open;
+  const lp = $('locker-panel');
+  if (lp) lp.style.display = lockerOpen ? 'flex' : 'none';
+  if (engine) engine.setLockerPreview(lockerOpen, lockerAngle);
+  if (lockerOpen) refreshSkinAndLockerUI();
+}
 
-  const loadEl = document.getElementById('match-loading-screen');
-  const vid = document.getElementById('match-loading-video');
-  const skipBtn = document.getElementById('skip-load-btn');
-  const tipEl = document.getElementById('load-tip');
+function closeLobbyContextMenu() {
+  const menu = $('lobby-context-menu');
+  if (menu) {
+    menu.style.display = 'none';
+    menu.innerHTML = '';
+  }
+}
 
-  document.getElementById('lobby-ui').style.display = 'none';
-  document.getElementById('bottom-center-lobby').style.display = 'none';
-  document.getElementById('end-screen').style.display = 'none';
+function openLobbyContextMenu(member, clientX, clientY) {
+  const menu = $('lobby-context-menu');
+  if (!menu || !member || member.code === profile.code) {
+    closeLobbyContextMenu();
+    return;
+  }
+  const isFriend = socialState.friends.some((f) => f.code === member.code);
+  const isOutPending = socialState.outgoingRequests.some((r) => r.toCode === member.code);
+  const isInPending = socialState.incomingRequests.some((r) => r.fromCode === member.code);
 
-  loadEl.style.opacity = '1';
+  menu.innerHTML = '';
+  const head = document.createElement('div');
+  head.className = 'ctx-header';
+  head.innerHTML = `<span>${escapeHtml(member.name)}</span>${member.isHost ? '<span class="ctx-host-tag">★ HOST</span>' : ''}`;
+  menu.appendChild(head);
+
+  if (isFriend) {
+    const item = document.createElement('div');
+    item.className = 'ctx-info';
+    item.textContent = '✓ Già nei tuoi Amici';
+    menu.appendChild(item);
+  } else if (isInPending) {
+    const btn = document.createElement('button');
+    btn.className = 'ctx-item ctx-green';
+    btn.textContent = '🤝 Accetta Richiesta di Amicizia';
+    btn.onclick = () => {
+      net?.send({ type: 'FRIEND_ACCEPT', fromCode: member.code });
+      closeLobbyContextMenu();
+    };
+    menu.appendChild(btn);
+  } else if (isOutPending) {
+    const item = document.createElement('div');
+    item.className = 'ctx-info';
+    item.textContent = '⏳ Richiesta amicizia già inviata';
+    menu.appendChild(item);
+  } else {
+    const btn = document.createElement('button');
+    btn.className = 'ctx-item';
+    btn.textContent = '🤝 Invia Richiesta di Amicizia';
+    btn.onclick = () => {
+      net?.send({ type: 'FRIEND_REQUEST', toName: member.name });
+      closeLobbyContextMenu();
+    };
+    menu.appendChild(btn);
+  }
+
+  if (isHost && lobbyRoomState === 'lobby' && !member.isHost) {
+    const divLine = document.createElement('div');
+    divLine.className = 'ctx-sep';
+    menu.appendChild(divLine);
+    const hostBtn = document.createElement('button');
+    hostBtn.className = 'ctx-item ctx-gold';
+    hostBtn.textContent = '👑 Cedi Ruolo di Host';
+    hostBtn.onclick = () => {
+      net?.send({ type: 'TRANSFER_HOST', toCode: member.code });
+      closeLobbyContextMenu();
+    };
+    menu.appendChild(hostBtn);
+  }
+
+  menu.style.display = 'flex';
+  const mw = 230;
+  const mh = 150;
+  const left = Math.min(window.innerWidth - mw - 10, Math.max(10, clientX));
+  const top = Math.min(window.innerHeight - mh - 10, Math.max(10, clientY));
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+}
+
+function renderSocialUI() {
+  // Update tab badges
+  const reqCount = (socialState.incomingRequests || []).length;
+  const invCount = (socialState.pendingInvites || []).length;
+  const reqBadge = $('req-badge');
+  const invBadge = $('inv-badge');
+  if (reqBadge) {
+    reqBadge.textContent = String(reqCount);
+    reqBadge.style.display = reqCount > 0 ? 'inline-flex' : 'none';
+  }
+  if (invBadge) {
+    invBadge.textContent = String(invCount);
+    invBadge.style.display = invCount > 0 ? 'inline-flex' : 'none';
+  }
+
+  // 1. Mutual Friends list (invite allowed for ANY lobby member!)
+  const listEl = $('friends-list');
+  if (listEl) {
+    listEl.innerHTML = '';
+    const friends = socialState.friends || [];
+    if (friends.length === 0) {
+      listEl.innerHTML =
+        '<div class="social-empty">Nessun amico ancora. Cerca un nickname sopra o fai tasto destro su un compagno: apparirà qui solo dopo che avrà accettato!</div>';
+    } else {
+      friends.forEach((f) => {
+        const dot = f.online ? (f.inGame ? 'dot-ingame' : 'dot-online') : 'dot-offline';
+        const sub = f.online ? (f.inGame ? 'In Partita' : 'Online · In Lobby') : 'Offline';
+        const inMyRoom = lobbyMembers.some((m) => m.code === f.code);
+        const canInvite = f.online && !f.inGame && !inMyRoom && lobbyRoomState === 'lobby' && lobbyMembers.length < 8;
+        const canJoin = f.online && !f.inGame && !inMyRoom;
+        const row = document.createElement('div');
+        row.className = 'friend-row';
+        row.innerHTML = `
+          <div class="friend-info">
+            <span class="friend-name"><span class="${dot}"></span> ${escapeHtml(f.name)}</span>
+            <span class="friend-sub">${inMyRoom ? 'Nella tua squadra' : sub}</span>
+          </div>
+          <div class="friend-actions">
+            ${canInvite ? '<button class="btn-green act-inv">Invita</button>' : ''}
+            ${canJoin ? '<button class="btn-blue act-join">Entra</button>' : ''}
+            <button class="btn-dark act-del" title="Rimuovi amico">✕</button>
+          </div>
+        `;
+        const inv = row.querySelector('.act-inv');
+        if (inv) {
+          inv.onclick = () => {
+            net?.send({ type: 'INVITE', toName: f.name, toCode: f.code });
+          };
+        }
+        const jn = row.querySelector('.act-join');
+        if (jn) jn.onclick = () => net?.send({ type: 'JOIN_ROOM', roomId: f.roomId || f.code });
+        row.querySelector('.act-del').onclick = () => {
+          net?.send({ type: 'FRIEND_REMOVE', code: f.code });
+          showToast(`${f.name} rimosso dagli amici.`, '#94a3b8');
+        };
+        listEl.appendChild(row);
+      });
+    }
+  }
+
+  // 2. Incoming & Outgoing Friend Requests
+  const inEl = $('incoming-req-list');
+  if (inEl) {
+    inEl.innerHTML = '';
+    const inc = socialState.incomingRequests || [];
+    if (inc.length === 0) {
+      inEl.innerHTML = '<div class="social-empty">Nessuna richiesta di amicizia in arrivo.</div>';
+    } else {
+      inc.forEach((r) => {
+        const row = document.createElement('div');
+        row.className = 'friend-row req-row';
+        row.innerHTML = `
+          <div class="friend-info">
+            <span class="friend-name">${escapeHtml(r.fromName)}</span>
+            <span class="friend-sub">Vuole aggiungerti agli amici</span>
+          </div>
+          <div class="friend-actions">
+            <button class="btn-green act-acc">Accetta</button>
+            <button class="btn-red act-dec">✕</button>
+          </div>
+        `;
+        row.querySelector('.act-acc').onclick = () => {
+          net?.send({ type: 'FRIEND_ACCEPT', fromCode: r.fromCode });
+        };
+        row.querySelector('.act-dec').onclick = () => {
+          net?.send({ type: 'FRIEND_DECLINE', fromCode: r.fromCode });
+        };
+        inEl.appendChild(row);
+      });
+    }
+  }
+
+  const outEl = $('outgoing-req-list');
+  if (outEl) {
+    outEl.innerHTML = '';
+    const out = socialState.outgoingRequests || [];
+    if (out.length === 0) {
+      outEl.innerHTML = '<div class="social-empty">Nessuna richiesta inviata in sospeso.</div>';
+    } else {
+      out.forEach((r) => {
+        const row = document.createElement('div');
+        row.className = 'friend-row';
+        row.innerHTML = `
+          <div class="friend-info">
+            <span class="friend-name">${escapeHtml(r.toName)}</span>
+            <span class="friend-sub">In attesa di risposta…</span>
+          </div>
+          <span class="pill-pending">Inviata</span>
+        `;
+        outEl.appendChild(row);
+      });
+    }
+  }
+
+  // 3. Pending Squad Invites tab
+  const invEl = $('invites-list');
+  if (invEl) {
+    invEl.innerHTML = '';
+    const invs = socialState.pendingInvites || [];
+    if (invs.length === 0) {
+      invEl.innerHTML = '<div class="social-empty">Nessun invito in squadra ricevuto. Solo i tuoi amici possono invitarti!</div>';
+    } else {
+      invs.forEach((inv) => {
+        const row = document.createElement('div');
+        row.className = 'friend-row inv-row';
+        row.innerHTML = `
+          <div class="friend-info">
+            <span class="friend-name">${escapeHtml(inv.fromName)} ti invita!</span>
+            <span class="friend-sub">Host: ${escapeHtml(inv.hostName)} · Notte ${inv.night} · <span class="mono-num">${inv.count}/${inv.max || 8}</span></span>
+          </div>
+          <div class="friend-actions">
+            <button class="btn-green act-acc">Entra</button>
+            <button class="btn-dark act-dec">✕</button>
+          </div>
+        `;
+        row.querySelector('.act-acc').onclick = () => {
+          net?.send({ type: 'JOIN_ROOM', roomId: inv.roomId });
+        };
+        row.querySelector('.act-dec').onclick = () => {
+          net?.send({ type: 'INVITE_DECLINED', roomId: inv.roomId, toCode: inv.fromCode });
+        };
+        invEl.appendChild(row);
+      });
+    }
+  }
+
+  // Refresh Online list button states if visible
+  if (onlinePlayers.length > 0) {
+    renderOnlinePlayersList({
+      containerEl: $('online-list'),
+      players: onlinePlayers,
+      friends: socialState.friends,
+      outgoingRequests: socialState.outgoingRequests,
+      incomingRequests: socialState.incomingRequests,
+      localCode: profile.code,
+      onAddFriend: (name) => {
+        net?.send({ type: 'FRIEND_REQUEST', toName: name });
+      },
+    });
+  }
+}
+
+function renderLobbyState() {
+  $('my-nick-display').textContent = profile.name;
+  $('squad-count').textContent = String(lobbyMembers.length);
+
+  const squadEl = $('squad-list');
+  squadEl.innerHTML = '';
+  const teamStillInMatch = lobbyRoomState === 'playing' && lobbyMembers.some((m) => m.inMatch);
+  lobbyMembers.forEach((m) => {
+    const div = document.createElement('div');
+    const isPlayingNow = !!m.inMatch && lobbyRoomState === 'playing';
+    const isMe = m.code === profile.code;
+    div.className = 'squad-member' + (isPlayingNow ? ' in-match' : '') + (!isMe ? ' ctx-enabled' : '');
+    const clr = Array.isArray(m.clearedNights) && m.clearedNights.length > 0
+      ? `Notti superate: ${m.clearedNights.join(', ')}`
+      : 'Nessuna notte completata';
+    const badgeHtml = isPlayingNow
+      ? '<span class="badge badge-inmatch">IN PARTITA</span>'
+      : `<span class="badge ${m.ready || m.isHost ? 'badge-ready' : 'badge-wait'}">${m.ready || m.isHost ? 'PRONTO' : 'IN ATTESA'}</span>`;
+    div.innerHTML = `
+      <div>
+        <strong>${escapeHtml(m.name)}</strong>${isMe ? ' <span style="color:#38bdf8; font-size:0.7rem;">(Tu)</span>' : ''} ${m.isHost ? '<span style="color:#f5c518; font-size:0.72rem;">★ HOST</span>' : ''}
+        <div style="font-size:0.68rem; color:#94a3b8;">${escapeHtml(clr)}</div>
+      </div>
+      ${badgeHtml}
+    `;
+    if (!isMe) {
+      div.title = 'Tasto destro per Amicizia o Cedi Host';
+      div.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openLobbyContextMenu(m, e.clientX, e.clientY);
+      });
+    }
+    squadEl.appendChild(div);
+  });
+
+  const gKey = getGroupKeyFromMembers(lobbyMembers);
+  const gClr = profile.groupCleared[gKey] || [];
+  const pb = $('progress-badge');
+  if (pb) {
+    pb.textContent =
+      gClr.length > 0
+        ? `Progressi gruppo: Notti superate ${gClr.join(', ')}`
+        : `Progressi personali: ${profile.clearedNights.length > 0 ? 'Notti ' + profile.clearedNights.join(', ') : 'Nessuna notte completata'}`;
+  }
+
+  $('leave-lobby-btn').style.display = lobbyMembers.length > 1 || !isHost ? 'block' : 'none';
+  $('start-btn').style.display = isHost && !teamStillInMatch ? 'inline-block' : 'none';
+  $('ready-btn').style.display = !isHost ? 'inline-block' : 'none';
+  renderSocialUI();
+
+  const matchBanner = $('lobby-match-banner');
+  const spectateBtn = $('spectate-match-btn');
+  if (matchBanner) matchBanner.style.display = teamStillInMatch ? 'block' : 'none';
+  if (spectateBtn) spectateBtn.style.display = teamStillInMatch ? 'inline-block' : 'none';
+
+  const me = lobbyMembers.find((m) => m.code === profile.code);
+  if (me && !isHost) {
+    $('ready-btn').disabled = teamStillInMatch;
+    $('ready-btn').style.opacity = teamStillInMatch ? '0.45' : '1';
+    $('ready-btn').textContent = teamStillInMatch
+      ? '⏳ PRONTO BLOCCATO (SQUADRA IN PARTITA)'
+      : me.ready
+        ? '✓ PRONTO (annulla)'
+        : 'SEGNA PRONTO';
+  }
+
+  populateNightSelect({
+    selectEl: $('night-select'),
+    hintEl: $('night-lock-hint'),
+    roomSettings,
+    members: lobbyMembers,
+    groupClearedMap: profile.groupCleared,
+    isHost,
+  });
+
+  // Auto-clamp selected night if Host's squad hasn't unlocked it
+  const chosenNight = parseInt($('night-select').value, 10) || 1;
+  if (isHost && chosenNight !== roomSettings.night) {
+    roomSettings.night = chosenNight;
+    net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+  }
+
+  $('difficulty-select').value = roomSettings.difficulty || 'normal';
+  $('difficulty-select').disabled = !isHost;
+  $('ff-chk').checked = !!roomSettings.friendlyFire;
+  $('ff-chk').disabled = !isHost;
+  $('public-room-chk').checked = !!roomSettings.publicRoom;
+  $('public-room-chk').disabled = !isHost;
+
+  renderRosterCards($('roster-grid'), roomSettings.activeEntities, isHost, (id) => {
+    const set = new Set(roomSettings.activeEntities);
+    if (set.has(id)) {
+      if (set.size <= 1) {
+        showToast('Serve almeno 1 animatronic attivo!', '#ef4444');
+        return;
+      }
+      set.delete(id);
+    } else {
+      set.add(id);
+    }
+    roomSettings.activeEntities = Array.from(set);
+    net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+    renderLobbyState();
+  });
+
+  if (engine && screen === 'lobby') {
+    engine.rebuildLobbyAvatars(lobbyMembers, profile.code);
+  }
+}
+
+// =========================================================
+// 30-SECOND PRE-MATCH ARMORY DRAFT
+// =========================================================
+function openDraftScreen(sec, settings) {
+  if (settings) roomSettings = { ...roomSettings, ...settings };
+  draftActive = true;
+  draftSeconds = sec ?? DRAFT_DURATION_SEC;
+  draftLocalLocked = false;
+  draftReadySet = new Set();
+  screen = 'draft';
+  setLockerPanelOpen(false);
+  $('lobby-ui').style.display = 'none';
+  $('bottom-center-lobby').style.display = 'none';
+  $('end-screen').style.display = 'none';
+  $('draft-screen').style.display = 'flex';
+  $('draft-ready-btn').disabled = false;
+  $('draft-ready-btn').textContent = '✓ PRONTO AL TURNO';
+  updateDraftDisplay();
+  playDraftTick(false);
+}
+
+function updateDraftDisplay() {
+  const timerEl = $('draft-timer');
+  if (timerEl) {
+    timerEl.textContent = `${Math.max(0, draftSeconds)}s`;
+    timerEl.style.color = draftSeconds <= 5 ? '#ef4444' : '#f5c518';
+  }
+  renderDraftUI({
+    equippedBarEl: $('draft-equipped-bar'),
+    weaponsGridEl: $('draft-weapons-grid'),
+    utilityGridEl: $('draft-utility-grid'),
+    itemGridEl: $('draft-item-grid'),
+    weaponsCountEl: $('draft-weapons-count'),
+    utilityCountEl: $('draft-utility-count'),
+    itemCountEl: $('draft-item-count'),
+    metaEl: $('draft-meta'),
+    loadoutCfg: profile.loadoutCfg,
+    roomSettings,
+    locked: draftLocalLocked,
+    onToggleWeapon: (id) => {
+      const w = [...profile.loadoutCfg.weapons];
+      const idx = w.indexOf(id);
+      if (idx !== -1) {
+        if (w.length <= 1) return;
+        w.splice(idx, 1);
+      } else {
+        if (w.length >= 2) w.shift();
+        w.push(id);
+      }
+      profile.loadoutCfg = sanitizeLoadoutConfig({ ...profile.loadoutCfg, weapons: w });
+      saveProfile();
+      playTone(560, 0.05, 'triangle', 0.1);
+      updateDraftDisplay();
+    },
+    onSelectUtility: (id) => {
+      profile.loadoutCfg = sanitizeLoadoutConfig({ ...profile.loadoutCfg, utility: id });
+      saveProfile();
+      playTone(620, 0.05, 'triangle', 0.1);
+      updateDraftDisplay();
+    },
+    onSelectItem: (id) => {
+      profile.loadoutCfg = sanitizeLoadoutConfig({ ...profile.loadoutCfg, item: id });
+      saveProfile();
+      playTone(700, 0.05, 'triangle', 0.1);
+      updateDraftDisplay();
+    },
+  });
+  renderDraftSquadStatus($('draft-squad-status'), lobbyMembers, draftReadySet);
+}
+
+function beginHostDraft() {
+  if (!isHost) return;
+  const check = isNightUnlockedForSquad(roomSettings.night, lobbyMembers, profile.groupCleared);
+  if (!check.unlocked) {
+    showToast(`Notte ${roomSettings.night} bloccata! ${check.reason}`, '#ef4444');
+    return;
+  }
+  const notReady = lobbyMembers.filter((m) => !m.isHost && !m.ready);
+  if (notReady.length > 0) {
+    showToast(`Aspetta che siano pronti: ${notReady.map((m) => m.name).join(', ')}`, '#f59e0b');
+    return;
+  }
+  if (draftTimerInterval) clearInterval(draftTimerInterval);
+  openDraftScreen(DRAFT_DURATION_SEC, roomSettings);
+  net.send({ type: 'DRAFT_START', seconds: DRAFT_DURATION_SEC, settings: roomSettings });
+
+  draftTimerInterval = setInterval(() => {
+    if (!draftActive) {
+      clearInterval(draftTimerInterval);
+      draftTimerInterval = null;
+      return;
+    }
+    draftSeconds--;
+    net.send({ type: 'DRAFT_TICK', seconds: draftSeconds, readyCodes: Array.from(draftReadySet) });
+    if (draftSeconds <= 5 && draftSeconds > 0) playDraftTick(true);
+    updateDraftDisplay();
+    if (draftSeconds <= 0) {
+      clearInterval(draftTimerInterval);
+      draftTimerInterval = null;
+      launchHostMatchAfterDraft();
+    }
+  }, 1000);
+}
+
+function checkAllDraftReady() {
+  if (!isHost || !draftActive) return;
+  const allReady = lobbyMembers.every((m) => draftReadySet.has(m.code));
+  if (allReady) {
+    if (draftTimerInterval) {
+      clearInterval(draftTimerInterval);
+      draftTimerInterval = null;
+    }
+    launchHostMatchAfterDraft();
+  }
+}
+
+// =========================================================
+// MATCH LOADING & WORLD PREP
+// =========================================================
+async function runSmoothLoadingAndStart(initState, spectateOnly = false) {
+  draftActive = false;
+  setIngameMenuOpen(false);
+  $('draft-screen').style.display = 'none';
+  $('lobby-ui').style.display = 'none';
+  $('bottom-center-lobby').style.display = 'none';
+  $('end-screen').style.display = 'none';
+  $('hud').style.display = 'none';
+
+  screen = 'loading';
+  skipLoadingNow = false;
+  const loadEl = $('match-loading-screen');
+  const vid = $('match-loading-video');
+  const fill = $('load-bar-fill');
+  const pct = $('load-pct');
+  const stage = $('load-stage');
+  const tip = $('load-tip');
+  const skipBtn = $('skip-load-btn');
+
   loadEl.style.display = 'flex';
   skipBtn.style.display = 'none';
-  tipEl.textContent = SURVIVAL_TIPS[Math.floor(Math.random() * SURVIVAL_TIPS.length)];
-  setLoadingProgress(10, 'CONNESSIONE AL SISTEMA CALVANICO');
-
-  try {
+  tip.textContent = SURVIVAL_TIPS[Math.floor(Math.random() * SURVIVAL_TIPS.length)];
+  if (vid) {
     vid.currentTime = 0;
-    vid.muted = getMuted();
-    await vid.play().catch(() => {
-      vid.muted = true;
-      return vid.play().catch(() => {});
-    });
-  } catch {}
+    vid.play().catch(() => {});
+  }
 
-  await ensureAssetsLoaded();
-  setLoadingProgress(45, 'COSTRUZIONE ISTITUTO & ANIMATRONIC 3D');
+  const setProg = (p, txt) => {
+    fill.style.width = `${p}%`;
+    pct.textContent = `${p}%`;
+    stage.textContent = txt;
+  };
+
+  setProg(18, spectateOnly ? `CONNESSIONE SPETTATORE NOTTE ${initState.night}...` : `CARICAMENTO MAPPA NOTTE ${initState.night}...`);
   await new Promise((r) => requestAnimationFrame(r));
 
-  // Build world & set camera BEFORE revealing canvas so zero hitches occur on entry!
-  prepareGameWorld(initState);
-  setLoadingProgress(75, 'PRE-COMPILAZIONE SHADER & LUCI GPU');
+  prepareGameWorld(initState, spectateOnly);
+  setProg(55, 'COSTRUZIONE ARREDI, LUCI E ANIMATRONIC 3D...');
+  await new Promise((r) => requestAnimationFrame(r));
 
+  setProg(82, 'PRE-COMPILAZIONE SHADER ANTI-SCATTI...');
   await engine.prewarmWorld();
-  setLoadingProgress(100, 'TURNO PRONTO!');
+  setProg(100, spectateOnly ? 'MODALITÀ SPETTATORE PRONTA!' : 'SISTEMA PRONTO — BUON TURNO!');
   skipBtn.style.display = 'inline-block';
 
-  await new Promise((resolve) => {
-    skipLoadResolver = resolve;
-    setTimeout(resolve, 950);
-  });
-  skipLoadResolver = null;
+  const startWait = performance.now();
+  while (performance.now() - startWait < (spectateOnly ? 550 : 1150) && !skipLoadingNow) {
+    await new Promise((r) => setTimeout(r, 40));
+  }
 
-  // Reveal pre-warmed game smoothly
-  activateLoadedGame();
-  loadEl.style.opacity = '0';
-  await new Promise((r) => setTimeout(r, 260));
-  vid.pause();
+  if (vid) vid.pause();
   loadEl.style.display = 'none';
-  loadEl.style.opacity = '1';
-  isMatchLoading = false;
-}
-
-function enterLobbyScreen() {
-  currentScreen = 'lobby';
-  document.getElementById('splash-screen').style.display = 'none';
-  document.getElementById('login-screen').style.display = 'none';
-  document.getElementById('lobby-ui').style.display = 'flex';
-  document.getElementById('bottom-center-lobby').style.display = 'flex';
-  populateNightSelect();
-  renderSkinButtons();
-  renderFriends();
-  renderRosterCards();
-  lobbyMembers = [
-    { code: profile.code, name: profile.nickname, skin: profile.skin, ready: true, isHost: true },
-  ];
-  roomId = profile.code;
-  updateLobbyUI();
-  if (engine) engine.rebuildLobbyAvatars(lobbyMembers);
-  network.connect({ code: profile.code, name: profile.nickname, skin: profile.skin });
-
-  setInterval(() => {
-    if (currentScreen === 'lobby' && network.connected && profile.friends.length > 0) {
-      network.send({ type: 'CHECK_ONLINE', codes: profile.friends.map((f) => f.code) });
-    }
-  }, 8000);
-}
-
-// =========================================================
-// 5. LOGICA PARTITA, COMBATTIMENTO, SANGUE & MECCANICHE CO-OP
-// =========================================================
-function createInitialGameState() {
-  const sp = findTile('P');
-  const k1 = findTile('1');
-  const k2 = findTile('2');
-  const k3 = findTile('3');
-  const fuseTiles = findAllTiles('F');
-
-  const spawnC = tileCenter(sp.col, sp.row);
-  const playersObj = {};
-  lobbyMembers.forEach((m, idx) => {
-    playersObj[m.code] = {
-      code: m.code,
-      name: m.name,
-      skin: m.skin || 'guard',
-      x: spawnC.x + ((idx % 2) - 0.5) * 0.9,
-      z: spawnC.z + (Math.floor(idx / 2) - 0.5) * 0.9,
-      vx: 0,
-      vz: 0,
-      yaw: 0,
-      hp: 100,
-      flashlight: true,
-      sprinting: false,
-      crouching: false,
-      hiding: false,
-      holdingBreath: false,
-      noise: 0,
-      alive: true,
-      downed: false,
-      bleedout: 35,
-      invulnTimer: 4.0,
-      killerId: null,
-    };
-  });
-
-  const fusesObj = {};
-  fuseTiles.forEach((ft, idx) => {
-    const c = tileCenter(ft.col, ft.row);
-    fusesObj[`f${idx}`] = {
-      id: `f${idx}`,
-      col: ft.col,
-      row: ft.row,
-      x: c.x,
-      z: c.z - 1.75,
-      ry: 0,
-      fixed: false,
-    };
-  });
-
-  const entIds =
-    roomSettings.activeEntities && roomSettings.activeEntities.length > 0
-      ? roomSettings.activeEntities
-      : ['gaudieri', 'ziobenni'];
-
-  return {
-    keys: {
-      red: { id: 'red', label: 'Chiave Rossa', collected: false, ...tileCenter(k1.col, k1.row) },
-      blue: { id: 'blue', label: 'Chiave Blu', collected: false, ...tileCenter(k2.col, k2.row) },
-      gold: { id: 'gold', label: "Chiave d'Oro", collected: false, ...tileCenter(k3.col, k3.row) },
-    },
-    doors: {
-      R: { id: 'R', requiredKey: 'red', unlocked: false, ...findTile('R') },
-      B: { id: 'B', requiredKey: 'blue', unlocked: false, ...findTile('B') },
-      E: { id: 'E', requiredKey: 'gold', unlocked: false, requiresPower: true, ...findTile('E') },
-    },
-    fuses: fusesObj,
-    batteries: BATTERY_SPOTS.map((b) => ({ ...b, available: true, respawnTimer: 0 })),
-    coffees: COFFEE_SPOTS.map((c) => ({ ...c, available: true, respawnTimer: 0 })),
-    ammos: AMMO_SPOTS.map((a) => ({ ...a, available: true, respawnTimer: 0 })),
-    medkits: MEDKIT_SPOTS.map((m) => ({ ...m, available: true, respawnTimer: 0 })),
-    traps: {},
-    entities: entIds.map((id) => createEntityState(id)),
-    players: playersObj,
-  };
-}
-
-function startHostGame() {
-  const initState = createInitialGameState();
-  network.send({ type: 'START_GAME', initState });
-  playMatchLoadingThenEnter(initState);
-}
-
-let lastTeamHtml = '';
-let lastPromptText = '';
-let lastNoiseBucket = -1;
-let lastStaminaPct = -1;
-let lastBatPct = -1;
-let lastHpPct = -1;
-let lastCrouchLabel = '';
-let lastStunLabel = '';
-let lastDecoyLabel = '';
-let lastTauntLabel = '';
-
-function prepareGameWorld(initState) {
+  $('hud').style.display = 'block';
+  screen = 'game';
   gameStatus = 'playing';
-  gameKeys = initState.keys;
-  gameDoors = initState.doors;
+
+  // Pointer Lock requires a direct user gesture; show the click-to-resume banner for active players
+  const pb = $('pause-banner');
+  if (pb) pb.style.display = !spectateOnly && !pointerLocked ? 'block' : 'none';
+
+  if (spectateOnly) {
+    addFeed('👁️ Modalità Spettatore attiva — stai osservando la squadra in partita. Premi [P] per il menu.', '#38bdf8');
+  } else {
+    addFeed(
+      `🔦 Notte ${initState.night} avviata (${(GAME_DIFFICULTIES[initState.difficulty] || GAME_DIFFICULTIES.normal).label}) · Fuoco Amico ${initState.friendlyFire ? 'ATTIVO' : 'OFF'}!`,
+      '#f5c518'
+    );
+  }
+}
+
+function prepareGameWorld(initState, spectateOnly = false) {
+  setActiveNightMap(initState.night || roomSettings.night || 1);
+  roomSettings.night = initState.night || roomSettings.night;
+  roomSettings.difficulty = initState.difficulty || roomSettings.difficulty;
+  roomSettings.friendlyFire = !!initState.friendlyFire;
+
+  gameKeys = initState.keys || {};
+  gameDoors = initState.doors || {};
   gameFuses = initState.fuses || {};
   gameBatteries = initState.batteries || [];
   gameCoffees = initState.coffees || [];
   gameAmmos = initState.ammos || [];
   gameMedkits = initState.medkits || [];
+  gameProps = initState.props || {};
   gameTraps = initState.traps || {};
-  gameEntities = initState.entities || [];
-  gamePlayers = initState.players;
-  activePings = [];
-  activeDecoys = [];
-  radarPingMap.clear();
-  matchStartTime = performance.now();
-  matchStats = { hits: 0, kos: 0, revives: 0 };
-  lastKillerId = 'gaudieri';
-  bloodFlash = 0;
-  camShake = 0;
-  spectatorIndex = 0;
+  gameDecoys = initState.decoys || [];
+  clientPlayers = initState.players || {};
+  clientEntities = initState.entities || [];
+  matchStartedAt = initState.startedAt || Date.now();
+  lastFixedFusesCount = Object.values(gameFuses).filter((f) => f.fixed).length;
 
-  lastTeamHtml = '';
-  lastPromptText = '';
-  lastNoiseBucket = -1;
-  lastHpPct = -1;
+  const me = clientPlayers[profile.code];
+  const spTile = tileCenter(1, 1);
+  localPlayer.x = me ? me.x : spTile.x;
+  localPlayer.z = me ? me.z : spTile.z;
+  localPlayer.yaw = 0;
+  localPlayer.pitch = 0;
+  localPlayer.alive = !spectateOnly;
+  localPlayer.downed = false;
+  localPlayer.bleedout = 28;
+  localPlayer.hp = spectateOnly ? 0 : 100;
+  localPlayer.selfRevives = 1;
+  localPlayer.caughtBy = null;
+  localPlayer.crouching = false;
+  localPlayer.hiding = false;
+  localPlayer.flashOn = !spectateOnly;
+  localPlayer.battery = 100;
+  localPlayer.stamina = 100;
+  localPlayer.breath = 100;
+  localPlayer.noise = 0;
+  localPlayer.speedBoostUntil = 0;
+  localPlayer.heldPropId = null;
+  localPlayer.heldPropType = null;
+
+  inLocker = false;
+  lockerRef = null;
+  tabletOpen = false;
+  ingameMenuOpen = false;
+  $('tablet-overlay').style.display = 'none';
+  $('locker-overlay').style.display = 'none';
+  $('downed-banner').style.display = 'none';
+  $('spectator-hud').style.display = spectateOnly ? 'block' : 'none';
+  $('jumpscare-hud').style.display = 'none';
+  $('held-prop-hud').style.display = 'none';
+  $('ingame-menu-overlay').style.display = 'none';
+
+  activeLoadout = getLoadoutArray(profile.loadoutCfg);
+  activeSlot = 0;
+  localAmmo = buildStartAmmoMap(activeLoadout, roomSettings.night, roomSettings.difficulty);
+  weaponCooldowns = {};
+  pingCooldownUntil = 0;
+  bloodFlash = 0;
+  screenShake = 0;
+  jumpscareEndAt = 0;
 
   engine.lobbyGroup.visible = false;
   engine.gameGroup.visible = true;
-  engine.scene.fog = new THREE.FogExp2(0x05050a, 0.045);
-  engine.stopJumpscare();
+  engine.setLockerPreview(false);
   engine.buildGameWorld(initState, profile.code);
+  engine.setActiveWeapon(activeLoadout[activeSlot]);
+
   minimap.reset();
+  cctv.setCamera(0);
+  rebuildCCTVButtons();
 
-  fastTickSeq = 0;
-  lastFastTickSeq = 0;
-  worldDirty = true;
-  lastWorldSyncAt = performance.now();
-
-  const me = gamePlayers[profile.code];
-  localPlayer = createDefaultLocalPlayer(me ? me.x : 6, me ? me.z : 6);
-  engine.camera.position.set(localPlayer.x, localPlayer.y, localPlayer.z);
-  engine.camera.rotation.set(0, 0, 0);
-  engine.setActiveWeapon('flashlight');
-
-  syncRemotePlayerMeshes();
-  syncGameVisuals();
-  updateWeaponHotbarUI();
+  renderObjectivesHUD($('objectives-list'), gameKeys, gameDoors, gameFuses);
+  renderTeamHUD($('team-status'), clientPlayers, profile.code);
+  refreshHotbar(performance.now());
+  updateZoneLabel();
 }
 
-function activateLoadedGame() {
-  currentScreen = 'game';
-  document.getElementById('lobby-ui').style.display = 'none';
-  document.getElementById('bottom-center-lobby').style.display = 'none';
-  document.getElementById('end-screen').style.display = 'none';
-  document.getElementById('jumpscare-hud').style.display = 'none';
-  document.getElementById('locker-overlay').style.display = 'none';
-  document.getElementById('tablet-overlay').style.display = 'none';
-  document.getElementById('downed-banner').style.display = 'none';
-  document.getElementById('spectator-hud').style.display = 'none';
-  document.getElementById('danger-vignette').style.opacity = '0';
-  document.getElementById('blood-overlay').style.opacity = '0';
-  document.getElementById('hud').style.display = 'block';
-  document.getElementById('feed').innerHTML = '';
-
-  safeLockPointer(engine.renderer.domElement);
-  addFeed('Trova le 3 Chiavi, ripara i 2 Quadri (F) e usa [1-4] per difenderti!', 'door');
-
-  if (isHost) {
-    if (hostLoopStop) hostLoopStop();
-    hostLoopStop = createUnthrottledTicker(hostGameTick, 50);
-  }
+function launchHostMatchAfterDraft() {
+  if (!isHost) return;
+  hostState = createInitialGameState(lobbyMembers, roomSettings);
+  net.send({ type: 'START_GAME', initState: hostState, settings: roomSettings });
+  startHostSimulationLoops();
+  runSmoothLoadingAndStart(hostState);
 }
 
-function exitGameToLobby() {
-  currentScreen = 'lobby';
-  if (hostLoopStop) {
-    hostLoopStop();
-    hostLoopStop = null;
-  }
-  if (document.pointerLockElement) document.exitPointerLock();
-
-  engine.clearGameWorld();
-  engine.stopJumpscare();
-  engine.flashlight.intensity = 0;
-  engine.flashVolCone.visible = false;
-  Object.values(engine.weaponVMs).forEach((vm) => {
-    vm.group.visible = false;
-  });
-  document.getElementById('threat-arc').style.opacity = '0';
-  engine.gameGroup.visible = false;
-  engine.lobbyGroup.visible = true;
-  engine.scene.fog = new THREE.FogExp2(0x05050a, 0.042);
-
-  document.getElementById('hud').style.display = 'none';
-  document.getElementById('end-screen').style.display = 'none';
-  document.getElementById('jumpscare-hud').style.display = 'none';
-  document.getElementById('locker-overlay').style.display = 'none';
-  document.getElementById('tablet-overlay').style.display = 'none';
-  document.getElementById('downed-banner').style.display = 'none';
-  document.getElementById('spectator-hud').style.display = 'none';
-  document.getElementById('danger-vignette').style.opacity = '0';
-  document.getElementById('blood-overlay').style.opacity = '0';
-  document.getElementById('lobby-ui').style.display = 'flex';
-  document.getElementById('bottom-center-lobby').style.display = 'flex';
-  updateLobbyUI();
-  engine.rebuildLobbyAvatars(lobbyMembers);
+// =========================================================
+// HOST AUTHORITATIVE SIMULATION & NETWORK BROADCASTS
+// =========================================================
+function hostEmitEvent(msg, color = '#f5c518') {
+  addFeed(msg, color);
+  net.send({ type: 'GAME_EVENT', msg, color });
 }
 
-function areAllFusesFixed() {
-  const list = Object.values(gameFuses);
-  return list.length === 0 || list.every((f) => f.fixed);
-}
-
-function broadcastEvent(ev) {
-  handleGameEvent(ev);
-  if (isHost) network.send(ev);
-}
-
-function broadcastBlood(x, y, z, scale = 1.0, isOil = false, count = 14) {
-  if (engine) {
-    engine.spawnBloodDecal(x, 0.02, z, 'floor', scale, isOil);
-    engine.spawnImpactBurst(x, y, z, isOil ? 0x26121a : 0xb91c1c, count);
-  }
-  if (isHost) {
-    network.send({ type: 'BLOOD_EVENT', x, y, z, scale, isOil, count });
-  }
-}
-
-function triggerHitmarker(isKO = false) {
-  const hm = document.getElementById('hitmarker');
-  if (!hm) return;
-  hm.classList.remove('ko');
-  if (isKO) hm.classList.add('ko');
-  hm.classList.add('show');
-  hitmarkerTimer = isKO ? 0.42 : 0.2;
-}
-
-function selectWeapon(weaponId) {
-  if (!WEAPONS[weaponId] || localPlayer.downed || !localPlayer.alive) return;
-  localPlayer.weaponId = weaponId;
-  if (engine) engine.setActiveWeapon(weaponId);
-  updateWeaponHotbarUI();
-  playTone(520, 0.04, 'triangle', 0.1);
-}
-
-function updateWeaponHotbarUI() {
-  document.querySelectorAll('#weapon-hotbar .wp-slot').forEach((slot) => {
-    slot.classList.toggle('active', slot.dataset.weapon === localPlayer.weaponId);
-  });
-  const tEl = document.getElementById('ammo-taser');
-  const sEl = document.getElementById('ammo-shotgun');
-  const trEl = document.getElementById('ammo-trap');
-  if (tEl) tEl.textContent = `${localPlayer.ammo.taser}/${WEAPONS.taser.maxAmmo}`;
-  if (sEl) sEl.textContent = `${localPlayer.ammo.shotgun}/${WEAPONS.shotgun.maxAmmo}`;
-  if (trEl) trEl.textContent = `${localPlayer.ammo.trap}/${WEAPONS.trap.maxAmmo}`;
-}
-
-function fireLocalWeapon() {
-  if (
-    currentScreen !== 'game' ||
-    gameStatus !== 'playing' ||
-    !localPlayer.alive ||
-    localPlayer.downed ||
-    localPlayer.hidingLockerId !== -1 ||
-    localPlayer.tabletOpen ||
-    localPlayer.jumpscareTimer > 0
-  ) {
-    return;
-  }
-  if (localPlayer.weaponCd > 0) return;
-
-  const wId = localPlayer.weaponId;
-  const spec = WEAPONS[wId];
-  if (!spec) return;
-
-  if (wId === 'trap') {
-    if (localPlayer.ammo.trap <= 0) {
-      showToast('Nessuna Trappola! Raccogli Casse Munizioni.', '#ef4444');
-      return;
-    }
-    const tx = localPlayer.x - Math.sin(localPlayer.yaw) * 1.45;
-    const tz = localPlayer.z - Math.cos(localPlayer.yaw) * 1.45;
-    if (!canMoveTo(tx, tz, false, 0.3)) {
-      showToast('Spazio bloccato davanti a te!', '#f59e0b');
-      return;
-    }
-    localPlayer.ammo.trap--;
-    localPlayer.weaponCd = spec.cooldown;
-    updateWeaponHotbarUI();
-    engine.triggerWeaponRecoil('trap');
-    playTone(340, 0.12, 'square', 0.22);
-    if (isHost) handlePlaceTrap(profile.code, tx, tz);
-    else network.send({ type: 'PLACE_TRAP', x: tx, z: tz });
-    return;
-  }
-
-  if (wId === 'taser') {
-    if (localPlayer.ammo.taser <= 0) {
-      showToast('Taser scarico! Raccogli Casse Munizioni.', '#ef4444');
-      playTone(180, 0.08, 'square', 0.12);
-      return;
-    }
-    localPlayer.ammo.taser--;
-    updateWeaponHotbarUI();
-    playTaserZap();
-  } else if (wId === 'shotgun') {
-    if (localPlayer.ammo.shotgun <= 0) {
-      showToast('Pompa scarico! Raccogli Casse Munizioni.', '#ef4444');
-      playTone(180, 0.08, 'square', 0.12);
-      return;
-    }
-    localPlayer.ammo.shotgun--;
-    camShake = 0.22;
-    updateWeaponHotbarUI();
-    playShotgunBlast();
-  } else {
-    playMeleeWhoosh();
-  }
-
-  localPlayer.weaponCd = spec.cooldown;
-  engine.triggerWeaponRecoil(wId);
-
-  if (isHost) {
-    handleWeaponFire(
-      profile.code,
-      wId,
-      localPlayer.x,
-      localPlayer.y,
-      localPlayer.z,
-      localPlayer.yaw,
-      localPlayer.pitch
-    );
-  } else {
-    network.send({
-      type: 'WEAPON_FIRE',
-      weaponId: wId,
-      x: localPlayer.x,
-      y: localPlayer.y,
-      z: localPlayer.z,
-      yaw: localPlayer.yaw,
-      pitch: localPlayer.pitch,
-    });
-  }
-}
-
-function renderWeaponFX(fx) {
-  if (!engine) return;
-  if (fx.shooterCode !== profile.code) {
-    if (fx.weaponId === 'shotgun') playShotgunBlast();
-    else if (fx.weaponId === 'taser') playTaserZap();
-  }
-  if (fx.weaponId === 'taser') {
-    engine.spawnTracer(fx.x1, fx.y1, fx.z1, fx.x2, fx.y2, fx.z2, 0x38bdf8, true);
-    if (fx.hit) engine.spawnImpactBurst(fx.x2, fx.y2, fx.z2, 0x38bdf8, 14);
-  } else if (fx.weaponId === 'shotgun') {
-    for (let p = 0; p < 4; p++) {
-      engine.spawnTracer(
-        fx.x1,
-        fx.y1,
-        fx.z1,
-        fx.x2 + (Math.random() - 0.5) * 0.65,
-        fx.y2 + (Math.random() - 0.5) * 0.45,
-        fx.z2 + (Math.random() - 0.5) * 0.65,
-        0xffd166,
-        false
-      );
-    }
-  }
-  if (fx.hit && fx.shooterCode === profile.code) {
-    triggerHitmarker(!!fx.ko);
-    if (fx.ko) playEntityKO();
-    else playBloodHit();
-  }
-}
-
-function handleWeaponFire(code, weaponId, px, py, pz, yaw, pitch) {
-  const p = gamePlayers[code];
-  const w = WEAPONS[weaponId];
-  if (!p || !w || !p.alive || p.downed || gameStatus !== 'playing') return;
-
-  const fx = -Math.sin(yaw);
-  const fz = -Math.cos(yaw);
-  const fy = Math.sin(pitch || 0);
-
-  // Noise alerts nearby animatronics
-  if (w.noiseRange > 14) {
-    gameEntities.forEach((ent) => {
-      if (ent.koTimer <= 0 && !ent.lureTarget && Math.hypot(ent.x - px, ent.z - pz) < w.noiseRange) {
-        ent.investigatePos = { x: px, z: pz };
-        ent.searchTimer = 4.0;
-      }
-    });
-  }
-
-  // Find best hit entity inside weapon cone & range with clear LOS
-  const minDot = weaponId === 'shotgun' ? 0.84 : weaponId === 'flashlight' ? 0.72 : 0.91;
-  let hitEnt = null;
-  let bestDist = w.range;
-
-  for (const ent of gameEntities) {
-    if (ent.koTimer > 0) continue;
-    const dx = ent.x - px;
-    const dz = ent.z - pz;
-    const dist = Math.hypot(dx, dz);
-    if (dist > bestDist || dist < 0.15) continue;
-    const dot = (dx / dist) * fx + (dz / dist) * fz;
-    if (dot < minDot) continue;
-    if (!hasLineOfSight(px, pz, ent.x, ent.z, gameDoors)) continue;
-    bestDist = dist;
-    hitEnt = ent;
-  }
-
-  let endX = px + fx * Math.min(w.range, 12);
-  let endY = Math.max(0.4, py + fy * 6);
-  let endZ = pz + fz * Math.min(w.range, 12);
-  let didHit = false;
-  let didKO = false;
-
-  if (hitEnt) {
-    didHit = true;
-    endX = hitEnt.x;
-    endY = 1.35;
-    endZ = hitEnt.z;
-    const dist = Math.max(0.5, Math.hypot(hitEnt.x - px, hitEnt.z - pz));
-    const falloff = weaponId === 'shotgun' ? Math.max(0.55, 1.15 - dist / (w.range * 1.15)) : 1.0;
-    const dmg = Math.round(w.damage * falloff);
-    const kbX = ((hitEnt.x - px) / dist) * w.knockback;
-    const kbZ = ((hitEnt.z - pz) / dist) * w.knockback;
-
-    const res = damageEntity(hitEnt, dmg, w.stunSec, kbX, kbZ, gameDoors);
-    didKO = res.ko;
-    matchStats.hits++;
-    if (res.ko) matchStats.kos++;
-
-    // Blood + animatronic oil splatter!
-    broadcastBlood(hitEnt.x, 1.35, hitEnt.z, weaponId === 'shotgun' ? 1.35 : 0.85, true, weaponId === 'shotgun' ? 20 : 12);
-    broadcastBlood(hitEnt.x + (Math.random() - 0.5) * 0.5, 1.2, hitEnt.z + (Math.random() - 0.5) * 0.5, 0.9, false, 10);
-
-    const spec = ENTITIES[hitEnt.id] || ENTITIES.gaudieri;
-    if (res.ko) {
-      broadcastEvent({
-        type: 'GAME_EVENT',
-        kind: 'key',
-        text: `💥 ${p.name} ha mandato KO ${spec.name} per ${spec.koDuration}s!`,
-      });
-    } else if (weaponId === 'taser') {
-      broadcastEvent({
-        type: 'GAME_EVENT',
-        kind: 'door',
-        text: `⚡ ${p.name} ha folgorato ${spec.name} (${res.hp}/${hitEnt.maxHp} HP)!`,
-      });
-    }
-  }
-
-  const fxPayload = {
-    type: 'WEAPON_FX',
-    shooterCode: code,
-    weaponId,
-    x1: px + fx * 0.5,
-    y1: py - 0.14,
-    z1: pz + fz * 0.5,
-    x2: endX,
-    y2: endY,
-    z2: endZ,
-    hit: didHit,
-    ko: didKO,
+function hostSyncWorld() {
+  if (!hostState) return;
+  const payload = {
+    type: 'WORLD_SYNC',
+    keys: hostState.keys,
+    doors: hostState.doors,
+    fuses: hostState.fuses,
+    batteries: hostState.batteries,
+    coffees: hostState.coffees,
+    ammos: hostState.ammos,
+    medkits: hostState.medkits,
+    props: hostState.props,
+    traps: hostState.traps,
+    decoys: hostState.decoys,
   };
-  renderWeaponFX(fxPayload);
-  network.send(fxPayload);
+  net.send(payload);
+  applyWorldSyncLocal(payload);
 }
 
-function handlePlaceTrap(code, tx, tz) {
-  const p = gamePlayers[code];
-  if (!p || !p.alive || p.downed || gameStatus !== 'playing') return;
-  const id = `tr_${Date.now().toString(36)}_${Math.floor(Math.random() * 999)}`;
-  gameTraps[id] = { id, x: tx, z: tz, owner: p.name, triggered: false, expireTimer: 90 };
-  worldDirty = true;
-  if (engine) engine.syncShockTraps(gameTraps);
-  broadcastEvent({ type: 'GAME_EVENT', kind: 'door', text: `⚙️ ${p.name} ha piazzato una Trappola Shock!` });
+function hostBroadcastBlood(x, y, z, isOil = false, scale = 1.0) {
+  net.send({ type: 'BLOOD_EVENT', x, y, z, isOil, scale });
+  engine?.spawnBloodDecal(x, 0.02, z, 'floor', scale, isOil);
+  engine?.spawnImpactBurst(x, y, z, isOil ? 0x18181b : 0xb91c1c, 16);
 }
 
-function handleTauntShout(code, px, pz, line) {
-  const p = gamePlayers[code];
-  if (!p || !p.alive || p.downed || gameStatus !== 'playing') return;
-  const { luredIds } = applySoundLure(gameEntities, px, pz, 40, 6.5, gameDoors);
-  const countTxt = luredIds.length > 0 ? ` (${luredIds.length} attirati!)` : '';
-  broadcastEvent({
-    type: 'GAME_EVENT',
-    kind: 'locked',
-    text: `📢 ${p.name}: "${line}"${countTxt}`,
-    isTaunt: true,
-  });
+function hostBroadcastWeaponFx(code, weaponId, x1, z1, x2, z2, hit) {
+  net.send({ type: 'WEAPON_FX', code, weaponId, x1, z1, x2, z2, hit });
+  renderWeaponFxLocal({ code, weaponId, x1, z1, x2, z2, hit });
 }
 
-function handlePlayerInteract(code) {
-  const p = gamePlayers[code];
-  if (!p || !p.alive || p.downed || gameStatus !== 'playing') return;
-
-  for (const kObj of Object.values(gameKeys)) {
-    if (!kObj.collected && Math.hypot(p.x - kObj.x, p.z - kObj.z) < 3.1) {
-      kObj.collected = true;
-      worldDirty = true;
-      broadcastEvent({ type: 'GAME_EVENT', kind: 'key', text: `${p.name} ha raccolto la ${kObj.label}!` });
-      return;
-    }
-  }
-
-  for (const dObj of Object.values(gameDoors)) {
-    if (!dObj.unlocked) {
-      const dc = tileCenter(dObj.col, dObj.row);
-      if (Math.hypot(p.x - dc.x, p.z - dc.z) < 3.6) {
-        if (dObj.requiresPower && !areAllFusesFixed()) {
-          const ev = { type: 'GAME_EVENT', kind: 'locked', text: 'Serve corrente! Ripara prima i 2 Quadri Elettrici (F)!' };
-          if (code === profile.code) handleGameEvent(ev);
-          else network.send(ev);
-          return;
-        }
-        const req = gameKeys[dObj.requiredKey];
-        if (req && req.collected) {
-          dObj.unlocked = true;
-          worldDirty = true;
-          gameEntities.forEach((ent) => {
-            if (Math.hypot(ent.x - dc.x, ent.z - dc.z) < 32) ent.investigatePos = { x: dc.x, z: dc.z };
-          });
-          broadcastEvent({
-            type: 'GAME_EVENT',
-            kind: 'door',
-            text:
-              dObj.id === 'E'
-                ? `${p.name} ha aperto l'USCITA DI CALVANICO! Correte fuori!`
-                : `${p.name} ha sbloccato la porta (${req.label})!`,
-          });
-        } else {
-          const ev = { type: 'GAME_EVENT', kind: 'locked', text: `Serve la ${req.label}!` };
-          if (code === profile.code) handleGameEvent(ev);
-          else network.send(ev);
-        }
-        return;
-      }
-    }
-  }
-}
-
-function handleFuseComplete(code, fuseId) {
-  const p = gamePlayers[code];
-  const f = gameFuses[fuseId];
-  if (!p || !f || f.fixed || !p.alive || p.downed) return;
-  if (Math.hypot(p.x - f.x, p.z - f.z) < 3.4) {
-    f.fixed = true;
-    worldDirty = true;
-    gameEntities.forEach((ent) => {
-      if (Math.hypot(ent.x - f.x, ent.z - f.z) < 28) ent.investigatePos = { x: f.x, z: f.z };
-    });
-    const fixedCount = Object.values(gameFuses).filter((x) => x.fixed).length;
-    const totalCount = Object.values(gameFuses).length;
-    broadcastEvent({
-      type: 'GAME_EVENT',
-      kind: 'door',
-      text: `⚡ ${p.name} ha riparato un Quadro Elettrico (${fixedCount}/${totalCount})!`,
-    });
-  }
-}
-
-function handleRevivePlayer(reviverCode, targetCode) {
-  const rev = gamePlayers[reviverCode];
-  const tgt = gamePlayers[targetCode];
-  if (!rev || !tgt || !rev.alive || rev.downed || !tgt.alive || !tgt.downed) return;
-  if (Math.hypot(rev.x - tgt.x, rev.z - tgt.z) < 3.3) {
-    tgt.downed = false;
-    tgt.hp = 75;
-    tgt.bleedout = 35;
-    tgt.invulnTimer = 4.0;
-    matchStats.revives++;
-    broadcastEvent({ type: 'GAME_EVENT', kind: 'key', text: `💚 ${rev.name} ha rianimato ${tgt.name}!` });
-  }
-}
-
-function handleFlashStun(code, px, pz, yaw) {
-  const p = gamePlayers[code];
-  if (!p || !p.alive || p.downed || gameStatus !== 'playing') return;
-  let stunnedAny = false;
-  const fx = -Math.sin(yaw);
-  const fz = -Math.cos(yaw);
-  for (const ent of gameEntities) {
-    if (ent.koTimer > 0) continue;
-    const dx = ent.x - px;
-    const dz = ent.z - pz;
-    const dist = Math.hypot(dx, dz);
-    const dot = dist > 0.01 ? (dx / dist) * fx + (dz / dist) * fz : 1;
-    if (dist < 13.5 && dot > 0.28) {
-      const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
-      ent.stunTimer = 3.6 * spec.stunMult;
-      ent.mode = 'STUNNED';
-      stunnedAny = true;
-    }
-  }
-  if (stunnedAny) {
-    broadcastEvent({ type: 'GAME_EVENT', kind: 'door', text: `⚡ ${p.name} ha accecato la minaccia!` });
-  }
-}
-
-// FIXED SOUND LURE: snapped to walkable tile, overrides chases & announces who was lured!
-function handleDecoyNoise(code, px, pz) {
-  const p = gamePlayers[code];
-  if (!p || !p.alive || gameStatus !== 'playing') return;
-  const { snapped, luredIds } = applySoundLure(gameEntities, px, pz, 54, 9.0, gameDoors);
-  const luredNames = luredIds.map((id) => (ENTITIES[id] ? ENTITIES[id].name.replace('Prof. ', '') : id)).join(', ');
-  const msgText =
-    luredIds.length > 0
-      ? `🔊 ${p.name} ha lanciato un'esca! Attirati: ${luredNames}`
-      : `🔊 ${p.name} ha lanciato un'esca sonora (nessuno a portata)`;
-  broadcastEvent({
-    type: 'GAME_EVENT',
-    kind: 'locked',
-    text: msgText,
-    x: snapped.x,
-    z: snapped.z,
-    isDecoy: true,
-  });
-}
-
-function handleCCTVLure(code, camId) {
-  const cam = CCTV_CAMERAS.find((c) => c.id === camId);
-  const p = gamePlayers[code];
-  if (!cam || !p) return;
-  const { snapped, luredIds } = applySoundLure(gameEntities, cam.x, cam.z, 60, 9.5, gameDoors);
-  const luredNames = luredIds.map((id) => (ENTITIES[id] ? ENTITIES[id].name.replace('Prof. ', '') : id)).join(', ');
-  const msgText =
-    luredIds.length > 0
-      ? `📡 Allarme ${cam.name}! Attirati: ${luredNames}`
-      : `📡 ${p.name} ha attivato la sirena su ${cam.name}!`;
-  broadcastEvent({
-    type: 'GAME_EVENT',
-    kind: 'locked',
-    text: msgText,
-    x: snapped.x,
-    z: snapped.z,
-    isDecoy: true,
-  });
-}
-
-function handlePingMarker(code, px, pz) {
-  const p = gamePlayers[code];
-  if (!p) return;
-  broadcastEvent({
-    type: 'GAME_EVENT',
-    kind: 'door',
-    text: `📍 ${p.name} ha segnalato una posizione!`,
-    x: px,
-    z: pz,
-    isPing: true,
-    labelText: p.name,
-  });
-}
-
-function checkWinCondition(p) {
-  if (gameStatus !== 'playing' || !gameDoors.E || !gameDoors.E.unlocked || p.downed) return;
-  const ec = tileCenter(gameDoors.E.col, gameDoors.E.row);
-  if (Math.hypot(p.x - ec.x, p.z - ec.z) < 2.2) {
-    gameStatus = 'victory';
-    const msg = `${p.name} ha guidato la fuga dall'Istituto Calvanico!`;
-    network.send({ type: 'MATCH_END', status: 'victory', message: msg });
-    showEndScreen('victory', msg);
-  }
-}
-
-function checkGameOver() {
-  if (gameStatus !== 'playing') return;
-  const list = Object.values(gamePlayers);
-  if (list.length > 0 && !list.some((p) => p.alive && !p.downed)) {
-    gameStatus = 'gameover';
-    const spec = ENTITIES[lastKillerId] || ENTITIES.gaudieri;
-    const msg = `Nessuno è sopravvissuto al turno notturno! Ultima cattura: ${spec.name}.`;
-    network.send({ type: 'MATCH_END', status: 'gameover', message: msg, killerId: lastKillerId });
-    setTimeout(() => showEndScreen('gameover', msg), localPlayer.jumpscareTimer > 0 ? 2250 : 120);
-  }
-}
-
-function catchPlayerByEntity(p, ent) {
-  const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
-  const dmg = spec.attackDamage || 50;
-  p.hp = Math.max(0, (p.hp ?? 100) - dmg);
-  p.hiding = false;
-  lastKillerId = ent.id;
-
-  // Arterial blood pool + droplets on every hit!
-  broadcastBlood(p.x, 1.25, p.z, 1.15, false, 18);
-
-  // If player still has HP left (non-fatal slash) -> wounded knockback + brief escape window
-  if (p.hp > 0) {
-    p.invulnTimer = 2.2;
-    ent.stunTimer = Math.max(ent.stunTimer || 0, 1.05);
-    const dx = p.x - ent.x;
-    const dz = p.z - ent.z;
-    const d = Math.hypot(dx, dz) || 1;
-    const knockX = (dx / d) * 1.15;
-    const knockZ = (dz / d) * 1.15;
-
-    if (p.code === profile.code) {
-      localPlayer.hp = p.hp;
-      localPlayer.hidingLockerId = -1;
-      document.getElementById('locker-overlay').style.display = 'none';
-      document.getElementById('breath-row').style.display = 'none';
-      bloodFlash = 1.0;
-      camShake = 0.28;
-      playBloodHit();
-      const canCrawl = localPlayer.crouching || localPlayer.downed;
-      if (canMoveTo(localPlayer.x + knockX, localPlayer.z, canCrawl)) localPlayer.x += knockX;
-      if (canMoveTo(localPlayer.x, localPlayer.z + knockZ, canCrawl)) localPlayer.z += knockZ;
-      addFeed(`🩸 ${spec.name} ti ha ferito! (${Math.ceil(p.hp)} HP rimasti — cerca un Medikit!)`, 'danger');
-    } else {
-      network.send({
-        type: 'PLAYER_HIT',
-        targetCode: p.code,
-        hp: p.hp,
-        entityId: ent.id,
-        knockX,
-        knockZ,
-      });
-    }
-    return;
-  }
-
-  // Fatal hit (0 HP): Downed if teammate standing, otherwise Captured with full Jumpscare!
-  const standing = Object.values(gamePlayers).filter((o) => o.alive && !o.downed);
-  const otherStanding = standing.some((o) => o.code !== p.code);
-
-  if (otherStanding) {
-    p.downed = true;
-    p.hp = 0;
-    p.bleedout = 35;
-    p.hiding = false;
-    ent.stunTimer = 2.4;
-    if (p.code === profile.code) {
-      syncLocalStateFromAuthoritative(p);
-    }
-    broadcastEvent({
-      type: 'GAME_EVENT',
-      kind: 'danger',
-      text: `🆘 ${spec.name} ha steso ${p.name}! Rianimalo con [E]!`,
-    });
+function hostSendFriendlyFireHit(targetCode, info) {
+  if (targetCode === profile.code) {
+    applyFriendlyFireHitLocal(info);
   } else {
-    p.alive = false;
-    p.downed = false;
-    p.hp = 0;
-    p.killerId = ent.id;
-    if (p.code === profile.code) {
-      triggerLocalJumpscare(ent.id);
-    } else {
-      network.send({ type: 'JUMPSCARE', targetCode: p.code, entityId: ent.id });
+    net.send({ type: 'FRIENDLY_FIRE_HIT', targetCode, ...info });
+  }
+}
+
+function hostBroadcastPropThrow(proj) {
+  net.send({ type: 'PROP_THROW_FX', ...proj });
+  engine?.spawnFlyingProp(proj.propType, proj.x, proj.y, proj.z, proj.vx, proj.vy, proj.vz, 1.8, proj.id);
+  playPropThrow();
+}
+
+function hostBroadcastPropShatter(ev) {
+  net.send({ type: 'PROP_SHATTER_FX', ...ev });
+  engine?.spawnPropShatter(ev.x, ev.y, ev.z, ev.color, ev.explosive ? 26 : 16, ev.explosive, ev.id || null);
+  playPropShatter(ev.sound);
+  if (ev.explosive) screenShake = Math.max(screenShake, 0.55);
+}
+
+function hostBroadcastFlashbangFx(x, z) {
+  net.send({ type: 'FLASHBANG_FX', x, z });
+  engine?.spawnFlashbangExplosion(x, z);
+  playFlashbangBoom();
+}
+
+function hostBroadcastRocketFx(x, z, radius) {
+  net.send({ type: 'ROCKET_FX', x, z, radius });
+  engine?.spawnExplosionEffect(x, z, 0xff5500, radius || 7.6);
+  playRPGExplosion();
+  if (Math.hypot(localPlayer.x - x, localPlayer.z - z) < 15) {
+    screenShake = Math.max(screenShake, 0.85);
+  }
+}
+
+function hostBroadcastEmpFx(x, z, radius) {
+  net.send({ type: 'EMP_FX', x, z, radius });
+  engine?.spawnExplosionEffect(x, z, 0x38bdf8, radius || 12);
+  playEMPPulse();
+}
+
+function hostBroadcastConsumableFx(code, itemId, x, z) {
+  net.send({ type: 'CONSUMABLE_FX', code, itemId, x, z });
+  if (code === profile.code) {
+    applyLocalConsumableImmediate(itemId);
+  }
+}
+
+function startHostSimulationLoops() {
+  stopHostSimulationLoops();
+  let lastTick = performance.now();
+  let syncCounter = 0;
+
+  hostTicker = createUnthrottledTicker(() => {
+    if (!hostState || hostState.status !== 'playing') return;
+    const now = performance.now();
+    const dt = Math.min(0.12, (now - lastTick) / 1000);
+    lastTick = now;
+
+    // Mirror local host player into hostState
+    const me = hostState.players[profile.code];
+    if (me) {
+      me.x = localPlayer.x;
+      me.z = localPlayer.z;
+      me.yaw = localPlayer.yaw;
+      me.pitch = localPlayer.pitch;
+      me.crouching = localPlayer.crouching;
+      me.hiding = localPlayer.hiding;
+      me.flashOn = localPlayer.flashOn;
+      me.flashlight = localPlayer.flashOn && localPlayer.battery > 0;
+      me.noise = localPlayer.noise;
+      me.stamina = localPlayer.stamina;
     }
-    broadcastEvent({
-      type: 'GAME_EVENT',
-      kind: 'danger',
-      text: `💀 ${p.name} è stato catturato da ${spec.name}!`,
+
+    const nightDef = DIFFICULTIES.find((d) => d.night === hostState.night) || DIFFICULTIES[0];
+    const diffDef = GAME_DIFFICULTIES[hostState.difficulty] || GAME_DIFFICULTIES.normal;
+    const totalSpeedMult = (nightDef.speedMult || 1) * (diffDef.enemySpeedMult || 1);
+
+    // Step AI (NOTE: ai.js passes (player, entity) to onCatchPlayer, onLockerCheck, onLungeStart!)
+    stepEntitiesAI({
+      entities: hostState.entities,
+      players: hostState.players,
+      doors: hostState.doors,
+      traps: hostState.traps,
+      speedMult: totalSpeedMult,
+      dt,
+      onCatchPlayer: (p, ent) => {
+        if (!p || !p.alive || p.downed) return;
+        if (now - (p.lastHitAt || 0) < 900) return;
+        p.lastHitAt = now;
+        const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
+        const baseDmg = spec.attackDamage || 50;
+        const dmg = Math.round(baseDmg * (diffDef.damageMult || 1));
+        p.hp = Math.max(0, (p.hp ?? 100) - dmg);
+        hostBroadcastBlood(p.x, 1.25, p.z, false, 1.4);
+
+        if (p.hp <= 0) {
+          p.downed = true;
+          p.bleedout = 28;
+          p.caughtBy = ent.id;
+          hostEmitEvent(`🩸 ${ent.name} ha abbattuto ${p.name}! Correte a rianimarlo!`, '#ef4444');
+          if (p.code === profile.code) {
+            localPlayer.hp = 0;
+            localPlayer.downed = true;
+            localPlayer.bleedout = 28;
+            triggerJumpscareLocal(ent.id, false);
+          } else {
+            net.send({ type: 'JUMPSCARE', targetCode: p.code, entityId: ent.id, fatal: false });
+          }
+        } else {
+          if (p.code === profile.code) {
+            localPlayer.hp = p.hp;
+            bloodFlash = 1.0;
+            screenShake = 0.78;
+            playBloodHit();
+            addFeed(`🩸 ${ent.name} ti ha colpito (-${dmg} HP)! (${p.hp} HP rimasti)`, '#ef4444');
+          } else {
+            net.send({ type: 'PLAYER_HIT', targetCode: p.code, hp: p.hp, damage: dmg, entityId: ent.id });
+          }
+        }
+        ent.stunTimer = Math.max(ent.stunTimer || 0, 1.35);
+      },
+      onLockerCheck: (p, ent) => {
+        if (!p || !p.hiding) return;
+        hostEmitEvent(`👁️ ${ent.name} sta fiutando l'armadietto di ${p.name}!`, '#f59e0b');
+      },
+      onLungeStart: (p, ent) => {
+        if (ent) playCharacterCue(ent.id);
+      },
+      onTrapTrigger: (trap, ent) => {
+        hostEmitEvent(`⚙️ ${ent.name} è finito nella Trappola Shock! (-45 HP, 2.8s)`, '#facc15');
+        playTrapSnap();
+        hostSyncWorld();
+      },
     });
-    checkGameOver();
-  }
-}
 
-// CRITICAL FIX: Keep localPlayer synced with authoritative gamePlayers on BOTH Host and Clients!
-function syncLocalStateFromAuthoritative(me) {
-  if (!me) return;
-  if (me.downed && !localPlayer.downed) {
-    localPlayer.hidingLockerId = -1;
-    localPlayer.tabletOpen = false;
-    document.getElementById('locker-overlay').style.display = 'none';
-    document.getElementById('tablet-overlay').style.display = 'none';
-    document.getElementById('breath-row').style.display = 'none';
-    bloodFlash = 1.0;
-    camShake = 0.3;
-    playBloodHit();
-  }
-  if (!me.alive && localPlayer.alive && localPlayer.jumpscareTimer <= 0) {
-    triggerLocalJumpscare(me.killerId || lastKillerId || 'gaudieri');
-  }
-  localPlayer.hp = me.hp ?? localPlayer.hp;
-  localPlayer.alive = me.alive;
-  localPlayer.downed = me.downed;
-  localPlayer.bleedout = me.bleedout;
-}
+    // Step throwable flying props physics
+    hostStepFlyingProps({
+      dt,
+      now,
+      gameState: hostState,
+      roomSettings,
+      isSolidAt,
+      emitEvent: hostEmitEvent,
+      broadcastPropShatter: hostBroadcastPropShatter,
+      broadcastBlood: hostBroadcastBlood,
+      sendFriendlyFireHit: hostSendFriendlyFireHit,
+      onSyncWorld: hostSyncWorld,
+      onTeamChanged: () => renderTeamHUD($('team-status'), hostState.players, profile.code),
+    });
 
-function hostGameTick() {
-  if (currentScreen !== 'game' || gameStatus !== 'playing') return;
-  const dt = 0.05;
-  const diff = DIFFICULTIES.find((d) => d.night === roomSettings.night) || DIFFICULTIES[0];
+    // Step downed bleedout timers & automatic pickups & exit victory check
+    let aliveCount = 0;
+    let escapedAny = false;
+    let worldDirty = false;
+    const exitDoor = hostState.doors.E;
 
-  // Batteries
-  gameBatteries.forEach((b) => {
-    if (!b.available) {
-      b.respawnTimer -= dt;
-      if (b.respawnTimer <= 0) {
-        b.available = true;
-        worldDirty = true;
+    for (const p of Object.values(hostState.players)) {
+      if (!p.alive) continue;
+      aliveCount++;
+      if (p.downed) {
+        p.bleedout = Math.max(0, (p.bleedout ?? 28) - dt);
+        if (p.code === profile.code) {
+          localPlayer.bleedout = p.bleedout;
+        }
+        if (p.bleedout <= 0) {
+          p.alive = false;
+          p.downed = false;
+          aliveCount--;
+          const killerId = p.caughtBy || hostState.entities[0]?.id || 'gaudieri';
+          hostEmitEvent(`☠️ ${p.name} è stato catturato definitivamente!`, '#dc2626');
+          if (p.code === profile.code) {
+            localPlayer.alive = false;
+            localPlayer.downed = false;
+            localPlayer.bleedout = 0;
+            triggerJumpscareLocal(killerId, true);
+          } else {
+            net.send({ type: 'JUMPSCARE', targetCode: p.code, entityId: killerId, fatal: true });
+          }
+        }
+        continue;
       }
-    } else {
-      for (const p of Object.values(gamePlayers)) {
-        if (p.alive && !p.downed && Math.hypot(p.x - b.x, p.z - b.z) < 1.35) {
-          b.available = false;
-          b.respawnTimer = 45;
+
+      // Check exit escape (proximity or standing inside Exit tile 'E' once unlocked)
+      if (
+        exitDoor &&
+        exitDoor.unlocked &&
+        (Math.hypot(p.x - exitDoor.x, p.z - exitDoor.z) < 2.65 || getTileAt(p.x, p.z) === 'E')
+      ) {
+        escapedAny = true;
+      }
+
+      // Auto-pickups (Batteries, Coffees, Ammo crates, Medkits — reliable 2.15m walk-over collection!)
+      for (const b of hostState.batteries) {
+        if (!b.taken && Math.hypot(p.x - b.x, p.z - b.z) < 2.15) {
+          b.taken = true;
           worldDirty = true;
           if (p.code === profile.code) {
             localPlayer.battery = Math.min(100, localPlayer.battery + 45);
-            playTone(840, 0.14, 'triangle', 0.22);
-            addFeed('🔋 Batteria raccolta (+45%)!', 'key');
+            playTone(760, 0.1, 'sine', 0.15);
+            addFeed('🔋 Batteria raccolta (+45%)', '#facc15');
           } else {
-            network.send({ type: 'GIVE_BATTERY', targetCode: p.code, fromName: 'Pila a terra', amount: 45 });
+            net.send({ type: 'GIVE_BATTERY', targetCode: p.code, amount: 45 });
           }
-          break;
         }
       }
-    }
-  });
-
-  // Zio Benni's Coffee (now works for BOTH Host AND Clients!)
-  gameCoffees.forEach((c) => {
-    if (!c.available) {
-      c.respawnTimer -= dt;
-      if (c.respawnTimer <= 0) {
-        c.available = true;
-        worldDirty = true;
-      }
-    } else {
-      for (const p of Object.values(gamePlayers)) {
-        if (p.alive && !p.downed && Math.hypot(p.x - c.x, p.z - c.z) < 1.35) {
-          c.available = false;
-          c.respawnTimer = 50;
+      for (const c of hostState.coffees) {
+        if (!c.taken && Math.hypot(p.x - c.x, p.z - c.z) < 2.15) {
+          c.taken = true;
           worldDirty = true;
+          p.speedBoostUntil = Math.max(now, p.speedBoostUntil || 0) + 8000;
           if (p.code === profile.code) {
+            localPlayer.speedBoostUntil = p.speedBoostUntil;
             localPlayer.stamina = 100;
-            localPlayer.speedBoostTimer = 10;
-            playTone(920, 0.18, 'triangle', 0.24);
-            addFeed('☕ Caffè di Zio Benni! +28% velocità per 10s!', 'key');
+            playEnergyDrinkPop();
+            addFeed('☕ Caffè Espresso Calvanico! Velocità +35% per 8s!', '#38bdf8');
           } else {
-            network.send({ type: 'GIVE_COFFEE', targetCode: p.code, duration: 10 });
+            net.send({ type: 'GIVE_COFFEE', targetCode: p.code, ms: 8000 });
           }
-          break;
         }
       }
-    }
-  });
-
-  // Ammo Crates (Host + Clients)
-  gameAmmos.forEach((a) => {
-    if (!a.available) {
-      a.respawnTimer -= dt;
-      if (a.respawnTimer <= 0) {
-        a.available = true;
-        worldDirty = true;
-      }
-    } else {
-      for (const p of Object.values(gamePlayers)) {
-        if (p.alive && !p.downed && Math.hypot(p.x - a.x, p.z - a.z) < 1.4) {
-          a.available = false;
-          a.respawnTimer = 42;
+      for (const a of hostState.ammos) {
+        if (!a.taken && Math.hypot(p.x - a.x, p.z - a.z) < 2.15) {
+          a.taken = true;
           worldDirty = true;
           if (p.code === profile.code) {
-            localPlayer.ammo.taser = Math.min(WEAPONS.taser.maxAmmo, localPlayer.ammo.taser + 3);
-            localPlayer.ammo.shotgun = Math.min(WEAPONS.shotgun.maxAmmo, localPlayer.ammo.shotgun + 2);
-            localPlayer.ammo.trap = Math.min(WEAPONS.trap.maxAmmo, localPlayer.ammo.trap + 1);
-            updateWeaponHotbarUI();
-            playAmmoPickup();
-            addFeed('📦 Munizioni raccolte! (+3 Taser, +2 Pompa, +1 Trappola)', 'key');
+            refillAllLocalAmmo();
           } else {
-            network.send({ type: 'GIVE_AMMO', targetCode: p.code, taser: 3, shotgun: 2, trap: 1 });
+            net.send({ type: 'GIVE_AMMO', targetCode: p.code });
           }
-          break;
         }
       }
-    }
-  });
-
-  // Medikits (Host + Clients)
-  gameMedkits.forEach((m) => {
-    if (!m.available) {
-      m.respawnTimer -= dt;
-      if (m.respawnTimer <= 0) {
-        m.available = true;
-        worldDirty = true;
-      }
-    } else {
-      for (const p of Object.values(gamePlayers)) {
-        if (p.alive && !p.downed && (p.hp ?? 100) < 98 && Math.hypot(p.x - m.x, p.z - m.z) < 1.4) {
-          m.available = false;
-          m.respawnTimer = 48;
-          p.hp = Math.min(100, (p.hp ?? 100) + 60);
+      for (const m of hostState.medkits) {
+        if (!m.taken && Math.hypot(p.x - m.x, p.z - m.z) < 2.15) {
+          m.taken = true;
           worldDirty = true;
+          p.hp = Math.min(100, (p.hp ?? 100) + 55);
+          p.selfRevives = Math.min(3, (p.selfRevives ?? 1) + 1);
           if (p.code === profile.code) {
             localPlayer.hp = p.hp;
+            localPlayer.selfRevives = p.selfRevives;
             playMedkitUse();
-            addFeed(`🩹 Medikit usato! Salute: ${Math.round(p.hp)} HP`, 'key');
+            addFeed(`🩹 Medikit raccolto! (+55 HP, Auto-Rianima x${p.selfRevives})`, '#4ade80');
           } else {
-            network.send({ type: 'GIVE_MEDKIT', targetCode: p.code, amount: 60 });
+            net.send({ type: 'GIVE_MEDKIT', targetCode: p.code, hp: p.hp, selfRevives: p.selfRevives });
           }
-          break;
         }
       }
     }
-  });
 
-  // Expire triggered traps
-  for (const [id, trap] of Object.entries(gameTraps)) {
-    if (trap.triggered) {
-      trap.expireTimer -= dt;
-      if (trap.expireTimer <= 0) {
-        delete gameTraps[id];
-        worldDirty = true;
+    // Expire triggered traps & decoys
+    for (const [tid, tr] of Object.entries(hostState.traps)) {
+      if (tr.triggered) {
+        tr.expireTimer = (tr.expireTimer ?? 6) - dt;
+        if (tr.expireTimer <= 0) {
+          delete hostState.traps[tid];
+          worldDirty = true;
+        }
       }
     }
-  }
+    hostState.decoys = hostState.decoys.filter((d) => now - d.born < 9500);
 
-  // Grace shield & Bleedout
-  Object.values(gamePlayers).forEach((p) => {
-    if ((p.invulnTimer || 0) > 0) p.invulnTimer = Math.max(0, p.invulnTimer - dt);
-    if (p.alive && p.downed) {
-      p.bleedout = Math.max(0, p.bleedout - dt);
-      if (p.bleedout <= 0) {
-        p.alive = false;
-        p.downed = false;
-        p.killerId = lastKillerId || 'gaudieri';
-        if (p.code === profile.code) triggerLocalJumpscare(p.killerId);
-        else network.send({ type: 'JUMPSCARE', targetCode: p.code, entityId: p.killerId });
-        broadcastEvent({ type: 'GAME_EVENT', kind: 'danger', text: `${p.name} è morto dissanguato!` });
-        checkGameOver();
-      }
+    if (worldDirty) hostSyncWorld();
+
+    // Check Victory / Defeat
+    if (escapedAny) {
+      hostFinishMatch(true, null);
+      return;
     }
-  });
-
-  stepEntitiesAI({
-    entities: gameEntities,
-    players: gamePlayers,
-    doors: gameDoors,
-    traps: gameTraps,
-    speedMult: diff.speedMult,
-    dt,
-    onLungeStart(p) {
-      if (p.code === profile.code) playTone(220, 0.14, 'sawtooth', 0.24);
-    },
-    onCatchPlayer: catchPlayerByEntity,
-    onLockerCheck(p, ent) {
-      p.hiding = false;
-      catchPlayerByEntity(p, ent);
-    },
-    onTrapTrigger(trap, ent) {
-      worldDirty = true;
-      playTrapSnap();
-      broadcastBlood(ent.x, 1.0, ent.z, 1.0, true, 16);
-      const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
-      broadcastEvent({
-        type: 'GAME_EVENT',
-        kind: 'key',
-        text: `⚡ ${spec.name} è caduto nella Trappola Shock di ${trap.owner} (bloccato 6s)!`,
-      });
-    },
-  });
-
-  // Sync host localPlayer from authoritative state!
-  syncLocalStateFromAuthoritative(gamePlayers[profile.code]);
-
-  // Compact 20Hz FAST_TICK
-  const q2 = (v) => Math.round((v || 0) * 100) / 100;
-  const q3 = (v) => Math.round((v || 0) * 1000) / 1000;
-  fastTickSeq++;
-  network.send({
-    type: 'FAST_TICK',
-    seq: fastTickSeq,
-    p: Object.values(gamePlayers).map((p) => ({
-      c: p.code,
-      x: q2(p.x),
-      z: q2(p.z),
-      vx: q2(p.vx),
-      vz: q2(p.vz),
-      y: q3(p.yaw),
-      hp: Math.round(p.hp ?? 100),
-      b: Math.ceil(p.bleedout || 0),
-      f:
-        (p.alive ? 1 : 0) |
-        (p.downed ? 2 : 0) |
-        (p.flashlight ? 4 : 0) |
-        (p.sprinting ? 8 : 0) |
-        (p.crouching ? 16 : 0) |
-        (p.hiding ? 32 : 0) |
-        (p.holdingBreath ? 64 : 0),
-    })),
-    e: gameEntities.map((ent) => ({
-      i: ent.id,
-      x: q2(ent.x),
-      z: q2(ent.z),
-      vx: q2(ent.vx),
-      vz: q2(ent.vz),
-      y: q3(ent.yaw),
-      m: ent.mode,
-      hp: Math.round(ent.hp ?? 100),
-      hf: q2(ent.hitFlash || 0),
-      s: q2(ent.stunTimer),
-      o: ent.eyesOpen ? 1 : 0,
-      g: ent.gazeSlowed ? 1 : 0,
-    })),
-  });
-
-  const nowMs = performance.now();
-  if (worldDirty || nowMs - lastWorldSyncAt > 2000) {
-    worldDirty = false;
-    lastWorldSyncAt = nowMs;
-    network.send({
-      type: 'WORLD_SYNC',
-      keys: gameKeys,
-      doors: gameDoors,
-      fuses: gameFuses,
-      batteries: gameBatteries,
-      coffees: gameCoffees,
-      ammos: gameAmmos,
-      medkits: gameMedkits,
-      traps: gameTraps,
-      players: gamePlayers,
-      entities: gameEntities,
-    });
-  }
-
-  syncRemotePlayerMeshes();
-  syncGameVisuals();
-}
-
-function wrapAngleDelta(a) {
-  while (a > Math.PI) a -= Math.PI * 2;
-  while (a < -Math.PI) a += Math.PI * 2;
-  return a;
-}
-
-function syncRemotePlayerMeshes() {
-  if (!engine || currentScreen !== 'game') return;
-  const activeSet = new Set();
-  const now = performance.now();
-  for (const p of Object.values(gamePlayers)) {
-    if (p.code === profile.code) continue;
-    activeSet.add(p.code);
-    const rm = engine.ensureRemotePlayer(p);
-    rm.visible = p.alive && !p.hiding;
-    rm.userData.targetX = p.x;
-    rm.userData.targetZ = p.z;
-    rm.userData.vx = p.vx || 0;
-    rm.userData.vz = p.vz || 0;
-    rm.userData.lastNetTime = now;
-    rm.userData.targetYaw = p.yaw + Math.PI;
-    rm.userData.crouching = !!p.crouching;
-    rm.userData.downed = !!p.downed;
-    if (rm.userData.cone) rm.userData.cone.visible = !!p.flashlight && !p.downed;
-    if (rm.userData.sosSprite) rm.userData.sosSprite.visible = !!p.downed;
-  }
-  engine.removeStaleRemotePlayers(activeSet);
-}
-
-function applyFastTick(msg) {
-  if (!msg || typeof msg.seq !== 'number' || msg.seq <= lastFastTickSeq) return;
-  lastFastTickSeq = msg.seq;
-  const now = performance.now();
-
-  if (Array.isArray(msg.p)) {
-    for (const sp of msg.p) {
-      const p = gamePlayers[sp.c];
-      if (!p) continue;
-      p.x = sp.x;
-      p.z = sp.z;
-      p.vx = sp.vx || 0;
-      p.vz = sp.vz || 0;
-      p.yaw = sp.y;
-      if (typeof sp.hp === 'number') p.hp = sp.hp;
-      p.bleedout = sp.b;
-      p.alive = Boolean(sp.f & 1);
-      p.downed = Boolean(sp.f & 2);
-      p.flashlight = Boolean(sp.f & 4);
-      p.sprinting = Boolean(sp.f & 8);
-      p.crouching = Boolean(sp.f & 16);
-      p.hiding = Boolean(sp.f & 32);
-      p.holdingBreath = Boolean(sp.f & 64);
-    }
-  }
-
-  if (Array.isArray(msg.e)) {
-    for (const se of msg.e) {
-      const ent = gameEntities.find((x) => x.id === se.i);
-      if (!ent) continue;
-      ent.x = se.x;
-      ent.z = se.z;
-      ent.vx = se.vx || 0;
-      ent.vz = se.vz || 0;
-      ent.yaw = se.y;
-      ent.mode = se.m;
-      if (typeof se.hp === 'number') ent.hp = se.hp;
-      ent.hitFlash = se.hf || 0;
-      ent.stunTimer = se.s;
-      ent.eyesOpen = Boolean(se.o);
-      ent.gazeSlowed = Boolean(se.g);
-      ent._lastNetTime = now;
-    }
-  }
-
-  syncLocalStateFromAuthoritative(gamePlayers[profile.code]);
-  syncRemotePlayerMeshes();
-  syncGameVisuals();
-}
-
-function applyServerGameState(st) {
-  if (st.keys) gameKeys = st.keys;
-  if (st.doors) gameDoors = st.doors;
-  if (st.fuses) gameFuses = st.fuses;
-  if (st.entities) gameEntities = st.entities;
-  if (st.players) gamePlayers = st.players;
-  if (st.batteries) gameBatteries = st.batteries;
-  if (st.coffees) gameCoffees = st.coffees;
-  if (st.ammos) gameAmmos = st.ammos;
-  if (st.medkits) gameMedkits = st.medkits;
-  if (st.traps) gameTraps = st.traps;
-
-  syncLocalStateFromAuthoritative(gamePlayers[profile.code]);
-  syncRemotePlayerMeshes();
-  syncGameVisuals();
-}
-
-function syncGameVisuals() {
-  let teamHtml = '';
-  Object.values(gamePlayers).forEach((p) => {
-    const st = !p.alive
-      ? '<span style="color:#ff4444">Catturato</span>'
-      : p.downed
-        ? `<span style="color:#ff9f1c; font-weight:bold;">SOS (${Math.ceil(p.bleedout)}s)</span>`
-        : p.hiding
-          ? '<span style="color:#38bdf8">Armadietto</span>'
-          : `<span style="color:#4ade80">${Math.round(p.hp ?? 100)} HP</span>`;
-    teamHtml += `<div class="mate-row"><span>${p.name}</span>${st}</div>`;
-  });
-  if (teamHtml !== lastTeamHtml) {
-    lastTeamHtml = teamHtml;
-    document.getElementById('team-status').innerHTML = teamHtml;
-  }
-
-  const banner = document.getElementById('downed-banner');
-  if (localPlayer.alive && localPlayer.downed) {
-    banner.style.display = 'block';
-    document.getElementById('bleedout-sec').textContent = Math.ceil(localPlayer.bleedout);
-  } else {
-    banner.style.display = 'none';
-  }
-
-  for (const [id, k] of Object.entries(gameKeys)) {
-    if (engine.keyMeshes[id]) engine.keyMeshes[id].visible = !k.collected;
-    const el = document.getElementById(`key-${id}`);
-    if (el) {
-      const want = `${k.collected ? '[✓]' : '[ ]'} ${k.label}`;
-      if (el.textContent !== want) {
-        el.className = k.collected ? 'key-item collected' : 'key-item';
-        el.textContent = want;
-      }
-    }
-  }
-
-  const fuseList = Object.values(gameFuses);
-  const fixedCount = fuseList.filter((f) => f.fixed).length;
-  const fEl = document.getElementById('fuse-status');
-  if (fEl) {
-    const done = fixedCount >= fuseList.length;
-    fEl.className = done ? 'key-item collected' : 'key-item';
-    fEl.textContent = `${done ? '[✓]' : '[ ]'} Quadri Elettrici: ${fixedCount}/${fuseList.length}`;
-  }
-
-  for (const [id, d] of Object.entries(gameDoors)) {
-    if (engine.doorMeshes[id]) engine.doorMeshes[id].unlocked = d.unlocked;
-  }
-  gameBatteries.forEach((b) => {
-    if (engine.batteryMeshes[b.id]) engine.batteryMeshes[b.id].visible = b.available;
-  });
-  gameCoffees.forEach((c) => {
-    if (engine.coffeeMeshes[c.id]) engine.coffeeMeshes[c.id].visible = c.available;
-  });
-  gameAmmos.forEach((a) => {
-    if (engine.ammoMeshes[a.id]) engine.ammoMeshes[a.id].visible = a.available;
-  });
-  gameMedkits.forEach((m) => {
-    if (engine.medkitMeshes[m.id]) engine.medkitMeshes[m.id].visible = m.available;
-  });
-  if (engine) engine.syncShockTraps(gameTraps);
-}
-
-function addFeed(text, kind = 'info') {
-  const feed = document.getElementById('feed');
-  const div = document.createElement('div');
-  div.className = 'feed-msg';
-  const cols = { key: '#4ade80', door: '#ffd166', danger: '#ff3b3b', locked: '#ff9f1c' };
-  div.style.borderLeftColor = cols[kind] || '#aaa';
-  div.textContent = text;
-  feed.appendChild(div);
-  setTimeout(() => div.remove(), 5000);
-}
-
-function handleGameEvent(ev) {
-  addFeed(ev.text, ev.kind);
-  if (ev.kind === 'key') playTone(660, 0.25, 'triangle', 0.25);
-  if (ev.kind === 'door') playTone(180, 0.45, 'sawtooth', 0.22);
-  if (ev.kind === 'locked' && !ev.isDecoy && !ev.isTaunt) playTone(130, 0.2, 'sawtooth', 0.15);
-  if (ev.isTaunt) playTauntHorn();
-  if (ev.isDecoy && engine) {
-    engine.spawnDecoyEffect(ev.x, ev.z);
-    activeDecoys.push({ x: ev.x, z: ev.z, createdAt: performance.now() });
-    playDecoyAlarm();
-  }
-  if (ev.isPing && engine) {
-    engine.spawnPingBeacon(ev.x, ev.z, ev.labelText);
-    activePings.push({ x: ev.x, z: ev.z, createdAt: performance.now() });
-  }
-}
-
-function triggerLocalJumpscare(entityId = 'gaudieri') {
-  if (localPlayer.jumpscareTimer > 0) return;
-  const spec = ENTITIES[entityId] || ENTITIES.gaudieri;
-  lastKillerId = spec.id;
-  localPlayer.alive = false;
-  localPlayer.downed = false;
-  localPlayer.hp = 0;
-  localPlayer.hidingLockerId = -1;
-  localPlayer.tabletOpen = false;
-  localPlayer.jumpscareTimer = 2.25;
-  bloodFlash = 1.0;
-
-  document.getElementById('locker-overlay').style.display = 'none';
-  document.getElementById('tablet-overlay').style.display = 'none';
-  document.getElementById('downed-banner').style.display = 'none';
-  document.getElementById('spectator-hud').style.display = 'none';
-  document.getElementById('danger-vignette').style.opacity = '0';
-
-  const portrait = document.getElementById('jumpscare-portrait');
-  if (portrait) portrait.src = spec.cardImg;
-  document.getElementById('jumpscare-name').textContent = `${spec.name.toUpperCase()} TI HA PRESO!`;
-  document.getElementById('jumpscare-quote').textContent = `"${spec.catchphrase}"`;
-  document.getElementById('jumpscare-hud').style.display = 'flex';
-
-  engine.startJumpscare(spec.id);
-  playJumpscareSound(spec.id);
-}
-
-function showEndScreen(status, message) {
-  gameStatus = status;
-  if (document.pointerLockElement) document.exitPointerLock();
-  document.getElementById('locker-overlay').style.display = 'none';
-  document.getElementById('tablet-overlay').style.display = 'none';
-  document.getElementById('jumpscare-hud').style.display = 'none';
-  document.getElementById('spectator-hud').style.display = 'none';
-  document.getElementById('downed-banner').style.display = 'none';
-  engine.stopJumpscare();
-
-  const endEl = document.getElementById('end-screen');
-  endEl.style.display = 'flex';
-  const title = document.getElementById('end-title');
-  title.textContent = status === 'victory' ? 'SIETE FUGGITI DA CALVANICO!' : 'SEI STATO CATTURATO — GAME OVER';
-  title.style.color = status === 'victory' ? '#4ade80' : '#ff3b3b';
-
-  const killerImg = document.getElementById('end-killer-img');
-  if (status !== 'victory') {
-    const spec = ENTITIES[lastKillerId] || ENTITIES.gaudieri;
-    killerImg.src = spec.cardImg;
-    killerImg.style.display = 'block';
-  } else {
-    killerImg.style.display = 'none';
-  }
-
-  const elapsedSec = Math.max(1, Math.round((performance.now() - matchStartTime) / 1000));
-  const mins = Math.floor(elapsedSec / 60);
-  const secs = String(elapsedSec % 60).padStart(2, '0');
-  const keysDone = Object.values(gameKeys).filter((k) => k.collected).length;
-
-  document.getElementById('end-stats').innerHTML = `
-    <div class="end-stat-box"><div class="end-stat-val">${mins}:${secs}</div><div class="end-stat-lbl">Tempo</div></div>
-    <div class="end-stat-box"><div class="end-stat-val">${keysDone}/3</div><div class="end-stat-lbl">Chiavi</div></div>
-    <div class="end-stat-box"><div class="end-stat-val">${matchStats.hits}</div><div class="end-stat-lbl">Colpi</div></div>
-    <div class="end-stat-box"><div class="end-stat-val">${matchStats.kos}</div><div class="end-stat-lbl">Nemici KO</div></div>
-  `;
-
-  document.getElementById('end-msg').textContent = isHost
-    ? message
-    : `${message} (In attesa dell'Host...)`;
-  document.getElementById('replay-btn').style.display = isHost ? 'inline-block' : 'none';
-  document.getElementById('back-lobby-btn').style.display = isHost ? 'inline-block' : 'none';
-}
-
-// =========================================================
-// 6. COLLISIONI, INPUT & LOOP 60FPS
-// =========================================================
-function isSolidAt(x, z, canCrawl) {
-  const col = Math.floor(x / TILE_SIZE);
-  const row = Math.floor(z / TILE_SIZE);
-  if (row < 0 || row >= MAP_ROWS || col < 0 || col >= MAP_COLS) return true;
-  const ch = RAW_MAP[row][col];
-  if (ch === '#') return true;
-  if (ch === 'V') {
-    if (!canCrawl) return true;
-    const lx = x - col * TILE_SIZE;
-    const lz = z - row * TILE_SIZE;
-    if (isVentNorthSouth(col, row)) return lx < 0.85 || lx > 3.15;
-    return lz < 0.85 || lz > 3.15;
-  }
-  if (ch === 'R' && gameDoors.R && !gameDoors.R.unlocked) return true;
-  if (ch === 'B' && gameDoors.B && !gameDoors.B.unlocked) return true;
-  if (ch === 'E' && gameDoors.E && !gameDoors.E.unlocked) return true;
-  return false;
-}
-
-function canMoveTo(x, z, canCrawl, r = 0.36) {
-  return (
-    !isSolidAt(x - r, z - r, canCrawl) &&
-    !isSolidAt(x + r, z - r, canCrawl) &&
-    !isSolidAt(x - r, z + r, canCrawl) &&
-    !isSolidAt(x + r, z + r, canCrawl)
-  );
-}
-
-function isInsideVent(x, z) {
-  const r = 0.34;
-  return (
-    getTileAt(x - r, z - r) === 'V' ||
-    getTileAt(x + r, z - r) === 'V' ||
-    getTileAt(x - r, z + r) === 'V' ||
-    getTileAt(x + r, z + r) === 'V'
-  );
-}
-
-// Compute safe throw landing spot along player aim direction (up to 8.5m, stops before walls)
-function computeThrownSpot(x, z, yaw, maxDist = 8.5) {
-  const fx = -Math.sin(yaw);
-  const fz = -Math.cos(yaw);
-  let lastX = x;
-  let lastZ = z;
-  const steps = Math.ceil(maxDist / 0.35);
-  for (let i = 1; i <= steps; i++) {
-    const d = (i / steps) * maxDist;
-    const nx = x + fx * d;
-    const nz = z + fz * d;
-    if (isSolidAt(nx, nz, false)) break;
-    lastX = nx;
-    lastZ = nz;
-  }
-  return { x: lastX, z: lastZ };
-}
-
-function safeLockPointer(el) {
-  if (!el || !el.requestPointerLock) return;
-  try {
-    const res = el.requestPointerLock();
-    if (res && typeof res.catch === 'function') res.catch(() => {});
-  } catch {}
-}
-
-function toggleCCTVTablet() {
-  if (localPlayer.downed || !localPlayer.alive) return;
-  if (localPlayer.battery > 1 || localPlayer.tabletOpen) {
-    localPlayer.tabletOpen = !localPlayer.tabletOpen;
-    document.getElementById('tablet-overlay').style.display = localPlayer.tabletOpen ? 'flex' : 'none';
-    playTone(localPlayer.tabletOpen ? 520 : 380, 0.07, 'sine', 0.12);
-    if (localPlayer.tabletOpen && document.pointerLockElement) {
-      document.exitPointerLock();
-    } else if (!localPlayer.tabletOpen && engine) {
-      safeLockPointer(engine.renderer.domElement);
-    }
-  }
-}
-
-document.addEventListener('pointerlockchange', () => {
-  const pauseEl = document.getElementById('pause-banner');
-  if (!pauseEl) return;
-  const locked = engine && document.pointerLockElement === engine.renderer.domElement;
-  pauseEl.style.display =
-    currentScreen === 'game' &&
-    gameStatus === 'playing' &&
-    localPlayer.alive &&
-    !locked &&
-    !localPlayer.tabletOpen
-      ? 'block'
-      : 'none';
-});
-
-document.addEventListener('mousedown', (e) => {
-  if (
-    currentScreen === 'game' &&
-    gameStatus === 'playing' &&
-    !localPlayer.tabletOpen &&
-    engine &&
-    e.target === engine.renderer.domElement &&
-    e.button === 0
-  ) {
-    ensureAudio();
-    const locked = document.pointerLockElement === engine.renderer.domElement;
-    if (!locked) {
-      safeLockPointer(engine.renderer.domElement);
-    }
-    if (localPlayer.alive && !localPlayer.downed) {
-      fireLocalWeapon();
-    }
-  }
-});
-
-window.addEventListener(
-  'wheel',
-  (e) => {
-    if (currentScreen !== 'game' || gameStatus !== 'playing' || !localPlayer.alive || localPlayer.downed || localPlayer.tabletOpen) return;
-    const idx = WEAPON_ORDER.indexOf(localPlayer.weaponId);
-    const nextIdx = (idx + (e.deltaY > 0 ? 1 : -1) + WEAPON_ORDER.length) % WEAPON_ORDER.length;
-    selectWeapon(WEAPON_ORDER[nextIdx]);
-  },
-  { passive: true }
-);
-
-document.addEventListener('mousemove', (e) => {
-  if (currentScreen !== 'game' || !engine || localPlayer.tabletOpen || !localPlayer.alive) return;
-  const locked = document.pointerLockElement === engine.renderer.domElement;
-  const dragging = !locked && (e.buttons & 1) === 1;
-  if (!locked && !dragging) return;
-  if (Math.abs(e.movementX) > 180 || Math.abs(e.movementY) > 180) return;
-  localPlayer.yaw -= e.movementX * 0.0022;
-  localPlayer.pitch -= e.movementY * 0.0022;
-  localPlayer.pitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, localPlayer.pitch));
-  camSwayX = Math.max(-0.04, Math.min(0.04, camSwayX - e.movementX * 0.00025));
-  camSwayY = Math.max(-0.04, Math.min(0.04, camSwayY + e.movementY * 0.00025));
-});
-
-window.addEventListener('keydown', (e) => {
-  if (e.code === 'Space' && skipLoadResolver) {
-    skipLoadResolver();
-    return;
-  }
-  if (
-    currentScreen === 'game' &&
-    ['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)
-  ) {
-    e.preventDefault();
-  }
-  keysPressed[e.code] = true;
-
-  if (currentScreen !== 'game' || gameStatus !== 'playing') return;
-
-  // Spectator switch target
-  if (!localPlayer.alive && localPlayer.jumpscareTimer <= 0) {
-    if (e.code === 'Space' && !e.repeat) {
-      spectatorIndex++;
-      playTone(540, 0.05, 'sine', 0.12);
-    }
-    return;
-  }
-
-  if (!localPlayer.alive) return;
-
-  if (e.code === 'KeyN' && !e.repeat) {
-    minimap.toggleExpand();
-    return;
-  }
-
-  // Weapon switching [1-4] when CCTV tablet is closed
-  if (!localPlayer.tabletOpen && !localPlayer.downed && !e.repeat) {
-    if (e.code === 'Digit1') selectWeapon('flashlight');
-    if (e.code === 'Digit2') selectWeapon('taser');
-    if (e.code === 'Digit3') selectWeapon('shotgun');
-    if (e.code === 'Digit4') selectWeapon('trap');
-  }
-
-  if ((e.code === 'KeyC' || e.code === 'KeyX') && !e.repeat && !localPlayer.downed && localPlayer.hidingLockerId === -1) {
-    if (localPlayer.crouching && isInsideVent(localPlayer.x, localPlayer.z)) {
-      showToast('Non puoi alzarti dentro un condotto!', '#f59e0b');
-    } else {
-      localPlayer.crouching = !localPlayer.crouching;
-    }
-  }
-
-  if ((e.code === 'Tab' || e.code === 'KeyM') && !e.repeat) {
-    toggleCCTVTablet();
-  }
-
-  if (localPlayer.tabletOpen && !e.repeat) {
-    if (['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].includes(e.code)) {
-      selectCCTVCamera(parseInt(e.code.replace('Digit', ''), 10) - 1);
-    }
-    if (e.code === 'KeyR') triggerCCTVLure();
-  }
-
-  if (e.code === 'KeyF' && !e.repeat && !localPlayer.downed && localPlayer.hidingLockerId === -1) {
-    if (localPlayer.battery > 1) {
-      localPlayer.flashlightOn = !localPlayer.flashlightOn;
-      playTone(localPlayer.flashlightOn ? 900 : 500, 0.05, 'square', 0.08);
-    }
-  }
-
-  if (e.code === 'KeyV' && !e.repeat && !localPlayer.downed) {
-    if (localPlayer.pingCd > 0) {
-      showToast(`Ping in ricarica (${Math.ceil(localPlayer.pingCd)}s)`, '#f59e0b');
-    } else {
-      localPlayer.pingCd = 5;
-      const px = localPlayer.x - Math.sin(localPlayer.yaw) * 2.5;
-      const pz = localPlayer.z - Math.cos(localPlayer.yaw) * 2.5;
-      playTone(880, 0.1, 'sine', 0.16);
-      if (isHost) handlePingMarker(profile.code, px, pz);
-      else network.send({ type: 'PING_MARKER', x: px, z: pz });
-    }
-  }
-
-  if (e.code === 'KeyH' && !e.repeat && !localPlayer.downed && localPlayer.hidingLockerId === -1) {
-    if (localPlayer.tauntCd > 0) {
-      showToast(`Provocazione in ricarica (${Math.ceil(localPlayer.tauntCd)}s)`, '#f59e0b');
-    } else {
-      localPlayer.tauntCd = 9;
-      const line = TAUNT_LINES[Math.floor(Math.random() * TAUNT_LINES.length)];
-      if (isHost) handleTauntShout(profile.code, localPlayer.x, localPlayer.z, line);
-      else network.send({ type: 'TAUNT_SHOUT', x: localPlayer.x, z: localPlayer.z, line });
-    }
-  }
-
-  if (e.code === 'KeyB' && !e.repeat && !localPlayer.downed && localPlayer.battery >= 30) {
-    for (const p of Object.values(gamePlayers)) {
-      if (p.code !== profile.code && p.alive && Math.hypot(localPlayer.x - p.x, localPlayer.z - p.z) < 3.4) {
-        localPlayer.battery -= 25;
-        playTone(620, 0.15, 'sine', 0.2);
-        addFeed(`🔋 Hai passato +25% batteria a ${p.name}!`, 'key');
-        if (isHost) network.send({ type: 'GIVE_BATTERY', targetCode: p.code, fromName: profile.nickname, amount: 25 });
-        else network.send({ type: 'TRANSFER_BATTERY', targetCode: p.code, fromName: profile.nickname, amount: 25 });
-        break;
-      }
-    }
-  }
-
-  if (e.code === 'KeyQ' && !e.repeat && !localPlayer.downed && localPlayer.hidingLockerId === -1) {
-    if (localPlayer.stunCd > 0) showToast(`Flash Stun in ricarica (${Math.ceil(localPlayer.stunCd)}s)`, '#f59e0b');
-    else if (localPlayer.battery < 35) showToast('Serve almeno il 35% di batteria!', '#ef4444');
-    else {
-      localPlayer.battery -= 35;
-      localPlayer.stunCd = 15;
-      localPlayer.flashlightOn = true;
-      const fl = document.getElementById('flash-overlay');
-      fl.style.opacity = '0.85';
-      setTimeout(() => {
-        fl.style.opacity = '0';
-      }, 90);
-      playTone(1200, 0.18, 'sawtooth', 0.35);
-      if (isHost) handleFlashStun(profile.code, localPlayer.x, localPlayer.z, localPlayer.yaw);
-      else network.send({ type: 'FLASH_STUN', x: localPlayer.x, z: localPlayer.z, yaw: localPlayer.yaw });
-    }
-  }
-
-  // THROWN SOUND DECOY [G] — throws forward along aim ray so enemies run away from YOU!
-  if (e.code === 'KeyG' && !e.repeat && !localPlayer.downed) {
-    if (localPlayer.decoyCd > 0) {
-      showToast(`Esca in ricarica (${Math.ceil(localPlayer.decoyCd)}s)`, '#f59e0b');
-    } else {
-      localPlayer.decoyCd = 9;
-      const spot = computeThrownSpot(localPlayer.x, localPlayer.z, localPlayer.yaw, 8.5);
-      if (isHost) handleDecoyNoise(profile.code, spot.x, spot.z);
-      else network.send({ type: 'DECOY_NOISE', x: spot.x, z: spot.z });
-    }
-  }
-
-  if (e.code === 'KeyE' && !e.repeat && !localPlayer.downed) {
-    if (localPlayer.hidingLockerId !== -1) {
-      const lk = LOCKERS.find((l) => l.id === localPlayer.hidingLockerId);
-      if (lk) {
-        localPlayer.x = lk.x + Math.sin(lk.ry) * 1.05;
-        localPlayer.z = lk.z + Math.cos(lk.ry) * 1.05;
-      }
-      localPlayer.hidingLockerId = -1;
-      document.getElementById('locker-overlay').style.display = 'none';
-      document.getElementById('breath-row').style.display = 'none';
-      playTone(260, 0.12, 'triangle', 0.18);
+    if (aliveCount <= 0) {
+      const killer = hostState.entities[0]?.id || 'gaudieri';
+      hostFinishMatch(false, killer);
       return;
     }
 
-    for (const lk of LOCKERS) {
-      if (Math.hypot(localPlayer.x - lk.x, localPlayer.z - lk.z) < 2.35) {
-        localPlayer.hidingLockerId = lk.id;
-        localPlayer.crouching = false;
-        localPlayer.flashlightOn = false;
-        localPlayer.x = lk.x;
-        localPlayer.z = lk.z;
-        localPlayer.yaw = lk.ry + Math.PI;
-        localPlayer.pitch = 0;
-        document.getElementById('locker-overlay').style.display = 'block';
-        document.getElementById('breath-row').style.display = 'block';
-        playTone(190, 0.14, 'triangle', 0.18);
-        return;
-      }
-    }
+    // Broadcast FAST_TICK (20 Hz for 1-4 players, adaptive 10 Hz network relay for 5-8 players to stay lag-free!)
+    syncCounter++;
+    const playerList = Object.values(hostState.players);
+    const shouldRelayNet = playerList.length <= 4 || syncCounter % 2 === 0;
+    const fastTick = {
+      type: 'FAST_TICK',
+      ts: Date.now(),
+      p: playerList.map((p) => ({
+        c: p.code,
+        x: Math.round(p.x * 100) / 100,
+        z: Math.round(p.z * 100) / 100,
+        y: Math.round((p.yaw || 0) * 100) / 100,
+        pi: Math.round((p.pitch || 0) * 100) / 100,
+        a: p.alive ? 1 : 0,
+        d: p.downed ? 1 : 0,
+        bl: Math.ceil(p.bleedout || 0),
+        hp: Math.round(p.hp ?? 100),
+        sr: p.selfRevives ?? 1,
+        cr: p.crouching ? 1 : 0,
+        hi: p.hiding ? 1 : 0,
+        fl: p.flashOn ? 1 : 0,
+        hpId: p.heldPropId || null,
+        hpTp: p.heldPropType || null,
+      })),
+      e: hostState.entities.map((e) => ({
+        id: e.id,
+        x: Math.round(e.x * 100) / 100,
+        z: Math.round(e.z * 100) / 100,
+        y: Math.round((e.yaw || 0) * 100) / 100,
+        m: e.mode,
+        hp: Math.round(e.hp ?? 100),
+        mhp: e.maxHp || 120,
+        eo: e.eyesOpen ? 1 : 0,
+        ko: e.koTimer > 0 ? 1 : 0,
+        st: e.stunTimer > 0 || e.trappedTimer > 0 ? 1 : 0,
+        hf: Math.round((e.hitFlash || 0) * 10) / 10,
+      })),
+    };
+    if (shouldRelayNet) net.send(fastTick);
+    applyFastTickLocal(fastTick);
 
-    if (isHost) handlePlayerInteract(profile.code);
-    else network.send({ type: 'INTERACT' });
-  }
-});
-
-window.addEventListener('keyup', (e) => {
-  keysPressed[e.code] = false;
-});
-
-function triggerCCTVLure() {
-  if (!cctv) return;
-  if (localPlayer.lureCd > 0) {
-    showToast(`Allarme CCTV in ricarica (${Math.ceil(localPlayer.lureCd)}s)`, '#f59e0b');
-    return;
-  }
-  localPlayer.lureCd = 12;
-  const cam = cctv.getActiveCamera();
-  if (isHost) handleCCTVLure(profile.code, cam.id);
-  else network.send({ type: 'CCTV_LURE', camId: cam.id });
+    if (syncCounter % 40 === 0) hostSyncWorld();
+  }, 50);
 }
 
-let lastT = performance.now();
-let lastSend = 0;
-let lastStepSfx = 0;
-let lastCueSfx = 0;
-let walkBobPhase = 0;
+function stopHostSimulationLoops() {
+  if (hostTicker) {
+    if (typeof hostTicker === 'function') hostTicker();
+    else if (typeof hostTicker.stop === 'function') hostTicker.stop();
+    hostTicker = null;
+  }
+}
+
+function hostFinishMatch(won, killerId) {
+  if (!hostState || hostState.status !== 'playing') return;
+  hostState.status = won ? 'won' : 'lost';
+  stopHostSimulationLoops();
+  const elapsedSec = Math.max(1, Math.round((Date.now() - hostState.startedAt) / 1000));
+  const playersSummary = Object.values(hostState.players || {}).map((p) => ({
+    name: p.name,
+    alive: !!p.alive,
+    downed: !!p.downed,
+    hp: Math.round(p.hp ?? 0),
+  }));
+  const payload = {
+    type: 'MATCH_END',
+    won,
+    killerId,
+    night: hostState.night,
+    difficulty: hostState.difficulty,
+    elapsedSec,
+    stats: hostState.stats,
+    playersSummary,
+  };
+  net.send(payload);
+
+  if (won) {
+    const gKey = getGroupKeyFromMembers(lobbyMembers);
+    const set = new Set(profile.groupCleared[gKey] || []);
+    set.add(hostState.night);
+    profile.groupCleared[gKey] = Array.from(set).sort((a, b) => a - b);
+    net.send({ type: 'GROUP_PROGRESS', groupKey: gKey, clearedNights: profile.groupCleared[gKey] });
+  }
+  showEndScreen(payload);
+}
+
+// =========================================================
+// LOCAL CLIENT SYNC HANDLERS
+// =========================================================
+function applyFastTickLocal(msg) {
+  if (!msg || screen !== 'game') return;
+  if (Array.isArray(msg.p)) {
+    const activeCodes = new Set();
+    for (const item of msg.p) {
+      activeCodes.add(item.c);
+      const prev = clientPlayers[item.c] || { code: item.c, name: item.c };
+      prev.x = item.x;
+      prev.z = item.z;
+      prev.yaw = item.y;
+      prev.pitch = item.pi || 0;
+      prev.alive = !!item.a;
+      prev.downed = !!item.d;
+      prev.bleedout = item.bl;
+      prev.hp = item.hp;
+      prev.selfRevives = item.sr;
+      prev.crouching = !!item.cr;
+      prev.hiding = !!item.hi;
+      prev.flashOn = !!item.fl;
+      prev.heldPropId = item.hpId || null;
+      prev.heldPropType = item.hpTp || null;
+      clientPlayers[item.c] = prev;
+
+      if (item.c === profile.code) {
+        const wasDowned = localPlayer.downed;
+        localPlayer.alive = prev.alive;
+        localPlayer.downed = prev.downed;
+        localPlayer.bleedout = prev.bleedout;
+        localPlayer.hp = prev.hp;
+        localPlayer.selfRevives = prev.selfRevives;
+        if (wasDowned && !prev.downed && isInsideVentBounds(localPlayer.x, localPlayer.z)) {
+          localPlayer.crouching = true;
+        }
+        if (localPlayer.heldPropType !== prev.heldPropType) {
+          localPlayer.heldPropId = prev.heldPropId;
+          localPlayer.heldPropType = prev.heldPropType;
+          engine?.setHeldProp(prev.heldPropType);
+          updateHeldPropHUD();
+        }
+      } else if (engine) {
+        const rm = engine.ensureRemotePlayer(prev);
+        rm.userData.targetX = prev.x;
+        rm.userData.targetZ = prev.z;
+        rm.userData.targetYaw = prev.yaw;
+        rm.userData.targetPitch = prev.pitch;
+        rm.userData.crouching = prev.crouching;
+        rm.userData.downed = prev.downed;
+        rm.userData.flashOn = !!prev.flashOn;
+        rm.visible = prev.alive && !prev.hiding;
+        if (rm.userData.cone) rm.userData.cone.visible = prev.flashOn && !prev.downed && prev.alive;
+      }
+    }
+    engine?.removeStaleRemotePlayers(activeCodes);
+  }
+
+  if (Array.isArray(msg.e)) {
+    clientEntities = msg.e.map((e) => ({
+      id: e.id,
+      x: e.x,
+      z: e.z,
+      yaw: e.y,
+      mode: e.m,
+      hp: e.hp,
+      maxHp: e.mhp,
+      eyesOpen: !!e.eo,
+      ko: !!e.ko,
+      stunned: !!e.st,
+      hitFlash: e.hf || 0,
+    }));
+  }
+
+  renderTeamHUD($('team-status'), clientPlayers, profile.code);
+}
+
+function applyWorldSyncLocal(msg) {
+  if (msg.keys) gameKeys = msg.keys;
+  if (msg.doors) gameDoors = msg.doors;
+  if (msg.fuses) {
+    const newFixed = Object.values(msg.fuses).filter((f) => f.fixed).length;
+    if (newFixed > lastFixedFusesCount) {
+      playFusePowerOn();
+      showToast(`⚡ Quadro Elettrico ATTIVATO! Le luci del settore si sono accese!`, '#38bdf8');
+    }
+    lastFixedFusesCount = newFixed;
+    gameFuses = msg.fuses;
+  }
+  if (msg.batteries) gameBatteries = msg.batteries;
+  if (msg.coffees) gameCoffees = msg.coffees;
+  if (msg.ammos) gameAmmos = msg.ammos;
+  if (msg.medkits) gameMedkits = msg.medkits;
+  if (msg.props) {
+    gameProps = msg.props;
+    engine?.syncThrowableProps(gameProps);
+  }
+  if (msg.traps) {
+    gameTraps = msg.traps;
+    engine?.syncShockTraps(gameTraps);
+  }
+  if (msg.decoys) {
+    for (const d of msg.decoys) {
+      const exists = gameDecoys.some((old) => Math.abs(old.x - d.x) < 0.2 && Math.abs(old.z - d.z) < 0.2 && Math.abs(old.born - d.born) < 500);
+      if (!exists) {
+        engine?.spawnDecoyEffect(d.x, d.z);
+        playDecoyAlarm();
+      }
+    }
+    gameDecoys = msg.decoys;
+  }
+
+  // Sync pickup mesh visibility
+  if (engine) {
+    for (const [id, k] of Object.entries(gameKeys)) {
+      if (engine.keyMeshes[id]) engine.keyMeshes[id].visible = !k.collected;
+    }
+    for (const [id, d] of Object.entries(gameDoors)) {
+      if (engine.doorMeshes[id]) engine.doorMeshes[id].unlocked = !!d.unlocked;
+    }
+    for (const b of gameBatteries) {
+      if (engine.batteryMeshes[b.id]) engine.batteryMeshes[b.id].visible = !b.taken;
+    }
+    for (const c of gameCoffees) {
+      if (engine.coffeeMeshes[c.id]) engine.coffeeMeshes[c.id].visible = !c.taken;
+    }
+    for (const a of gameAmmos) {
+      if (engine.ammoMeshes[a.id]) engine.ammoMeshes[a.id].visible = !a.taken;
+    }
+    for (const m of gameMedkits) {
+      if (engine.medkitMeshes[m.id]) engine.medkitMeshes[m.id].visible = !m.taken;
+    }
+  }
+
+  renderObjectivesHUD($('objectives-list'), gameKeys, gameDoors, gameFuses);
+}
+
+function renderWeaponFxLocal({ code, weaponId, x1, z1, x2, z2, hit }) {
+  if (code !== profile.code) playWeaponSound(weaponId);
+  if (hit && code === profile.code) {
+    triggerHitmarker(weaponId === 'rpg' || weaponId === 'double_barrel' || weaponId === 'shotgun');
+    playBloodHit();
+  }
+  if (!engine) return;
+  const def = WEAPONS[weaponId];
+  if (def && !def.melee && !def.isItem) {
+    const col =
+      weaponId === 'taser'
+        ? 0x38bdf8
+        : weaponId === 'rpg'
+          ? 0xff5500
+          : weaponId === 'bow'
+            ? 0xfef08a
+            : 0xffd166;
+    engine.spawnTracer(x1, 1.48, z1, x2, 1.38, z2, col, weaponId === 'taser');
+  }
+}
+
+function applyFriendlyFireHitLocal(info) {
+  localPlayer.hp = info.hp;
+  if (info.downed) localPlayer.downed = true;
+  bloodFlash = 1.0;
+  screenShake = Math.max(screenShake, 0.72);
+  playFriendlyFireAlert();
+  playBloodHit();
+  showToast(`⚠️ FUOCO AMICO da ${info.attackerName} (${info.weaponName}) -${info.damage} HP!`, '#f97316');
+}
+
+function refillAllLocalAmmo() {
+  for (const id of activeLoadout) {
+    const def = WEAPONS[id];
+    if (!def || def.melee) continue;
+    const cap = getWeaponMaxAmmo(id, roomSettings.night);
+    const add = def.ammoPerCrate || 2;
+    localAmmo[id] = Math.min(cap, (localAmmo[id] || 0) + add);
+  }
+  playAmmoPickup();
+  addFeed('🎒 Munizioni & Utility ricaricate!', '#facc15');
+  refreshHotbar(performance.now());
+}
+
+function applyLocalConsumableImmediate(itemId) {
+  if (itemId === 'energy_drink') {
+    localPlayer.speedBoostUntil = Math.max(performance.now(), localPlayer.speedBoostUntil) + 10000;
+    localPlayer.stamina = 100;
+  } else if (itemId === 'battery_pack') {
+    localPlayer.battery = Math.min(100, localPlayer.battery + 85);
+  } else if (itemId === 'ammo_pouch') {
+    refillAllLocalAmmo();
+  } else if (itemId === 'adrenaline') {
+    localPlayer.selfRevives = Math.min(3, localPlayer.selfRevives + 1);
+    localPlayer.hp = Math.min(100, localPlayer.hp + 40);
+  } else if (itemId === 'medkit_bag') {
+    localPlayer.hp = Math.min(100, localPlayer.hp + 75);
+  }
+}
+
+function updateHeldPropHUD() {
+  const hud = $('held-prop-hud');
+  const lbl = $('held-prop-label');
+  if (!hud || !lbl) return;
+  if (localPlayer.heldPropType && THROWABLE_PROP_TYPES[localPlayer.heldPropType]) {
+    const def = THROWABLE_PROP_TYPES[localPlayer.heldPropType];
+    lbl.textContent = `${def.icon} ${def.name.toUpperCase()} IN MANO (Danno ${def.damage})`;
+    hud.style.display = 'flex';
+  } else {
+    hud.style.display = 'none';
+  }
+}
+
+// =========================================================
+// UPGRADED JUMPSCARE & TIME-BASED END SCREEN
+// =========================================================
+function triggerJumpscareLocal(entityId, fatal = false) {
+  const ent = ENTITIES[entityId] || ENTITIES.gaudieri;
+  jumpscareEntityId = ent.id;
+  jumpscareEndAt = performance.now() + (fatal ? 2350 : 1450);
+  bloodFlash = 1.0;
+  screenShake = 1.0;
+
+  if (tabletOpen) {
+    tabletOpen = false;
+    $('tablet-overlay').style.display = 'none';
+  }
+  if (inLocker) {
+    inLocker = false;
+    localPlayer.hiding = false;
+    $('locker-overlay').style.display = 'none';
+  }
+
+  engine?.startJumpscare(ent.id);
+  playJumpscareSound(ent.id);
+
+  const hud = $('jumpscare-hud');
+  const img = $('jumpscare-portrait');
+  $('jumpscare-name').textContent = fatal ? `CATTURATO DA ${ent.name.toUpperCase()}!` : `${ent.name.toUpperCase()} TI HA PRESO!`;
+  $('jumpscare-quote').textContent = `"${ent.catchphrase}"`;
+  if (img) img.src = ent.faceTex || ent.cardTex || '';
+  if (hud) hud.style.display = 'flex';
+}
+
+function showEndScreen(payload) {
+  screen = 'end';
+  gameStatus = payload.won ? 'won' : 'lost';
+  stopHostSimulationLoops();
+  document.exitPointerLock?.();
+  engine?.hideFirstPersonRig();
+
+  $('hud').style.display = 'none';
+  $('jumpscare-hud').style.display = 'none';
+  $('tablet-overlay').style.display = 'none';
+  $('ingame-menu-overlay').style.display = 'none';
+  $('end-screen').style.display = 'flex';
+
+  const cardEl = $('end-card');
+  const rankBadge = $('end-rank-badge');
+  const killerImg = $('end-killer-img');
+  const subEl = $('end-subtitle');
+  const titleEl = $('end-title');
+  const msgEl = $('end-msg');
+  const statsEl = $('end-stats');
+  const squadSumEl = $('end-squad-summary');
+  const diffDef = GAME_DIFFICULTIES[payload.difficulty] || GAME_DIFFICULTIES.normal;
+
+  if (cardEl) {
+    cardEl.classList.toggle('is-win', !!payload.won);
+    cardEl.classList.toggle('is-loss', !payload.won);
+  }
+
+  if (payload.won) {
+    const ending = getTimeBasedEnding(payload.elapsedSec || 180, payload.night || 1, payload.difficulty || 'normal');
+    rankBadge.style.display = 'flex';
+    rankBadge.textContent = ending.rank;
+    rankBadge.style.borderColor = ending.badgeColor;
+    rankBadge.style.background = ending.badgeColor;
+    rankBadge.style.boxShadow = `0 0 36px ${ending.badgeColor}99`;
+    killerImg.style.display = 'none';
+    if (subEl) subEl.textContent = `FUGA COMPLETATA · NOTTE ${payload.night || 1} · DIFFICOLTÀ ${diffDef.label.toUpperCase()}`;
+    titleEl.textContent = ending.title;
+    titleEl.style.color = ending.badgeColor;
+    msgEl.textContent = ending.msg;
+    playSelfReviveComplete();
+
+    // Save personal night unlock & sync to server
+    const n = parseInt(payload.night, 10) || 1;
+    if (!profile.clearedNights.includes(n)) {
+      profile.clearedNights = sanitizeClearedNights([...profile.clearedNights, n]);
+      saveProfile();
+      net?.updateProfile({
+        name: profile.name,
+        skin: profile.skin,
+        custom: profile.custom,
+        clearedNights: profile.clearedNights,
+      });
+    }
+  } else {
+    const killer = ENTITIES[payload.killerId] || ENTITIES.gaudieri;
+    rankBadge.style.display = 'none';
+    killerImg.style.display = 'block';
+    killerImg.src = killer.cardImg || killer.faceTex;
+    if (subEl) subEl.textContent = `TURNO FALLITO · NOTTE ${payload.night || 1} · DIFFICOLTÀ ${diffDef.label.toUpperCase()}`;
+    titleEl.textContent = `CATTURATI DA ${killer.name.toUpperCase()}`;
+    titleEl.style.color = '#f87171';
+    msgEl.textContent = `"${killer.catchphrase}" — Nessuno è riuscito a fuggire dall'Istituto Calvanico.`;
+    playJumpscareSound(killer.id);
+  }
+
+  const st = payload.stats || {};
+  statsEl.innerHTML = `
+    <div class="end-stat-box">
+      <div class="end-stat-val mono-num">${formatClock(payload.elapsedSec || 0)}</div>
+      <div class="end-stat-lbl">Tempo Turno</div>
+    </div>
+    <div class="end-stat-box">
+      <div class="end-stat-val mono-num">Notte ${payload.night || 1}</div>
+      <div class="end-stat-lbl">${escapeHtml(diffDef.label)}</div>
+    </div>
+    <div class="end-stat-box">
+      <div class="end-stat-val mono-num">${st.entityKOs || 0}</div>
+      <div class="end-stat-lbl">Prof KO</div>
+    </div>
+    <div class="end-stat-box">
+      <div class="end-stat-val mono-num">${st.propsThrown || 0}</div>
+      <div class="end-stat-lbl">Oggetti Lanciati</div>
+    </div>
+    <div class="end-stat-box">
+      <div class="end-stat-val mono-num">${st.revives || 0}</div>
+      <div class="end-stat-lbl">Rianimazioni</div>
+    </div>
+  `;
+
+  if (squadSumEl) {
+    const roster = Array.isArray(payload.playersSummary) && payload.playersSummary.length > 0
+      ? payload.playersSummary
+      : Object.values(clientPlayers || {}).map((p) => ({ name: p.name, alive: !!p.alive, downed: !!p.downed, hp: Math.round(p.hp ?? 0) }));
+    if (roster.length > 0) {
+      squadSumEl.style.display = 'flex';
+      squadSumEl.innerHTML = roster
+        .map((p) => {
+          const ok = p.alive && !p.downed;
+          return `<div class="end-player-chip ${ok ? 'survived' : 'fallen'}">
+            <span>${ok ? '✓' : '☠'} ${escapeHtml(p.name)}</span>
+            <span class="mono-num">${ok ? `${p.hp} HP` : 'Catturato'}</span>
+          </div>`;
+        })
+        .join('');
+    } else {
+      squadSumEl.style.display = 'none';
+    }
+  }
+
+  $('replay-btn').style.display = isHost ? 'inline-block' : 'none';
+  $('back-lobby-btn').style.display = 'inline-block';
+}
+
+function setIngameMenuOpen(open) {
+  ingameMenuOpen = !!open && screen === 'game';
+  const ov = $('ingame-menu-overlay');
+  if (ov) ov.style.display = ingameMenuOpen ? 'flex' : 'none';
+  if (ingameMenuOpen) {
+    if (tabletOpen) {
+      tabletOpen = false;
+      $('tablet-overlay').style.display = 'none';
+    }
+    document.exitPointerLock?.();
+    renderIngameMenuContent();
+    net?.send({ type: 'REQUEST_SOCIAL_SYNC' });
+  } else if (screen === 'game' && localPlayer.alive) {
+    safeRequestPointerLock();
+  }
+}
+
+function renderIngameMenuContent() {
+  const mBtn = $('ig-mute-btn');
+  if (mBtn) mBtn.textContent = getMuted() ? '🔇 Audio OFF' : '🔊 Audio ON';
+  const qSel = $('ig-quality-select');
+  if (qSel) qSel.value = profile.quality;
+  const lvBtn = $('ig-leave-lobby-btn');
+  const lvHint = $('ig-leave-hint');
+  if (lvBtn) {
+    lvBtn.textContent = isHost ? '🚪 TERMINA PARTITA E TORNA IN LOBBY' : '🚪 TORNA ALLA LOBBY (I COMPAGNI CONTINUANO)';
+  }
+  if (lvHint) {
+    lvHint.textContent = isHost
+      ? 'Sei l’Host della partita: tornare in Lobby chiuderà il turno attuale per tutta la squadra.'
+      : 'Tornerai subito in Lobby anche se i compagni restano in partita: li vedrai grigi "IN PARTITA" e potrai solo osservarli!';
+  }
+
+  const sqEl = $('ig-squad-list');
+  if (sqEl) {
+    const list = Object.values(clientPlayers || {});
+    sqEl.innerHTML =
+      list
+        .map((p) => {
+          const st = !p.alive
+            ? '<span style="color:#ef4444; font-weight:700;">SPETTATORE / KO</span>'
+            : p.downed
+              ? `<span style="color:#f59e0b; font-weight:700;">A TERRA (${Math.ceil(p.bleedout || 0)}s)</span>`
+              : `<span style="color:#4ade80; font-weight:700;">♥ ${Math.round(p.hp ?? 100)} HP</span>`;
+          return `<div class="squad-member" style="padding:6px 8px;"><span>${escapeHtml(p.name)}${p.code === profile.code ? ' (Tu)' : ''}</span>${st}</div>`;
+        })
+        .join('') || '<div style="font-size:0.76rem; color:#64748b;">Nessun compagno connesso</div>';
+  }
+
+  const frEl = $('ig-friends-list');
+  if (frEl) {
+    const friends = socialState.friends || [];
+    if (!friends.length) {
+      frEl.innerHTML = '<div style="font-size:0.76rem; color:#64748b;">Nessun amico ancora.</div>';
+    } else {
+      frEl.innerHTML = '';
+      friends.forEach((f) => {
+        const row = document.createElement('div');
+        row.className = 'squad-member';
+        row.style.padding = '5px 8px';
+        row.innerHTML = `
+          <div>
+            <strong style="font-size:0.8rem;">${escapeHtml(f.name)}</strong>
+            <div style="font-size:0.66rem; color:${f.online ? '#4ade80' : '#64748b'};">${f.online ? (f.inGame ? '● In Partita' : '● Online') : '○ Offline'}</div>
+          </div>
+        `;
+        frEl.appendChild(row);
+      });
+    }
+  }
+}
+
+function returnToLobbyUI() {
+  stopHostSimulationLoops();
+  if (draftTimerInterval) {
+    clearInterval(draftTimerInterval);
+    draftTimerInterval = null;
+  }
+  draftActive = false;
+  ingameMenuOpen = false;
+  tabletOpen = false;
+  screen = 'lobby';
+  gameStatus = 'lobby';
+  localPlayer.heldPropId = null;
+  localPlayer.heldPropType = null;
+  document.exitPointerLock?.();
+
+  $('end-screen').style.display = 'none';
+  $('hud').style.display = 'none';
+  $('tablet-overlay').style.display = 'none';
+  $('ingame-menu-overlay').style.display = 'none';
+  $('draft-screen').style.display = 'none';
+  $('match-loading-screen').style.display = 'none';
+  $('lobby-ui').style.display = 'flex';
+  $('bottom-center-lobby').style.display = 'flex';
+
+  if (engine) {
+    engine.stopJumpscare();
+    engine.hideFirstPersonRig();
+    engine.clearGameWorld();
+    engine.gameGroup.visible = false;
+    engine.lobbyGroup.visible = true;
+    engine.rebuildLobbyAvatars(lobbyMembers, profile.code);
+  }
+  renderLobbyState();
+}
+
+// =========================================================
+// LOCAL PLAYER ACTIONS (WEAPONS, THROW PROPS, INTERACT)
+// =========================================================
+function getLookDir() {
+  const cosP = Math.cos(localPlayer.pitch);
+  return {
+    dx: -Math.sin(localPlayer.yaw) * cosP,
+    dy: Math.sin(localPlayer.pitch),
+    dz: -Math.cos(localPlayer.yaw) * cosP,
+  };
+}
+
+function fireCurrentWeaponOrThrow() {
+  if (screen !== 'game' || !localPlayer.alive || localPlayer.downed || inLocker || tabletOpen || ingameMenuOpen) return;
+  const now = performance.now();
+
+  // If holding a physical throwable prop, Left-Click throws it immediately!
+  if (localPlayer.heldPropId && localPlayer.heldPropType) {
+    triggerThrowHeldProp();
+    return;
+  }
+
+  const weaponId = activeLoadout[activeSlot];
+  const def = WEAPONS[weaponId];
+  if (!def) return;
+  if ((weaponCooldowns[weaponId] || 0) > now) return;
+
+  if (!def.melee && (localAmmo[weaponId] || 0) <= 0) {
+    playTone(180, 0.08, 'square', 0.12);
+    addFeed(`❌ ${def.shortName} scarico! Trova casse munizioni o usa la Cintura Munizioni.`, '#f87171');
+    return;
+  }
+
+  weaponCooldowns[weaponId] = now + (def.cooldown || 0.7) * 1000;
+  if (!def.melee) localAmmo[weaponId] = Math.max(0, (localAmmo[weaponId] || 0) - 1);
+
+  engine?.triggerWeaponRecoil(weaponId);
+  playWeaponSound(weaponId);
+  if (weaponId === 'shotgun' || weaponId === 'double_barrel' || weaponId === 'rpg') {
+    screenShake = Math.max(screenShake, weaponId === 'rpg' ? 0.65 : 0.32);
+  }
+  refreshHotbar(now);
+
+  const dir = getLookDir();
+  const hLen = Math.hypot(dir.dx, dir.dz) || 1;
+  const dx = dir.dx / hLen;
+  const dz = dir.dz / hLen;
+
+  if (def.isTrap) {
+    const tx = localPlayer.x + dx * 1.4;
+    const tz = localPlayer.z + dz * 1.4;
+    if (isHost && hostState) {
+      const tid = `trap_${Date.now()}`;
+      hostState.traps[tid] = { id: tid, x: tx, z: tz, owner: profile.code, triggered: false };
+      hostEmitEvent(`⚙️ ${profile.name} ha piazzato una Trappola Shock!`, '#facc15');
+      hostSyncWorld();
+    } else {
+      net.send({ type: 'PLACE_TRAP', x: tx, z: tz });
+    }
+    return;
+  }
+
+  if (isHost && hostState) {
+    const me = hostState.players[profile.code];
+    if (hostState.stats) hostState.stats.shotsFired++;
+    const res = hostProcessWeaponAction({
+      p: me,
+      weaponId,
+      ox: localPlayer.x,
+      oz: localPlayer.z,
+      dx,
+      dz,
+      now,
+      roomSettings,
+      gameState: hostState,
+      isSolidAt,
+      emitEvent: hostEmitEvent,
+      broadcastWeaponFx: hostBroadcastWeaponFx,
+      broadcastBlood: hostBroadcastBlood,
+      broadcastFlashbangFx: hostBroadcastFlashbangFx,
+      broadcastRocketFx: hostBroadcastRocketFx,
+      broadcastEmpFx: hostBroadcastEmpFx,
+      broadcastConsumableFx: hostBroadcastConsumableFx,
+      sendFriendlyFireHit: hostSendFriendlyFireHit,
+      onSyncWorld: hostSyncWorld,
+      onTeamChanged: () => renderTeamHUD($('team-status'), hostState.players, profile.code),
+    });
+    if (res.koName && hostState.stats) {
+      hostState.stats.entityKOs++;
+      playEntityKO();
+    }
+  } else {
+    if (def.isItem) {
+      applyLocalConsumableImmediate(weaponId);
+      net.send({ type: 'USE_ITEM', weaponId });
+    } else if (def.isEmp) {
+      net.send({ type: 'USE_EMP', ox: localPlayer.x, oz: localPlayer.z });
+    } else {
+      net.send({ type: 'WEAPON_FIRE', weaponId, ox: localPlayer.x, oz: localPlayer.z, dx, dz });
+    }
+  }
+}
+
+function triggerThrowHeldProp() {
+  if (!localPlayer.heldPropId || !localPlayer.heldPropType) return;
+  const dir = getLookDir();
+  if (isHost && hostState) {
+    const me = hostState.players[profile.code];
+    if (hostState.stats) hostState.stats.propsThrown++;
+    hostThrowHeldProp({
+      p: me,
+      ox: localPlayer.x,
+      oy: localPlayer.crouching ? 1.05 : 1.5,
+      oz: localPlayer.z,
+      dx: dir.dx,
+      dy: dir.dy,
+      dz: dir.dz,
+      gameState: hostState,
+      broadcastPropThrow: hostBroadcastPropThrow,
+      onSyncWorld: hostSyncWorld,
+    });
+    localPlayer.heldPropId = null;
+    localPlayer.heldPropType = null;
+    engine?.setHeldProp(null);
+    updateHeldPropHUD();
+  } else {
+    net.send({
+      type: 'THROW_PROP',
+      ox: localPlayer.x,
+      oy: localPlayer.crouching ? 1.05 : 1.5,
+      oz: localPlayer.z,
+      dx: dir.dx,
+      dy: dir.dy,
+      dz: dir.dz,
+    });
+    localPlayer.heldPropId = null;
+    localPlayer.heldPropType = null;
+    engine?.setHeldProp(null);
+    updateHeldPropHUD();
+  }
+}
+
+function handleInstantInteract() {
+  if (screen !== 'game' || !localPlayer.alive || tabletOpen) return;
+  const inter = findNearestInteractable({
+    localPlayer,
+    localCode: profile.code,
+    gameKeys,
+    gameDoors,
+    gameFuses,
+    gameProps,
+    gameCoffees,
+    gameBatteries,
+    gameAmmos,
+    gameMedkits,
+    players: clientPlayers,
+    inLocker,
+  });
+  if (!inter) return;
+
+  if (inter.type === 'locker_exit') {
+    const lk = lockerRef;
+    inLocker = false;
+    lockerRef = null;
+    localPlayer.hiding = false;
+    if (lk) {
+      const ex = lk.x + Math.sin(lk.ry) * 1.15;
+      const ez = lk.z + Math.cos(lk.ry) * 1.15;
+      if (!isSolidAt(ex, ez, false)) {
+        localPlayer.x = ex;
+        localPlayer.z = ez;
+      } else if (preLockerPos) {
+        localPlayer.x = preLockerPos.x;
+        localPlayer.z = preLockerPos.z;
+      }
+      localPlayer.yaw = lk.ry + Math.PI;
+    } else if (preLockerPos) {
+      localPlayer.x = preLockerPos.x;
+      localPlayer.z = preLockerPos.z;
+    }
+    preLockerPos = null;
+    $('locker-overlay').style.display = 'none';
+    playTone(300, 0.1, 'triangle', 0.14);
+    return;
+  }
+  if (inter.type === 'locker') {
+    const lk = inter.target;
+    preLockerPos = { x: localPlayer.x, z: localPlayer.z, yaw: localPlayer.yaw };
+    inLocker = true;
+    lockerRef = lk;
+    localPlayer.x = lk.x;
+    localPlayer.z = lk.z;
+    localPlayer.yaw = lk.ry + Math.PI;
+    localPlayer.pitch = 0;
+    localPlayer.crouching = false;
+    localPlayer.hiding = true;
+    localPlayer.flashOn = false;
+    $('locker-overlay').style.display = 'block';
+    playTone(220, 0.12, 'triangle', 0.16);
+    return;
+  }
+  if (
+    inter.type === 'key' ||
+    inter.type === 'door' ||
+    inter.type === 'coffee' ||
+    inter.type === 'battery' ||
+    inter.type === 'ammo' ||
+    inter.type === 'medkit'
+  ) {
+    if (isHost && hostState) {
+      hostHandleInteract(profile.code, inter.type, inter.target.id);
+    } else {
+      net.send({ type: 'INTERACT', kind: inter.type, id: inter.target.id });
+    }
+    return;
+  }
+  if (inter.type === 'prop_pickup' || inter.type === 'prop_drop') {
+    if (isHost && hostState) {
+      const res = hostPickupOrDropProp(
+        hostState.players[profile.code],
+        hostState,
+        inter.target?.id || null,
+        hostSyncWorld
+      );
+      if (res) {
+        localPlayer.heldPropId = hostState.players[profile.code].heldPropId;
+        localPlayer.heldPropType = hostState.players[profile.code].heldPropType;
+        engine?.setHeldProp(localPlayer.heldPropType);
+        updateHeldPropHUD();
+        playPropGrab();
+      }
+    } else {
+      net.send({ type: 'PICKUP_PROP', propId: inter.target?.id || null });
+      playPropGrab();
+    }
+  }
+}
+
+function hostHandleInteract(playerCode, kind, id) {
+  if (!hostState) return;
+  const p = hostState.players[playerCode];
+  if (!p || !p.alive || p.downed) return;
+
+  if (kind === 'key' && hostState.keys[id] && !hostState.keys[id].collected) {
+    hostState.keys[id].collected = true;
+    playTone(880, 0.14, 'sine', 0.2);
+    hostEmitEvent(`🔑 ${p.name} ha raccolto: ${hostState.keys[id].name}!`, '#facc15');
+    hostSyncWorld();
+    return;
+  }
+  if (kind === 'door' && hostState.doors[id] && !hostState.doors[id].unlocked) {
+    const d = hostState.doors[id];
+    const hasKey = hostState.keys[d.keyId] && hostState.keys[d.keyId].collected;
+    if (!hasKey) return;
+    if (d.id === 'E') {
+      const allFixed = Object.values(hostState.fuses).every((f) => f.fixed);
+      if (!allFixed) return;
+    }
+    d.unlocked = true;
+    playTone(540, 0.2, 'sawtooth', 0.18);
+    hostEmitEvent(`🚪 ${p.name} ha sbloccato ${d.label}!`, '#4ade80');
+    hostSyncWorld();
+    return;
+  }
+  if (kind === 'coffee') {
+    const c = (hostState.coffees || []).find((x) => x.id === id && !x.taken);
+    if (!c) return;
+    c.taken = true;
+    const now = performance.now();
+    p.speedBoostUntil = Math.max(now, p.speedBoostUntil || 0) + 8000;
+    if (p.code === profile.code) {
+      localPlayer.speedBoostUntil = p.speedBoostUntil;
+      localPlayer.stamina = 100;
+      playEnergyDrinkPop();
+      addFeed('☕ Caffè Espresso Calvanico! Velocità +35% per 8s!', '#38bdf8');
+    } else {
+      net.send({ type: 'GIVE_COFFEE', targetCode: p.code, ms: 8000 });
+    }
+    hostSyncWorld();
+    return;
+  }
+  if (kind === 'battery') {
+    const b = (hostState.batteries || []).find((x) => x.id === id && !x.taken);
+    if (!b) return;
+    b.taken = true;
+    if (p.code === profile.code) {
+      localPlayer.battery = Math.min(100, localPlayer.battery + 45);
+      playTone(760, 0.1, 'sine', 0.15);
+      addFeed('🔋 Batteria raccolta (+45%)', '#facc15');
+    } else {
+      net.send({ type: 'GIVE_BATTERY', targetCode: p.code, amount: 45 });
+    }
+    hostSyncWorld();
+    return;
+  }
+  if (kind === 'ammo') {
+    const a = (hostState.ammos || []).find((x) => x.id === id && !x.taken);
+    if (!a) return;
+    a.taken = true;
+    if (p.code === profile.code) {
+      refillAllLocalAmmo();
+    } else {
+      net.send({ type: 'GIVE_AMMO', targetCode: p.code });
+    }
+    hostSyncWorld();
+    return;
+  }
+  if (kind === 'medkit') {
+    const m = (hostState.medkits || []).find((x) => x.id === id && !x.taken);
+    if (!m) return;
+    m.taken = true;
+    p.hp = Math.min(100, (p.hp ?? 100) + 55);
+    p.selfRevives = Math.min(3, (p.selfRevives ?? 1) + 1);
+    if (p.code === profile.code) {
+      localPlayer.hp = p.hp;
+      localPlayer.selfRevives = p.selfRevives;
+      playMedkitUse();
+      addFeed(`🩹 Medikit raccolto! (+55 HP, Auto-Rianima x${p.selfRevives})`, '#4ade80');
+    } else {
+      net.send({ type: 'GIVE_MEDKIT', targetCode: p.code, hp: p.hp, selfRevives: p.selfRevives });
+    }
+    hostSyncWorld();
+  }
+}
+
+function hostHandleFuseProgress(playerCode, fuseId, amount) {
+  if (!hostState || !hostState.fuses[fuseId]) return;
+  const f = hostState.fuses[fuseId];
+  if (f.fixed) return;
+  f.progress = Math.min(1, (f.progress || 0) + amount);
+  if (f.progress >= 1) {
+    f.fixed = true;
+    const p = hostState.players[playerCode];
+    hostEmitEvent(`⚡ ${p ? p.name : 'Squadra'} ha riparato ${f.name}! Luci settore attive!`, '#38bdf8');
+    hostSyncWorld();
+  }
+}
+
+function hostHandleRevive(reviverCode, targetCode) {
+  if (!hostState) return;
+  const t = hostState.players[targetCode];
+  const r = hostState.players[reviverCode];
+  if (!t || !t.alive || !t.downed) return;
+  t.downed = false;
+  t.hp = 60;
+  t.bleedout = 28;
+  if (isInsideVentBounds(t.x, t.z)) {
+    t.crouching = true;
+    if (t.code === profile.code) localPlayer.crouching = true;
+  }
+  if (hostState.stats) hostState.stats.revives++;
+  playSelfReviveComplete();
+  hostEmitEvent(`💉 ${r ? r.name : 'Compagno'} ha rianimato ${t.name}!`, '#4ade80');
+}
+
+function hostHandleSelfRevive(playerCode) {
+  if (!hostState) return;
+  const p = hostState.players[playerCode];
+  if (!p || !p.alive || !p.downed || (p.selfRevives || 0) <= 0) return;
+  p.selfRevives--;
+  p.downed = false;
+  p.hp = 55;
+  p.bleedout = 28;
+  if (isInsideVentBounds(p.x, p.z)) {
+    p.crouching = true;
+    if (p.code === profile.code) localPlayer.crouching = true;
+  }
+  if (hostState.stats) hostState.stats.revives++;
+  playSelfReviveComplete();
+  hostEmitEvent(`💉 ${p.name} si è AUTO-RIANIMATO con l'Adrenalina!`, '#4ade80');
+}
+
+// =========================================================
+// NETWORK MESSAGE HANDLER
+// =========================================================
+function handleNetworkMessage(msg) {
+  if (!msg || !msg.type) return;
+
+  if (msg.type === 'REGISTERED') {
+    if (msg.code) profile.code = msg.code;
+    if (msg.name) profile.name = msg.name;
+    saveProfile();
+    if ($('login-error')) $('login-error').style.display = 'none';
+    if ($('login-screen')) $('login-screen').style.display = 'none';
+    if (screen === 'login') {
+      screen = 'lobby';
+      $('lobby-ui').style.display = 'flex';
+      $('bottom-center-lobby').style.display = 'flex';
+    }
+    renderLobbyState();
+    return;
+  }
+
+  if (msg.type === 'NICK_TAKEN') {
+    const reason = msg.reason || 'Questo nickname è già in uso! Scegline un altro.';
+    const modalOpen = $('nick-modal') && $('nick-modal').style.display === 'flex';
+    if (modalOpen && $('rename-error')) {
+      $('rename-error').textContent = reason;
+      $('rename-error').style.display = 'block';
+    } else {
+      screen = 'login';
+      $('lobby-ui').style.display = 'none';
+      $('bottom-center-lobby').style.display = 'none';
+      $('login-screen').style.display = 'flex';
+      $('login-nick').value = profile.name || '';
+      if ($('login-error')) {
+        $('login-error').textContent = reason;
+        $('login-error').style.display = 'block';
+      }
+      $('login-nick').focus();
+    }
+    showToast(reason, '#ef4444');
+    return;
+  }
+
+  if (msg.type === 'NICK_RENAMED') {
+    profile.code = msg.code || profile.code;
+    profile.name = msg.name || profile.name;
+    saveProfile();
+    if ($('rename-error')) $('rename-error').style.display = 'none';
+    $('nick-modal').style.display = 'none';
+    showToast(`Nickname aggiornato: ${profile.name}`, '#4ade80');
+    renderLobbyState();
+    return;
+  }
+
+  if (msg.type === 'LOBBY_STATE') {
+    myRoomId = msg.roomId || profile.code;
+    isHost = msg.hostCode === profile.code;
+    lobbyRoomState = msg.state || 'lobby';
+    lobbyMembers = Array.isArray(msg.members) ? msg.members : [];
+    if (msg.settings) roomSettings = { ...roomSettings, ...msg.settings };
+    if (screen === 'lobby') renderLobbyState();
+    else if (ingameMenuOpen) renderIngameMenuContent();
+    return;
+  }
+
+  if (msg.type === 'HOST_TRANSFERRED') {
+    const text = `👑 ${msg.oldHostName} ha ceduto il ruolo di Host a ${msg.newHostName}!`;
+    showToast(text, '#f5c518');
+    addChatLine('Sistema', text, true);
+    return;
+  }
+
+  if (msg.type === 'READY_BLOCKED') {
+    showToast(msg.reason || 'Non puoi mettere Pronto mentre la squadra è in partita!', '#f59e0b');
+    return;
+  }
+
+  if (msg.type === 'SOCIAL_SYNC') {
+    socialState = {
+      friends: Array.isArray(msg.friends) ? msg.friends : [],
+      incomingRequests: Array.isArray(msg.incomingRequests) ? msg.incomingRequests : [],
+      outgoingRequests: Array.isArray(msg.outgoingRequests) ? msg.outgoingRequests : [],
+      pendingInvites: Array.isArray(msg.pendingInvites) ? msg.pendingInvites : [],
+    };
+    renderSocialUI();
+    if (ingameMenuOpen) renderIngameMenuContent();
+    return;
+  }
+
+  if (msg.type === 'ONLINE_LIST') {
+    onlinePlayers = msg.players || [];
+    renderOnlinePlayersList({
+      containerEl: $('online-list'),
+      players: onlinePlayers,
+      friends: socialState.friends,
+      outgoingRequests: socialState.outgoingRequests,
+      incomingRequests: socialState.incomingRequests,
+      localCode: profile.code,
+      onAddFriend: (name) => {
+        net.send({ type: 'FRIEND_REQUEST', toName: name });
+      },
+    });
+    return;
+  }
+
+  if (msg.type === 'ROOMS_LIST') {
+    publicRooms = msg.rooms || [];
+    renderPublicRoomsList($('rooms-list'), publicRooms, myRoomId, (roomId) => {
+      net.send({ type: 'JOIN_ROOM', roomId });
+    });
+    return;
+  }
+
+  // Server-Authoritative Mutual Friend Requests
+  if (msg.type === 'FRIEND_REQUEST') {
+    pendingFriendReq = { fromCode: msg.fromCode, fromName: msg.fromName };
+    $('friend-req-text').textContent = `${msg.fromName} ti ha inviato una richiesta di amicizia!`;
+    $('friend-req-popup').style.display = 'flex';
+    playFriendNotify();
+    return;
+  }
+  if (msg.type === 'FRIEND_SENT') {
+    showToast(`Richiesta di amicizia inviata a ${msg.toName}! Attendi che accetti.`, '#38bdf8');
+    return;
+  }
+  if (msg.type === 'FRIEND_ACCEPTED') {
+    playFriendNotify();
+    showToast(`🤝 Tu e ${msg.fromName} ora siete amici!`, '#4ade80');
+    return;
+  }
+  if (msg.type === 'FRIEND_DECLINED') {
+    showToast(`${msg.fromName} ha rifiutato la richiesta di amicizia.`, '#f59e0b');
+    return;
+  }
+  if (msg.type === 'FRIEND_ERROR') {
+    showToast(msg.reason || 'Impossibile inviare richiesta di amicizia.', '#f59e0b');
+    return;
+  }
+
+  if (msg.type === 'INVITE') {
+    pendingInvite = msg;
+    $('invite-text').textContent = `${msg.fromName} ti invita nella squadra (Notte ${msg.night || 1})!`;
+    $('invite-popup').style.display = 'flex';
+    playFriendNotify();
+    return;
+  }
+  if (msg.type === 'INVITE_SENT') {
+    showToast(`Invito squadra inviato a ${msg.toName}!`, '#4ade80');
+    return;
+  }
+  if (msg.type === 'INVITE_DECLINED') {
+    showToast(`${msg.fromName} ha rifiutato l'invito.`, '#94a3b8');
+    return;
+  }
+  if (msg.type === 'INVITE_ERROR' || msg.type === 'JOIN_REJECTED' || msg.type === 'HOST_LEFT') {
+    showToast(msg.reason || 'Connessione interrotta.', '#ef4444');
+    if (msg.type === 'HOST_LEFT' && screen !== 'lobby') returnToLobbyUI();
+    return;
+  }
+  if (msg.type === 'LOBBY_CHAT') {
+    addChatLine(msg.fromName, msg.text, false, msg.msgId || null);
+    return;
+  }
+
+  // 30s Draft Sync
+  if (msg.type === 'DRAFT_START') {
+    openDraftScreen(msg.seconds ?? DRAFT_DURATION_SEC, msg.settings);
+    return;
+  }
+  if (msg.type === 'DRAFT_TICK') {
+    draftSeconds = msg.seconds ?? draftSeconds;
+    if (Array.isArray(msg.readyCodes)) draftReadySet = new Set(msg.readyCodes);
+    if (draftSeconds <= 5 && draftSeconds > 0) playDraftTick(true);
+    updateDraftDisplay();
+    return;
+  }
+  if (msg.type === 'DRAFT_READY' && isHost && draftActive) {
+    if (msg.code) draftReadySet.add(msg.code);
+    net.send({ type: 'DRAFT_TICK', seconds: draftSeconds, readyCodes: Array.from(draftReadySet) });
+    updateDraftDisplay();
+    checkAllDraftReady();
+    return;
+  }
+
+  if (msg.type === 'START_GAME') {
+    if (msg.settings) roomSettings = { ...roomSettings, ...msg.settings };
+    runSmoothLoadingAndStart(msg.initState, false);
+    return;
+  }
+  if (msg.type === 'SPECTATE_SYNC') {
+    if (msg.settings) roomSettings = { ...roomSettings, ...msg.settings };
+    runSmoothLoadingAndStart(msg.initState, true);
+    return;
+  }
+  if (msg.type === 'RETURN_LOBBY') {
+    if (msg.reason) showToast(msg.reason, '#f59e0b');
+    returnToLobbyUI();
+    return;
+  }
+  if (msg.type === 'GROUP_PROGRESS') {
+    if (msg.groupKey && Array.isArray(msg.clearedNights)) {
+      profile.groupCleared[msg.groupKey] = sanitizeClearedNights(msg.clearedNights);
+      saveProfile();
+    }
+    return;
+  }
+
+  // In-game Client Messages
+  if (msg.type === 'FAST_TICK') {
+    applyFastTickLocal(msg);
+    return;
+  }
+  if (msg.type === 'WORLD_SYNC') {
+    applyWorldSyncLocal(msg);
+    return;
+  }
+  if (msg.type === 'GAME_EVENT') {
+    addFeed(msg.msg, msg.color || '#f5c518');
+    return;
+  }
+  if (msg.type === 'WEAPON_FX') {
+    renderWeaponFxLocal(msg);
+    return;
+  }
+  if (msg.type === 'BLOOD_EVENT') {
+    engine?.spawnBloodDecal(msg.x, 0.02, msg.z, 'floor', msg.scale || 1.0, !!msg.isOil);
+    engine?.spawnImpactBurst(msg.x, msg.y || 1.2, msg.z, msg.isOil ? 0x18181b : 0xb91c1c, 16);
+    return;
+  }
+  if (msg.type === 'FLASHBANG_FX') {
+    engine?.spawnFlashbangExplosion(msg.x, msg.z);
+    playFlashbangBoom();
+    return;
+  }
+  if (msg.type === 'ROCKET_FX') {
+    engine?.spawnExplosionEffect(msg.x, msg.z, 0xff5500, msg.radius || 7.6);
+    playRPGExplosion();
+    if (Math.hypot(localPlayer.x - msg.x, localPlayer.z - msg.z) < 15) screenShake = Math.max(screenShake, 0.8);
+    return;
+  }
+  if (msg.type === 'EMP_FX') {
+    engine?.spawnExplosionEffect(msg.x, msg.z, 0x38bdf8, msg.radius || 12);
+    playEMPPulse();
+    return;
+  }
+  if (msg.type === 'PROP_THROW_FX') {
+    engine?.spawnFlyingProp(msg.propType, msg.x, msg.y, msg.z, msg.vx, msg.vy, msg.vz, 1.8, msg.id || null);
+    playPropThrow();
+    return;
+  }
+  if (msg.type === 'PROP_SHATTER_FX') {
+    engine?.spawnPropShatter(msg.x, msg.y, msg.z, msg.color, msg.explosive ? 26 : 16, !!msg.explosive, msg.id || null);
+    playPropShatter(msg.sound);
+    return;
+  }
+  if (msg.type === 'CONSUMABLE_FX') {
+    if (msg.code !== profile.code) playWeaponSound(msg.itemId);
+    return;
+  }
+  if (msg.type === 'JUMPSCARE') {
+    if (msg.fatal) {
+      localPlayer.alive = false;
+      localPlayer.downed = false;
+    } else {
+      localPlayer.downed = true;
+    }
+    triggerJumpscareLocal(msg.entityId, !!msg.fatal);
+    return;
+  }
+  if (msg.type === 'PLAYER_HIT') {
+    localPlayer.hp = msg.hp;
+    bloodFlash = 1.0;
+    screenShake = 0.7;
+    playBloodHit();
+    return;
+  }
+  if (msg.type === 'FRIENDLY_FIRE_HIT') {
+    applyFriendlyFireHitLocal(msg);
+    return;
+  }
+  if (msg.type === 'GIVE_BATTERY') {
+    localPlayer.battery = Math.min(100, localPlayer.battery + (msg.amount || 45));
+    playTone(760, 0.1, 'sine', 0.15);
+    addFeed('🔋 Batteria raccolta!', '#facc15');
+    return;
+  }
+  if (msg.type === 'GIVE_COFFEE') {
+    localPlayer.speedBoostUntil = Math.max(performance.now(), localPlayer.speedBoostUntil) + (msg.ms || 8000);
+    localPlayer.stamina = 100;
+    playEnergyDrinkPop();
+    addFeed('☕ Caffè Espresso! Scatto potenziato!', '#38bdf8');
+    return;
+  }
+  if (msg.type === 'GIVE_AMMO') {
+    refillAllLocalAmmo();
+    return;
+  }
+  if (msg.type === 'GIVE_MEDKIT') {
+    localPlayer.hp = msg.hp ?? 100;
+    localPlayer.selfRevives = msg.selfRevives ?? localPlayer.selfRevives;
+    playMedkitUse();
+    addFeed(`🩹 Medikit raccolto! (Auto-Rianima x${localPlayer.selfRevives})`, '#4ade80');
+    return;
+  }
+  if (msg.type === 'MATCH_END') {
+    if (screen === 'game') showEndScreen(msg);
+    else showToast('La partita della squadra è terminata! Ora puoi mettere Pronto.', '#4ade80');
+    return;
+  }
+
+  // Host-only client commands
+  if (!isHost || !hostState || hostState.status !== 'playing') return;
+
+  if (msg.type === 'PLAYER_LEFT_MATCH') {
+    const leaver = hostState.players[msg.code];
+    if (leaver) {
+      leaver.alive = false;
+      leaver.downed = false;
+      leaver.hiding = false;
+      hostEmitEvent(`🚪 ${leaver.name} è tornato in Lobby.`, '#94a3b8');
+      renderTeamHUD($('team-status'), hostState.players, profile.code);
+    }
+    return;
+  }
+  if (msg.type === 'SPECTATE_REQUEST') {
+    net.send({
+      type: 'SPECTATE_SYNC',
+      targetCode: msg.code,
+      initState: hostState,
+      settings: roomSettings,
+    });
+    hostEmitEvent(`👁️ ${msg.name || msg.code} sta osservando la partita!`, '#38bdf8');
+    return;
+  }
+
+  const sender = hostState.players[msg.code];
+  if (!sender) return;
+
+  if (msg.type === 'PLAYER_MOVE') {
+    sender.x = msg.x;
+    sender.z = msg.z;
+    sender.yaw = msg.yaw;
+    sender.pitch = msg.pitch || 0;
+    sender.crouching = !!msg.crouching;
+    sender.hiding = !!msg.hiding;
+    sender.flashOn = !!msg.flashOn;
+    sender.flashlight = !!msg.flashOn;
+    sender.noise = msg.noise || 0;
+  } else if (msg.type === 'INTERACT') {
+    hostHandleInteract(msg.code, msg.kind, msg.id);
+  } else if (msg.type === 'FUSE_PROGRESS') {
+    hostHandleFuseProgress(msg.code, msg.fuseId, msg.amount || 0.08);
+  } else if (msg.type === 'REVIVE_PLAYER') {
+    hostHandleRevive(msg.code, msg.targetCode);
+  } else if (msg.type === 'SELF_REVIVE') {
+    hostHandleSelfRevive(msg.code);
+  } else if (msg.type === 'PICKUP_PROP') {
+    hostPickupOrDropProp(sender, hostState, msg.propId, hostSyncWorld);
+  } else if (msg.type === 'THROW_PROP') {
+    if (hostState.stats) hostState.stats.propsThrown++;
+    hostThrowHeldProp({
+      p: sender,
+      ox: msg.ox,
+      oy: msg.oy,
+      oz: msg.oz,
+      dx: msg.dx,
+      dy: msg.dy,
+      dz: msg.dz,
+      gameState: hostState,
+      broadcastPropThrow: hostBroadcastPropThrow,
+      onSyncWorld: hostSyncWorld,
+    });
+  } else if (msg.type === 'WEAPON_FIRE' || msg.type === 'USE_ITEM' || msg.type === 'USE_EMP') {
+    const wId = msg.type === 'USE_EMP' ? 'emp' : msg.weaponId;
+    if (hostState.stats) hostState.stats.shotsFired++;
+    const res = hostProcessWeaponAction({
+      p: sender,
+      weaponId: wId,
+      ox: msg.ox ?? sender.x,
+      oz: msg.oz ?? sender.z,
+      dx: msg.dx ?? 0,
+      dz: msg.dz ?? -1,
+      now: performance.now(),
+      roomSettings,
+      gameState: hostState,
+      isSolidAt,
+      emitEvent: hostEmitEvent,
+      broadcastWeaponFx: hostBroadcastWeaponFx,
+      broadcastBlood: hostBroadcastBlood,
+      broadcastFlashbangFx: hostBroadcastFlashbangFx,
+      broadcastRocketFx: hostBroadcastRocketFx,
+      broadcastEmpFx: hostBroadcastEmpFx,
+      broadcastConsumableFx: hostBroadcastConsumableFx,
+      sendFriendlyFireHit: hostSendFriendlyFireHit,
+      onSyncWorld: hostSyncWorld,
+      onTeamChanged: () => renderTeamHUD($('team-status'), hostState.players, profile.code),
+    });
+    if (res.koName && hostState.stats) hostState.stats.entityKOs++;
+  } else if (msg.type === 'PLACE_TRAP') {
+    const tid = `trap_${Date.now()}_${msg.code}`;
+    hostState.traps[tid] = { id: tid, x: msg.x, z: msg.z, owner: msg.code, triggered: false };
+    hostEmitEvent(`⚙️ ${sender.name} ha piazzato una Trappola Shock!`, '#facc15');
+    hostSyncWorld();
+  } else if (msg.type === 'DECOY_NOISE' || msg.type === 'CCTV_LURE') {
+    const lured = applySoundLure(hostState.entities, msg.x, msg.z, 54, 9.5, hostState.doors);
+    hostState.decoys.push({ x: msg.x, z: msg.z, born: performance.now() });
+    hostEmitEvent(`🔊 ${sender.name} ha attivato un richiamo sonoro! (${lured} prof attirati)`, '#38bdf8');
+    hostSyncWorld();
+  } else if (msg.type === 'TAUNT_SHOUT') {
+    const lured = applySoundLure(hostState.entities, sender.x, sender.z, 56, 8.5, hostState.doors);
+    hostEmitEvent(`📢 ${sender.name}: "${msg.line}" (${lured} prof ti hanno sentito!)`, '#f97316');
+  } else if (msg.type === 'PING_MARKER') {
+    engine?.spawnPingBeacon(msg.x, msg.z, sender.name);
+    hostEmitEvent(`📍 ${sender.name} ha segnalato una posizione!`, '#38bdf8');
+  } else if (msg.type === 'FLASH_STUN') {
+    for (const ent of hostState.entities) {
+      if (ent.koTimer <= 0 && Math.hypot(ent.x - sender.x, ent.z - sender.z) < 8.5) {
+        ent.stunTimer = Math.max(ent.stunTimer || 0, 2.8);
+      }
+    }
+    hostEmitEvent(`⚡ ${sender.name} ha usato Flash Stun ravvicinato!`, '#fde047');
+  }
+}
+
+// =========================================================
+// MAIN 60 FPS RENDER & GAMEPLAY LOOP
+// =========================================================
+let prevFrameTime = performance.now();
 
 function animate(now) {
   requestAnimationFrame(animate);
+  const dt = Math.min(0.05, Math.max(0.001, (now - prevFrameTime) / 1000));
+  prevFrameTime = now;
   if (!engine) return;
 
-  const dt = Math.min(0.05, (now - lastT) / 1000);
-  lastT = now;
-  let chaseIntensity = 0;
-
-  if (currentScreen === 'lobby') {
-    engine.camera.position.set(Math.sin(now * 0.0004) * 0.45, 2.25, 6.2);
-    engine.camera.lookAt(0, 1.35, 0);
-    engine.camera.rotation.z = 0;
-
-    engine.lobbyAvatarsGroup.children.forEach((av, idx) => {
-      const u = av.userData;
-      if (!u || !u.torsoGroup) return;
-      const t = now * 0.002 + idx * 1.3;
-      u.torsoGroup.position.y = 0.1 + Math.sin(t) * 0.015;
-      u.headGroup.rotation.y = Math.sin(t * 0.6) * 0.12;
-    });
-    engine.lobbyEntities.forEach((ent, idx) => {
-      const u = ent.userData;
-      if (!u) return;
-      const t = now * 0.0014 + idx * 1.1;
-      u.headGroup.rotation.z = Math.sin(t) * 0.06;
-      u.headGroup.rotation.y = Math.sin(t * 0.5) * 0.08;
-    });
-    if (engine.lobbyDust) engine.lobbyDust.rotation.y = now * 0.00008;
-    engine.updateAnimatedEffects(now, dt, {});
-  } else if (currentScreen === 'game') {
-    let sprinting = false;
-    let currentNoise = 0;
-    let divaSanity = 0;
-    let dangerLevel = 0;
-    let jumpscareAmt = 0;
-
-    if (localPlayer.weaponCd > 0) localPlayer.weaponCd = Math.max(0, localPlayer.weaponCd - dt);
-    if (localPlayer.stunCd > 0) localPlayer.stunCd = Math.max(0, localPlayer.stunCd - dt);
-    if (localPlayer.decoyCd > 0) localPlayer.decoyCd = Math.max(0, localPlayer.decoyCd - dt);
-    if (localPlayer.tauntCd > 0) localPlayer.tauntCd = Math.max(0, localPlayer.tauntCd - dt);
-    if (localPlayer.pingCd > 0) localPlayer.pingCd = Math.max(0, localPlayer.pingCd - dt);
-    if (localPlayer.lureCd > 0) localPlayer.lureCd = Math.max(0, localPlayer.lureCd - dt);
-    if (localPlayer.speedBoostTimer > 0) localPlayer.speedBoostTimer = Math.max(0, localPlayer.speedBoostTimer - dt);
-    if (bloodFlash > 0) bloodFlash = Math.max(0, bloodFlash - dt * 1.8);
-    if (camShake > 0) camShake = Math.max(0, camShake - dt * 1.4);
-    if (hitmarkerTimer > 0) {
-      hitmarkerTimer -= dt;
-      if (hitmarkerTimer <= 0) document.getElementById('hitmarker').classList.remove('show', 'ko');
+  // --- LOBBY & DRAFT 3D VIEW ---
+  if (screen === 'lobby' || screen === 'draft' || screen === 'login' || screen === 'splash') {
+    const t = now * 0.001;
+    if (lockerOpen && engine.localLobbyAvatar) {
+      const av = engine.localLobbyAvatar;
+      av.rotation.y = lockerAngle;
+      _camTargetPos.set(av.position.x - 0.55, 1.55, av.position.z + 2.45);
+      engine.camera.position.lerp(_camTargetPos, Math.min(1, dt * 6));
+      engine.camera.lookAt(av.position.x + 0.15, 1.25, av.position.z);
+    } else {
+      const camZ = lobbyMembers.length > 4 ? 7.4 : 6.1;
+      const camY = lobbyMembers.length > 4 ? 2.35 : 2.15;
+      _camTargetPos.set(Math.sin(t * 0.35) * 0.45, camY, camZ);
+      engine.camera.position.lerp(_camTargetPos, Math.min(1, dt * 3.5));
+      engine.camera.lookAt(0, 1.25, lobbyMembers.length > 4 ? -0.2 : 0.2);
+      engine.lobbyAvatarsGroup.children.forEach((av, idx) => {
+        av.rotation.y = (av.userData.baseRotY || 0) + Math.sin(t * 1.1 + idx) * 0.14;
+      });
     }
+    engine.render();
+    return;
+  }
 
-    // Expire old minimap decoy markers
-    activeDecoys = activeDecoys.filter((d) => (now - d.createdAt) / 1000 < 8.6);
+  if (screen !== 'game') {
+    engine.render();
+    return;
+  }
 
-    const lowHpBlood = localPlayer.alive
-      ? Math.max(0, (100 - localPlayer.hp) / 100) * 0.72 + (localPlayer.downed ? 0.45 : 0)
-      : 0.45;
-    const bloodIntensity = Math.min(1, Math.max(bloodFlash, lowHpBlood * (0.75 + Math.sin(now * 0.006) * 0.25)));
-    document.getElementById('blood-overlay').style.opacity = bloodIntensity.toFixed(2);
+  // --- IN-GAME LOOP ---
+  const diffDef = GAME_DIFFICULTIES[roomSettings.difficulty] || GAME_DIFFICULTIES.normal;
+  const nightDef = DIFFICULTIES.find((d) => d.night === roomSettings.night) || DIFFICULTIES[0];
 
-    if (localPlayer.jumpscareTimer > 0) {
-      localPlayer.jumpscareTimer -= dt;
-      jumpscareAmt = 1.0;
-      const t = 2.25 - localPlayer.jumpscareTimer;
-      const lungeZ = -1.28 + Math.min(1, t * 5.0) * 0.56;
-      const rig = engine.jumpscareRigs[engine.activeJumpscareId];
-      if (rig) {
-        rig.position.set((Math.random() - 0.5) * 0.1, -1.74 + (Math.random() - 0.5) * 0.1, lungeZ);
-        rig.rotation.z = (Math.random() - 0.5) * 0.18;
-        const ju = rig.userData;
-        ju.armL.shoulder.rotation.x = -1.35;
-        ju.armR.shoulder.rotation.x = -1.35;
-        if (ju.jawGroup) ju.jawGroup.rotation.x = 0.25 + Math.abs(Math.sin(now * 0.04)) * 0.45;
-      }
-      engine.jumpscareLight.intensity = Math.floor(now / 50) % 2 === 0 ? 22 : 6;
-      engine.jumpscareLight.color.setHex(Math.floor(now / 65) % 2 === 0 ? 0xff2222 : 0xffffff);
+  // Match clock
+  const clockEl = $('match-clock');
+  if (clockEl) clockEl.textContent = formatClock((now ? (Date.now() - matchStartedAt) / 1000 : 0));
 
-      if (localPlayer.jumpscareTimer <= 0) {
-        engine.stopJumpscare();
-        document.getElementById('jumpscare-hud').style.display = 'none';
-      }
-    } else if (localPlayer.alive && gameStatus === 'playing') {
-      document.getElementById('spectator-hud').style.display = 'none';
-      const isHiding = localPlayer.hidingLockerId !== -1;
-      const diff = DIFFICULTIES.find((d) => d.night === roomSettings.night) || DIFFICULTIES[0];
+  // Smooth local bleedout countdown (keeps ticking even with Adrenaline!)
+  if (localPlayer.alive && localPlayer.downed && !isHost) {
+    localPlayer.bleedout = Math.max(0, (localPlayer.bleedout ?? 28) - dt);
+  }
 
-      const nearMate = Object.values(gamePlayers).some(
-        (p) => p.code !== profile.code && p.alive && !p.downed && Math.hypot(localPlayer.x - p.x, localPlayer.z - p.z) < 8.0
-      );
+  // Hitmarker hide
+  if (hitmarkerUntil > 0 && now > hitmarkerUntil) {
+    hitmarkerUntil = 0;
+    const hm = $('hitmarker');
+    if (hm) hm.style.display = 'none';
+  }
 
-      // Bleeding floor blood trail when downed or critically wounded
-      if ((localPlayer.downed || localPlayer.hp <= 45) && now - lastBleedDripAt > (localPlayer.downed ? 750 : 2100)) {
-        lastBleedDripAt = now;
-        engine.spawnBloodDecal(localPlayer.x, 0.02, localPlayer.z, 'floor', localPlayer.downed ? 0.65 : 0.42, false);
-      }
+  // Rapid fire (SMG & Auto Shotgun) while holding mouse button
+  if (mouseDown && pointerLocked && !ingameMenuOpen && !localPlayer.heldPropId) {
+    const curW = WEAPONS[activeLoadout[activeSlot]];
+    if (curW && curW.rapid) fireCurrentWeaponOrThrow();
+  }
 
-      if (isHiding) {
-        if (keysPressed['Space'] && localPlayer.breath > 2) {
-          localPlayer.holdingBreath = true;
-          localPlayer.breath = Math.max(0, localPlayer.breath - 24 * dt);
-        } else {
-          localPlayer.holdingBreath = false;
-          localPlayer.breath = Math.min(100, localPlayer.breath + 18 * dt);
-        }
-        document.getElementById('breath-fill').style.width = `${Math.round(localPlayer.breath)}%`;
-      } else {
-        localPlayer.holdingBreath = false;
-        localPlayer.breath = Math.min(100, localPlayer.breath + 25 * dt);
+  // Force crouching while physically inside any vent duct ('V') so player never clips standing up
+  if (localPlayer.alive && !localPlayer.downed && !inLocker && isInsideVentBounds(localPlayer.x, localPlayer.z)) {
+    localPlayer.crouching = true;
+  }
 
-        let mf = 0;
-        let mr = 0;
-        if (keysPressed['KeyW'] || keysPressed['ArrowUp']) mf += 1;
-        if (keysPressed['KeyS'] || keysPressed['ArrowDown']) mf -= 1;
-        if (keysPressed['KeyD'] || keysPressed['ArrowRight']) mr += 1;
-        if (keysPressed['KeyA'] || keysPressed['ArrowLeft']) mr -= 1;
+  // Movement & Physics (Standing, Crouching, Crawling Downed, Spectator)
+  let moving = false;
+  if (localPlayer.alive && !inLocker && !tabletOpen && !ingameMenuOpen && now > jumpscareEndAt) {
+    let f = 0;
+    let s = 0;
+    if (keysPressed['KeyW'] || keysPressed['ArrowUp']) f += 1;
+    if (keysPressed['KeyS'] || keysPressed['ArrowDown']) f -= 1;
+    if (keysPressed['KeyA'] || keysPressed['ArrowLeft']) s -= 1;
+    if (keysPressed['KeyD'] || keysPressed['ArrowRight']) s += 1;
+    const mag = Math.hypot(f, s);
+    const boosted = now < localPlayer.speedBoostUntil;
 
-        const moving = mf !== 0 || mr !== 0;
-        const canCrawl = localPlayer.crouching || localPlayer.downed;
+    let speed = 4.55;
+    if (localPlayer.downed) {
+      speed = 1.45; // Slow crawl when downed!
+    } else if (localPlayer.crouching) {
+      speed = 2.65;
+    } else if ((keysPressed['ShiftLeft'] || keysPressed['ShiftRight']) && mag > 0 && (localPlayer.stamina > 3 || boosted)) {
+      speed = boosted ? 9.1 : 6.95;
+      if (!boosted) localPlayer.stamina = Math.max(0, localPlayer.stamina - 22 * dt);
+    } else {
+      localPlayer.stamina = Math.min(100, localPlayer.stamina + (boosted ? 45 : 17) * dt);
+    }
+    if (boosted && !localPlayer.downed && !localPlayer.crouching) speed *= 1.15;
 
-        if (moving && !canCrawl && (keysPressed['ShiftLeft'] || keysPressed['ShiftRight']) && localPlayer.stamina > 2) {
-          sprinting = true;
-          localPlayer.stamina = Math.max(0, localPlayer.stamina - 27 * dt);
-        } else {
-          localPlayer.stamina = Math.min(100, localPlayer.stamina + (nearMate ? 21 : 14) * dt);
-        }
+    if (mag > 0) {
+      moving = true;
+      f /= mag;
+      s /= mag;
+      const fx = -Math.sin(localPlayer.yaw);
+      const fz = -Math.cos(localPlayer.yaw);
+      const rx = Math.cos(localPlayer.yaw);
+      const rz = -Math.sin(localPlayer.yaw);
+      const nx = localPlayer.x + (fx * f + rx * s) * speed * dt;
+      const nz = localPlayer.z + (fz * f + rz * s) * speed * dt;
+      const canCrouch = localPlayer.crouching || localPlayer.downed;
+      if (!isSolidAt(nx, localPlayer.z, canCrouch)) localPlayer.x = nx;
+      if (!isSolidAt(localPlayer.x, nz, canCrouch)) localPlayer.z = nz;
+      localPlayer.noise = localPlayer.downed ? 12 : localPlayer.crouching ? 18 : speed > 6 ? 88 : 42;
+      updateZoneLabel();
+    } else {
+      localPlayer.noise = Math.max(0, localPlayer.noise - 60 * dt);
+    }
+  }
 
-        const boostMult = localPlayer.speedBoostTimer > 0 && !localPlayer.downed ? 1.28 : 1.0;
-        // Downed crawl speed is STRICTLY slow (1.42) — never normal walk speed!
-        const speed =
-          (localPlayer.downed ? 1.42 : localPlayer.crouching ? 2.85 : sprinting ? 7.15 : 4.55) * boostMult;
-
-        if (moving) {
-          const prevX = localPlayer.x;
-          const prevZ = localPlayer.z;
-          const len = Math.hypot(mf, mr);
-          const nf = mf / len;
-          const nr = mr / len;
-          const sin = Math.sin(localPlayer.yaw);
-          const cos = Math.cos(localPlayer.yaw);
-          const dx = (-sin * nf + cos * nr) * speed * dt;
-          const dz = (-cos * nf - sin * nr) * speed * dt;
-          if (canMoveTo(localPlayer.x + dx, localPlayer.z, canCrawl)) localPlayer.x += dx;
-          if (canMoveTo(localPlayer.x, localPlayer.z + dz, canCrawl)) localPlayer.z += dz;
-          localPlayer.vx = (localPlayer.x - prevX) / Math.max(0.001, dt);
-          localPlayer.vz = (localPlayer.z - prevZ) / Math.max(0.001, dt);
-          currentNoise = localPlayer.downed ? 3.5 : localPlayer.crouching ? 2.5 : sprinting ? 22 : 9.5;
-          walkBobPhase += dt * (sprinting ? 13 : 8);
-
-          const stepInt = sprinting ? 280 : localPlayer.crouching ? 500 : 410;
-          if (now - lastStepSfx > stepInt) {
-            lastStepSfx = now;
-            if (isInsideVent(localPlayer.x, localPlayer.z)) playTone(215, 0.06, 'triangle', 0.08);
-            else playTone(sprinting ? 95 : 70, 0.05, 'sine', sprinting ? 0.09 : 0.045);
-          }
-        } else {
-          localPlayer.vx = 0;
-          localPlayer.vz = 0;
-        }
-      }
-
-      // Battery charge & drain
-      const nearCharger = Math.hypot(localPlayer.x - CHARGE_STATION.x, localPlayer.z - CHARGE_STATION.z) < 2.3;
-      if (nearCharger) localPlayer.battery = Math.min(100, localPlayer.battery + 18 * dt);
-
-      const drain =
-        ((localPlayer.flashlightOn && !localPlayer.downed && !isHiding ? 1.55 : 0) +
-          (localPlayer.tabletOpen ? 1.35 : 0)) *
-        diff.batteryDrainMult;
-      if (drain > 0) {
-        localPlayer.battery = Math.max(0, localPlayer.battery - drain * dt);
-        if (localPlayer.battery <= 0) {
-          localPlayer.flashlightOn = false;
-          if (localPlayer.tabletOpen) toggleCCTVTablet();
-        }
-      } else if (!nearCharger) {
-        localPlayer.battery = Math.min(100, localPlayer.battery + 3.8 * dt);
-      }
-
-      // Closest active enemy
-      let minDist = Infinity;
-      let closestEnt = null;
-      for (const ent of gameEntities) {
-        if (ent.mode === 'KO') continue;
-        const d = Math.hypot(localPlayer.x - ent.x, localPlayer.z - ent.z);
-        if (d < minDist) {
-          minDist = d;
-          closestEnt = ent;
-        }
-        if (ent.id === 'diva' && ent.gazeSlowed && d < 20 && isPlayerLookingAt(localPlayer, ent, 0.72)) {
-          divaSanity = Math.max(divaSanity, Math.min(1, 1 - d / 20));
-        }
-      }
-
-      const flashActive = localPlayer.flashlightOn && !localPlayer.downed && !isHiding;
-      let flashFlicker = 1.0;
-      if (flashActive && (minDist < 8.5 || localPlayer.battery < 14)) {
-        flashFlicker = Math.sin(now * 0.045) * Math.sin(now * 0.09) > 0.55 ? 0.22 : 1.0;
-      }
-      engine.flashlight.intensity = flashActive ? 60 * flashFlicker : 0;
-      engine.flashVolCone.visible = flashActive && flashFlicker > 0.5 && localPlayer.weaponId === 'flashlight';
-
-      // Camera positioning + head-bob + weapon viewmodels + recoil/hit shake
-      const baseTargetY = isHiding ? 1.55 : localPlayer.downed ? 0.52 : localPlayer.crouching ? 0.74 : 1.7;
-      localPlayer.y += (baseTargetY - localPlayer.y) * (1 - Math.exp(-14 * dt));
-      const bob = !isHiding && currentNoise > 2 ? Math.sin(walkBobPhase) * 0.032 : 0;
-      const vmBobX = !isHiding && currentNoise > 2 ? Math.cos(walkBobPhase * 0.5) * 0.015 : 0;
-      const vmBobY = !isHiding && currentNoise > 2 ? Math.abs(Math.sin(walkBobPhase)) * -0.018 : 0;
-      camSwayX *= Math.exp(-10 * dt);
-      camSwayY *= Math.exp(-10 * dt);
-
-      const hasAmmo =
-        localPlayer.weaponId === 'flashlight' || (localPlayer.ammo[localPlayer.weaponId] || 0) > 0;
-      engine.updateWeaponViewmodels(now, dt, {
-        weaponId: localPlayer.weaponId,
-        flashOn: flashActive && flashFlicker > 0.5,
-        battery: localPlayer.battery,
-        hasAmmo,
-        bobX: vmBobX,
-        bobY: vmBobY,
-        swayX: camSwayX,
-        swayY: camSwayY,
-        visible: !isHiding && !localPlayer.downed && !localPlayer.tabletOpen,
-      });
-
-      const shakeX = camShake > 0 ? (Math.random() - 0.5) * camShake * 0.28 : 0;
-      const shakeY = camShake > 0 ? (Math.random() - 0.5) * camShake * 0.28 : 0;
-      engine.camera.position.set(localPlayer.x + shakeX, localPlayer.y + bob + shakeY, localPlayer.z);
-      engine.camera.rotation.y = localPlayer.yaw;
-      engine.camera.rotation.x = localPlayer.pitch;
-      engine.camera.rotation.z = localPlayer.downed ? 0.14 : camShake > 0 ? (Math.random() - 0.5) * camShake * 0.22 : 0;
-
-      // Hold [E]: Revive or Repair Fuse
-      let reviveTarget = null;
-      if (!localPlayer.downed && !isHiding) {
-        for (const p of Object.values(gamePlayers)) {
-          if (p.code !== profile.code && p.alive && p.downed && Math.hypot(localPlayer.x - p.x, localPlayer.z - p.z) < 2.8) {
-            reviveTarget = p;
-            break;
-          }
-        }
-      }
-      let fuseTarget = null;
-      if (!localPlayer.downed && !isHiding && !reviveTarget) {
-        for (const f of Object.values(gameFuses)) {
-          if (!f.fixed && Math.hypot(localPlayer.x - f.x, localPlayer.z - f.z) < 2.9) {
-            fuseTarget = f;
-            break;
-          }
-        }
-      }
-
-      const holdWrap = document.getElementById('hold-bar-wrap');
-      const holdLbl = document.getElementById('hold-bar-label');
-      const holdFill = document.getElementById('hold-bar-fill');
-      if (reviveTarget && keysPressed['KeyE']) {
-        localPlayer.holdKind = 'revive';
-        localPlayer.holdProgress += dt / 1.8;
-        holdWrap.style.display = 'block';
-        holdLbl.textContent = `Rianimazione ${reviveTarget.name}...`;
-        holdFill.style.width = `${Math.min(100, localPlayer.holdProgress * 100)}%`;
-        if (localPlayer.holdProgress >= 1) {
-          localPlayer.holdProgress = 0;
-          holdWrap.style.display = 'none';
-          if (isHost) handleRevivePlayer(profile.code, reviveTarget.code);
-          else network.send({ type: 'REVIVE_PLAYER', targetCode: reviveTarget.code });
-        }
-      } else if (fuseTarget && keysPressed['KeyE']) {
-        localPlayer.holdKind = 'fuse';
-        localPlayer.holdProgress += dt / 3.0;
-        currentNoise = Math.max(currentNoise, 14);
-        holdWrap.style.display = 'block';
-        holdLbl.textContent = 'Riparazione Quadro Elettrico...';
-        holdFill.style.width = `${Math.min(100, localPlayer.holdProgress * 100)}%`;
-        if (localPlayer.holdProgress >= 1) {
-          localPlayer.holdProgress = 0;
-          holdWrap.style.display = 'none';
-          playTone(540, 0.25, 'triangle', 0.25);
-          if (isHost) handleFuseComplete(profile.code, fuseTarget.id);
-          else network.send({ type: 'FUSE_PROGRESS', fuseId: fuseTarget.id });
-        }
-      } else {
-        localPlayer.holdProgress = 0;
-        localPlayer.holdKind = null;
-        holdWrap.style.display = 'none';
-      }
-
-      // Contextual Prompt
-      let promptTxt = '';
-      if (isHiding) {
-        promptTxt = '[E] Esci · [Tieni SPAZIO] Trattieni il respiro';
-      } else if (reviveTarget) {
-        promptTxt = `[Tieni E] Rianima ${reviveTarget.name}`;
-      } else if (fuseTarget) {
-        promptTxt = '[Tieni E] Ripara Quadro Elettrico';
-      } else if (!localPlayer.downed) {
-        for (const k of Object.values(gameKeys)) {
-          if (!k.collected && Math.hypot(localPlayer.x - k.x, localPlayer.z - k.z) < 3.1) {
-            promptTxt = `[E] Raccogli ${k.label}`;
-            break;
-          }
-        }
-        if (!promptTxt) {
-          for (const d of Object.values(gameDoors)) {
-            if (!d.unlocked) {
-              const c = tileCenter(d.col, d.row);
-              if (Math.hypot(localPlayer.x - c.x, localPlayer.z - c.z) < 3.6) {
-                promptTxt = d.id === 'E' ? "[E] Apri l'Uscita Calvanico" : '[E] Sblocca Porta';
-                break;
-              }
-            }
-          }
-        }
-        if (!promptTxt) {
-          for (const lk of LOCKERS) {
-            if (Math.hypot(localPlayer.x - lk.x, localPlayer.z - lk.z) < 2.35) {
-              promptTxt = "[E] Nasconditi nell'armadietto";
-              break;
-            }
-          }
-        }
-        if (!promptTxt && nearCharger) promptTxt = '⚡ Stazione di Ricarica Batteria attiva';
-        if (!promptTxt && !localPlayer.crouching) {
-          const fx = localPlayer.x - Math.sin(localPlayer.yaw) * 1.8;
-          const fz = localPlayer.z - Math.cos(localPlayer.yaw) * 1.8;
-          if (getTileAt(fx, fz) === 'V') promptTxt = 'Premi [C] per strisciare nel condotto!';
-        }
-      }
-      if (promptTxt !== lastPromptText) {
-        lastPromptText = promptTxt;
-        const pEl = document.getElementById('prompt');
-        pEl.style.display = promptTxt ? 'block' : 'none';
-        if (promptTxt) pEl.textContent = promptTxt;
-      }
-
-      // Zone name & Radar motion-sensor sweep
-      const pg = worldToGrid(localPlayer.x, localPlayer.z);
-      let zoneName = 'CORRIDOIO';
-      let bestZD = Infinity;
-      for (const z of ZONES) {
-        const zd = Math.hypot(pg.col - z.col, pg.row - z.row);
-        if (zd < bestZD) {
-          bestZD = zd;
-          zoneName = z.name;
-        }
-      }
-      document.getElementById('zone-label').textContent = zoneName;
-
-      if (now - lastRadarSweep > 1100) {
-        lastRadarSweep = now;
-        for (const ent of gameEntities) {
-          radarPingMap.set(ent.id, { x: ent.x, z: ent.z, time: now });
-        }
-      }
-
-      minimap.render({
-        now,
-        localPlayer,
-        localCode: profile.code,
-        players: gamePlayers,
-        keys: gameKeys,
-        doors: gameDoors,
-        fuses: gameFuses,
-        ammos: gameAmmos,
-        medkits: gameMedkits,
-        traps: gameTraps,
-        decoys: activeDecoys,
-        entities: gameEntities,
-        pings: activePings,
-        radarPingMap,
-      });
-
-      if (localPlayer.tabletOpen && cctv) {
-        cctv.renderLiveFeed(engine.renderer, engine.scene, now, minDist < 12);
-      }
-
-      // Danger vignette, directional threat arc, heartbeat & character cues
-      const dv = document.getElementById('danger-vignette');
-      const threatEl = document.getElementById('threat-arc');
-      if (minDist < 16) {
-        dangerLevel = Math.max(0, 1 - minDist / 16);
-        chaseIntensity =
-          closestEnt && closestEnt.mode === 'CHASE' ? Math.max(0.45, dangerLevel) : dangerLevel * 0.55;
-        dv.style.opacity = (dangerLevel * 0.85).toFixed(2);
-        playHeartbeat(now, Math.max(dangerLevel, (100 - localPlayer.hp) / 100));
-        if (closestEnt && minDist < 11 && now - lastCueSfx > 5200) {
-          lastCueSfx = now;
-          playCharacterCue(closestEnt.id);
-        }
-        if (closestEnt && minDist < 10.5) {
-          const worldAng = Math.atan2(closestEnt.x - localPlayer.x, closestEnt.z - localPlayer.z);
-          const relDeg = ((Math.PI - worldAng - localPlayer.yaw) * 180) / Math.PI;
-          threatEl.style.opacity = Math.min(1, (10.5 - minDist) / 6).toFixed(2);
-          threatEl.style.transform = `rotate(${-relDeg.toFixed(1)}deg)`;
-        } else {
-          threatEl.style.opacity = '0';
-        }
-      } else {
-        dv.style.opacity = '0';
-        threatEl.style.opacity = '0';
-        if (localPlayer.hp <= 55) playHeartbeat(now, (100 - localPlayer.hp) / 120);
-        if (gameEntities.some((e) => e.mode === 'CHASE')) chaseIntensity = 0.22;
-      }
-
-      // HUD bars
-      const hpPct = Math.round(localPlayer.hp);
-      if (hpPct !== lastHpPct) {
-        lastHpPct = hpPct;
-        const hf = document.getElementById('hp-fill');
-        hf.style.width = `${hpPct}%`;
-        hf.style.background = hpPct > 55 ? 'linear-gradient(90deg, #16a34a, #22c55e)' : hpPct > 30 ? '#f59e0b' : '#dc2626';
-        const ht = document.getElementById('hp-txt');
-        ht.textContent = `${hpPct} HP`;
-        ht.style.color = hpPct > 55 ? '#4ade80' : hpPct > 30 ? '#facc15' : '#ff4242';
-      }
-
-      const nBucket = Math.round((currentNoise / 22) * 100);
-      if (nBucket !== lastNoiseBucket) {
-        lastNoiseBucket = nBucket;
-        const nf = document.getElementById('noise-fill');
-        nf.style.width = `${nBucket}%`;
-        nf.style.background = nBucket > 65 ? '#ff3b3b' : nBucket > 25 ? '#f5c518' : '#22c55e';
-        document.getElementById('noise-txt').textContent =
-          nBucket > 65 ? 'FORTE!' : nBucket > 25 ? 'Medio' : 'Silenzio';
-      }
-      const stPct = Math.round(localPlayer.stamina);
-      if (stPct !== lastStaminaPct) {
-        lastStaminaPct = stPct;
-        document.getElementById('stamina-fill').style.width = `${stPct}%`;
-      }
-      document.getElementById('boost-txt').textContent =
-        localPlayer.speedBoostTimer > 0 ? `⚡ ${Math.ceil(localPlayer.speedBoostTimer)}s` : '';
-
-      const batPct = Math.round(localPlayer.battery);
-      if (batPct !== lastBatPct) {
-        lastBatPct = batPct;
-        document.getElementById('battery-fill').style.width = `${batPct}%`;
-      }
-
-      const cLbl = localPlayer.crouching ? 'Abbassato' : 'In piedi';
-      if (cLbl !== lastCrouchLabel) {
-        lastCrouchLabel = cLbl;
-        const cs = document.getElementById('crouch-status');
-        cs.textContent = cLbl;
-        cs.style.color = localPlayer.crouching ? '#38bdf8' : '#cbd5e1';
-      }
-      const sLbl =
-        localPlayer.stunCd > 0 ? `${Math.ceil(localPlayer.stunCd)}s` : localPlayer.battery < 35 ? 'Poca bat.' : 'Pronto';
-      if (sLbl !== lastStunLabel) {
-        lastStunLabel = sLbl;
-        const ss = document.getElementById('stun-status');
-        ss.textContent = sLbl;
-        ss.style.color = localPlayer.stunCd > 0 ? '#f59e0b' : localPlayer.battery < 35 ? '#ef4444' : '#4ade80';
-      }
-      const dLbl = localPlayer.decoyCd > 0 ? `${Math.ceil(localPlayer.decoyCd)}s` : 'Pronto';
-      if (dLbl !== lastDecoyLabel) {
-        lastDecoyLabel = dLbl;
-        const ds = document.getElementById('decoy-status');
-        ds.textContent = dLbl;
-        ds.style.color = localPlayer.decoyCd > 0 ? '#f59e0b' : '#4ade80';
-      }
-      const tLbl = localPlayer.tauntCd > 0 ? `${Math.ceil(localPlayer.tauntCd)}s` : 'Urla!';
-      if (tLbl !== lastTauntLabel) {
-        lastTauntLabel = tLbl;
-        const ts = document.getElementById('taunt-status');
-        ts.textContent = tLbl;
-        ts.style.color = localPlayer.tauntCd > 0 ? '#f59e0b' : '#4ade80';
-      }
-
-      // Network player sync
-      if (isHost) {
-        const me = gamePlayers[profile.code];
-        if (me && me.alive) {
-          me.x = localPlayer.x;
-          me.z = localPlayer.z;
-          me.vx = localPlayer.vx;
-          me.vz = localPlayer.vz;
-          me.yaw = localPlayer.yaw;
-          me.flashlight = localPlayer.flashlightOn;
-          me.sprinting = sprinting;
-          me.crouching = localPlayer.crouching;
-          me.hiding = isHiding;
-          me.holdingBreath = localPlayer.holdingBreath;
-          me.noise = currentNoise;
-          if (!me.downed) checkWinCondition(me);
-        }
-      } else if (now - lastSend > 33) {
-        lastSend = now;
-        network.send({
-          type: 'PLAYER_MOVE',
-          x: Math.round(localPlayer.x * 100) / 100,
-          z: Math.round(localPlayer.z * 100) / 100,
-          vx: Math.round(localPlayer.vx * 100) / 100,
-          vz: Math.round(localPlayer.vz * 100) / 100,
-          yaw: Math.round(localPlayer.yaw * 1000) / 1000,
-          flashlight: localPlayer.flashlightOn,
-          sprinting,
-          crouching: localPlayer.crouching,
-          hiding: isHiding,
-          holdingBreath: localPlayer.holdingBreath,
-          noise: currentNoise,
-        });
-      }
-    } else if (!localPlayer.alive && gameStatus === 'playing') {
-      // FIXED SPECTATOR CAMERA: Inside corridors (y = 1.95, NEVER above ceiling y = 3.8!) following teammates or entities
-      document.getElementById('spectator-hud').style.display = 'block';
-      engine.flashlight.intensity = 0;
-      engine.flashVolCone.visible = false;
-      Object.values(engine.weaponVMs).forEach((vm) => {
-        vm.group.visible = false;
-      });
-
-      const aliveMates = Object.values(gamePlayers).filter((p) => p.alive && p.code !== profile.code);
-      const targets = aliveMates.length > 0 ? aliveMates : gameEntities;
-      if (targets.length > 0) {
-        const tgt = targets[spectatorIndex % targets.length];
-        const tgtName = tgt.name || (ENTITIES[tgt.id] ? ENTITIES[tgt.id].name : 'Istituto Calvanico');
-        document.getElementById('spectator-target-name').textContent = tgtName;
-
-        // Place spectator camera cleanly behind target at indoor shoulder height (y = 1.95) with wall clamping
-        const backYaw = tgt.yaw || 0;
-        const backDist = 2.6;
-        let camX = tgt.x;
-        let camZ = tgt.z;
-        for (let step = 1; step <= 8; step++) {
-          const d = (step / 8) * backDist;
-          const cx = tgt.x + Math.sin(backYaw) * d;
-          const cz = tgt.z + Math.cos(backYaw) * d;
-          if (isSolidAt(cx, cz, false)) break;
-          camX = cx;
-          camZ = cz;
-        }
-        engine.camera.position.set(camX, 1.95, camZ);
-        engine.camera.lookAt(tgt.x, 1.45, tgt.z);
-        engine.camera.rotation.z = 0;
+  // Battery Drain (Scaled by Difficulty & Night!)
+  const chargeDist = Math.hypot(localPlayer.x - CHARGE_STATION.x, localPlayer.z - CHARGE_STATION.z);
+  if (chargeDist < 2.2 && localPlayer.alive) {
+    localPlayer.battery = Math.min(100, localPlayer.battery + 18 * dt);
+  } else if ((localPlayer.flashOn || tabletOpen) && localPlayer.alive && !inLocker) {
+    const drain = (tabletOpen ? 2.6 : 1.55) * (diffDef.batteryDrainMult || 1) * (nightDef.batteryDrainMult || 1);
+    localPlayer.battery = Math.max(0, localPlayer.battery - drain * dt);
+    if (localPlayer.battery <= 0) {
+      localPlayer.flashOn = false;
+      if (tabletOpen) {
+        tabletOpen = false;
+        $('tablet-overlay').style.display = 'none';
       }
     }
+  }
 
-    // Animate remote players
-    const smooth = 1 - Math.exp(-15 * dt);
-    for (const rm of Object.values(engine.remoteMeshes)) {
-      const u = rm.userData;
-      const age = Math.min(0.11, Math.max(0, (now - (u.lastNetTime || now)) / 1000));
-      const tx = u.targetX + (u.vx || 0) * age;
-      const tz = u.targetZ + (u.vz || 0) * age;
-      const moveDist = Math.hypot(tx - rm.position.x, tz - rm.position.z);
-      rm.position.x += (tx - rm.position.x) * smooth;
-      rm.position.z += (tz - rm.position.z) * smooth;
-      rm.rotation.y += wrapAngleDelta(u.targetYaw - rm.rotation.y) * smooth;
-      rm.scale.y += ((u.downed ? 0.45 : u.crouching ? 0.65 : 1.0) - rm.scale.y) * smooth;
+  // Hold [E] actions (Fuse Repair, Teammate Revive, Self-Revive) & Instant [E] prompts
+  const inter = findNearestInteractable({
+    localPlayer,
+    localCode: profile.code,
+    gameKeys,
+    gameDoors,
+    gameFuses,
+    gameProps,
+    gameCoffees,
+    gameBatteries,
+    gameAmmos,
+    gameMedkits,
+    players: clientPlayers,
+    inLocker,
+  });
+  const promptEl = $('prompt');
+  if (promptEl) {
+    if (inter && localPlayer.alive && !tabletOpen) {
+      promptEl.style.display = 'block';
+      promptEl.textContent = inter.label;
+    } else {
+      promptEl.style.display = 'none';
+    }
+  }
 
-      if (moveDist > 0.015) {
-        u.walkPhase += Math.min(0.45, moveDist * 1.4);
-        const s = Math.sin(u.walkPhase);
-        u.legL.hipPivot.rotation.x = s * 0.65;
-        u.legR.hipPivot.rotation.x = -s * 0.65;
-        u.legL.shinPivot.rotation.x = Math.max(0, -s * 0.55);
-        u.legR.shinPivot.rotation.x = Math.max(0, s * 0.55);
-        u.armL.shoulderPivot.rotation.x = -s * 0.5;
-      } else {
-        u.legL.hipPivot.rotation.x *= 0.85;
-        u.legR.hipPivot.rotation.x *= 0.85;
-        u.legL.shinPivot.rotation.x *= 0.85;
-        u.legR.shinPivot.rotation.x *= 0.85;
-        u.armL.shoulderPivot.rotation.x *= 0.85;
+  const holdWrap = $('hold-bar-wrap');
+  if (isHoldingE && inter && (inter.type === 'fuse' || inter.type === 'revive' || inter.type === 'self_revive')) {
+    holdWrap.style.display = 'block';
+    const rate = inter.type === 'self_revive' ? 0.34 : inter.type === 'revive' ? 0.42 : 0.28;
+    holdProgress = Math.min(1, holdProgress + rate * dt);
+    $('hold-bar-label').textContent =
+      inter.type === 'self_revive'
+        ? '💉 Auto-Rianimazione in corso...'
+        : inter.type === 'revive'
+          ? `💉 Rianimando ${inter.target.name}...`
+          : `⚡ Riparando ${inter.target.name}...`;
+    $('hold-bar-fill').style.width = `${Math.round(holdProgress * 100)}%`;
+
+    if (inter.type === 'fuse') {
+      if (isHost) hostHandleFuseProgress(profile.code, inter.target.id, rate * dt);
+      else net.send({ type: 'FUSE_PROGRESS', fuseId: inter.target.id, amount: rate * dt });
+    } else if (holdProgress >= 1) {
+      holdProgress = 0;
+      isHoldingE = false;
+      if (inter.type === 'self_revive') {
+        if (isHost) hostHandleSelfRevive(profile.code);
+        else net.send({ type: 'SELF_REVIVE' });
+      } else if (inter.type === 'revive') {
+        if (isHost) hostHandleRevive(profile.code, inter.target.code);
+        else net.send({ type: 'REVIVE_PLAYER', targetCode: inter.target.code });
       }
     }
+  } else {
+    holdProgress = 0;
+    if (holdWrap) holdWrap.style.display = 'none';
+  }
 
-    // Animate Calvanico Animatronics (including KO collapse, Trapped convulsions, Lured sprint & Jaw snapping!)
-    for (const ent of gameEntities) {
-      const mesh = engine.entityMeshes[ent.id];
-      if (!mesh) continue;
-      const age = ent._lastNetTime ? Math.min(0.11, Math.max(0, (now - ent._lastNetTime) / 1000)) : 0;
-      const ex = ent.x + (ent.vx || 0) * age;
-      const ez = ent.z + (ent.vz || 0) * age;
-      mesh.position.x += (ex - mesh.position.x) * smooth;
-      mesh.position.z += (ez - mesh.position.z) * smooth;
-      mesh.rotation.y += wrapAngleDelta(ent.yaw - mesh.rotation.y) * smooth;
+  // Smooth remote players & animatronics interpolation + Giant Zio Benni stomps!
+  const lerpK = 1 - Math.exp(-14 * dt);
+  for (const rm of Object.values(engine.remoteMeshes)) {
+    rm.position.x += ((rm.userData.targetX ?? rm.position.x) - rm.position.x) * lerpK;
+    rm.position.z += ((rm.userData.targetZ ?? rm.position.z) - rm.position.z) * lerpK;
+    rm.rotation.y = rm.userData.targetYaw ?? rm.rotation.y;
+    rm.position.y = rm.userData.downed ? -0.95 : rm.userData.crouching ? -0.45 : 0;
+    rm.rotation.x = rm.userData.downed ? -1.15 : 0;
+  }
 
-      const u = mesh.userData;
-      if (ent.id === 'diva' && u.setEyesOpen) {
-        u.setEyesOpen(Boolean(ent.eyesOpen));
-      }
+  let closestDist = 999;
+  let maxChase = 0;
+  for (const ent of clientEntities) {
+    const m = engine.entityMeshes[ent.id];
+    if (!m) continue;
+    m.position.x += (ent.x - m.position.x) * lerpK;
+    m.position.z += (ent.z - m.position.z) * lerpK;
+    m.rotation.y = ent.yaw || 0;
+    m.position.y = ent.ko ? 0.24 : 0;
+    m.rotation.x = ent.ko ? -1.48 : 0;
+
+    const u = m.userData;
+    if (u) {
+      if (u.setEyesOpen) u.setEyesOpen(!!ent.eyesOpen);
       if (u.setCombatState) {
         u.setCombatState({
           chasing: ent.mode === 'CHASE',
           hitFlash: ent.hitFlash || 0,
-          ko: ent.mode === 'KO',
+          ko: !!ent.ko,
           trapped: ent.mode === 'TRAPPED',
           lured: ent.mode === 'LURED',
         });
       }
-
-      if (ent.mode === 'KO') {
-        // Collapsed on the floor sparking while KO'd
-        mesh.rotation.x += (-Math.PI / 2.08 - mesh.rotation.x) * smooth;
-        mesh.position.y += (0.24 - mesh.position.y) * smooth;
-        if (u.aura) u.aura.intensity = 0.2;
-      } else {
-        mesh.rotation.x += (0 - mesh.rotation.x) * smooth;
-        mesh.position.y += (0 - mesh.position.y) * smooth;
-        if (ent.mode === 'STUNNED' || ent.mode === 'TRAPPED') {
-          u.headGroup.rotation.z = Math.sin(now * 0.055) * 0.38;
-          u.headGroup.rotation.y *= 0.85;
-          u.torso.rotation.x = -0.18;
-          u.armL.shoulder.rotation.x = -1.35 + Math.sin(now * 0.07) * 0.25;
-          u.armR.shoulder.rotation.x = -1.35 - Math.sin(now * 0.07) * 0.25;
-          if (u.jawGroup) u.jawGroup.rotation.x = 0.35;
-          if (u.aura) {
-            u.aura.intensity = 3.2;
-            u.aura.color.setHex(Math.floor(now / 70) % 2 === 0 ? 0xffffff : 0x38bdf8);
-          }
-          if (u.trapCage && ent.mode === 'TRAPPED') u.trapCage.rotation.z += 10 * dt;
-        } else {
-          const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
-          if (u.aura) {
-            u.aura.intensity = ent.mode === 'CHASE' ? 3.0 : 1.9;
-            u.aura.color.setHex(ent.mode === 'LURED' ? 0xfacc15 : spec.accentColor);
-          }
-          const fast = ent.mode === 'CHASE' || ent.mode === 'LURED';
-          const phase = now * (fast ? 0.015 : 0.0085);
-          const s = Math.sin(phase);
-          u.pelvis.position.y = 1.02 + Math.abs(Math.cos(phase)) * 0.06;
-          u.torso.rotation.z = s * 0.05;
-          u.torso.rotation.x = fast ? 0.16 : 0.04;
-          u.legL.hip.rotation.x = s * 0.62;
-          u.legR.hip.rotation.x = -s * 0.62;
-          u.legL.knee.rotation.x = Math.max(0, -s * 0.65);
-          u.legR.knee.rotation.x = Math.max(0, s * 0.65);
-          u.armL.shoulder.rotation.x = ent.mode === 'CHASE' ? -0.95 + s * 0.28 : -s * 0.45;
-          u.armR.shoulder.rotation.x = ent.mode === 'CHASE' ? -0.95 - s * 0.28 : s * 0.45;
-          u.headGroup.rotation.z = Math.sin(now * 0.003) * 0.09;
-          if (u.jawGroup) {
-            u.jawGroup.rotation.x = ent.mode === 'CHASE' ? 0.14 + Math.abs(Math.sin(now * 0.018)) * 0.28 : 0.03;
-          }
-
-          const distPlayer = Math.hypot(localPlayer.x - mesh.position.x, localPlayer.z - mesh.position.z);
-          if (distPlayer < 14 && localPlayer.alive) {
-            const desiredWorld = Math.atan2(localPlayer.x - mesh.position.x, localPlayer.z - mesh.position.z);
-            const relYaw = Math.max(-0.65, Math.min(0.65, wrapAngleDelta(desiredWorld - mesh.rotation.y)));
-            u.headGroup.rotation.y += (relYaw - u.headGroup.rotation.y) * smooth;
-          } else {
-            u.headGroup.rotation.y *= 0.9;
-          }
-        }
-      }
+      const stride = ent.ko || ent.stunned ? 0 : Math.sin(now * (ent.mode === 'CHASE' ? 0.014 : 0.008));
+      if (u.legL?.hip) u.legL.hip.rotation.x = stride * 0.55;
+      if (u.legR?.hip) u.legR.hip.rotation.x = -stride * 0.55;
+      if (u.armL?.shoulder) u.armL.shoulder.rotation.x = ent.mode === 'CHASE' ? -1.15 + stride * 0.25 : -stride * 0.35;
+      if (u.armR?.shoulder) u.armR.shoulder.rotation.x = ent.mode === 'CHASE' ? -1.15 - stride * 0.25 : stride * 0.35;
+      if (u.jawGroup) u.jawGroup.rotation.x = ent.mode === 'CHASE' ? 0.22 + Math.abs(Math.sin(now * 0.018)) * 0.28 : 0.04;
     }
 
-    engine.updateAnimatedEffects(now, dt, {
-      danger: dangerLevel,
-      sanity: divaSanity,
-      jumpscare: jumpscareAmt,
-      blood: bloodIntensity,
+    const d = Math.hypot(ent.x - localPlayer.x, ent.z - localPlayer.z);
+    if (!ent.ko && d < closestDist) closestDist = d;
+    if (ent.mode === 'CHASE' && d < 22) maxChase = Math.max(maxChase, 1 - d / 22);
+
+    // Giant Zio Benni heavy stomps & screen shake!
+    if (ent.id === 'ziobenni' && !ent.ko && !ent.stunned && d < 18 && now - lastStompAt > 680) {
+      lastStompAt = now;
+      const intensity = Math.max(0.15, 1 - d / 18);
+      playGiantStomp(intensity);
+      screenShake = Math.max(screenShake, intensity * 0.28);
+    }
+  }
+
+  // Camera Positioning (Jumpscare / Spectator / Locker / First-Person)
+  const specHud = $('spectator-hud');
+  const downedBanner = $('downed-banner');
+  if (now < jumpscareEndAt && jumpscareEntityId) {
+    const jShake = (Math.random() - 0.5) * 0.25;
+    engine.camera.fov = 52 + Math.sin(now * 0.08) * 10;
+    engine.camera.updateProjectionMatrix();
+    engine.camera.rotation.z = jShake;
+  } else {
+    if ($('jumpscare-hud').style.display === 'flex') {
+      $('jumpscare-hud').style.display = 'none';
+      engine.stopJumpscare();
+    }
+    if (Math.abs(engine.camera.fov - 75) > 0.5) {
+      engine.camera.fov += (75 - engine.camera.fov) * Math.min(1, dt * 8);
+      engine.camera.updateProjectionMatrix();
+    }
+
+    if (!localPlayer.alive) {
+      // Spectator Mode
+      if (specHud) specHud.style.display = 'block';
+      if (downedBanner) downedBanner.style.display = 'none';
+      const aliveMates = Object.values(clientPlayers).filter((p) => p.alive);
+      if (aliveMates.length > 0) {
+        let tgt = aliveMates.find((m) => m.code === spectatorTargetCode) || aliveMates[0];
+        spectatorTargetCode = tgt.code;
+        $('spectator-target-name').textContent = tgt.name;
+        engine.camera.position.set(tgt.x, 2.25, tgt.z);
+        engine.camera.rotation.order = 'YXZ';
+        engine.camera.rotation.set(-0.22, tgt.yaw || 0, 0);
+      }
+    } else {
+      if (specHud) specHud.style.display = 'none';
+      if (downedBanner) {
+        downedBanner.style.display = localPlayer.downed ? 'block' : 'none';
+        if (localPlayer.downed) {
+          $('bleedout-sec').textContent = String(Math.ceil(localPlayer.bleedout || 0));
+          $('self-revive-prompt').textContent =
+            localPlayer.selfRevives > 0
+              ? `💉 TIENI PREMUTO [E] PER AUTO-RIANIMARTI (Adrenalina x${localPlayer.selfRevives})`
+              : '⚠️ Nessun Kit Adrenalina — striscia verso un compagno!';
+        }
+      }
+
+      if (inLocker && lockerRef) {
+        const camX = lockerRef.x + Math.sin(lockerRef.ry) * 0.38;
+        const camZ = lockerRef.z + Math.cos(lockerRef.ry) * 0.38;
+        engine.camera.position.set(camX, 1.54, camZ);
+        engine.camera.rotation.order = 'YXZ';
+        engine.camera.rotation.set(localPlayer.pitch, localPlayer.yaw, 0);
+      } else {
+        const eyeY = localPlayer.downed ? 0.58 : localPlayer.crouching ? 1.02 : 1.66;
+        const bob = moving ? Math.sin(now * 0.012) * 0.045 : 0;
+        const shkX = screenShake > 0.01 ? (Math.random() - 0.5) * screenShake * 0.22 : 0;
+        const shkY = screenShake > 0.01 ? (Math.random() - 0.5) * screenShake * 0.18 : 0;
+        screenShake = Math.max(0, screenShake - dt * 2.2);
+
+        engine.camera.position.set(localPlayer.x + shkX, eyeY + bob + shkY, localPlayer.z);
+        engine.camera.rotation.order = 'YXZ';
+        engine.camera.rotation.set(localPlayer.pitch, localPlayer.yaw, localPlayer.downed ? 0.22 : 0);
+      }
+    }
+  }
+
+  // Local Flashlight & Viewmodels
+  const flOn = localPlayer.flashOn && localPlayer.battery > 0 && localPlayer.alive && !inLocker;
+  if (engine.flashlight) {
+    engine.flashlight.intensity = flOn ? (localPlayer.battery < 15 && Math.sin(now * 0.06) > 0.3 ? 16 : 95) : 0;
+  }
+  if (engine.flashVolCone) {
+    engine.flashVolCone.visible = flOn && now > jumpscareEndAt;
+  }
+  const activeWId = activeLoadout[activeSlot];
+  engine.setActiveWeapon(activeWId);
+  engine.updateWeaponViewmodels(now, dt, {
+    weaponId: activeWId,
+    flashOn: flOn,
+    battery: localPlayer.battery,
+    hasAmmo: WEAPONS[activeWId]?.melee || (localAmmo[activeWId] || 0) > 0,
+    bobX: moving ? Math.cos(now * 0.008) * 0.012 : 0,
+    bobY: moving ? Math.sin(now * 0.016) * 0.012 : 0,
+    visible: localPlayer.alive && !localPlayer.downed && !inLocker && !tabletOpen && now > jumpscareEndAt,
+  });
+
+  // Update HUD bars
+  const danger = closestDist < 15 ? Math.max(0, Math.min(1, 1 - closestDist / 15)) : 0;
+  bloodFlash = Math.max(0, bloodFlash - dt * 1.4);
+  const lowHpBlood = localPlayer.alive ? Math.max(0, (45 - localPlayer.hp) / 45) * 0.55 : 0;
+  $('blood-overlay').style.opacity = String(Math.min(0.88, Math.max(bloodFlash * 0.72, lowHpBlood)));
+  $('danger-vignette').style.opacity = String((danger * 0.75).toFixed(2));
+  $('hp-fill').style.width = `${Math.max(0, Math.min(100, localPlayer.hp))}%`;
+  $('hp-txt').textContent = `${Math.round(localPlayer.hp)} HP`;
+  $('self-revive-badge').textContent = `💉x${localPlayer.selfRevives}`;
+  $('noise-fill').style.width = `${Math.min(100, Math.round(localPlayer.noise))}%`;
+  $('noise-txt').textContent = localPlayer.noise > 65 ? 'FORTE!' : localPlayer.noise > 25 ? 'Passi' : 'Silenzio';
+  $('stamina-fill').style.width = `${Math.round(localPlayer.stamina)}%`;
+  $('boost-txt').textContent = now < localPlayer.speedBoostUntil ? '⚡ TURBO!' : '';
+  $('battery-fill').style.width = `${Math.round(localPlayer.battery)}%`;
+  const flBadge = $('flash-stealth-badge');
+  if (flBadge) {
+    flBadge.textContent = flOn ? 'ACCESA · VISIBILE' : 'SPENTA · NASCOSTO';
+    flBadge.style.color = flOn ? '#f59e0b' : '#4ade80';
+  }
+  $('crouch-status').textContent = localPlayer.crouching ? 'Accovacciato' : 'In piedi';
+
+  // Heartbeat & Horror Music
+  if (danger > 0.25 && localPlayer.alive) playHeartbeat(now, danger);
+  updateHorrorMusic(now, screen, gameStatus, Math.max(danger, maxChase));
+
+  // World VFX (Vibrating Fuse Lights, Explosions, Debris, Blood, Doors)
+  const allFusesFixed = Object.values(gameFuses).length > 0 && Object.values(gameFuses).every((f) => f.fixed);
+  engine.updateAnimatedEffects(now, dt, {
+    danger,
+    sanity: localPlayer.downed ? 0.65 : 0,
+    jumpscare: now < jumpscareEndAt ? 1 : 0,
+    blood: Math.max(bloodFlash, lowHpBlood),
+    doors: gameDoors,
+    fuses: gameFuses,
+    allFusesFixed,
+  });
+
+  // Minimap (Pure Fog-of-War, ZERO Animatronics! Throttled for smooth FPS on low-end PCs)
+  const mmInterval = engine.qualityLevel === 'low' ? 140 : 75;
+  if (!animate._lastMm || now - animate._lastMm >= mmInterval) {
+    animate._lastMm = now;
+    minimap.render({
+      now,
+      localPlayer,
+      localCode: profile.code,
+      players: clientPlayers,
+      keys: gameKeys,
       doors: gameDoors,
       fuses: gameFuses,
-      allFusesFixed: areAllFusesFixed(),
+      ammos: gameAmmos,
+      medkits: gameMedkits,
+      traps: gameTraps,
+      decoys: gameDecoys,
+      pings: [],
     });
   }
 
-  updateHorrorMusic(now, currentScreen, gameStatus, chaseIntensity);
-  engine.render();
+  // Live CCTV feed (Zero-Freeze direct WebGL pass — skips player camera render while CCTV is open!)
+  if (tabletOpen && cctv) {
+    cctv.renderLiveFeed(engine.renderer, engine.scene, now, danger > 0.65);
+  } else {
+    engine.render();
+  }
 }
 
 // =========================================================
-// 7. DOM EVENT LISTENERS & AVVIO
+// INPUT & DOM EVENT WIRING
 // =========================================================
-document.getElementById('splash-mute-btn').onclick = () => {
-  const vid = document.getElementById('splash-video');
-  vid.muted = !vid.muted;
-  document.getElementById('splash-mute-btn').textContent = vid.muted ? '🔇 Audio Video: OFF' : '🔊 Audio Video: ON';
-};
-
-document.getElementById('enter-game-btn').onclick = async () => {
-  ensureAudio();
-  const vid = document.getElementById('splash-video');
-  vid.pause();
-  document.getElementById('splash-screen').style.display = 'none';
-  await ensureAssetsLoaded();
-  if (profile.nickname && profile.code) {
-    enterLobbyScreen();
-  } else {
-    currentScreen = 'login';
-    document.getElementById('login-screen').style.display = 'flex';
-  }
-};
-
-document.getElementById('login-save-btn').onclick = async () => {
-  ensureAudio();
-  const nick = document.getElementById('login-nick').value.trim();
-  if (!nick) return showToast('Inserisci un nickname!', '#ef4444');
-  profile.nickname = nick.slice(0, 14);
-  if (!profile.code) profile.code = generateFriendCode(profile.nickname);
-  saveProfile();
-  await ensureAssetsLoaded();
-  enterLobbyScreen();
-};
-
-// Inline Rename Modal (no window.prompt!)
-document.getElementById('change-nick-btn').onclick = () => {
-  const modal = document.getElementById('nick-modal');
-  const inp = document.getElementById('rename-nick-input');
-  inp.value = profile.nickname;
-  modal.style.display = 'flex';
-  inp.focus();
-};
-document.getElementById('rename-cancel-btn').onclick = () => {
-  document.getElementById('nick-modal').style.display = 'none';
-};
-document.getElementById('rename-save-btn').onclick = () => {
-  const n = document.getElementById('rename-nick-input').value.trim();
-  if (n) {
-    profile.nickname = n.slice(0, 14);
-    saveProfile();
-    network.updateProfile({ name: profile.nickname });
-    updateLobbyUI();
-    showToast(`Nickname aggiornato: ${profile.nickname}`, '#4ade80');
-  }
-  document.getElementById('nick-modal').style.display = 'none';
-};
-
-document.getElementById('copy-code-btn').onclick = () => {
-  navigator.clipboard.writeText(profile.code).catch(() => {});
-  showToast('Codice Amico copiato!', '#4ade80');
-};
-
-document.getElementById('copy-link-btn').onclick = () => {
-  navigator.clipboard.writeText(`${location.origin}${location.pathname}?join=${profile.code}`).catch(() => {});
-  showToast('Link invito copiato! Mandalo agli amici.', '#4ade80');
-};
-
-document.getElementById('mute-btn').onclick = () => {
-  ensureAudio();
-  const m = toggleMute();
-  document.getElementById('mute-btn').textContent = m ? '🔇 Muto' : '🔊 Audio';
-};
-
-document.getElementById('fullscreen-btn').onclick = async () => {
-  try {
-    if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
-    else await document.exitFullscreen();
-  } catch {}
-};
-
-document.getElementById('add-friend-btn').onclick = () => {
-  const val = document.getElementById('add-friend-input').value.trim().toUpperCase();
-  if (!val || val === profile.code) return;
-  addFriendLocal(val, val);
-  document.getElementById('add-friend-input').value = '';
-  showToast(`${val} aggiunto agli amici!`, '#4ade80');
-  network.send({ type: 'CHECK_ONLINE', codes: profile.friends.map((f) => f.code) });
-};
-
-document.getElementById('quick-join-btn').onclick = () => {
-  const val = document.getElementById('add-friend-input').value.trim().toUpperCase();
-  if (!val || val === profile.code) return;
-  network.send({ type: 'JOIN_ROOM', roomId: val });
-};
-
-document.getElementById('tab-friends-btn').onclick = () => {
-  document.getElementById('tab-friends-btn').classList.add('active');
-  document.getElementById('tab-rooms-btn').classList.remove('active');
-  document.getElementById('friends-tab').style.display = 'block';
-  document.getElementById('rooms-tab').style.display = 'none';
-};
-
-document.getElementById('tab-rooms-btn').onclick = () => {
-  document.getElementById('tab-rooms-btn').classList.add('active');
-  document.getElementById('tab-friends-btn').classList.remove('active');
-  document.getElementById('rooms-tab').style.display = 'block';
-  document.getElementById('friends-tab').style.display = 'none';
-  network.send({ type: 'LIST_ROOMS' });
-};
-
-document.getElementById('refresh-rooms-btn').onclick = () => network.send({ type: 'LIST_ROOMS' });
-
-document.getElementById('chat-send-btn').onclick = () => {
-  const inp = document.getElementById('chat-input');
-  const text = inp.value.trim();
-  if (!text) return;
-  network.send({ type: 'LOBBY_CHAT', text });
-  inp.value = '';
-};
-
-document.getElementById('chat-input').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') document.getElementById('chat-send-btn').click();
-});
-
-document.getElementById('night-select').onchange = (e) => {
-  if (!isHost) return;
-  const n = parseInt(e.target.value, 10);
-  const diff = DIFFICULTIES.find((d) => d.night === n) || DIFFICULTIES[0];
-  roomSettings.night = n;
-  roomSettings.activeEntities = [...diff.defaultEntities];
-  network.send({
-    type: 'SET_SETTINGS',
-    night: n,
-    activeEntities: roomSettings.activeEntities,
-  });
-  renderRosterCards();
-};
-
-document.getElementById('public-room-chk').onchange = (e) => {
-  if (!isHost) return;
-  roomSettings.publicRoom = e.target.checked;
-  network.send({ type: 'SET_SETTINGS', publicRoom: roomSettings.publicRoom });
-};
-
-document.getElementById('accept-invite-btn').onclick = () => {
-  document.getElementById('invite-popup').style.display = 'none';
-  if (pendingInvite) {
-    addFriendLocal(pendingInvite.fromName, pendingInvite.fromCode);
-    network.send({ type: 'JOIN_ROOM', roomId: pendingInvite.roomId || pendingInvite.hostCode });
-    pendingInvite = null;
-  }
-};
-
-document.getElementById('decline-invite-btn').onclick = () => {
-  document.getElementById('invite-popup').style.display = 'none';
-  if (pendingInvite) {
-    network.send({ type: 'INVITE_DECLINED', toCode: pendingInvite.fromCode });
-    pendingInvite = null;
-  }
-};
-
-document.getElementById('leave-lobby-btn').onclick = () => {
-  network.send({ type: 'LEAVE_ROOM' });
-  showToast('Tornato nella tua lobby.', '#cbd5e1');
-};
-
-document.getElementById('ready-btn').onclick = () => {
-  const me = lobbyMembers.find((m) => m.code === profile.code);
-  network.send({ type: 'TOGGLE_READY', ready: !(me && me.ready) });
-};
-
-document.getElementById('start-btn').onclick = () => {
-  ensureAudio();
-  if (isHost) startHostGame();
-};
-
-document.getElementById('replay-btn').onclick = () => {
-  ensureAudio();
-  if (isHost) startHostGame();
-};
-
-document.getElementById('back-lobby-btn').onclick = () => {
-  if (isHost) {
-    network.send({ type: 'RETURN_LOBBY' });
-    exitGameToLobby();
-  }
-};
-
-document.getElementById('skip-load-btn').onclick = () => {
-  if (skipLoadResolver) skipLoadResolver();
-};
-
-document.getElementById('spectator-next-btn').onclick = () => {
-  spectatorIndex++;
-  playTone(540, 0.05, 'sine', 0.12);
-};
-
-document.getElementById('minimap-wrap').onclick = () => {
-  if (minimap) minimap.toggleExpand();
-};
-
-document.getElementById('tablet-close-btn').onclick = () => {
-  if (localPlayer.tabletOpen) toggleCCTVTablet();
-};
-
-document.getElementById('cctv-lure-btn').onclick = () => {
-  triggerCCTVLure();
-};
-
-document.getElementById('quality-select').onchange = (e) => {
-  if (engine) engine.setQuality(e.target.value);
-};
-
-document.querySelectorAll('#weapon-hotbar .wp-slot').forEach((slot) => {
-  slot.onclick = (e) => {
-    e.stopPropagation();
-    selectWeapon(slot.dataset.weapon);
+function initInputsAndUI() {
+  // Splash Screen
+  $('enter-game-btn').onclick = () => {
+    ensureAudio();
+    const sv = $('splash-video');
+    if (sv) sv.pause();
+    $('splash-screen').style.display = 'none';
+    if (profile.name && profile.code) {
+      enterLobby();
+    } else {
+      screen = 'login';
+      $('login-screen').style.display = 'flex';
+      $('login-nick').focus();
+    }
   };
-});
+  $('splash-mute-btn').onclick = () => {
+    const sv = $('splash-video');
+    if (!sv) return;
+    sv.muted = !sv.muted;
+    $('splash-mute-btn').textContent = sv.muted ? '🔇 Audio Video: OFF' : '🔊 Audio Video: ON';
+  };
+  $('skip-load-btn').onclick = () => {
+    skipLoadingNow = true;
+  };
 
-// Start preloading textures immediately in the background during splash video
-ensureAssetsLoaded();
-requestAnimationFrame(animate);
+  // Login Screen (Unique Nickname)
+  $('login-save-btn').onclick = () => {
+    const n = $('login-nick').value.trim().replace(/\s+/g, ' ').slice(0, 16);
+    if (n.length < 2) {
+      if ($('login-error')) {
+        $('login-error').textContent = 'Inserisci un nickname di almeno 2 caratteri!';
+        $('login-error').style.display = 'block';
+      }
+      return;
+    }
+    if ($('login-error')) $('login-error').style.display = 'none';
+    profile.name = n;
+    profile.code = n.toUpperCase();
+    saveProfile();
+    $('login-screen').style.display = 'none';
+    if (net) {
+      net.connect({
+        code: profile.code,
+        name: profile.name,
+        token: profile.token,
+        skin: profile.skin,
+        custom: profile.custom,
+        clearedNights: profile.clearedNights,
+      });
+      screen = 'lobby';
+      $('lobby-ui').style.display = 'flex';
+      $('bottom-center-lobby').style.display = 'flex';
+      renderLobbyState();
+    } else {
+      enterLobby();
+    }
+  };
+  $('login-nick').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') $('login-save-btn').click();
+  });
+
+  // Rename Modal (Server-validated unique nickname)
+  $('change-nick-btn').onclick = () => {
+    $('rename-nick-input').value = profile.name;
+    if ($('rename-error')) $('rename-error').style.display = 'none';
+    $('nick-modal').style.display = 'flex';
+    $('rename-nick-input').focus();
+  };
+  $('rename-cancel-btn').onclick = () => {
+    if ($('rename-error')) $('rename-error').style.display = 'none';
+    $('nick-modal').style.display = 'none';
+  };
+  $('rename-save-btn').onclick = () => {
+    const n = $('rename-nick-input').value.trim().replace(/\s+/g, ' ').slice(0, 16);
+    if (n.length < 2) {
+      if ($('rename-error')) {
+        $('rename-error').textContent = 'Il nickname deve avere almeno 2 caratteri.';
+        $('rename-error').style.display = 'block';
+      }
+      return;
+    }
+    if ($('rename-error')) $('rename-error').style.display = 'none';
+    net?.send({ type: 'RENAME_NICK', name: n });
+  };
+  $('rename-nick-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') $('rename-save-btn').click();
+  });
+
+  // Invite link / Fullscreen / Mute
+  $('copy-link-btn').onclick = () => {
+    const url = `${window.location.origin}${window.location.pathname}?join=${encodeURIComponent(myRoomId || profile.code)}`;
+    navigator.clipboard?.writeText(url).catch(() => {});
+    showToast('Link invito squadra copiato!', '#38bdf8');
+  };
+  $('fullscreen-btn').onclick = () => {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+    else document.exitFullscreen?.().catch(() => {});
+  };
+  $('mute-btn').onclick = () => {
+    toggleMute();
+    $('mute-btn').textContent = getMuted() ? '🔇 Muto' : '🔊 Audio';
+  };
+
+  // 3D Locker Panel ("Armadietto")
+  $('open-locker-btn').onclick = () => setLockerPanelOpen(!lockerOpen);
+  $('close-locker-btn').onclick = () => setLockerPanelOpen(false);
+  const doneLocker = $('locker-done-btn');
+  if (doneLocker) {
+    doneLocker.onclick = () => {
+      setLockerPanelOpen(false);
+      showToast('🎨 Skin e accessori salvati!', '#4ade80');
+    };
+  }
+  $('locker-rot-slider').oninput = (e) => {
+    lockerAngle = (parseFloat(e.target.value) || 0) / 100;
+    if (engine) engine.setLockerPreview(lockerOpen, lockerAngle);
+  };
+
+  // Social Tabs: Amici / Richieste / Inviti / Online / Stanze
+  const switchTab = (tab) => {
+    $('friends-tab').style.display = tab === 'friends' ? 'block' : 'none';
+    $('requests-tab').style.display = tab === 'requests' ? 'block' : 'none';
+    $('invites-tab').style.display = tab === 'invites' ? 'block' : 'none';
+    $('online-tab').style.display = tab === 'online' ? 'block' : 'none';
+    $('rooms-tab').style.display = tab === 'rooms' ? 'block' : 'none';
+    $('tab-friends-btn').classList.toggle('active', tab === 'friends');
+    $('tab-requests-btn').classList.toggle('active', tab === 'requests');
+    $('tab-invites-btn').classList.toggle('active', tab === 'invites');
+    $('tab-online-btn').classList.toggle('active', tab === 'online');
+    $('tab-rooms-btn').classList.toggle('active', tab === 'rooms');
+    if (tab === 'friends' || tab === 'requests' || tab === 'invites') {
+      net?.send({ type: 'REQUEST_SOCIAL_SYNC' });
+    }
+    if (tab === 'online') net?.send({ type: 'LIST_ONLINE' });
+    if (tab === 'rooms') net?.send({ type: 'LIST_ROOMS' });
+  };
+  $('tab-friends-btn').onclick = () => switchTab('friends');
+  $('tab-requests-btn').onclick = () => switchTab('requests');
+  $('tab-invites-btn').onclick = () => switchTab('invites');
+  $('tab-online-btn').onclick = () => switchTab('online');
+  $('tab-rooms-btn').onclick = () => switchTab('rooms');
+  $('refresh-online-btn').onclick = () => net?.send({ type: 'LIST_ONLINE' });
+  $('refresh-rooms-btn').onclick = () => net?.send({ type: 'LIST_ROOMS' });
+
+  const submitFriendRequest = () => {
+    const nick = $('add-friend-input').value.trim().replace(/\s+/g, ' ').slice(0, 16);
+    if (nick.length < 2) {
+      showToast('Inserisci il nickname esatto del giocatore!', '#ef4444');
+      return;
+    }
+    if (nick.toUpperCase() === profile.code) {
+      showToast('Non puoi mandare la richiesta di amicizia a te stesso!', '#ef4444');
+      return;
+    }
+    net?.send({ type: 'FRIEND_REQUEST', toName: nick });
+    $('add-friend-input').value = '';
+  };
+  $('add-friend-btn').onclick = submitFriendRequest;
+  $('add-friend-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') submitFriendRequest();
+  });
+
+  // Close lobby right-click context menu on click outside or Escape
+  window.addEventListener('click', (e) => {
+    if (!e.target.closest('#lobby-context-menu')) closeLobbyContextMenu();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeLobbyContextMenu();
+  });
+
+  // Friend Request & Invite Popups
+  $('accept-friend-btn').onclick = () => {
+    if (pendingFriendReq) {
+      net?.send({ type: 'FRIEND_ACCEPT', fromCode: pendingFriendReq.fromCode });
+      pendingFriendReq = null;
+    }
+    $('friend-req-popup').style.display = 'none';
+  };
+  $('decline-friend-btn').onclick = () => {
+    if (pendingFriendReq) {
+      net?.send({ type: 'FRIEND_DECLINE', fromCode: pendingFriendReq.fromCode });
+      pendingFriendReq = null;
+    }
+    $('friend-req-popup').style.display = 'none';
+  };
+  $('accept-invite-btn').onclick = () => {
+    if (pendingInvite) {
+      net?.send({ type: 'JOIN_ROOM', roomId: pendingInvite.roomId || pendingInvite.hostCode });
+      pendingInvite = null;
+    }
+    $('invite-popup').style.display = 'none';
+  };
+  $('decline-invite-btn').onclick = () => {
+    if (pendingInvite) {
+      net?.send({ type: 'INVITE_DECLINED', roomId: pendingInvite.roomId, toCode: pendingInvite.fromCode });
+      pendingInvite = null;
+    }
+    $('invite-popup').style.display = 'none';
+  };
+
+  // Lobby & In-Game Squad Chat (Optimistic + Deduplicated!)
+  $('chat-send-btn').onclick = () => sendSquadChatFromInput($('chat-input'));
+  $('chat-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') sendSquadChatFromInput($('chat-input'));
+  });
+  const igChatBtn = $('ig-chat-send-btn');
+  const igChatInput = $('ig-chat-input');
+  if (igChatBtn) igChatBtn.onclick = () => sendSquadChatFromInput(igChatInput);
+  if (igChatInput) {
+    igChatInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') sendSquadChatFromInput(igChatInput);
+    });
+  }
+
+  // Fortnite-Style In-Game Pause/Settings Menu ([P] key & HUD button)
+  const openIgBtn = $('open-ingame-menu-btn');
+  if (openIgBtn) openIgBtn.onclick = () => setIngameMenuOpen(!ingameMenuOpen);
+  const igResumeBtn = $('ig-resume-btn');
+  if (igResumeBtn) igResumeBtn.onclick = () => setIngameMenuOpen(false);
+  const igMuteBtn = $('ig-mute-btn');
+  if (igMuteBtn) {
+    igMuteBtn.onclick = () => {
+      toggleMute();
+      const muted = getMuted();
+      $('mute-btn').textContent = muted ? '🔇 Muto' : '🔊 Audio';
+      igMuteBtn.textContent = muted ? '🔇 Audio OFF' : '🔊 Audio ON';
+    };
+  }
+  const igQualitySel = $('ig-quality-select');
+  if (igQualitySel) {
+    igQualitySel.onchange = (e) => {
+      profile.quality = e.target.value;
+      saveProfile();
+      $('quality-select').value = profile.quality;
+      engine?.setQuality(profile.quality);
+      showToast(`Grafica aggiornata: ${profile.quality.toUpperCase()}`, '#38bdf8');
+    };
+  }
+  const igFsBtn = $('ig-fullscreen-btn');
+  if (igFsBtn) {
+    igFsBtn.onclick = () => {
+      if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+      else document.exitFullscreen?.().catch(() => {});
+    };
+  }
+  const igLeaveBtn = $('ig-leave-lobby-btn');
+  if (igLeaveBtn) {
+    igLeaveBtn.onclick = () => {
+      net?.send({ type: 'LEAVE_MATCH_TO_LOBBY' });
+      returnToLobbyUI();
+      showToast(
+        isHost ? 'Partita conclusa: tornato in Lobby.' : 'Tornato in Lobby! I compagni restano in partita: puoi osservarli.',
+        '#38bdf8'
+      );
+    };
+  }
+  const spectateMatchBtn = $('spectate-match-btn');
+  if (spectateMatchBtn) {
+    spectateMatchBtn.onclick = () => {
+      net?.send({ type: 'SPECTATE_MATCH' });
+      showToast('👁️ Connessione alla partita in modalità Spettatore...', '#38bdf8');
+    };
+  }
+
+  // Room Controls
+  $('leave-lobby-btn').onclick = () => net?.send({ type: 'LEAVE_ROOM' });
+  $('night-select').onchange = (e) => {
+    if (!isHost) return;
+    const n = parseInt(e.target.value, 10) || 1;
+    const check = isNightUnlockedForSquad(n, lobbyMembers, profile.groupCleared);
+    if (!check.unlocked) {
+      showToast(`Notte ${n} bloccata! ${check.reason}`, '#ef4444');
+      renderLobbyState();
+      return;
+    }
+    roomSettings.night = n;
+    const def = DIFFICULTIES.find((d) => d.night === n);
+    if (def) roomSettings.activeEntities = [...def.defaultEntities];
+    net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+    renderLobbyState();
+  };
+  $('difficulty-select').onchange = (e) => {
+    if (!isHost) return;
+    roomSettings.difficulty = e.target.value;
+    net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+  };
+  $('ff-chk').onchange = (e) => {
+    if (!isHost) return;
+    roomSettings.friendlyFire = !!e.target.checked;
+    net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+  };
+  $('public-room-chk').onchange = (e) => {
+    if (!isHost) return;
+    roomSettings.publicRoom = !!e.target.checked;
+    net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+  };
+  $('quality-select').value = profile.quality;
+  $('quality-select').onchange = (e) => {
+    profile.quality = e.target.value;
+    saveProfile();
+    engine?.setQuality(profile.quality);
+  };
+
+  $('start-btn').onclick = () => beginHostDraft();
+  $('ready-btn').onclick = () => net?.send({ type: 'TOGGLE_READY' });
+
+  // Draft Ready Button
+  $('draft-ready-btn').onclick = () => {
+    if (!draftActive || draftLocalLocked) return;
+    draftLocalLocked = true;
+    draftReadySet.add(profile.code);
+    $('draft-ready-btn').disabled = true;
+    $('draft-ready-btn').textContent = '✓ EQUIPAGGIAMENTO CONFERMATO';
+    playTone(760, 0.1, 'sine', 0.16);
+    if (isHost) {
+      net.send({ type: 'DRAFT_TICK', seconds: draftSeconds, readyCodes: Array.from(draftReadySet) });
+      updateDraftDisplay();
+      checkAllDraftReady();
+    } else {
+      net.send({ type: 'DRAFT_READY' });
+      updateDraftDisplay();
+    }
+  };
+
+  // End screen buttons
+  $('replay-btn').onclick = () => {
+    if (isHost) beginHostDraft();
+  };
+  $('back-lobby-btn').onclick = () => {
+    if (isHost) net?.send({ type: 'RETURN_LOBBY' });
+    returnToLobbyUI();
+  };
+
+  // CCTV Controls
+  $('tablet-close-btn').onclick = () => {
+    tabletOpen = false;
+    $('tablet-overlay').style.display = 'none';
+  };
+  $('cctv-lure-btn').onclick = () => triggerCCTVLure();
+
+  // Spectator Switch
+  $('spectator-next-btn').onclick = () => cycleSpectatorTarget();
+
+  // Pointer Lock & Mouse Look
+  document.addEventListener('pointerlockchange', () => {
+    pointerLocked = document.pointerLockElement === engine?.renderer.domElement;
+    const pb = $('pause-banner');
+    if (pb) pb.style.display = screen === 'game' && !pointerLocked && !tabletOpen && !ingameMenuOpen && localPlayer.alive ? 'block' : 'none';
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (screen !== 'game' || !pointerLocked || tabletOpen || ingameMenuOpen || !localPlayer.alive) return;
+    if (inLocker && lockerRef) {
+      const centerYaw = lockerRef.ry + Math.PI;
+      const nextYaw = localPlayer.yaw - e.movementX * 0.0022;
+      localPlayer.yaw = Math.max(centerYaw - 0.55, Math.min(centerYaw + 0.55, nextYaw));
+      localPlayer.pitch = Math.max(-0.45, Math.min(0.45, localPlayer.pitch - e.movementY * 0.0022));
+      return;
+    }
+    localPlayer.yaw -= e.movementX * 0.0022;
+    localPlayer.pitch = Math.max(-1.15, Math.min(1.15, localPlayer.pitch - e.movementY * 0.0022));
+  });
+
+  window.addEventListener('mousedown', (e) => {
+    if (screen !== 'game' || tabletOpen || ingameMenuOpen) return;
+    if (e.target.closest('button') || e.target.closest('.hotbar-cube') || e.target.closest('#open-ingame-menu-btn')) return;
+    if (!pointerLocked) {
+      safeRequestPointerLock();
+      return;
+    }
+    if (e.button === 0) {
+      mouseDown = true;
+      fireCurrentWeaponOrThrow();
+    }
+  });
+
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 0) mouseDown = false;
+  });
+
+  window.addEventListener('wheel', (e) => {
+    if (screen !== 'game' || !pointerLocked || tabletOpen || ingameMenuOpen) return;
+    activeSlot = (activeSlot + (e.deltaY > 0 ? 1 : -1) + activeLoadout.length) % activeLoadout.length;
+    refreshHotbar(performance.now());
+  });
+
+  window.addEventListener('keydown', (e) => {
+    const tag = document.activeElement?.tagName;
+    const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    if (isTyping) return;
+
+    keysPressed[e.code] = true;
+    if (screen === 'loading' && e.code === 'Space') {
+      skipLoadingNow = true;
+      return;
+    }
+    if (screen !== 'game') return;
+
+    // [P] opens / closes Fortnite-style Pause/Settings Menu (safe from browser ESC hijack!)
+    if (e.code === 'KeyP') {
+      e.preventDefault();
+      setIngameMenuOpen(!ingameMenuOpen);
+      return;
+    }
+    if (ingameMenuOpen) return;
+
+    if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4') {
+      const idx = parseInt(e.code.slice(-1), 10) - 1;
+      if (idx < activeLoadout.length) {
+        activeSlot = idx;
+        refreshHotbar(performance.now());
+      }
+    } else if (e.code === 'KeyF') {
+      if (localPlayer.battery > 0 && !inLocker) {
+        localPlayer.flashOn = !localPlayer.flashOn;
+        playTone(localPlayer.flashOn ? 620 : 320, 0.04, 'square', 0.08);
+      }
+    } else if (e.code === 'KeyC' || e.code === 'KeyX') {
+      if (!inLocker && !localPlayer.downed) {
+        if (localPlayer.crouching && isInsideVentBounds(localPlayer.x, localPlayer.z)) {
+          showToast('Sei dentro un condotto! Esci prima di alzarti.', '#f59e0b');
+        } else {
+          localPlayer.crouching = !localPlayer.crouching;
+        }
+      }
+    } else if (e.code === 'KeyE') {
+      if (!isHoldingE) {
+        isHoldingE = true;
+        handleInstantInteract();
+      }
+    } else if (e.code === 'KeyR') {
+      if (tabletOpen) triggerCCTVLure();
+      else if (localPlayer.heldPropId) triggerThrowHeldProp();
+    } else if (e.code === 'Tab' || e.code === 'KeyM') {
+      e.preventDefault();
+      if (!localPlayer.alive || localPlayer.downed || inLocker) return;
+      tabletOpen = !tabletOpen;
+      $('tablet-overlay').style.display = tabletOpen ? 'flex' : 'none';
+      if (tabletOpen) document.exitPointerLock?.();
+      else safeRequestPointerLock();
+    } else if (e.code === 'KeyN') {
+      minimap?.toggleExpand();
+    } else if (e.code === 'KeyV') {
+      triggerPing();
+    } else if (e.code === 'Space' && !localPlayer.alive) {
+      cycleSpectatorTarget();
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    keysPressed[e.code] = false;
+    if (e.code === 'KeyE') isHoldingE = false;
+  });
+}
+
+function triggerCCTVLure() {
+  const cam = cctv?.getActiveCamera();
+  if (!cam) return;
+  if (isHost && hostState) {
+    const lured = applySoundLure(hostState.entities, cam.x, cam.z, 54, 9.5, hostState.doors);
+    hostState.decoys.push({ x: cam.x, z: cam.z, born: performance.now() });
+    hostEmitEvent(`🔊 Sirena CCTV su ${cam.name}! (${lured} prof attirati)`, '#38bdf8');
+    hostSyncWorld();
+  } else {
+    net.send({ type: 'CCTV_LURE', x: cam.x, z: cam.z });
+  }
+  playDecoyAlarm();
+}
+
+function triggerPing() {
+  const now = performance.now();
+  if (now < pingCooldownUntil || !localPlayer.alive) return;
+  pingCooldownUntil = now + 4000;
+  playTone(980, 0.08, 'sine', 0.14);
+  engine?.spawnPingBeacon(localPlayer.x, localPlayer.z, profile.name);
+  if (!isHost) net.send({ type: 'PING_MARKER', x: localPlayer.x, z: localPlayer.z });
+  else hostEmitEvent(`📍 ${profile.name} ha segnalato un punto sulla mappa!`, '#38bdf8');
+}
+
+function cycleSpectatorTarget() {
+  const aliveMates = Object.values(clientPlayers).filter((p) => p.alive);
+  if (aliveMates.length === 0) return;
+  const idx = aliveMates.findIndex((m) => m.code === spectatorTargetCode);
+  spectatorTargetCode = aliveMates[(idx + 1) % aliveMates.length].code;
+}
+
+// =========================================================
+// BOOTSTRAP & NETWORK START
+// =========================================================
+function enterLobby() {
+  screen = 'lobby';
+  $('lobby-ui').style.display = 'flex';
+  $('bottom-center-lobby').style.display = 'flex';
+  refreshSkinAndLockerUI();
+  renderSocialUI();
+
+  if (!net) {
+    net = new CalvanicoNetwork({
+      onMessage: handleNetworkMessage,
+      onConnectionChange: (connected, rtt, label) => {
+        const st = $('net-status');
+        const pb = $('ping-badge');
+        if (st) {
+          st.textContent = connected ? `● ${label || 'Online'}` : '● Riconnessione...';
+          st.style.color = connected ? '#4ade80' : '#f59e0b';
+        }
+        if (pb) pb.textContent = connected && rtt != null ? `${rtt} ms` : '-- ms';
+      },
+    });
+    net.connect({
+      code: profile.code,
+      name: profile.name,
+      token: profile.token,
+      skin: profile.skin,
+      custom: profile.custom,
+      clearedNights: profile.clearedNights,
+    });
+
+    // Auto-join from invite URL (?join=ROOM)
+    const joinParam = new URLSearchParams(window.location.search).get('join');
+    if (joinParam) {
+      setTimeout(() => net.send({ type: 'JOIN_ROOM', roomId: joinParam.toUpperCase() }), 900);
+    }
+
+    // Periodic social sync (friends online status, requests, invites)
+    setInterval(() => {
+      if (screen === 'lobby' && net) {
+        net.send({ type: 'REQUEST_SOCIAL_SYNC' });
+      }
+    }, 6500);
+
+    // Client position sender (adaptive 16-20 Hz)
+    clientMoveTimer = createUnthrottledTicker(() => {
+      if (screen !== 'game' || isHost || !net) return;
+      net.send({
+        type: 'PLAYER_MOVE',
+        x: Math.round(localPlayer.x * 100) / 100,
+        z: Math.round(localPlayer.z * 100) / 100,
+        yaw: Math.round(localPlayer.yaw * 100) / 100,
+        pitch: Math.round(localPlayer.pitch * 100) / 100,
+        crouching: localPlayer.crouching,
+        hiding: localPlayer.hiding,
+        flashOn: localPlayer.flashOn,
+        noise: Math.round(localPlayer.noise),
+      });
+    }, 55);
+  }
+  renderLobbyState();
+}
+
+async function boot() {
+  initInputsAndUI();
+  TEX = await createAllTextures();
+  engine = new CalvanicoEngine(TEX);
+  engine.setQuality(profile.quality);
+
+  // Right-click on any 3D lobby avatar opens the friend/host context menu!
+  engine.renderer.domElement.addEventListener('contextmenu', (e) => {
+    if (screen !== 'lobby' || lockerOpen) return;
+    e.preventDefault();
+    const picked = engine.pickLobbyAvatarAt(e.clientX, e.clientY);
+    if (picked && picked.code && picked.code !== profile.code) {
+      const member = lobbyMembers.find((m) => m.code === picked.code);
+      if (member) {
+        openLobbyContextMenu(member, e.clientX, e.clientY);
+        return;
+      }
+    }
+    closeLobbyContextMenu();
+  });
+
+  minimap = new TacticalMinimap($('minimap-canvas'));
+  cctv = new LiveCCTVSystem($('cctv-canvas'));
+  requestAnimationFrame(animate);
+}
+
+boot();

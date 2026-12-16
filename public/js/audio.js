@@ -16,11 +16,10 @@ export function ensureAudio() {
     if (!AudioCtor) return;
     audioCtx = new AudioCtor();
     masterGain = audioCtx.createGain();
-    masterGain.gain.value = isMuted ? 0 : 0.75;
+    masterGain.gain.value = isMuted ? 0 : 0.78;
     masterGain.connect(audioCtx.destination);
 
-    // Pre-generate white noise buffer for shotgun, blood splatter & electric arcs
-    noiseBuf = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.6, audioCtx.sampleRate);
+    noiseBuf = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.75, audioCtx.sampleRate);
     const data = noiseBuf.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
 
@@ -54,7 +53,7 @@ export function getMuted() {
 
 export function toggleMute() {
   isMuted = !isMuted;
-  if (masterGain) masterGain.gain.value = isMuted ? 0 : 0.75;
+  if (masterGain) masterGain.gain.value = isMuted ? 0 : 0.78;
   return isMuted;
 }
 
@@ -95,18 +94,181 @@ function playNoiseBurst(duration, cutoffHz, vol = 0.35, filterType = 'lowpass') 
 
 export function playShotgunBlast() {
   ensureAudio();
-  playNoiseBurst(0.36, 2200, 0.55, 'lowpass');
-  playTone(95, 0.22, 'sawtooth', 0.45);
-  playTone(54, 0.28, 'triangle', 0.42);
-  // Crisp pump-action rack sound after shot
+  playNoiseBurst(0.46, 2800, 0.74, 'lowpass');
+  playNoiseBurst(0.16, 4800, 0.34, 'highpass');
+  playTone(82, 0.28, 'sawtooth', 0.56);
+  playTone(46, 0.36, 'triangle', 0.54);
   setTimeout(() => {
-    playNoiseBurst(0.08, 3200, 0.16, 'bandpass');
-    playTone(340, 0.06, 'square', 0.1);
-  }, 360);
+    playNoiseBurst(0.08, 3400, 0.19, 'bandpass');
+    playTone(350, 0.06, 'square', 0.12);
+  }, 340);
   setTimeout(() => {
-    playNoiseBurst(0.08, 2800, 0.18, 'bandpass');
-    playTone(460, 0.06, 'square', 0.1);
-  }, 480);
+    playNoiseBurst(0.08, 2900, 0.21, 'bandpass');
+    playTone(480, 0.06, 'square', 0.12);
+  }, 460);
+}
+
+export function playDoubleBarrelBlast() {
+  ensureAudio();
+  playNoiseBurst(0.55, 2200, 0.85, 'lowpass');
+  playNoiseBurst(0.22, 5400, 0.4, 'highpass');
+  playTone(64, 0.38, 'sawtooth', 0.65);
+  playTone(38, 0.45, 'triangle', 0.62);
+  setTimeout(() => playNoiseBurst(0.12, 2400, 0.3, 'bandpass'), 55);
+}
+
+export function playRPGLaunch() {
+  ensureAudio();
+  playNoiseBurst(0.55, 1600, 0.55, 'bandpass');
+  playTone(140, 0.35, 'sawtooth', 0.36);
+  setTimeout(() => playNoiseBurst(0.32, 900, 0.35, 'lowpass'), 120);
+}
+
+export function playRPGExplosion() {
+  ensureAudio();
+  playNoiseBurst(0.72, 1200, 0.88, 'lowpass');
+  playNoiseBurst(0.28, 3800, 0.44, 'bandpass');
+  playTone(54, 0.62, 'sawtooth', 0.7);
+  playTone(34, 0.7, 'triangle', 0.68);
+  setTimeout(() => playNoiseBurst(0.38, 700, 0.46, 'lowpass'), 110);
+}
+
+export function playBowRelease() {
+  ensureAudio();
+  playTone(280, 0.18, 'triangle', 0.26);
+  setTimeout(() => playTone(190, 0.16, 'sine', 0.2), 45);
+  playNoiseBurst(0.12, 3200, 0.14, 'highpass');
+}
+
+export function playDaggerSlash() {
+  ensureAudio();
+  playNoiseBurst(0.11, 4400, 0.22, 'highpass');
+  playTone(680, 0.08, 'triangle', 0.14);
+}
+
+export function playBatCrack() {
+  ensureAudio();
+  playNoiseBurst(0.16, 1800, 0.48, 'bandpass');
+  playTone(130, 0.18, 'sawtooth', 0.42);
+  playTone(420, 0.09, 'square', 0.25);
+}
+
+export function playKnucklesPunch() {
+  ensureAudio();
+  playNoiseBurst(0.12, 950, 0.42, 'lowpass');
+  playTone(95, 0.14, 'triangle', 0.44);
+}
+
+export function playEMPPulse() {
+  ensureAudio();
+  playTone(980, 0.35, 'sawtooth', 0.32, -180);
+  playTone(220, 0.52, 'sine', 0.46);
+  playNoiseBurst(0.36, 4800, 0.36, 'bandpass');
+  setTimeout(() => playTone(95, 0.42, 'triangle', 0.44), 120);
+}
+
+export function playEnergyDrinkPop() {
+  ensureAudio();
+  playNoiseBurst(0.08, 5200, 0.24, 'highpass');
+  setTimeout(() => playNoiseBurst(0.28, 3600, 0.16, 'bandpass'), 70);
+  setTimeout(() => playTone(520, 0.14, 'sine', 0.2), 140);
+  setTimeout(() => playTone(780, 0.2, 'sine', 0.24), 240);
+}
+
+export function playPropGrab() {
+  ensureAudio();
+  playTone(260, 0.07, 'triangle', 0.16);
+  setTimeout(() => playTone(380, 0.08, 'triangle', 0.15), 55);
+}
+
+export function playPropThrow() {
+  ensureAudio();
+  playNoiseBurst(0.16, 1500, 0.24, 'bandpass');
+  playTone(240, 0.13, 'sine', 0.16);
+}
+
+export function playPropShatter(kind = 'wood') {
+  ensureAudio();
+  if (kind === 'glass') {
+    playNoiseBurst(0.32, 6200, 0.48, 'highpass');
+    for (let i = 0; i < 4; i++) {
+      setTimeout(() => playTone(1650 + Math.random() * 1400, 0.08, 'sine', 0.15), i * 35);
+    }
+  } else if (kind === 'boom') {
+    playRPGExplosion();
+  } else if (kind === 'metal') {
+    playNoiseBurst(0.22, 3200, 0.38, 'bandpass');
+    playTone(460, 0.28, 'square', 0.24, 30);
+    setTimeout(() => playTone(310, 0.24, 'sawtooth', 0.2), 55);
+  } else {
+    playNoiseBurst(0.24, 1400, 0.44, 'lowpass');
+    playTone(145, 0.16, 'sawtooth', 0.34);
+    setTimeout(() => playTone(92, 0.14, 'triangle', 0.28), 45);
+  }
+}
+
+export function playGiantStomp(intensity = 0.6) {
+  if (!audioCtx || isMuted) return;
+  const v = Math.min(0.6, Math.max(0.08, intensity * 0.52));
+  playTone(46, 0.24, 'sine', v);
+  playNoiseBurst(0.16, 380, v * 0.72, 'lowpass');
+}
+
+export function playFusePowerOn() {
+  ensureAudio();
+  playTone(110, 0.22, 'square', 0.28);
+  playNoiseBurst(0.18, 2800, 0.22, 'bandpass');
+  setTimeout(() => playTone(220, 0.3, 'sawtooth', 0.22), 120);
+  setTimeout(() => playTone(440, 0.45, 'triangle', 0.26), 240);
+  setTimeout(() => playTone(660, 0.38, 'sine', 0.2), 360);
+}
+
+export function playFriendlyFireAlert() {
+  ensureAudio();
+  playTone(320, 0.12, 'sawtooth', 0.26);
+  setTimeout(() => playTone(220, 0.18, 'sawtooth', 0.28), 95);
+}
+
+export function playFriendNotify() {
+  ensureAudio();
+  playTone(587.33, 0.12, 'sine', 0.22);
+  setTimeout(() => playTone(880, 0.22, 'sine', 0.24), 100);
+}
+
+export function playDraftTick(urgent = false) {
+  if (!audioCtx || isMuted) return;
+  playTone(urgent ? 880 : 520, urgent ? 0.1 : 0.06, 'square', urgent ? 0.2 : 0.1);
+}
+
+export function playSMGShot() {
+  ensureAudio();
+  playNoiseBurst(0.09, 3600, 0.3, 'bandpass');
+  playTone(175 + Math.random() * 25, 0.07, 'sawtooth', 0.24);
+  playTone(95, 0.06, 'triangle', 0.18);
+}
+
+export function playCrowbarSwing() {
+  ensureAudio();
+  playNoiseBurst(0.18, 950, 0.26, 'bandpass');
+  playTone(150, 0.14, 'sawtooth', 0.22);
+  setTimeout(() => playTone(92, 0.1, 'triangle', 0.16), 55);
+}
+
+export function playFlashbangBoom() {
+  ensureAudio();
+  playNoiseBurst(0.42, 4200, 0.62, 'lowpass');
+  playTone(110, 0.32, 'sawtooth', 0.45);
+  playTone(2650, 0.75, 'sine', 0.12);
+  setTimeout(() => playTone(2200, 0.5, 'sine', 0.08), 110);
+}
+
+export function playSelfReviveComplete() {
+  ensureAudio();
+  playNoiseBurst(0.14, 4200, 0.18, 'highpass');
+  playTone(330, 0.22, 'triangle', 0.24);
+  setTimeout(() => playTone(440, 0.22, 'triangle', 0.26), 90);
+  setTimeout(() => playTone(659.25, 0.34, 'sine', 0.28), 180);
+  setTimeout(() => playTone(880, 0.45, 'sine', 0.24), 270);
 }
 
 export function playTaserZap() {
@@ -139,7 +301,6 @@ export function playTrapSnap() {
 
 export function playDecoyAlarm() {
   ensureAudio();
-  // Distinct, unmistakable 4-ring acoustic lure alarm
   for (let i = 0; i < 4; i++) {
     setTimeout(() => {
       playTone(1180, 0.16, 'square', 0.24);
@@ -177,23 +338,43 @@ export function playAmmoPickup() {
 
 export function playHeartbeat(now, intensity) {
   if (!audioCtx || isMuted || intensity <= 0.12) return;
-  const interval = Math.max(320, 950 - intensity * 600);
+  const interval = Math.max(300, 950 - intensity * 620);
   if (now - lastHeartbeat < interval) return;
   lastHeartbeat = now;
-  const vol = Math.min(0.42, 0.12 + intensity * 0.28);
+  const vol = Math.min(0.45, 0.12 + intensity * 0.3);
   playTone(56, 0.13, 'sine', vol);
-  setTimeout(() => playTone(48, 0.11, 'sine', vol * 0.72), 140);
+  setTimeout(() => playTone(48, 0.11, 'sine', vol * 0.75), 140);
 }
 
+// Upgraded multi-phase terrifying FNAF-style Jumpscare sound with entity signature!
 export function playJumpscareSound(entityId = 'gaudieri') {
   ensureAudio();
-  const baseFreq = entityId === 'diva' ? 280 : entityId === 'neko' ? 230 : 105;
-  playNoiseBurst(0.45, 2600, 0.5, 'bandpass');
-  playTone(baseFreq, 1.5, 'sawtooth', 0.48);
-  playTone(490, 1.4, 'square', 0.36, 18);
-  playTone(790, 1.15, 'sawtooth', 0.32, -24);
-  setTimeout(() => playTone(215, 0.9, 'sawtooth', 0.42), 100);
-  setTimeout(() => playTone(660, 0.75, 'square', 0.34), 220);
+  const isGiant = entityId === 'ziobenni';
+  const baseFreq = entityId === 'diva' ? 355 : entityId === 'neko' ? 275 : isGiant ? 58 : 96;
+  // Phase 1: Massive sub-bass whip slam + metallic hydraulic screech
+  playTone(isGiant ? 36 : 48, 0.85, 'triangle', 0.72);
+  playNoiseBurst(0.68, 3600, 0.76, 'bandpass');
+  playNoiseBurst(0.42, 6200, 0.5, 'highpass');
+  playTone(baseFreq, 1.8, 'sawtooth', 0.62);
+  playTone(560, 1.6, 'square', 0.46, 32);
+  playTone(940, 1.4, 'sawtooth', 0.42, -38);
+  playTone(1480, 1.1, 'sawtooth', 0.32, 54);
+  // Phase 2: Rhythmic terror screech pulses
+  setTimeout(() => {
+    playNoiseBurst(0.48, 2900, 0.6, 'bandpass');
+    playTone(isGiant ? 75 : 210, 1.05, 'sawtooth', 0.54, -22);
+    playTone(790, 0.9, 'square', 0.42, 28);
+  }, 145);
+  setTimeout(() => {
+    playNoiseBurst(0.4, 4200, 0.5, 'highpass');
+    playTone(1120, 0.72, 'sawtooth', 0.34, -34);
+    playTone(55, 0.62, 'sawtooth', 0.54);
+  }, 340);
+  // Phase 3: Final metallic crunch slam
+  setTimeout(() => {
+    playNoiseBurst(0.32, 1400, 0.52, 'lowpass');
+    playTone(68, 0.45, 'sawtooth', 0.5);
+  }, 720);
 }
 
 export function playCharacterCue(entityId) {
@@ -206,7 +387,7 @@ export function playCharacterCue(entityId) {
   } else if (entityId === 'neko') {
     playTone(410, 0.28, 'triangle', 0.08, 25);
   } else if (entityId === 'ziobenni') {
-    playTone(88, 0.14, 'square', 0.12);
+    playGiantStomp(0.45);
   } else {
     playTone(110, 0.3, 'sawtooth', 0.1);
   }

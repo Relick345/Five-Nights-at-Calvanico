@@ -30,6 +30,15 @@ const HOST_BROADCAST_TYPES = new Set([
   'BLOOD_EVENT',
   'TRAP_EVENT',
   'TAUNT_EVENT',
+  'FLASHBANG_FX',
+  'PROP_THROW_FX',
+  'PROP_SHATTER_FX',
+  'ROCKET_FX',
+  'EMP_FX',
+  'CONSUMABLE_FX',
+  'DRAFT_START',
+  'DRAFT_TICK',
+  'GROUP_PROGRESS',
 ]);
 
 const HOST_TARGETED_TYPES = new Set([
@@ -39,6 +48,8 @@ const HOST_TARGETED_TYPES = new Set([
   'GIVE_AMMO',
   'GIVE_MEDKIT',
   'PLAYER_HIT',
+  'FRIENDLY_FIRE_HIT',
+  'SPECTATE_SYNC',
 ]);
 
 const CLIENT_TO_HOST_TYPES = new Set([
@@ -46,6 +57,7 @@ const CLIENT_TO_HOST_TYPES = new Set([
   'INTERACT',
   'FUSE_PROGRESS',
   'REVIVE_PLAYER',
+  'SELF_REVIVE',
   'FLASH_STUN',
   'DECOY_NOISE',
   'PING_MARKER',
@@ -56,9 +68,34 @@ const CLIENT_TO_HOST_TYPES = new Set([
   'PLACE_TRAP',
   'TAUNT_SHOUT',
   'RESYNC_REQUEST',
+  'DRAFT_READY',
+  'PICKUP_PROP',
+  'THROW_PROP',
+  'USE_ITEM',
+  'USE_EMP',
 ]);
 
 const DROPPABLE_HIGH_FREQ = new Set(['FAST_TICK', 'PLAYER_MOVE']);
+
+function sanitizeCustom(c) {
+  if (!c || typeof c !== 'object') return { hat: 'default', glasses: 'none', back: 'none', color: 'default' };
+  return {
+    hat: String(c.hat || 'default').slice(0, 20),
+    glasses: String(c.glasses || 'none').slice(0, 20),
+    back: String(c.back || 'none').slice(0, 20),
+    color: String(c.color || 'default').slice(0, 20),
+  };
+}
+
+function sanitizeClearedNights(arr) {
+  if (!Array.isArray(arr)) return [];
+  const set = new Set();
+  for (const n of arr) {
+    const v = parseInt(n, 10);
+    if (v >= 1 && v <= 5) set.add(v);
+  }
+  return Array.from(set).sort((a, b) => a - b);
+}
 
 function getLanUrls(port) {
   const urls = [];
@@ -74,26 +111,140 @@ function getLanUrls(port) {
   return urls;
 }
 
+const MAX_ROOM_PLAYERS = 8;
+
+function normNick(str) {
+  return String(str || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, 16);
+}
+
+function nickKey(str) {
+  return normNick(str).toUpperCase();
+}
+
 function createCalvanicoServer() {
   const clientsByCode = new Map();
   const rooms = new Map();
+  // Unique nickname accounts + mutual social graph
+  const accounts = new Map();
+
+  function getOrCreateAccount(key, name, token) {
+    let acc = accounts.get(key);
+    if (!acc) {
+      acc = {
+        key,
+        name: name || key,
+        token: token || key,
+        friends: new Set(),
+        incomingRequests: new Map(), // fromKey -> { fromCode, fromName, ts }
+        outgoingRequests: new Map(), // toKey -> { toCode, toName, ts }
+        invites: new Map(), // roomId -> { roomId, fromCode, fromName, hostName, night, count, max, ts }
+      };
+      accounts.set(key, acc);
+    } else if (name) {
+      acc.name = name;
+    }
+    return acc;
+  }
+
+  function buildSocialSyncPayload(key) {
+    const acc = accounts.get(key);
+    if (!acc) {
+      return { type: 'SOCIAL_SYNC', friends: [], incomingRequests: [], outgoingRequests: [], pendingInvites: [] };
+    }
+    const friends = [];
+    for (const fKey of acc.friends) {
+      const fAcc = accounts.get(fKey);
+      const targetWs = clientsByCode.get(fKey);
+      const online = !!(targetWs && targetWs.readyState === WebSocket.OPEN);
+      const tr = online ? rooms.get(targetWs._meta.roomId) : null;
+      friends.push({
+        code: fKey,
+        name: online ? targetWs._meta.name : fAcc?.name || fKey,
+        online,
+        inGame: tr ? tr.state === 'playing' : false,
+        roomId: online ? targetWs._meta.roomId : null,
+      });
+    }
+    friends.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
+
+    // Prune stale invites (closed or full rooms)
+    const pendingInvites = [];
+    for (const [rId, inv] of acc.invites.entries()) {
+      const r = rooms.get(rId);
+      if (!r || r.state !== 'lobby' || r.members.length >= MAX_ROOM_PLAYERS) {
+        acc.invites.delete(rId);
+        continue;
+      }
+      const hostM = r.members.find((m) => m.code === r.hostCode);
+      pendingInvites.push({
+        ...inv,
+        hostName: hostM ? hostM.name : r.hostCode,
+        night: r.settings.night,
+        count: r.members.length,
+        max: MAX_ROOM_PLAYERS,
+      });
+    }
+
+    return {
+      type: 'SOCIAL_SYNC',
+      friends,
+      incomingRequests: Array.from(acc.incomingRequests.values()).sort((a, b) => b.ts - a.ts),
+      outgoingRequests: Array.from(acc.outgoingRequests.values()).sort((a, b) => b.ts - a.ts),
+      pendingInvites: pendingInvites.sort((a, b) => b.ts - a.ts),
+    };
+  }
+
+  function pushSocialSync(key) {
+    const ws = clientsByCode.get(key);
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      sendJson(ws, buildSocialSyncPayload(key));
+    }
+  }
+
+  function notifyFriendsPresence(key) {
+    const acc = accounts.get(key);
+    if (!acc) return;
+    for (const fKey of acc.friends) {
+      pushSocialSync(fKey);
+    }
+  }
 
   function getPublicRoomsSummary() {
     const out = [];
     for (const room of rooms.values()) {
-      if (room.settings.publicRoom && room.state === 'lobby' && room.members.length < 4) {
+      if (room.settings.publicRoom && room.state === 'lobby' && room.members.length < MAX_ROOM_PLAYERS) {
         const host = room.members.find((m) => m.code === room.hostCode);
         out.push({
           roomId: room.id,
           hostCode: room.hostCode,
           hostName: host ? host.name : room.hostCode,
           count: room.members.length,
-          max: 4,
+          max: MAX_ROOM_PLAYERS,
           night: room.settings.night,
+          difficulty: room.settings.difficulty || 'normal',
         });
       }
     }
     return out;
+  }
+
+  function getOnlinePlayersSummary(excludeCode) {
+    const out = [];
+    for (const [code, clientWs] of clientsByCode.entries()) {
+      if (code === excludeCode || clientWs.readyState !== WebSocket.OPEN) continue;
+      const tr = rooms.get(clientWs._meta.roomId);
+      out.push({
+        code,
+        name: clientWs._meta.name,
+        skin: clientWs._meta.skin,
+        inGame: tr ? tr.state === 'playing' : false,
+        roomId: clientWs._meta.roomId,
+      });
+    }
+    return out.slice(0, 60);
   }
 
   const httpServer = http.createServer((req, res) => {
@@ -191,7 +342,6 @@ function createCalvanicoServer() {
 
   function sendJson(ws, payload, droppable = false) {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    // Prevent slow Wi-Fi clients from building up stale movement buffers
     if (droppable && ws.bufferedAmount > 24576) return;
     try {
       ws.send(JSON.stringify(payload));
@@ -235,12 +385,17 @@ function createCalvanicoServer() {
           code: meta.code,
           name: meta.name,
           skin: meta.skin || 'guard',
+          custom: sanitizeCustom(meta.custom),
+          clearedNights: sanitizeClearedNights(meta.clearedNights),
           ready: true,
           isHost: true,
+          inMatch: false,
         },
       ],
       settings: {
         night: 1,
+        difficulty: 'normal',
+        friendlyFire: true,
         activeEntities: ['gaudieri', 'ziobenni'],
         publicRoom: true,
       },
@@ -299,14 +454,13 @@ function createCalvanicoServer() {
       code: null,
       name: 'Giocatore',
       skin: 'guard',
+      custom: { hat: 'default', glasses: 'none', color: 'default' },
+      clearedNights: [],
       roomId: null,
       lastSeen: Date.now(),
     };
 
-    ws.on('error', () => {
-      // Absorb network reset errors cleanly on flaky Wi-Fi
-    });
-
+    ws.on('error', () => {});
     ws.on('pong', () => {
       ws.isAlive = true;
       ws._meta.lastSeen = Date.now();
@@ -331,12 +485,30 @@ function createCalvanicoServer() {
       }
 
       if (msg.type === 'REGISTER') {
-        const code = String(msg.code || '').trim().toUpperCase().slice(0, 20);
-        if (!code) return;
-        const name = String(msg.name || code).trim().slice(0, 16) || code;
+        const rawName = normNick(msg.name || msg.code);
+        const key = nickKey(rawName || msg.code);
+        if (!key || key.length < 2) {
+          sendJson(ws, { type: 'NICK_TAKEN', reason: 'Inserisci un nickname di almeno 2 caratteri.' });
+          return;
+        }
+        const name = rawName || key;
+        const clientToken = String(msg.token || msg.code || key).slice(0, 64);
         const skin = String(msg.skin || 'guard');
+        const custom = sanitizeCustom(msg.custom);
+        const clearedNights = sanitizeClearedNights(msg.clearedNights);
 
-        const prevWs = clientsByCode.get(code);
+        const existingAcc = accounts.get(key);
+        const prevWs = clientsByCode.get(key);
+        if (existingAcc && existingAcc.token !== clientToken) {
+          // Nickname is owned by another player!
+          sendJson(ws, {
+            type: 'NICK_TAKEN',
+            name,
+            reason: `Il nickname "${name}" è già in uso da un altro giocatore! Scegline un altro.`,
+          });
+          return;
+        }
+
         if (prevWs && prevWs !== ws) {
           removeClientFromCurrentRoom(prevWs._meta, 'replaced');
           try {
@@ -344,23 +516,29 @@ function createCalvanicoServer() {
           } catch {}
         }
 
-        meta.code = code;
+        getOrCreateAccount(key, name, clientToken);
+        meta.code = key;
         meta.name = name;
+        meta.token = clientToken;
         meta.skin = skin;
-        clientsByCode.set(code, ws);
+        meta.custom = custom;
+        meta.clearedNights = clearedNights;
+        clientsByCode.set(key, ws);
 
-        // If reconnecting to a specific room that still exists in lobby, rejoin cleanly
         let joinedRoom = null;
         if (msg.rejoinRoomId) {
           const tgt = rooms.get(String(msg.rejoinRoomId).trim().toUpperCase());
-          if (tgt && tgt.state === 'lobby' && tgt.members.length < 4 && tgt.id !== code) {
-            tgt.members = tgt.members.filter((m) => m.code !== code);
+          if (tgt && tgt.state === 'lobby' && tgt.members.length < MAX_ROOM_PLAYERS && tgt.id !== key) {
+            tgt.members = tgt.members.filter((m) => m.code !== key);
             tgt.members.push({
-              code,
+              code: key,
               name,
               skin,
+              custom,
+              clearedNights,
               ready: false,
               isHost: false,
+              inMatch: false,
             });
             meta.roomId = tgt.id;
             joinedRoom = tgt;
@@ -372,7 +550,8 @@ function createCalvanicoServer() {
         const port = typeof addr === 'object' && addr ? addr.port : 3000;
         sendJson(ws, {
           type: 'REGISTERED',
-          code,
+          code: key,
+          name,
           roomId: room.id,
           lanUrls: getLanUrls(port),
         });
@@ -381,23 +560,116 @@ function createCalvanicoServer() {
         } else {
           sendJson(ws, buildLobbyStatePayload(room));
         }
+        pushSocialSync(key);
+        notifyFriendsPresence(key);
         return;
       }
 
       if (!meta.code) return;
 
-      if (msg.type === 'UPDATE_PROFILE') {
-        if (msg.name) meta.name = String(msg.name).trim().slice(0, 16) || meta.name;
+      if (msg.type === 'RENAME_NICK') {
+        const newName = normNick(msg.name);
+        const newKey = nickKey(newName);
+        if (!newKey || newKey.length < 2) {
+          sendJson(ws, { type: 'NICK_TAKEN', reason: 'Inserisci un nickname di almeno 2 caratteri.' });
+          return;
+        }
+        const oldKey = meta.code;
+        if (newKey !== oldKey) {
+          const taken = accounts.get(newKey);
+          if (taken && taken.token !== meta.token) {
+            sendJson(ws, {
+              type: 'NICK_TAKEN',
+              name: newName,
+              reason: `Il nickname "${newName}" è già in uso da un altro giocatore!`,
+            });
+            return;
+          }
+          const oldAcc = accounts.get(oldKey);
+          if (oldAcc) {
+            accounts.delete(oldKey);
+            oldAcc.key = newKey;
+            oldAcc.name = newName;
+            accounts.set(newKey, oldAcc);
+            // Update references in friends and requests
+            for (const other of accounts.values()) {
+              if (other.friends.has(oldKey)) {
+                other.friends.delete(oldKey);
+                other.friends.add(newKey);
+              }
+              if (other.incomingRequests.has(oldKey)) {
+                const req = other.incomingRequests.get(oldKey);
+                other.incomingRequests.delete(oldKey);
+                other.incomingRequests.set(newKey, { ...req, fromCode: newKey, fromName: newName });
+              }
+              if (other.outgoingRequests.has(oldKey)) {
+                const req = other.outgoingRequests.get(oldKey);
+                other.outgoingRequests.delete(oldKey);
+                other.outgoingRequests.set(newKey, { ...req, toCode: newKey, toName: newName });
+              }
+            }
+          }
+          clientsByCode.delete(oldKey);
+          clientsByCode.set(newKey, ws);
+          meta.code = newKey;
+          meta.name = newName;
+
+          const curRoom = rooms.get(meta.roomId);
+          if (curRoom) {
+            if (curRoom.hostCode === oldKey) curRoom.hostCode = newKey;
+            const m = curRoom.members.find((x) => x.code === oldKey);
+            if (m) {
+              m.code = newKey;
+              m.name = newName;
+            }
+            if (curRoom.id === oldKey) {
+              rooms.delete(oldKey);
+              curRoom.id = newKey;
+              rooms.set(newKey, curRoom);
+              for (const rm of curRoom.members) {
+                const rws = clientsByCode.get(rm.code);
+                if (rws && rws._meta) rws._meta.roomId = newKey;
+              }
+            }
+            broadcastRoom(curRoom, buildLobbyStatePayload(curRoom));
+          }
+        } else {
+          meta.name = newName;
+          const acc = accounts.get(oldKey);
+          if (acc) acc.name = newName;
+          const curRoom = rooms.get(meta.roomId);
+          if (curRoom) {
+            const m = curRoom.members.find((x) => x.code === oldKey);
+            if (m) m.name = newName;
+            broadcastRoom(curRoom, buildLobbyStatePayload(curRoom));
+          }
+        }
+        sendJson(ws, { type: 'NICK_RENAMED', code: meta.code, name: meta.name });
+        pushSocialSync(meta.code);
+        notifyFriendsPresence(meta.code);
+        return;
+      }
+
+      if (msg.type === 'UPDATE_PROFILE' || msg.type === 'UPDATE_CUSTOM' || msg.type === 'SYNC_PROGRESS') {
         if (msg.skin) meta.skin = String(msg.skin);
+        if (msg.custom) meta.custom = sanitizeCustom(msg.custom);
+        if (msg.clearedNights) meta.clearedNights = sanitizeClearedNights(msg.clearedNights);
         const room = rooms.get(meta.roomId);
         if (room) {
           const m = room.members.find((x) => x.code === meta.code);
           if (m) {
             m.name = meta.name;
             m.skin = meta.skin;
+            m.custom = meta.custom;
+            m.clearedNights = meta.clearedNights;
           }
           broadcastRoom(room, buildLobbyStatePayload(room));
         }
+        return;
+      }
+
+      if (msg.type === 'REQUEST_SOCIAL_SYNC') {
+        pushSocialSync(meta.code);
         return;
       }
 
@@ -405,7 +677,7 @@ function createCalvanicoServer() {
         const codes = Array.isArray(msg.codes) ? msg.codes : [];
         const statuses = {};
         for (const c of codes) {
-          const uc = String(c).toUpperCase();
+          const uc = nickKey(c);
           const target = clientsByCode.get(uc);
           if (target && target.readyState === WebSocket.OPEN) {
             const tr = rooms.get(target._meta.roomId);
@@ -423,30 +695,192 @@ function createCalvanicoServer() {
         return;
       }
 
+      if (msg.type === 'LIST_ONLINE') {
+        sendJson(ws, { type: 'ONLINE_LIST', players: getOnlinePlayersSummary(meta.code) });
+        return;
+      }
+
       if (msg.type === 'LIST_ROOMS') {
         sendJson(ws, { type: 'ROOMS_LIST', rooms: getPublicRoomsSummary() });
         return;
       }
 
-      if (msg.type === 'INVITE') {
-        const toCode = String(msg.toCode || '').toUpperCase();
-        const target = clientsByCode.get(toCode);
-        if (!target || target.readyState !== WebSocket.OPEN) {
-          sendJson(ws, { type: 'INVITE_ERROR', reason: `${toCode} è offline.` });
+      // Server-Authoritative Mutual Friend Requests (by unique Nickname!)
+      if (msg.type === 'FRIEND_REQUEST') {
+        const rawTarget = normNick(msg.toName || msg.toCode);
+        const toKey = nickKey(rawTarget);
+        if (!toKey) return;
+        if (toKey === meta.code) {
+          sendJson(ws, { type: 'FRIEND_ERROR', reason: 'Non puoi mandare la richiesta di amicizia a te stesso!' });
           return;
         }
-        sendJson(target, {
-          type: 'INVITE',
+        const myAcc = getOrCreateAccount(meta.code, meta.name, meta.token);
+        const targetAcc = accounts.get(toKey);
+        if (!targetAcc) {
+          sendJson(ws, {
+            type: 'FRIEND_ERROR',
+            code: toKey,
+            reason: `Nessun giocatore trovato con nickname "${rawTarget}". Controlla che abbia effettuato l'accesso!`,
+          });
+          return;
+        }
+        if (myAcc.friends.has(toKey)) {
+          sendJson(ws, { type: 'FRIEND_ERROR', code: toKey, reason: `Tu e ${targetAcc.name} siete già amici!` });
+          return;
+        }
+        // If target already sent us a request, accept mutually right away!
+        if (myAcc.incomingRequests.has(toKey)) {
+          myAcc.incomingRequests.delete(toKey);
+          targetAcc.outgoingRequests.delete(meta.code);
+          myAcc.friends.add(toKey);
+          targetAcc.friends.add(meta.code);
+          sendJson(ws, { type: 'FRIEND_ACCEPTED', fromCode: toKey, fromName: targetAcc.name });
+          const targetWs = clientsByCode.get(toKey);
+          if (targetWs && targetWs.readyState === WebSocket.OPEN) {
+            sendJson(targetWs, { type: 'FRIEND_ACCEPTED', fromCode: meta.code, fromName: meta.name });
+          }
+          pushSocialSync(meta.code);
+          pushSocialSync(toKey);
+          return;
+        }
+        if (myAcc.outgoingRequests.has(toKey)) {
+          sendJson(ws, { type: 'FRIEND_ERROR', code: toKey, reason: `Richiesta di amicizia già inviata a ${targetAcc.name}!` });
+          return;
+        }
+
+        const ts = Date.now();
+        targetAcc.incomingRequests.set(meta.code, { fromCode: meta.code, fromName: meta.name, ts });
+        myAcc.outgoingRequests.set(toKey, { toCode: toKey, toName: targetAcc.name, ts });
+
+        const targetWs = clientsByCode.get(toKey);
+        if (targetWs && targetWs.readyState === WebSocket.OPEN) {
+          sendJson(targetWs, {
+            type: 'FRIEND_REQUEST',
+            fromCode: meta.code,
+            fromName: meta.name,
+          });
+          pushSocialSync(toKey);
+        }
+        sendJson(ws, {
+          type: 'FRIEND_SENT',
+          toCode: toKey,
+          toName: targetAcc.name,
+        });
+        pushSocialSync(meta.code);
+        return;
+      }
+
+      if (msg.type === 'FRIEND_ACCEPT') {
+        const fromKey = nickKey(msg.fromCode || msg.toCode);
+        const myAcc = getOrCreateAccount(meta.code, meta.name, meta.token);
+        const otherAcc = accounts.get(fromKey);
+        if (!otherAcc || !myAcc.incomingRequests.has(fromKey)) {
+          pushSocialSync(meta.code);
+          return;
+        }
+        myAcc.incomingRequests.delete(fromKey);
+        otherAcc.outgoingRequests.delete(meta.code);
+        myAcc.friends.add(fromKey);
+        otherAcc.friends.add(meta.code);
+
+        sendJson(ws, { type: 'FRIEND_ACCEPTED', fromCode: fromKey, fromName: otherAcc.name });
+        const otherWs = clientsByCode.get(fromKey);
+        if (otherWs && otherWs.readyState === WebSocket.OPEN) {
+          sendJson(otherWs, {
+            type: 'FRIEND_ACCEPTED',
+            fromCode: meta.code,
+            fromName: meta.name,
+          });
+          pushSocialSync(fromKey);
+        }
+        pushSocialSync(meta.code);
+        return;
+      }
+
+      if (msg.type === 'FRIEND_DECLINE') {
+        const fromKey = nickKey(msg.fromCode || msg.toCode);
+        const myAcc = getOrCreateAccount(meta.code, meta.name, meta.token);
+        const otherAcc = accounts.get(fromKey);
+        myAcc.incomingRequests.delete(fromKey);
+        if (otherAcc) otherAcc.outgoingRequests.delete(meta.code);
+        const otherWs = clientsByCode.get(fromKey);
+        if (otherWs && otherWs.readyState === WebSocket.OPEN) {
+          sendJson(otherWs, {
+            type: 'FRIEND_DECLINED',
+            fromCode: meta.code,
+            fromName: meta.name,
+          });
+          pushSocialSync(fromKey);
+        }
+        pushSocialSync(meta.code);
+        return;
+      }
+
+      if (msg.type === 'FRIEND_REMOVE') {
+        const otherKey = nickKey(msg.code || msg.toCode);
+        const myAcc = accounts.get(meta.code);
+        const otherAcc = accounts.get(otherKey);
+        if (myAcc) myAcc.friends.delete(otherKey);
+        if (otherAcc) otherAcc.friends.delete(meta.code);
+        pushSocialSync(meta.code);
+        pushSocialSync(otherKey);
+        return;
+      }
+
+      // Friends-only Invites — ANY member in the lobby (Host OR Guest) can invite their friends!
+      if (msg.type === 'INVITE') {
+        const toKey = nickKey(msg.toName || msg.toCode);
+        const myAcc = getOrCreateAccount(meta.code, meta.name, meta.token);
+        if (!myAcc.friends.has(toKey)) {
+          sendJson(ws, {
+            type: 'INVITE_ERROR',
+            reason: 'Puoi invitare solo chi è già tuo amico! Invia prima una richiesta di amicizia.',
+          });
+          return;
+        }
+        const curRoom = rooms.get(meta.roomId);
+        if (!curRoom) return;
+        if (curRoom.state !== 'lobby') {
+          sendJson(ws, { type: 'INVITE_ERROR', reason: 'Non puoi invitare mentre la partita è già iniziata.' });
+          return;
+        }
+        if (curRoom.members.length >= MAX_ROOM_PLAYERS) {
+          sendJson(ws, { type: 'INVITE_ERROR', reason: `Squadra già piena (${MAX_ROOM_PLAYERS}/${MAX_ROOM_PLAYERS})!` });
+          return;
+        }
+        if (curRoom.members.some((m) => m.code === toKey)) {
+          sendJson(ws, { type: 'INVITE_ERROR', reason: 'Questo amico è già nella tua squadra!' });
+          return;
+        }
+        const target = clientsByCode.get(toKey);
+        const targetAcc = accounts.get(toKey);
+        if (!target || target.readyState !== WebSocket.OPEN || !targetAcc) {
+          sendJson(ws, { type: 'INVITE_ERROR', reason: `${targetAcc?.name || toKey} è offline.` });
+          return;
+        }
+        const hostMember = curRoom.members.find((m) => m.code === curRoom.hostCode);
+        const invObj = {
+          roomId: curRoom.id,
+          hostCode: curRoom.hostCode,
+          hostName: hostMember ? hostMember.name : curRoom.hostCode,
           fromCode: meta.code,
           fromName: meta.name,
-          hostCode: msg.hostCode || meta.roomId || meta.code,
-          roomId: meta.roomId || meta.code,
-        });
+          night: curRoom.settings.night,
+          count: curRoom.members.length,
+          max: MAX_ROOM_PLAYERS,
+          ts: Date.now(),
+        };
+        targetAcc.invites.set(curRoom.id, invObj);
+        sendJson(target, { type: 'INVITE', ...invObj });
+        pushSocialSync(toKey);
+        sendJson(ws, { type: 'INVITE_SENT', toCode: toKey, toName: target._meta.name });
         return;
       }
 
       if (msg.type === 'INVITE_DECLINED') {
-        const target = clientsByCode.get(String(msg.toCode || '').toUpperCase());
+        const myAcc = accounts.get(meta.code);
+        if (myAcc && msg.roomId) myAcc.invites.delete(String(msg.roomId).toUpperCase());
+        const target = clientsByCode.get(nickKey(msg.toCode));
         if (target) {
           sendJson(target, {
             type: 'INVITE_DECLINED',
@@ -454,6 +888,7 @@ function createCalvanicoServer() {
             fromName: meta.name,
           });
         }
+        pushSocialSync(meta.code);
         return;
       }
 
@@ -461,11 +896,12 @@ function createCalvanicoServer() {
         removeClientFromCurrentRoom(meta, 'left');
         const room = createSoloRoomForClient(meta);
         sendJson(ws, buildLobbyStatePayload(room));
+        notifyFriendsPresence(meta.code);
         return;
       }
 
       if (msg.type === 'JOIN_ROOM') {
-        const targetId = String(msg.roomId || '').trim().toUpperCase();
+        const targetId = nickKey(msg.roomId);
         let targetRoom = rooms.get(targetId);
         if (!targetRoom) {
           const hostClient = clientsByCode.get(targetId);
@@ -474,7 +910,7 @@ function createCalvanicoServer() {
           }
         }
         if (!targetRoom) {
-          sendJson(ws, { type: 'JOIN_REJECTED', reason: 'Stanza o codice non trovato.' });
+          sendJson(ws, { type: 'JOIN_REJECTED', reason: 'Stanza non trovata o chiusa.' });
           return;
         }
         if (targetRoom.id === meta.roomId) return;
@@ -482,10 +918,13 @@ function createCalvanicoServer() {
           sendJson(ws, { type: 'JOIN_REJECTED', reason: 'Partita già in corso!' });
           return;
         }
-        if (targetRoom.members.length >= 4) {
-          sendJson(ws, { type: 'JOIN_REJECTED', reason: 'Squadra piena (max 4 giocatori)!' });
+        if (targetRoom.members.length >= MAX_ROOM_PLAYERS) {
+          sendJson(ws, { type: 'JOIN_REJECTED', reason: `Squadra piena (max ${MAX_ROOM_PLAYERS} giocatori)!` });
           return;
         }
+
+        const myAcc = accounts.get(meta.code);
+        if (myAcc) myAcc.invites.delete(targetRoom.id);
 
         removeClientFromCurrentRoom(meta, 'switched');
         targetRoom.members = targetRoom.members.filter((m) => m.code !== meta.code);
@@ -493,26 +932,65 @@ function createCalvanicoServer() {
           code: meta.code,
           name: meta.name,
           skin: meta.skin,
+          custom: meta.custom,
+          clearedNights: meta.clearedNights,
           ready: false,
           isHost: false,
+          inMatch: false,
         });
         meta.roomId = targetRoom.id;
         broadcastRoom(targetRoom, buildLobbyStatePayload(targetRoom));
+        pushSocialSync(meta.code);
+        notifyFriendsPresence(meta.code);
         return;
       }
 
       const room = rooms.get(meta.roomId);
       if (!room) return;
 
+      if (msg.type === 'TRANSFER_HOST') {
+        if (room.hostCode !== meta.code || room.state !== 'lobby') return;
+        const toKey = nickKey(msg.toCode || msg.targetCode);
+        const targetM = room.members.find((x) => x.code === toKey);
+        if (!targetM || targetM.code === meta.code) return;
+        const oldHostM = room.members.find((x) => x.code === meta.code);
+        if (oldHostM) {
+          oldHostM.isHost = false;
+          oldHostM.ready = false;
+        }
+        targetM.isHost = true;
+        targetM.ready = true;
+        room.hostCode = targetM.code;
+        broadcastRoom(room, {
+          type: 'HOST_TRANSFERRED',
+          newHostCode: targetM.code,
+          newHostName: targetM.name,
+          oldHostName: meta.name,
+        });
+        broadcastRoom(room, buildLobbyStatePayload(room));
+        return;
+      }
+
       if (msg.type === 'CHANGE_SKIN') {
         meta.skin = String(msg.skin || 'guard');
+        if (msg.custom) meta.custom = sanitizeCustom(msg.custom);
         const m = room.members.find((x) => x.code === meta.code);
-        if (m) m.skin = meta.skin;
+        if (m) {
+          m.skin = meta.skin;
+          m.custom = meta.custom;
+        }
         broadcastRoom(room, buildLobbyStatePayload(room));
         return;
       }
 
       if (msg.type === 'TOGGLE_READY') {
+        if (room.state === 'playing') {
+          sendJson(ws, {
+            type: 'READY_BLOCKED',
+            reason: 'Non puoi mettere Pronto: i tuoi compagni sono ancora in partita! Puoi solo osservare.',
+          });
+          return;
+        }
         const m = room.members.find((x) => x.code === meta.code);
         if (m && !m.isHost) {
           m.ready = typeof msg.ready === 'boolean' ? msg.ready : !m.ready;
@@ -524,6 +1002,10 @@ function createCalvanicoServer() {
       if (msg.type === 'SET_SETTINGS') {
         if (room.hostCode !== meta.code) return;
         if (typeof msg.night === 'number') room.settings.night = Math.max(1, Math.min(5, msg.night));
+        if (typeof msg.difficulty === 'string' && ['easy', 'normal', 'hard', 'nightmare'].includes(msg.difficulty)) {
+          room.settings.difficulty = msg.difficulty;
+        }
+        if (typeof msg.friendlyFire === 'boolean') room.settings.friendlyFire = msg.friendlyFire;
         if (Array.isArray(msg.activeEntities) && msg.activeEntities.length > 0) {
           room.settings.activeEntities = msg.activeEntities.slice(0, 5);
         }
@@ -537,6 +1019,7 @@ function createCalvanicoServer() {
         if (!text) return;
         broadcastRoom(room, {
           type: 'LOBBY_CHAT',
+          msgId: msg.msgId ? String(msg.msgId).slice(0, 48) : `${meta.code}_${Date.now()}`,
           fromCode: meta.code,
           fromName: meta.name,
           text,
@@ -548,13 +1031,57 @@ function createCalvanicoServer() {
       if (msg.type === 'START_GAME') {
         if (room.hostCode !== meta.code) return;
         room.state = 'playing';
-        // Only send to non-host clients (host starts locally) unless tests expect broadcast;
-        // Broadcast to all OTHER members? Wait: keep broadcastRoom for full compatibility!
-        broadcastRoom(room, {
-          type: 'START_GAME',
-          initState: msg.initState,
-          settings: room.settings,
-        }, meta.code);
+        for (const m of room.members) {
+          m.inMatch = true;
+        }
+        broadcastRoom(
+          room,
+          {
+            type: 'START_GAME',
+            initState: msg.initState,
+            settings: room.settings,
+          },
+          meta.code
+        );
+        broadcastRoom(room, buildLobbyStatePayload(room));
+        return;
+      }
+
+      if (msg.type === 'LEAVE_MATCH_TO_LOBBY') {
+        if (room.hostCode === meta.code) {
+          // Host ending match for everyone and returning to lobby
+          room.state = 'lobby';
+          for (const m of room.members) {
+            m.inMatch = false;
+            m.ready = m.isHost;
+          }
+          broadcastRoom(room, { type: 'RETURN_LOBBY', reason: "L'Host ha concluso la partita." }, meta.code);
+          broadcastRoom(room, buildLobbyStatePayload(room));
+          return;
+        }
+        // Guest returns to lobby while squad stays in match (Fortnite-style!)
+        const m = room.members.find((x) => x.code === meta.code);
+        if (m) {
+          m.inMatch = false;
+          m.ready = false;
+        }
+        const hostWs = clientsByCode.get(room.hostCode);
+        if (hostWs && hostWs.readyState === WebSocket.OPEN) {
+          sendJson(hostWs, { type: 'PLAYER_LEFT_MATCH', code: meta.code, name: meta.name });
+        }
+        broadcastRoom(room, buildLobbyStatePayload(room));
+        return;
+      }
+
+      if (msg.type === 'SPECTATE_MATCH') {
+        if (room.state !== 'playing') {
+          sendJson(ws, { type: 'JOIN_REJECTED', reason: 'Nessuna partita attiva da osservare.' });
+          return;
+        }
+        const hostWs = clientsByCode.get(room.hostCode);
+        if (hostWs && hostWs.readyState === WebSocket.OPEN) {
+          sendJson(hostWs, { type: 'SPECTATE_REQUEST', code: meta.code, name: meta.name });
+        }
         return;
       }
 
@@ -562,6 +1089,7 @@ function createCalvanicoServer() {
         if (room.hostCode !== meta.code) return;
         room.state = 'lobby';
         for (const m of room.members) {
+          m.inMatch = false;
           m.ready = m.isHost;
         }
         broadcastRoom(room, { type: 'RETURN_LOBBY' }, meta.code);
@@ -569,23 +1097,39 @@ function createCalvanicoServer() {
         return;
       }
 
-      // Host -> Clients authoritative relays
       if (HOST_BROADCAST_TYPES.has(msg.type)) {
         if (room.hostCode !== meta.code) return;
+        if (msg.type === 'MATCH_END') {
+          room.state = 'lobby';
+          for (const m of room.members) {
+            m.inMatch = false;
+            m.ready = m.isHost;
+          }
+        }
         broadcastRoom(room, msg, meta.code, DROPPABLE_HIGH_FREQ.has(msg.type));
+        if (msg.type === 'MATCH_END') {
+          broadcastRoom(room, buildLobbyStatePayload(room));
+        }
         return;
       }
 
       if (HOST_TARGETED_TYPES.has(msg.type)) {
         if (room.hostCode !== meta.code) return;
-        const target = clientsByCode.get(String(msg.targetCode || '').toUpperCase());
+        const targetCode = String(msg.targetCode || '').toUpperCase();
+        const target = clientsByCode.get(targetCode);
         if (target && target._meta.roomId === room.id) {
+          if (msg.type === 'SPECTATE_SYNC') {
+            const tm = room.members.find((x) => x.code === targetCode);
+            if (tm) tm.inMatch = true;
+            sendJson(target, msg, false);
+            broadcastRoom(room, buildLobbyStatePayload(room));
+            return;
+          }
           sendJson(target, msg, false);
         }
         return;
       }
 
-      // Client -> Host authoritative action relays
       if (CLIENT_TO_HOST_TYPES.has(msg.type)) {
         const hostWs = clientsByCode.get(room.hostCode);
         if (hostWs && hostWs !== ws && hostWs.readyState === WebSocket.OPEN) {
@@ -600,6 +1144,7 @@ function createCalvanicoServer() {
         clientsByCode.delete(meta.code);
       }
       removeClientFromCurrentRoom(meta, 'disconnected');
+      if (meta.code) notifyFriendsPresence(meta.code);
     });
   });
 

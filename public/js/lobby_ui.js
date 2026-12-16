@@ -1,0 +1,429 @@
+import {
+  COSMETIC_BACKS,
+  COSMETIC_COLORS,
+  COSMETIC_GLASSES,
+  COSMETIC_HATS,
+  DEFAULT_CUSTOM,
+  DEFAULT_LOADOUT_CONFIG,
+  DIFFICULTIES,
+  ENTITIES,
+  ENTITY_ORDER,
+  GAME_DIFFICULTIES,
+  SKINS,
+  WEAPONS,
+  WEAPON_IDS_BY_CAT,
+  isNightUnlockedForSquad,
+} from './config.js';
+import { getWeaponSvg } from './weapon_icons.js';
+
+export function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function sanitizeCustom(c) {
+  if (!c || typeof c !== 'object') return { ...DEFAULT_CUSTOM };
+  const hat = COSMETIC_HATS.some((h) => h.id === c.hat) ? c.hat : 'default';
+  const glasses = COSMETIC_GLASSES.some((g) => g.id === c.glasses) ? c.glasses : 'none';
+  const back = COSMETIC_BACKS.some((b) => b.id === c.back) ? c.back : 'none';
+  const color = COSMETIC_COLORS.some((k) => k.id === c.color) ? c.color : 'default';
+  return { hat, glasses, back, color };
+}
+
+export function sanitizeLoadoutConfig(cfg) {
+  const validW = WEAPON_IDS_BY_CAT.weapon;
+  const validU = WEAPON_IDS_BY_CAT.utility;
+  const validI = WEAPON_IDS_BY_CAT.item;
+  const srcW = Array.isArray(cfg?.weapons) ? cfg.weapons : DEFAULT_LOADOUT_CONFIG.weapons;
+  const weapons = [];
+  for (const id of srcW) {
+    if (validW.includes(id) && !weapons.includes(id)) weapons.push(id);
+    if (weapons.length >= 2) break;
+  }
+  for (const fb of DEFAULT_LOADOUT_CONFIG.weapons) {
+    if (weapons.length >= 2) break;
+    if (!weapons.includes(fb)) weapons.push(fb);
+  }
+  const utility = validU.includes(cfg?.utility) ? cfg.utility : DEFAULT_LOADOUT_CONFIG.utility;
+  const item = validI.includes(cfg?.item) ? cfg.item : DEFAULT_LOADOUT_CONFIG.item;
+  return { weapons, utility, item };
+}
+
+export function getLoadoutArray(cfg) {
+  const clean = sanitizeLoadoutConfig(cfg);
+  return [clean.weapons[0], clean.weapons[1], clean.utility, clean.item];
+}
+
+export function sanitizeClearedNights(arr) {
+  if (!Array.isArray(arr)) return [];
+  const set = new Set();
+  for (const n of arr) {
+    const v = parseInt(n, 10);
+    if (v >= 1 && v <= 5) set.add(v);
+  }
+  return Array.from(set).sort((a, b) => a - b);
+}
+
+export function formatClock(sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+}
+
+export function renderSkinGrid(containerEl, activeSkinId, onSelect) {
+  if (!containerEl) return;
+  containerEl.innerHTML = '';
+  SKINS.forEach((sk) => {
+    const btn = document.createElement('button');
+    btn.className = 'skin-btn' + (activeSkinId === sk.id ? ' active' : '');
+    btn.textContent = sk.name;
+    btn.onclick = () => onSelect(sk.id);
+    containerEl.appendChild(btn);
+  });
+}
+
+export function renderLockerUI({
+  skinsEl,
+  hatsEl,
+  glassesEl,
+  backsEl,
+  colorsEl,
+  profile,
+  onSelectSkin,
+  onSelectCustom,
+}) {
+  if (skinsEl) {
+    skinsEl.innerHTML = '';
+    SKINS.forEach((sk) => {
+      const b = document.createElement('button');
+      b.className = 'cosmetic-btn' + (profile.skin === sk.id ? ' active' : '');
+      b.innerHTML = `<span>${escapeHtml(sk.name)}</span>`;
+      b.onclick = () => onSelectSkin(sk.id);
+      skinsEl.appendChild(b);
+    });
+  }
+  if (hatsEl) {
+    hatsEl.innerHTML = '';
+    COSMETIC_HATS.forEach((h) => {
+      const b = document.createElement('button');
+      b.className = 'cosmetic-btn' + (profile.custom.hat === h.id ? ' active' : '');
+      b.innerHTML = `<span class="cos-ic">${h.icon}</span><span>${escapeHtml(h.name)}</span>`;
+      b.onclick = () => onSelectCustom({ ...profile.custom, hat: h.id });
+      hatsEl.appendChild(b);
+    });
+  }
+  if (glassesEl) {
+    glassesEl.innerHTML = '';
+    COSMETIC_GLASSES.forEach((g) => {
+      const b = document.createElement('button');
+      b.className = 'cosmetic-btn' + (profile.custom.glasses === g.id ? ' active' : '');
+      b.innerHTML = `<span class="cos-ic">${g.icon}</span><span>${escapeHtml(g.name)}</span>`;
+      b.onclick = () => onSelectCustom({ ...profile.custom, glasses: g.id });
+      glassesEl.appendChild(b);
+    });
+  }
+  if (backsEl) {
+    backsEl.innerHTML = '';
+    COSMETIC_BACKS.forEach((bk) => {
+      const b = document.createElement('button');
+      b.className = 'cosmetic-btn' + ((profile.custom.back || 'none') === bk.id ? ' active' : '');
+      b.innerHTML = `<span class="cos-ic">${bk.icon}</span><span>${escapeHtml(bk.name)}</span>`;
+      b.onclick = () => onSelectCustom({ ...profile.custom, back: bk.id });
+      backsEl.appendChild(b);
+    });
+  }
+  if (colorsEl) {
+    colorsEl.innerHTML = '';
+    COSMETIC_COLORS.forEach((c) => {
+      const b = document.createElement('button');
+      b.className = 'color-swatch' + (profile.custom.color === c.id ? ' active' : '');
+      b.style.background = c.css;
+      b.title = c.name;
+      b.onclick = () => onSelectCustom({ ...profile.custom, color: c.id });
+      colorsEl.appendChild(b);
+    });
+  }
+}
+
+export function renderRosterCards(containerEl, activeEntities, isHost, onToggle) {
+  if (!containerEl) return;
+  containerEl.innerHTML = '';
+  ENTITY_ORDER.forEach((id) => {
+    const ent = ENTITIES[id];
+    const active = activeEntities.includes(id);
+    const card = document.createElement('div');
+    card.className = 'roster-card ' + (active ? 'active' : 'inactive');
+    const shortName = ent.id === 'ziobenni' ? 'Zio Benni' : ent.name.replace('Prof. ', '');
+    card.innerHTML = `
+      <img src="${ent.cardImg || ent.faceTex}" alt="${escapeHtml(ent.name)}" loading="eager" />
+      ${ent.isGiant ? '<span class="roster-giant-tag">GIGANTE</span>' : ''}
+      <div class="roster-name">${escapeHtml(shortName)}</div>
+      <div class="roster-pill ${active ? 'on' : 'off'}">${active ? 'ATTIVO' : 'OFF'}</div>
+    `;
+    card.title = `${ent.name} (${ent.role}) — ${ent.desc}`;
+    card.onclick = () => {
+      if (!isHost) return;
+      onToggle(id);
+    };
+    containerEl.appendChild(card);
+  });
+}
+
+export function populateNightSelect({
+  selectEl,
+  hintEl,
+  roomSettings,
+  members,
+  groupClearedMap,
+  isHost,
+}) {
+  if (!selectEl) return;
+  selectEl.innerHTML = '';
+  DIFFICULTIES.forEach((d) => {
+    const status = isNightUnlockedForSquad(d.night, members, groupClearedMap);
+    const opt = document.createElement('option');
+    opt.value = String(d.night);
+    opt.disabled = !status.unlocked;
+    opt.textContent = `${status.unlocked ? '' : '🔒 '}${d.label} (${d.mapSizeLabel})`;
+    selectEl.appendChild(opt);
+  });
+
+  const curCheck = isNightUnlockedForSquad(roomSettings.night, members, groupClearedMap);
+  if (!curCheck.unlocked) {
+    let best = 1;
+    for (let n = 1; n <= 5; n++) {
+      if (isNightUnlockedForSquad(n, members, groupClearedMap).unlocked) best = n;
+    }
+    selectEl.value = String(best);
+  } else {
+    selectEl.value = String(roomSettings.night);
+  }
+  selectEl.disabled = !isHost;
+
+  if (hintEl) {
+    const nextLocked = [2, 3, 4, 5].find(
+      (n) => !isNightUnlockedForSquad(n, members, groupClearedMap).unlocked
+    );
+    if (nextLocked) {
+      const info = isNightUnlockedForSquad(nextLocked, members, groupClearedMap);
+      hintEl.style.display = 'block';
+      hintEl.textContent = `🔒 Notte ${nextLocked}: ${info.reason}`;
+    } else {
+      hintEl.style.display = 'block';
+      hintEl.textContent = '🏆 Tutte le 5 Notti sbloccate per questa squadra!';
+    }
+  }
+}
+
+// =========================================================
+// RAINBOW SIX SIEGE TACTICAL OPERATOR LOADOUT DRAFT UI
+// =========================================================
+export function renderDraftUI({
+  equippedBarEl,
+  weaponsGridEl,
+  utilityGridEl,
+  itemGridEl,
+  weaponsCountEl,
+  utilityCountEl,
+  itemCountEl,
+  metaEl,
+  loadoutCfg,
+  roomSettings,
+  locked,
+  onToggleWeapon,
+  onSelectUtility,
+  onSelectItem,
+}) {
+  const clean = sanitizeLoadoutConfig(loadoutCfg);
+  const diffDef = GAME_DIFFICULTIES[roomSettings.difficulty] || GAME_DIFFICULTIES.normal;
+  const nightDef = DIFFICULTIES.find((d) => d.night === roomSettings.night) || DIFFICULTIES[0];
+
+  if (metaEl) {
+    metaEl.textContent = `${nightDef.label} · ${nightDef.mapSizeLabel} · Difficoltà ${diffDef.label} · Fuoco Amico ${roomSettings.friendlyFire ? 'ON' : 'OFF'}`;
+  }
+  if (weaponsCountEl) weaponsCountEl.textContent = `${clean.weapons.length} / 2`;
+  if (utilityCountEl) utilityCountEl.textContent = clean.utility ? '1 / 1' : '0 / 1';
+  if (itemCountEl) itemCountEl.textContent = clean.item ? '1 / 1' : '0 / 1';
+
+  // Top R6 4-Slot Equipped Operator Preview Bar
+  if (equippedBarEl) {
+    const slots = [
+      { key: '1', label: 'PRIMARIA', id: clean.weapons[0] },
+      { key: '2', label: 'SECONDARIA', id: clean.weapons[1] },
+      { key: '3', label: 'UTILITY', id: clean.utility },
+      { key: '4', label: 'OGGETTO', id: clean.item },
+    ];
+    equippedBarEl.innerHTML = slots
+      .map((s) => {
+        const w = WEAPONS[s.id];
+        if (!w) return '';
+        return `
+          <div class="r6-eq-slot">
+            <div class="r6-eq-top">
+              <span class="r6-eq-key">${s.key}</span>
+              <span class="r6-eq-cat">${s.label}</span>
+            </div>
+            <div class="r6-eq-svg">${getWeaponSvg(w.id)}</div>
+            <div class="r6-eq-name">${escapeHtml(w.shortName)}</div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  const makeR6Card = (w, selected, slotTag, onClick) => {
+    const div = document.createElement('div');
+    div.className = 'r6-card' + (selected ? ' selected' : '') + (locked ? ' locked' : '');
+    const ammoStr = w.melee
+      ? '∞'
+      : w.startAmmo != null
+        ? `x${Math.max(1, Math.round(w.startAmmo * (nightDef.ammoScale || 1) * (diffDef.ammoStartMult || 1)))}`
+        : '';
+    const dmgPct = Math.min(100, Math.round(((w.damage || 0) / 215) * 100));
+    const stunPct = Math.min(100, Math.round(((w.stunSec || 0) / 6.8) * 100));
+    const statsHtml =
+      w.damage || w.stunSec
+        ? `<div class="r6-stats">
+            <div class="r6-stat"><span>DMG</span><div class="r6-bar"><div style="width:${dmgPct}%"></div></div></div>
+            <div class="r6-stat"><span>STUN</span><div class="r6-bar stun"><div style="width:${stunPct}%"></div></div></div>
+          </div>`
+        : `<div class="r6-desc-mini">${escapeHtml(w.role)}</div>`;
+
+    div.innerHTML = `
+      <div class="r6-card-head">
+        <span class="r6-card-name">${escapeHtml(w.name)}</span>
+        ${selected && slotTag ? `<span class="r6-tag">${slotTag}</span>` : `<span class="r6-ammo">${ammoStr}</span>`}
+      </div>
+      <div class="r6-card-mid">
+        <div class="r6-svg-box">${getWeaponSvg(w.id)}</div>
+        <div class="r6-card-meta">
+          <div class="r6-role">${escapeHtml(w.role)}</div>
+          ${statsHtml}
+        </div>
+      </div>
+    `;
+    div.title = w.desc;
+    div.onclick = () => {
+      if (!locked) onClick(w.id);
+    };
+    return div;
+  };
+
+  if (weaponsGridEl) {
+    weaponsGridEl.innerHTML = '';
+    WEAPON_IDS_BY_CAT.weapon.forEach((id) => {
+      const w = WEAPONS[id];
+      const idx = clean.weapons.indexOf(id);
+      weaponsGridEl.appendChild(
+        makeR6Card(w, idx !== -1, idx === 0 ? 'SLOT 1' : idx === 1 ? 'SLOT 2' : '', onToggleWeapon)
+      );
+    });
+  }
+  if (utilityGridEl) {
+    utilityGridEl.innerHTML = '';
+    WEAPON_IDS_BY_CAT.utility.forEach((id) => {
+      const w = WEAPONS[id];
+      const sel = clean.utility === id;
+      utilityGridEl.appendChild(makeR6Card(w, sel, 'SLOT 3', onSelectUtility));
+    });
+  }
+  if (itemGridEl) {
+    itemGridEl.innerHTML = '';
+    WEAPON_IDS_BY_CAT.item.forEach((id) => {
+      const w = WEAPONS[id];
+      const sel = clean.item === id;
+      itemGridEl.appendChild(makeR6Card(w, sel, 'SLOT 4', onSelectItem));
+    });
+  }
+}
+
+export function renderDraftSquadStatus(containerEl, members, readySet) {
+  if (!containerEl) return;
+  containerEl.innerHTML = '';
+  members.forEach((m) => {
+    const ok = readySet.has(m.code);
+    const pill = document.createElement('div');
+    pill.className = 'draft-member-chip' + (ok ? ' ready' : '');
+    pill.textContent = `${ok ? '✓' : '⏳'} ${m.name}`;
+    containerEl.appendChild(pill);
+  });
+}
+
+export function renderOnlinePlayersList({
+  containerEl,
+  players,
+  friends,
+  outgoingRequests = [],
+  incomingRequests = [],
+  localCode,
+  onAddFriend,
+}) {
+  if (!containerEl) return;
+  containerEl.innerHTML = '';
+  const list = (players || []).filter((p) => p.code !== localCode);
+  if (list.length === 0) {
+    containerEl.innerHTML =
+      '<div class="social-empty">Nessun altro giocatore online in questo momento. Condividi il link stanza!</div>';
+    return;
+  }
+  list.forEach((p) => {
+    const isFriend = (friends || []).some((f) => f.code === p.code);
+    const isPendingOut = (outgoingRequests || []).some((r) => r.toCode === p.code);
+    const isPendingIn = (incomingRequests || []).some((r) => r.fromCode === p.code);
+    const row = document.createElement('div');
+    row.className = 'friend-row';
+    let actionHtml = '';
+    if (isFriend) {
+      actionHtml = '<span class="pill-friend">✓ Amico</span>';
+    } else if (isPendingOut) {
+      actionHtml = '<span class="pill-pending">In attesa…</span>';
+    } else if (isPendingIn) {
+      actionHtml = '<span class="pill-pending">Ti ha richiesto</span>';
+    } else {
+      actionHtml = '<button class="btn-green act-add">+ Amicizia</button>';
+    }
+    row.innerHTML = `
+      <div class="friend-info">
+        <span class="friend-name"><span class="${p.inGame ? 'dot-ingame' : 'dot-online'}"></span> ${escapeHtml(p.name)}</span>
+        <span class="friend-sub">${p.inGame ? 'In Partita' : 'Online · In Lobby'}</span>
+      </div>
+      <div class="friend-actions">
+        ${actionHtml}
+      </div>
+    `;
+    const addBtn = row.querySelector('.act-add');
+    if (addBtn) addBtn.onclick = () => onAddFriend(p.name);
+    containerEl.appendChild(row);
+  });
+}
+
+export function renderPublicRoomsList(containerEl, rooms, myRoomId, onJoin) {
+  if (!containerEl) return;
+  containerEl.innerHTML = '';
+  const list = (rooms || []).filter((r) => r.roomId !== myRoomId);
+  if (list.length === 0) {
+    containerEl.innerHTML =
+      '<div class="social-empty">Nessuna stanza pubblica aperta in questo momento.</div>';
+    return;
+  }
+  list.forEach((r) => {
+    const row = document.createElement('div');
+    row.className = 'friend-row';
+    row.innerHTML = `
+      <div class="friend-info">
+        <span class="friend-name">Squadra di ${escapeHtml(r.hostName)}</span>
+        <span class="friend-sub">Notte ${r.night} · <span class="mono-num">${r.count}/${r.max || 8}</span> giocatori</span>
+      </div>
+      <div class="friend-actions">
+        <button class="btn-blue">Entra</button>
+      </div>
+    `;
+    row.querySelector('button').onclick = () => onJoin(r.roomId);
+    containerEl.appendChild(row);
+  });
+}
+

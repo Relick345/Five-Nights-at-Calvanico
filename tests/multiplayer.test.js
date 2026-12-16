@@ -1,4 +1,5 @@
 const assert = require('assert');
+const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const { pathToFileURL } = require('url');
@@ -132,16 +133,46 @@ async function testMapAndAStar() {
     });
   }
   assert.strictEqual(caughtCount, 0, 'Must NOT catch before 0.22s lunge window');
+  let caughtPlayerCode = null;
+  let caughtByEntityId = null;
+  let caughtByEntityName = null;
   ai.stepEntitiesAI({
     entities: [entTest],
     players: { P4: pExposed },
     doors: openDoors,
     dt: 0.05,
-    onCatchPlayer: () => { caughtCount++; },
+    onCatchPlayer: (p, ent) => {
+      caughtCount++;
+      caughtPlayerCode = p?.code;
+      caughtByEntityId = ent?.id;
+      caughtByEntityName = ent?.name;
+    },
   });
   assert.strictEqual(caughtCount, 1, 'Must catch after >= 0.22s lunge confirmation');
+  assert.strictEqual(caughtPlayerCode, 'P4', 'onCatchPlayer arg 1 must be the caught player');
+  assert.strictEqual(caughtByEntityId, 'gaudieri', 'onCatchPlayer arg 2 must be the entity');
+  assert.strictEqual(caughtByEntityName, 'Prof. Gaudieri', 'Caught entity must expose .name');
 
-  console.log('✓ Map geometry, A* pathfinding & anti-wallhack/vent/lunge tests passed');
+  // Verify every roster entity cardImg exists on disk and every weapon has an SVG icon
+  const iconsUrl = pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'weapon_icons.js')).href;
+  const icons = await import(iconsUrl);
+  for (const id of cfg.ENTITY_ORDER) {
+    const ent = cfg.ENTITIES[id];
+    assert.ok(ent.cardImg, `Entity ${id} must define cardImg`);
+    const relPath = ent.cardImg.replace(/^\.\//, '');
+    const fullPath = path.join(__dirname, '..', 'public', relPath);
+    assert.ok(fs.existsSync(fullPath), `Roster image missing on disk: ${fullPath}`);
+  }
+  for (const wid of cfg.ALL_WEAPON_IDS) {
+    const svg = icons.getWeaponSvg(wid);
+    assert.ok(typeof svg === 'string' && svg.includes('<svg'), `Missing SVG icon for weapon ${wid}`);
+  }
+  assert.ok(cfg.COSMETIC_HATS.length >= 13, 'Expanded hats list must have >= 13 options');
+  assert.ok(cfg.COSMETIC_GLASSES.length >= 10, 'Expanded glasses list must have >= 10 options');
+  assert.ok(cfg.COSMETIC_BACKS.length >= 6, 'Cosmetic backs/wings list must have >= 6 options');
+  assert.ok(cfg.COSMETIC_COLORS.length >= 12, 'Expanded colors list must have >= 12 options');
+
+  console.log('✓ Map geometry, A* pathfinding, roster assets, SVG icons & anti-wallhack/lunge tests passed');
 
   // Verify Sound Lure (including wall-adjacent CCTV camera CAM-02 at x=74.5, z=5.0)
   const lureEnt = ai.createEntityState('gaudieri');
@@ -203,10 +234,334 @@ async function testMapAndAStar() {
   assert.strictEqual(trapFired, true, 'Shock trap must trigger when animatronic steps near it');
   assert.strictEqual(traps.t1.triggered, true);
   assert.strictEqual(trapEnt.mode, 'TRAPPED');
-  assert.ok(trapEnt.trappedTimer >= 5.5, 'Shock trap must pin entity for ~6s');
+  assert.ok(trapEnt.trappedTimer >= 2.2 && trapEnt.trappedTimer <= 3.3, `Shock trap must pin entity briefly (~2.8s), got ${trapEnt.trappedTimer}`);
   assert.strictEqual(trapEnt.hp, hpBeforeTrap - 45, 'Shock trap must deal 45 damage');
 
-  console.log('✓ Sound lure, weapon combat/KO & shock trap AI tests passed');
+  // Verify shorter utility stuns so weapons remain essential
+  assert.ok(cfg.WEAPONS.taser.stunSec <= 2.2, 'Taser stun must be short (<=2.2s)');
+  assert.ok(cfg.WEAPONS.flashbang.stunSec <= 2.3, 'Flashbang stun must be short (<=2.3s)');
+  assert.ok(cfg.WEAPONS.trap.stunSec <= 3.0, 'Shock trap stun must be short (<=3.0s)');
+  assert.ok(cfg.WEAPONS.emp.stunSec <= 2.1, 'EMP stun must be short (<=2.1s)');
+
+  // Verify throwable props: non-explosives have ZERO stun & proportional knockback; ONLY extinguisher explodes + brief stun
+  const bottleDef = cfg.THROWABLE_PROP_TYPES.glass_bottle || cfg.THROWABLE_PROP_TYPES.bottle;
+  const chairDef = cfg.THROWABLE_PROP_TYPES.wooden_chair || cfg.THROWABLE_PROP_TYPES.chair;
+  const extDef = cfg.THROWABLE_PROP_TYPES.fire_ext || cfg.THROWABLE_PROP_TYPES.extinguisher;
+  assert.ok(bottleDef && chairDef && extDef, 'Core throwable props must exist');
+  assert.strictEqual(bottleDef.stunSec, 0, 'Glass bottle must NOT stun animatronics');
+  assert.strictEqual(chairDef.stunSec, 0, 'Wooden chair must NOT stun animatronics');
+  assert.ok(bottleDef.knockback < chairDef.knockback, 'Bottle knockback must be smaller than chair knockback');
+  assert.ok(chairDef.knockback < extDef.knockback, 'Chair knockback must be smaller than extinguisher knockback');
+  assert.strictEqual(extDef.explosive, true, 'Extinguisher must be explosive');
+  assert.ok(extDef.stunSec > 0 && extDef.stunSec <= 1.8, 'Extinguisher must have brief stun (<=1.8s)');
+  const explosiveProps = Object.values(cfg.THROWABLE_PROP_TYPES).filter((d) => d.explosive);
+  assert.strictEqual(explosiveProps.length, 1, 'Extinguisher must be the ONLY explosive prop');
+
+  // Verify AI keeps moving/patrolling when all players are downed (never freezes!)
+  const prowler = ai.createEntityState('gaudieri');
+  prowler.x = 22.0;
+  prowler.z = 42.0;
+  prowler.mode = 'PATROL';
+  const startPX = prowler.x;
+  const startPZ = prowler.z;
+  const downedOnly = { D1: { code: 'D1', alive: true, downed: true, hiding: false, invulnTimer: 0, x: 22.0, z: 42.0, noise: 0, flashlight: false } };
+  for (let s = 0; s < 35; s++) {
+    ai.stepEntitiesAI({ entities: [prowler], players: downedOnly, doors: openDoors, dt: 0.05 });
+  }
+  const movedDist = Math.hypot(prowler.x - startPX, prowler.z - startPZ);
+  assert.ok(movedDist > 1.2, `Animatronic must stay active & keep moving when players are downed (moved ${movedDist.toFixed(2)}m)`);
+
+  // Verify 20-item armory config (10 weapons + 5 utilities + 5 items), 4-slot loadout, and buffed shotgun
+  assert.strictEqual(cfg.ALL_WEAPON_IDS.length, 20, 'Armory must define exactly 20 distinct items');
+  assert.strictEqual(cfg.WEAPON_IDS_BY_CAT.weapon.length, 10, 'Must have 10 main/melee weapons');
+  assert.strictEqual(cfg.WEAPON_IDS_BY_CAT.utility.length, 5, 'Must have 5 tactical utilities');
+  assert.strictEqual(cfg.WEAPON_IDS_BY_CAT.item.length, 5, 'Must have 5 consumable items');
+  assert.strictEqual(cfg.MAX_LOADOUT_SLOTS, 4, 'Max loadout slots must be 4 (2 weapons + 1 utility + 1 item)');
+  assert.strictEqual(cfg.DEFAULT_LOADOUT.length, 4, 'Default loadout must have 4 slots');
+  assert.strictEqual(cfg.DRAFT_DURATION_SEC, 30, 'Pre-match draft must be 30 seconds');
+  assert.ok(cfg.WEAPONS.shotgun.damage >= 115, `Shotgun must be buffed (>=115 dmg, got ${cfg.WEAPONS.shotgun.damage})`);
+  assert.ok(cfg.WEAPONS.rpg.isRocket && cfg.WEAPONS.rpg.damage >= 200, 'RPG-7 rocket launcher must exist');
+
+  // Verify Progressive Night Maps 1..5 increase in size, have narrow alleys ('a'), valid non-office keys, wall-mounted fuses, and expanded throwables
+  const gsUrl = pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'game_state.js')).href;
+  const gs = await import(gsUrl);
+  assert.ok(Object.keys(cfg.THROWABLE_PROP_TYPES).length >= 14, 'Must define at least 14 throwable prop types');
+
+  // Verify 8-player dynamic supply scaling modulated by difficulty
+  cfg.setActiveNightMap(3);
+  const onePlayerState = gs.createInitialGameState(
+    [{ code: 'P1', name: 'P1', skin: 'guard' }],
+    { night: 3, difficulty: 'normal', friendlyFire: true, activeEntities: ['gaudieri'] }
+  );
+  const eightPlayers = Array.from({ length: 8 }, (_, i) => ({ code: `P${i + 1}`, name: `Player${i + 1}`, skin: 'guard' }));
+  const eightPlayerNormal = gs.createInitialGameState(
+    eightPlayers,
+    { night: 3, difficulty: 'normal', friendlyFire: true, activeEntities: ['gaudieri'] }
+  );
+  const eightPlayerHard = gs.createInitialGameState(
+    eightPlayers,
+    { night: 3, difficulty: 'hard', friendlyFire: true, activeEntities: ['gaudieri'] }
+  );
+  const countSupplies = (st) => st.batteries.length + st.coffees.length + st.ammos.length + st.medkits.length;
+  assert.ok(
+    countSupplies(eightPlayerNormal) > countSupplies(onePlayerState),
+    `8-player squad must spawn more supplies than 1-player (${countSupplies(eightPlayerNormal)} vs ${countSupplies(onePlayerState)})`
+  );
+  assert.ok(
+    countSupplies(eightPlayerHard) < countSupplies(eightPlayerNormal),
+    `Hard difficulty must reduce scaled 8-player supplies (${countSupplies(eightPlayerHard)} vs ${countSupplies(eightPlayerNormal)})`
+  );
+
+  const expectedDims = { 1: 16, 2: 18, 3: 20, 4: 22, 5: 26 };
+  for (let n = 1; n <= 5; n++) {
+    const info = cfg.setActiveNightMap(n);
+    assert.strictEqual(info.rows, expectedDims[n], `Night ${n} rows mismatch`);
+    assert.strictEqual(info.cols, expectedDims[n], `Night ${n} cols mismatch`);
+    assert.ok(cfg.findAllTiles('a').length > 0, `Night ${n} must include narrow alley tiles 'a'`);
+    assert.ok(cfg.THROWABLE_SPOTS.length > 0, `Night ${n} must spawn throwable physics props`);
+    assert.ok(cfg.FURNITURE_SPOTS.length > 0, `Night ${n} must spawn procedural furniture`);
+
+    // Every fuse tile 'F' must have at least one adjacent '#' wall
+    for (const ft of cfg.findAllTiles('F')) {
+      const hasAdjWall =
+        (ft.row > 0 && cfg.RAW_MAP[ft.row - 1][ft.col] === '#') ||
+        (ft.row < cfg.MAP_ROWS - 1 && cfg.RAW_MAP[ft.row + 1][ft.col] === '#') ||
+        (ft.col > 0 && cfg.RAW_MAP[ft.row][ft.col - 1] === '#') ||
+        (ft.col < cfg.MAP_COLS - 1 && cfg.RAW_MAP[ft.row][ft.col + 1] === '#');
+      assert.ok(hasAdjWall, `Night ${n} fuse at (${ft.col},${ft.row}) must touch a '#' wall`);
+    }
+
+    // Validate createInitialGameState: zero office keys, zero overlapping keys, every key matches a real door
+    const state = gs.createInitialGameState(
+      [{ code: 'TEST-1', name: 'Tester', skin: 'guard' }],
+      { night: n, difficulty: 'normal', friendlyFire: true, activeEntities: ['gaudieri'] }
+    );
+    const doorKeyIds = new Set(Object.values(state.doors).map((d) => d.keyId));
+    const seenKeyPos = new Set();
+    for (const k of Object.values(state.keys)) {
+      const g = cfg.worldToGrid(k.x, k.z);
+      assert.ok(!(g.col <= 3 && g.row <= 3), `Night ${n} key ${k.id} must NOT spawn in Office (${g.col},${g.row})`);
+      const posSig = `${Math.round(k.x * 10)},${Math.round(k.z * 10)}`;
+      assert.ok(!seenKeyPos.has(posSig), `Night ${n} key ${k.id} overlaps another key at ${posSig}`);
+      seenKeyPos.add(posSig);
+      assert.ok(doorKeyIds.has(k.id), `Night ${n} key ${k.id} must unlock a real door`);
+    }
+    for (const d of Object.values(state.doors)) {
+      assert.ok(state.keys[d.keyId], `Night ${n} door ${d.id} requires missing key ${d.keyId}`);
+    }
+    // Verify coffee [E] interactable works
+    if (state.coffees.length > 0) {
+      const c0 = state.coffees[0];
+      const hit = gs.findNearestInteractable({
+        localPlayer: { x: c0.x + 0.5, z: c0.z, alive: true, downed: false, heldPropId: null },
+        localCode: 'TEST-1',
+        gameKeys: {},
+        gameDoors: {},
+        gameFuses: {},
+        gameProps: {},
+        gameCoffees: state.coffees,
+        gameBatteries: [],
+        gameAmmos: [],
+        gameMedkits: [],
+        players: {},
+        inLocker: false,
+      });
+      assert.ok(hit && hit.type === 'coffee', `Night ${n} must return coffee interactable on [E]`);
+    }
+  }
+  // Verify Giant Zio Benni cannot walk through narrow alley ('a') while normal entities can
+  cfg.setActiveNightMap(3);
+  const alley = cfg.findAllTiles('a')[0];
+  assert.strictEqual(cfg.isWalkableTile(alley.col, alley.row, openDoors, false), true, 'Normal player/entity can enter narrow alley');
+  assert.strictEqual(cfg.isWalkableTile(alley.col, alley.row, openDoors, true), false, 'Giant Zio Benni MUST be blocked by narrow alley');
+  assert.strictEqual(cfg.ENTITIES.ziobenni.isGiant, true, 'Zio Benni must be flagged isGiant');
+  assert.ok(cfg.ENTITIES.ziobenni.scale >= 1.5, 'Giant Zio Benni must be towering (>=1.5x)');
+
+  // Verify RPG Explosion AOE
+  const exp1 = ai.createEntityState('gaudieri');
+  const exp2 = ai.createEntityState('votozero');
+  exp1.x = 22.0; exp1.z = 42.0;
+  exp2.x = 25.0; exp2.z = 42.0;
+  const expHits = ai.applyExplosionArea([exp1, exp2], 23.0, 42.0, 7.6, 215, 5.0, 12.0, openDoors);
+  assert.strictEqual(expHits.length, 2, 'RPG explosion AOE must hit both nearby animatronics');
+  assert.ok(exp1.koTimer > 0 || exp1.hp < exp1.maxHp, 'RPG must heavily damage or KO entity');
+
+  // Verify Night Unlock Progression (group OR all individuals)
+  const sqMembers = [
+    { code: 'A-1', name: 'A', clearedNights: [1, 2, 3, 4] },
+    { code: 'B-2', name: 'B', clearedNights: [1, 2] },
+  ];
+  assert.strictEqual(cfg.isNightUnlockedForSquad(5, sqMembers, {}).unlocked, false, 'Night 5 locked if B has not cleared 1..4');
+  const gKey = cfg.getGroupKeyFromMembers(sqMembers);
+  assert.strictEqual(cfg.isNightUnlockedForSquad(5, sqMembers, { [gKey]: [1, 2, 3, 4] }).unlocked, true, 'Night 5 unlocked if group cleared 1..4');
+  const allIndivMembers = [
+    { code: 'A-1', name: 'A', clearedNights: [1, 2, 3, 4] },
+    { code: 'C-3', name: 'C', clearedNights: [1, 2, 3, 4] },
+  ];
+  assert.strictEqual(cfg.isNightUnlockedForSquad(5, allIndivMembers, {}).unlocked, true, 'Night 5 unlocked if all individuals cleared 1..4');
+
+  // Verify Time-Based Endings
+  assert.strictEqual(cfg.getTimeBasedEnding(90, 1, 'normal').rank, 'S+');
+  assert.strictEqual(cfg.getTimeBasedEnding(220, 1, 'normal').rank, 'A');
+  assert.strictEqual(cfg.getTimeBasedEnding(360, 1, 'normal').rank, 'B');
+  assert.strictEqual(cfg.getTimeBasedEnding(600, 1, 'normal').rank, 'C');
+
+  // Verify Flashbang AOE stuns & damages multiple nearby animatronics
+  const fb1 = ai.createEntityState('gaudieri');
+  const fb2 = ai.createEntityState('neko');
+  fb1.x = 22.0; fb1.z = 42.0;
+  fb2.x = 24.5; fb2.z = 42.0;
+  const fb1Hp0 = fb1.hp;
+  const fb2Hp0 = fb2.hp;
+  const fbHit = ai.applyFlashbangArea([fb1, fb2], 23.0, 42.0, 9.5, 45, 5.5, 4.0, openDoors);
+  assert.strictEqual(fbHit.length, 2, 'Flashbang AOE must hit both nearby animatronics');
+  assert.strictEqual(fb1.mode, 'STUNNED');
+  assert.strictEqual(fb2.mode, 'STUNNED');
+  assert.ok(fb1.hp < fb1Hp0 && fb2.hp < fb2Hp0, 'Flashbang must deal area damage');
+
+  // Verify Flashlight visibility detection: ON spotted farther away (~27m), OFF stays stealth at ~17m
+  const sightEntOff = ai.createEntityState('gaudieri'); // base sightRange = 25
+  sightEntOff.x = 14.0; sightEntOff.z = 42.0; sightEntOff.mode = 'PATROL';
+  const darkPlayer = { code: 'DARK', alive: true, downed: false, hiding: false, invulnTimer: 0, x: 31.0, z: 42.0, noise: 0, flashlight: false };
+  ai.stepEntitiesAI({ entities: [sightEntOff], players: { DARK: darkPlayer }, doors: openDoors, dt: 0.05 });
+  assert.notStrictEqual(sightEntOff.mode, 'CHASE', 'Player with flashlight OFF at 17m should remain stealthy');
+
+  const sightEntOn = ai.createEntityState('gaudieri');
+  sightEntOn.x = 14.0; sightEntOn.z = 42.0; sightEntOn.mode = 'PATROL';
+  const litPlayer = { code: 'LIT', alive: true, downed: false, hiding: false, invulnTimer: 0, x: 41.0, z: 42.0, noise: 0, flashlight: true };
+  ai.stepEntitiesAI({ entities: [sightEntOn], players: { LIT: litPlayer }, doors: openDoors, dt: 0.05 });
+  assert.strictEqual(sightEntOn.mode, 'CHASE', 'Player with flashlight ON at 27m must be spotted and chased');
+
+  // Verify Zone-Themed Furniture placement, tabletop/shelf item surfaces & wall-mounted extinguisher/medkit slots
+  cfg.setActiveNightMap(3);
+  const classroomFurn = cfg.FURNITURE_SPOTS.filter((f) => f.zone === 'AULA VOTO=0');
+  const labFurn = cfg.FURNITURE_SPOTS.filter((f) => f.zone === 'LAB SCIENZE');
+  const partyFurn = cfg.FURNITURE_SPOTS.filter((f) => f.zone === 'SALA FESTE ZIO BENNI');
+  const extSlots = cfg.FURNITURE_SPOTS.filter((f) => f.kind === 'extinguisher_slot');
+  const medSlots = cfg.FURNITURE_SPOTS.filter((f) => f.kind === 'medkit_slot');
+  assert.ok(cfg.FURNITURE_SPOTS.length >= 45, `Night 3 must have rich furniture density (>=45), got ${cfg.FURNITURE_SPOTS.length}`);
+  assert.ok(classroomFurn.length >= 6 && classroomFurn.some((f) => f.kind === 'desk_chair') && classroomFurn.some((f) => f.kind === 'chalkboard'), 'AULA VOTO=0 must have structured desks & chalkboard');
+  assert.ok(labFurn.length >= 5 && labFurn.some((f) => f.kind === 'lab_bench'), 'LAB SCIENZE must contain lab benches');
+  assert.ok(partyFurn.length >= 5 && partyFurn.some((f) => f.kind === 'party_table' || f.kind === 'rug_table' || f.kind === 'dining_booth'), 'SALA FESTE ZIO BENNI must contain restaurant/party tables');
+  assert.ok(extSlots.length >= 4, `Map must mount wall fire extinguisher slots (>=4), got ${extSlots.length}`);
+  assert.ok(medSlots.length >= 2, `Map must mount wall first-aid cabinets (>=2), got ${medSlots.length}`);
+
+  // Every fire extinguisher must sit inside a wall slot (y >= 0.8), never floating in open space!
+  const mapExts = cfg.THROWABLE_SPOTS.filter((p) => p.type === 'extinguisher');
+  assert.ok(mapExts.length >= 4, 'Map must spawn fire extinguishers inside wall slots');
+  assert.ok(mapExts.every((e) => e.surface === 'wall_slot' && e.y >= 0.8), 'Every fire extinguisher must mount cleanly inside its wall slot');
+
+  // Bottles / monitors / cakes / books must spawn ON TOP of tables/desks/counters/benches (y > 0.45) AND floor items on floor (y === 0)
+  const elevatedThrowables = cfg.THROWABLE_SPOTS.filter((p) => p.surface !== 'wall_slot' && (p.y || 0) > 0.45);
+  const floorThrowables = cfg.THROWABLE_SPOTS.filter((p) => (p.y || 0) === 0);
+  assert.ok(elevatedThrowables.length >= 10, `Must have >=10 tabletop/desk/shelf throwables, got ${elevatedThrowables.length}`);
+  assert.ok(floorThrowables.length >= 10, `Must have >=10 realistic floor throwables (chairs/stools/crates/etc), got ${floorThrowables.length}`);
+  assert.ok(cfg.COFFEE_SPOTS.every((c) => (c.y || 0) > 0.4), 'Coffees must rest on real tables/counters/desks/benches');
+  assert.ok(cfg.MEDKIT_SPOTS.some((m) => m.surface === 'wall_slot' && (m.y || 0) >= 1.1), 'Medkits must mount inside wall first-aid cabinets');
+  assert.ok(cfg.BATTERY_SPOTS.every((b) => (b.y || 0) > 0.4), 'Batteries must rest on real desks/benches/shelves');
+
+  // Verify picking up an elevated/wall-slot prop and dropping it puts it cleanly on the floor (y = 0)
+  const propsCombatUrl = pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'props_combat.js')).href;
+  const pc = await import(propsCombatUrl);
+  const dropTestPlayer = { code: 'DROP1', alive: true, downed: false, hiding: false, x: 10, z: 10, heldPropId: null, heldPropType: null };
+  const dropTestState = {
+    props: {
+      wall_ext: { id: 'wall_ext', type: 'extinguisher', x: 10.5, y: 0.86, z: 10.2, surface: 'wall_slot', heldBy: null, broken: false },
+    },
+  };
+  const pickRes = pc.hostPickupOrDropProp(dropTestPlayer, dropTestState, 'wall_ext', () => {});
+  assert.strictEqual(pickRes.action, 'pickup');
+  const dropRes = pc.hostPickupOrDropProp(dropTestPlayer, dropTestState, null, () => {});
+  assert.strictEqual(dropRes.action, 'drop');
+  assert.strictEqual(dropTestState.props.wall_ext.y, 0, 'Dropped prop must rest cleanly on the floor (y=0)');
+  assert.strictEqual(dropTestState.props.wall_ext.surface, 'floor', 'Dropped prop surface must reset to floor');
+
+  // Verify thrown props shatter on furniture AND on other standing props (with id & chain shatter)
+  cfg.setActiveNightMap(1);
+  const targetFurn = cfg.FURNITURE_SPOTS[0];
+  const shatteredEvents = [];
+  const furnState = {
+    entities: [],
+    players: {},
+    doors: {},
+    props: {},
+    flyingProps: [
+      {
+        id: 'fp-furn-1',
+        type: 'glass_bottle',
+        ownerCode: 'TEST-1',
+        x: targetFurn.x - 1.1,
+        y: 0.7,
+        z: targetFurn.z,
+        vx: 14,
+        vy: 0,
+        vz: 0,
+        damage: 28,
+        stun: 1.5,
+        life: 2.0,
+      },
+    ],
+  };
+  pc.hostStepFlyingProps({
+    dt: 0.08,
+    roomSettings: { friendlyFire: false },
+    gameState: furnState,
+    isSolidAt: () => false,
+    emitEvent: () => {},
+    broadcastPropShatter: (ev) => shatteredEvents.push(ev),
+    broadcastRocketFx: () => {},
+    broadcastBlood: () => {},
+    sendFriendlyFireHit: () => {},
+    onSyncWorld: () => {},
+  });
+  assert.strictEqual(furnState.flyingProps.length, 0, 'Flying prop hitting furniture must be destroyed immediately');
+  assert.strictEqual(shatteredEvents.length, 1, 'Flying prop hitting furniture must emit shatter event');
+  assert.strictEqual(shatteredEvents[0].id, 'fp-furn-1', 'Shatter event must carry flying prop id');
+
+  const chainEvents = [];
+  let syncedWorld = false;
+  const chainState = {
+    entities: [],
+    players: {},
+    doors: {},
+    props: {
+      'prop-target': { id: 'prop-target', type: 'wooden_chair', x: 5.0, z: 5.0, broken: false, heldBy: null },
+    },
+    flyingProps: [
+      {
+        id: 'fp-chain-1',
+        type: 'fire_ext',
+        ownerCode: 'TEST-1',
+        x: 4.3,
+        y: 0.6,
+        z: 5.0,
+        vx: 15,
+        vy: 0,
+        vz: 0,
+        damage: 65,
+        stun: 2.5,
+        life: 2.0,
+      },
+    ],
+  };
+  pc.hostStepFlyingProps({
+    dt: 0.05,
+    roomSettings: { friendlyFire: false },
+    gameState: chainState,
+    isSolidAt: () => false,
+    emitEvent: () => {},
+    broadcastPropShatter: (ev) => chainEvents.push(ev),
+    broadcastRocketFx: () => {},
+    broadcastBlood: () => {},
+    sendFriendlyFireHit: () => {},
+    onSyncWorld: () => { syncedWorld = true; },
+  });
+  assert.strictEqual(chainState.flyingProps.length, 0, 'Flying prop hitting standing prop must shatter');
+  assert.strictEqual(chainState.props['prop-target'].broken, true, 'Standing prop hit by thrown object must chain-shatter');
+  assert.ok(chainEvents.length >= 2, 'Both thrown prop and struck prop must emit shatter effects');
+  assert.strictEqual(syncedWorld, true, 'Chain-shattering a standing prop must trigger world sync');
+
+  console.log('✓ Sound lure, 20-item armory, Night 1-5 maps, zone furniture, throwable physics, Giant Zio Benni & AI tests passed');
 }
 
 async function testMultiplayerServer() {
@@ -236,22 +591,42 @@ async function testMultiplayerServer() {
     assert.strictEqual(videoRangeRes.status, 206);
     assert.strictEqual(videoRangeRes.len, 1024);
 
-    // 2. Connect 3 clients
+    // 2. Connect 3 clients with unique nicknames & tokens + verify NICK_TAKEN rejection
     const host = await connectClient(port);
     const guest1 = await connectClient(port);
     const guest2 = await connectClient(port);
+    const imposter = await connectClient(port);
 
-    host.sendJson({ type: 'REGISTER', code: 'HOST-1001', name: 'Riccardo', skin: 'guard' });
-    await host.waitFor((m) => m.type === 'REGISTERED');
+    host.sendJson({
+      type: 'REGISTER',
+      token: 'tok-riccardo',
+      name: 'Riccardo',
+      skin: 'guard',
+      custom: { hat: 'unicorn', glasses: 'star', back: 'angel_wings', color: 'pink' },
+      clearedNights: [1, 2],
+    });
+    const hostReg = await host.waitFor((m) => m.type === 'REGISTERED');
+    assert.strictEqual(hostReg.code, 'RICCARDO');
     await host.waitFor((m) => m.type === 'LOBBY_STATE');
+    await host.waitFor((m) => m.type === 'SOCIAL_SYNC');
 
-    guest1.sendJson({ type: 'REGISTER', code: 'GUE1-2002', name: 'Marco', skin: 'tech' });
-    await guest1.waitFor((m) => m.type === 'REGISTERED');
+    // Duplicate unique nickname with different token MUST be rejected with NICK_TAKEN!
+    imposter.sendJson({ type: 'REGISTER', token: 'tok-other', name: 'riccardo', skin: 'guard' });
+    const takenMsg = await imposter.waitFor((m) => m.type === 'NICK_TAKEN');
+    assert.ok(takenMsg.reason, 'Duplicate nickname must be rejected with NICK_TAKEN');
+    imposter.close();
+
+    guest1.sendJson({ type: 'REGISTER', token: 'tok-marco', name: 'Marco', skin: 'tech', clearedNights: [1, 2] });
+    const g1Reg = await guest1.waitFor((m) => m.type === 'REGISTERED');
+    assert.strictEqual(g1Reg.code, 'MARCO');
     await guest1.waitFor((m) => m.type === 'LOBBY_STATE');
+    await guest1.waitFor((m) => m.type === 'SOCIAL_SYNC');
 
-    guest2.sendJson({ type: 'REGISTER', code: 'GUE2-3003', name: 'Luca', skin: 'swat' });
-    await guest2.waitFor((m) => m.type === 'REGISTERED');
+    guest2.sendJson({ type: 'REGISTER', token: 'tok-luca', name: 'Luca', skin: 'swat', clearedNights: [1] });
+    const g2Reg = await guest2.waitFor((m) => m.type === 'REGISTERED');
+    assert.strictEqual(g2Reg.code, 'LUCA');
     await guest2.waitFor((m) => m.type === 'LOBBY_STATE');
+    await guest2.waitFor((m) => m.type === 'SOCIAL_SYNC');
 
     // 3. Ping / Pong latency
     const ts = Date.now();
@@ -259,79 +634,191 @@ async function testMultiplayerServer() {
     const pong = await host.waitFor((m) => m.type === 'PONG');
     assert.strictEqual(pong.ts, ts);
 
-    // 4. Online presence check & public rooms list
-    host.sendJson({ type: 'CHECK_ONLINE', codes: ['GUE1-2002', 'OFFL-9999'] });
-    const onlineMsg = await host.waitFor((m) => m.type === 'ONLINE_STATUS');
-    assert.strictEqual(onlineMsg.statuses['GUE1-2002'].online, true);
-    assert.strictEqual(onlineMsg.statuses['OFFL-9999'].online, false);
+    // 4. Online list, friends-only invite block BEFORE friendship, and mutual Friend Request/Accept
+    host.sendJson({ type: 'LIST_ONLINE' });
+    const onlineList = await host.waitFor((m) => m.type === 'ONLINE_LIST');
+    assert.ok(onlineList.players.some((p) => p.code === 'MARCO'));
+
+    // Inviting non-friend MUST fail with INVITE_ERROR!
+    host.sendJson({ type: 'INVITE', toName: 'Marco' });
+    const invBlocked = await host.waitFor((m) => m.type === 'INVITE_ERROR');
+    assert.ok(invBlocked.reason, 'Cannot invite non-friend');
+
+    // Send Friend Request: must appear ONLY in incoming/outgoing requests, NOT in friends yet!
+    host.sendJson({ type: 'FRIEND_REQUEST', toName: 'Marco' });
+    const freq = await guest1.waitFor((m) => m.type === 'FRIEND_REQUEST');
+    assert.strictEqual(freq.fromCode, 'RICCARDO');
+    const hostPendingSync = await host.waitFor((m) => m.type === 'SOCIAL_SYNC' && m.outgoingRequests.length === 1);
+    assert.strictEqual(hostPendingSync.friends.length, 0, 'Must NOT be friends before acceptance');
+    const g1PendingSync = await guest1.waitFor((m) => m.type === 'SOCIAL_SYNC' && m.incomingRequests.length === 1);
+    assert.strictEqual(g1PendingSync.friends.length, 0, 'Target must NOT see sender as friend before acceptance');
+
+    // Accept Friend Request: BOTH become mutual friends!
+    guest1.sendJson({ type: 'FRIEND_ACCEPT', fromCode: 'RICCARDO' });
+    const facc = await host.waitFor((m) => m.type === 'FRIEND_ACCEPTED');
+    assert.strictEqual(facc.fromCode, 'MARCO');
+    const hostFriendSync = await host.waitFor((m) => m.type === 'SOCIAL_SYNC' && m.friends.some((f) => f.code === 'MARCO'));
+    const g1FriendSync = await guest1.waitFor((m) => m.type === 'SOCIAL_SYNC' && m.friends.some((f) => f.code === 'RICCARDO'));
+    assert.strictEqual(hostFriendSync.friends.length, 1);
+    assert.strictEqual(g1FriendSync.friends.length, 1);
+
+    // Also make Marco & Luca friends so we can test Guest inviting their own friend into Host's room!
+    guest1.sendJson({ type: 'FRIEND_REQUEST', toName: 'Luca' });
+    await guest2.waitFor((m) => m.type === 'FRIEND_REQUEST');
+    guest2.sendJson({ type: 'FRIEND_ACCEPT', fromCode: 'MARCO' });
+    await guest1.waitFor((m) => m.type === 'SOCIAL_SYNC' && m.friends.some((f) => f.code === 'LUCA'));
 
     guest1.sendJson({ type: 'LIST_ROOMS' });
     const roomsMsg = await guest1.waitFor((m) => m.type === 'ROOMS_LIST');
-    assert.ok(roomsMsg.rooms.some((r) => r.roomId === 'HOST-1001'));
+    assert.ok(roomsMsg.rooms.some((r) => r.roomId === 'RICCARDO' && r.max === 8));
 
-    // 5. Invite & Join room
-    host.sendJson({ type: 'INVITE', toCode: 'GUE1-2002', hostCode: 'HOST-1001' });
+    // 5. Host invites friend Marco -> Marco joins -> Guest Marco invites his friend Luca into Riccardo's room!
+    host.sendJson({ type: 'INVITE', toName: 'Marco' });
     const inviteMsg = await guest1.waitFor((m) => m.type === 'INVITE');
-    assert.strictEqual(inviteMsg.hostCode, 'HOST-1001');
+    assert.strictEqual(inviteMsg.roomId, 'RICCARDO');
+    const g1InvSync = await guest1.waitFor((m) => m.type === 'SOCIAL_SYNC' && m.pendingInvites.length === 1);
+    assert.strictEqual(g1InvSync.pendingInvites[0].roomId, 'RICCARDO');
 
-    guest1.sendJson({ type: 'JOIN_ROOM', roomId: 'HOST-1001' });
-    guest2.sendJson({ type: 'JOIN_ROOM', roomId: 'HOST-1001' });
+    guest1.sendJson({ type: 'JOIN_ROOM', roomId: 'RICCARDO' });
+    await host.waitFor((m) => m.type === 'LOBBY_STATE' && m.members.length === 2);
+
+    // Guest (non-host!) invites their friend Luca into the current lobby
+    guest1.sendJson({ type: 'INVITE', toName: 'Luca' });
+    const guestInv = await guest2.waitFor((m) => m.type === 'INVITE');
+    assert.strictEqual(guestInv.fromCode, 'MARCO');
+    assert.strictEqual(guestInv.roomId, 'RICCARDO');
+
+    guest2.sendJson({ type: 'JOIN_ROOM', roomId: 'RICCARDO' });
     const hostLobby = await host.waitFor((m) => m.type === 'LOBBY_STATE' && m.members.length === 3);
     assert.strictEqual(hostLobby.members.length, 3);
+    assert.strictEqual(hostLobby.members[0].custom.hat, 'unicorn');
+    assert.strictEqual(hostLobby.members[0].custom.back, 'angel_wings');
 
-    // 6. Ready toggle, skin change, night settings
+    // 5b. Host Role Transfer (and transfer back so Riccardo hosts the match)
+    host.sendJson({ type: 'TRANSFER_HOST', toCode: 'MARCO' });
+    const xfer1 = await guest1.waitFor((m) => m.type === 'HOST_TRANSFERRED');
+    assert.strictEqual(xfer1.newHostCode, 'MARCO');
+    const newHostLobby = await guest1.waitFor((m) => m.type === 'LOBBY_STATE' && m.hostCode === 'MARCO');
+    assert.strictEqual(newHostLobby.hostCode, 'MARCO');
+    guest1.sendJson({ type: 'TRANSFER_HOST', toCode: 'RICCARDO' });
+    await host.waitFor((m) => m.type === 'LOBBY_STATE' && m.hostCode === 'RICCARDO');
+
+    // 6. Ready toggle, difficulty, friendlyFire, night settings & 30s Draft relay
     guest1.sendJson({ type: 'TOGGLE_READY', ready: true });
-    const readyState = await host.waitFor((m) => m.type === 'LOBBY_STATE' && m.members.find((x) => x.code === 'GUE1-2002').ready);
+    const readyState = await host.waitFor((m) => m.type === 'LOBBY_STATE' && m.members.find((x) => x.code === 'MARCO').ready);
     assert.ok(readyState);
 
-    host.sendJson({ type: 'SET_SETTINGS', night: 3, activeEntities: ['gaudieri', 'votozero', 'diva'] });
-    const setState = await guest1.waitFor((m) => m.type === 'LOBBY_STATE' && m.settings.night === 3);
+    host.sendJson({
+      type: 'SET_SETTINGS',
+      night: 3,
+      difficulty: 'hard',
+      friendlyFire: true,
+      activeEntities: ['gaudieri', 'votozero', 'diva'],
+    });
+    const setState = await guest1.waitFor((m) => m.type === 'LOBBY_STATE' && m.settings.night === 3 && m.settings.difficulty === 'hard');
     assert.deepStrictEqual(setState.settings.activeEntities, ['gaudieri', 'votozero', 'diva']);
+    assert.strictEqual(setState.settings.friendlyFire, true);
 
-    // 7. Start game & gameplay relays (including fast tick, combat, blood, pickups)
+    host.sendJson({ type: 'DRAFT_START', seconds: 30, settings: setState.settings });
+    const draftMsg = await guest1.waitFor((m) => m.type === 'DRAFT_START');
+    assert.strictEqual(draftMsg.seconds, 30);
+    guest1.sendJson({ type: 'DRAFT_READY' });
+    const draftRdy = await host.waitFor((m) => m.type === 'DRAFT_READY' && m.code === 'MARCO');
+    assert.strictEqual(draftRdy.code, 'MARCO');
+
+    // 7. Start game & gameplay relays (including throwable props, rockets, friendly fire, pickups)
     host.sendJson({ type: 'START_GAME', initState: { keys: {}, doors: {}, players: {} } });
     const startG1 = await guest1.waitFor((m) => m.type === 'START_GAME');
     const startG2 = await guest2.waitFor((m) => m.type === 'START_GAME');
     assert.strictEqual(startG1.settings.night, 3);
     assert.strictEqual(startG2.settings.night, 3);
 
-    guest1.sendJson({ type: 'PLAYER_MOVE', x: 12.5, z: 14.0, yaw: 0.4, flashlight: true, weapon: 'shotgun' });
-    const moveMsg = await host.waitFor((m) => m.type === 'PLAYER_MOVE' && m.code === 'GUE1-2002');
+    guest1.sendJson({ type: 'PLAYER_MOVE', x: 12.5, z: 14.0, yaw: 0.4, pitch: -0.1, flashOn: true });
+    const moveMsg = await host.waitFor((m) => m.type === 'PLAYER_MOVE' && m.code === 'MARCO');
     assert.strictEqual(moveMsg.x, 12.5);
-    assert.strictEqual(moveMsg.weapon, 'shotgun');
 
-    guest2.sendJson({ type: 'WEAPON_FIRE', weapon: 'shotgun', origin: { x: 10, y: 1.5, z: 10 }, dir: { x: 1, y: 0, z: 0 } });
-    const fireMsg = await host.waitFor((m) => m.type === 'WEAPON_FIRE' && m.code === 'GUE2-3003');
-    assert.strictEqual(fireMsg.weapon, 'shotgun');
+    guest2.sendJson({ type: 'THROW_PROP', ox: 10, oy: 1.5, oz: 10, dx: 1, dy: 0.2, dz: 0 });
+    const throwMsg = await host.waitFor((m) => m.type === 'THROW_PROP' && m.code === 'LUCA');
+    assert.strictEqual(throwMsg.ox, 10);
 
-    guest2.sendJson({ type: 'FUSE_PROGRESS', fuseId: 'f0' });
-    const fuseMsg = await host.waitFor((m) => m.type === 'FUSE_PROGRESS' && m.code === 'GUE2-3003');
-    assert.strictEqual(fuseMsg.fuseId, 'f0');
+    host.sendJson({ type: 'ROCKET_FX', x: 20, z: 20, radius: 7.6 });
+    const rktMsg = await guest1.waitFor((m) => m.type === 'ROCKET_FX');
+    assert.strictEqual(rktMsg.radius, 7.6);
 
-    host.sendJson({ type: 'FAST_TICK', tick: 7, players: {}, entities: [] });
-    const fastG1 = await guest1.waitFor((m) => m.type === 'FAST_TICK');
-    assert.strictEqual(fastG1.tick, 7);
+    host.sendJson({ type: 'FRIENDLY_FIRE_HIT', targetCode: 'MARCO', attackerName: 'Luca', damage: 28, hp: 72 });
+    const ffMsg = await guest1.waitFor((m) => m.type === 'FRIENDLY_FIRE_HIT');
+    assert.strictEqual(ffMsg.hp, 72);
 
-    host.sendJson({ type: 'BLOOD_EVENT', x: 20, y: 1.2, z: 20, count: 14, color: 'blood' });
-    const bloodG1 = await guest1.waitFor((m) => m.type === 'BLOOD_EVENT');
-    assert.strictEqual(bloodG1.count, 14);
+    guest1.sendJson({ type: 'SELF_REVIVE' });
+    const srMsg = await host.waitFor((m) => m.type === 'SELF_REVIVE' && m.code === 'MARCO');
+    assert.strictEqual(srMsg.code, 'MARCO');
 
-    host.sendJson({ type: 'GIVE_AMMO', targetCode: 'GUE1-2002', shotgun: 4, taser: 2, traps: 1 });
-    const ammoG1 = await guest1.waitFor((m) => m.type === 'GIVE_AMMO');
-    assert.strictEqual(ammoG1.shotgun, 4);
+    // 7b. Squad Chat echo with msgId (sender must also receive their own message)
+    guest1.sendJson({ type: 'LOBBY_CHAT', msgId: 'chat-test-1', text: 'Ciao squadra!' });
+    const chatEchoSelf = await guest1.waitFor((m) => m.type === 'LOBBY_CHAT' && m.msgId === 'chat-test-1');
+    const chatHost = await host.waitFor((m) => m.type === 'LOBBY_CHAT' && m.msgId === 'chat-test-1');
+    assert.strictEqual(chatEchoSelf.text, 'Ciao squadra!');
+    assert.strictEqual(chatHost.fromCode, 'MARCO');
 
-    host.sendJson({ type: 'PLAYER_HIT', targetCode: 'GUE1-2002', damage: 50, hp: 50, entityId: 'gaudieri' });
-    const hitG1 = await guest1.waitFor((m) => m.type === 'PLAYER_HIT');
-    assert.strictEqual(hitG1.hp, 50);
+    // 7c. Fortnite-style Leave-Match-to-Lobby, READY_BLOCKED, and Spectate-Only flow
+    guest1.sendJson({ type: 'LEAVE_MATCH_TO_LOBBY' });
+    const leftMatchLobby = await guest1.waitFor(
+      (m) => m.type === 'LOBBY_STATE' && m.state === 'playing' && m.members.find((x) => x.code === 'MARCO')?.inMatch === false
+    );
+    assert.strictEqual(leftMatchLobby.members.find((x) => x.code === 'RICCARDO').inMatch, true, 'Host must remain marked IN PARTITA');
+    assert.strictEqual(leftMatchLobby.members.find((x) => x.code === 'MARCO').inMatch, false, 'Returning guest must be in lobby');
+    const hostNotif = await host.waitFor((m) => m.type === 'PLAYER_LEFT_MATCH' && m.code === 'MARCO');
+    assert.strictEqual(hostNotif.code, 'MARCO');
 
-    // 8. Graceful guest disconnect
+    // Guest cannot toggle ready while squad is in match
+    guest1.sendJson({ type: 'TOGGLE_READY', ready: true });
+    const blocked = await guest1.waitFor((m) => m.type === 'READY_BLOCKED');
+    assert.ok(blocked.reason, 'Ready toggle must be rejected with READY_BLOCKED while match is active');
+
+    // Guest can spectate active match
+    guest1.sendJson({ type: 'SPECTATE_MATCH' });
+    const specReq = await host.waitFor((m) => m.type === 'SPECTATE_REQUEST' && m.code === 'MARCO');
+    assert.strictEqual(specReq.code, 'MARCO');
+    host.sendJson({ type: 'SPECTATE_SYNC', targetCode: 'MARCO', initState: { night: 3, keys: {}, doors: {}, players: {} }, settings: setState.settings });
+    const specSync = await guest1.waitFor((m) => m.type === 'SPECTATE_SYNC');
+    assert.strictEqual(specSync.initState.night, 3);
+    const specLobby = await guest1.waitFor(
+      (m) => m.type === 'LOBBY_STATE' && m.members.find((x) => x.code === 'MARCO')?.inMatch === true
+    );
+    assert.ok(specLobby);
+
+    // Host ending match unlocks lobby for everyone
+    host.sendJson({ type: 'MATCH_END', won: true, reason: 'Turno finito' });
+    const unlockedLobby = await guest1.waitFor((m) => m.type === 'LOBBY_STATE' && m.state === 'lobby');
+    assert.ok(unlockedLobby.members.every((m) => m.inMatch === false), 'All members must leave IN PARTITA state on MATCH_END');
+
+    // 8. Verify 8-player Lobby Capacity (add 5 more players -> 8 total, then 9th gets JOIN_REJECTED)
+    const extraClients = [];
+    for (let i = 4; i <= 8; i++) {
+      const c = await connectClient(port);
+      extraClients.push(c);
+      c.sendJson({ type: 'REGISTER', token: `tok-p${i}`, name: `Player${i}`, skin: 'guard' });
+      await c.waitFor((m) => m.type === 'REGISTERED');
+      c.sendJson({ type: 'JOIN_ROOM', roomId: 'RICCARDO' });
+      await host.waitFor((m) => m.type === 'LOBBY_STATE' && m.members.length === i);
+    }
+    const ninth = await connectClient(port);
+    ninth.sendJson({ type: 'REGISTER', token: 'tok-p9', name: 'Player9', skin: 'guard' });
+    await ninth.waitFor((m) => m.type === 'REGISTERED');
+    ninth.sendJson({ type: 'JOIN_ROOM', roomId: 'RICCARDO' });
+    const rej9 = await ninth.waitFor((m) => m.type === 'JOIN_REJECTED');
+    assert.ok(rej9.reason.includes('8'), '9th player must be rejected because max lobby size is 8');
+    ninth.close();
+    for (const c of extraClients) c.close();
+
+    // 9. Graceful guest disconnect
     guest2.close();
-    const leftMsg = await host.waitFor((m) => m.type === 'PLAYER_LEFT' && m.code === 'GUE2-3003');
-    assert.strictEqual(leftMsg.code, 'GUE2-3003');
+    const leftMsg = await host.waitFor((m) => m.type === 'PLAYER_LEFT' && m.code === 'LUCA');
+    assert.strictEqual(leftMsg.code, 'LUCA');
 
     host.close();
     guest1.close();
-    console.log('✓ WebSocket multiplayer, combat relay & HTTP range server tests passed');
+    console.log('✓ Unique nicknames, mutual friends, friends-only guest invites, host transfer, 8-player lobby, Fortnite leave/spectate & draft tests passed');
   } finally {
     await srv.close();
   }

@@ -1,6 +1,5 @@
 import {
   CHARGE_STATION,
-  ENTITIES,
   MAP_COLS,
   MAP_ROWS,
   RAW_MAP,
@@ -23,7 +22,7 @@ export class TacticalMinimap {
 
   toggleExpand() {
     this.expanded = !this.expanded;
-    const size = this.expanded ? 310 : 188;
+    const size = this.expanded ? 330 : 196;
     this.canvas.width = size;
     this.canvas.height = size;
     this.canvas.style.width = `${size}px`;
@@ -34,6 +33,7 @@ export class TacticalMinimap {
     const g = worldToGrid(x, z);
     for (let dr = -radiusTiles; dr <= radiusTiles; dr++) {
       for (let dc = -radiusTiles; dc <= radiusTiles; dc++) {
+        if (dr * dr + dc * dc > radiusTiles * radiusTiles + 1) continue;
         const r = g.row + dr;
         const c = g.col + dc;
         if (r >= 0 && r < MAP_ROWS && c >= 0 && c < MAP_COLS) {
@@ -43,6 +43,8 @@ export class TacticalMinimap {
     }
   }
 
+  // Note: Animatronics are INTENTIONALLY NEVER drawn on the minimap!
+  // Only discovered fog-of-war tiles (revealed by you OR teammates), doors, medkits, fuses, keys & squad!
   render({
     now,
     localPlayer,
@@ -55,54 +57,57 @@ export class TacticalMinimap {
     medkits,
     traps,
     decoys,
-    entities,
     pings,
-    radarPingMap,
   }) {
     const ctx = this.ctx;
     const w = this.canvas.width;
     const h = this.canvas.height;
-    const cell = w / MAP_COLS;
+    const cellX = w / MAP_COLS;
+    const cellY = h / MAP_ROWS;
 
-    this.revealAround(localPlayer.x, localPlayer.z, 2);
-
-    ctx.fillStyle = '#040a0e';
-    ctx.fillRect(0, 0, w, h);
-
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
-    ctx.lineWidth = 1;
-    for (let i = 0; i <= MAP_COLS; i++) {
-      const p = i * cell;
-      ctx.beginPath();
-      ctx.moveTo(p, 0);
-      ctx.lineTo(p, h);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(0, p);
-      ctx.lineTo(w, p);
-      ctx.stroke();
+    // Reveal around local player AND all living teammates (shared squad exploration!)
+    if (localPlayer.alive) {
+      this.revealAround(localPlayer.x, localPlayer.z, 2);
+    }
+    if (players) {
+      for (const p of Object.values(players)) {
+        if (p.alive) {
+          this.revealAround(p.x, p.z, 2);
+        }
+      }
     }
 
+    // Pitch-black Fog of War background
+    ctx.fillStyle = '#03060a';
+    ctx.fillRect(0, 0, w, h);
+
+    // Render ONLY discovered tiles (undiscovered tiles stay hidden in Fog of War!)
     for (let r = 0; r < MAP_ROWS; r++) {
       for (let c = 0; c < MAP_COLS; c++) {
-        const ch = RAW_MAP[r][c];
         const vis = this.explored.has(`${c},${r}`);
-        const x = c * cell;
-        const y = r * cell;
+        if (!vis) continue;
+        const ch = RAW_MAP[r][c];
+        const x = c * cellX;
+        const y = r * cellY;
 
         if (ch === '#') {
-          ctx.fillStyle = vis ? '#1e293b' : '#0b121b';
-          ctx.fillRect(x, y, cell, cell);
-          if (vis) {
-            ctx.strokeStyle = '#334155';
-            ctx.lineWidth = 0.8;
-            ctx.strokeRect(x, y, cell, cell);
-          }
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(x, y, cellX + 0.4, cellY + 0.4);
+          ctx.strokeStyle = '#334155';
+          ctx.lineWidth = 0.7;
+          ctx.strokeRect(x, y, cellX, cellY);
         } else if (ch === 'V') {
-          ctx.fillStyle = vis ? '#0c4a6e' : '#082032';
-          ctx.fillRect(x + 1.5, y + 1.5, cell - 3, cell - 3);
-        } else if (ch === 'R' || ch === 'B' || ch === 'E') {
-          const d = doors[ch];
+          ctx.fillStyle = '#0c4a6e';
+          ctx.fillRect(x + 1, y + 1, cellX - 2, cellY - 2);
+        } else if (ch === 'a') {
+          // Narrow alley (giant-proof shortcut!)
+          ctx.fillStyle = 'rgba(250, 204, 21, 0.28)';
+          ctx.fillRect(x, y, cellX, cellY);
+          ctx.strokeStyle = '#facc15';
+          ctx.lineWidth = 0.8;
+          ctx.strokeRect(x + 1, y + 1, cellX - 2, cellY - 2);
+        } else if (ch === 'R' || ch === 'B' || ch === 'G' || ch === 'E') {
+          const d = doors && doors[ch];
           const unlocked = d && d.unlocked;
           ctx.fillStyle = unlocked
             ? '#22c55e'
@@ -110,35 +115,57 @@ export class TacticalMinimap {
               ? '#ef4444'
               : ch === 'B'
                 ? '#3b82f6'
-                : '#f59e0b';
-          ctx.fillRect(x + 0.5, y + 0.5, cell - 1, cell - 1);
-        } else if (vis) {
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
-          ctx.fillRect(x, y, cell, cell);
+                : ch === 'G'
+                  ? '#a855f7'
+                  : '#f59e0b';
+          ctx.fillRect(x + 0.5, y + 0.5, cellX - 1, cellY - 1);
+        } else {
+          ctx.fillStyle = 'rgba(20, 32, 52, 0.78)';
+          ctx.fillRect(x, y, cellX + 0.3, cellY + 0.3);
         }
       }
     }
 
+    // Subtle discovered zone labels
     ctx.font = this.expanded ? 'bold 9px monospace' : 'bold 7px monospace';
     ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.72)';
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.76)';
     for (const z of ZONES) {
-      if (this.expanded || this.explored.has(`${Math.floor(z.col)},${Math.floor(z.row)}`)) {
-        ctx.fillText(z.name, (z.col + 0.5) * cell, (z.row + 0.5) * cell);
+      const zc = Math.floor(z.col);
+      const zr = Math.floor(z.row);
+      if (this.explored.has(`${zc},${zr}`)) {
+        ctx.fillText(z.name, (z.col + 0.5) * cellX, (z.row + 0.5) * cellY);
       }
     }
 
-    // Battery Recharger
-    const cx = (CHARGE_STATION.x / TILE_SIZE) * cell;
-    const cz = (CHARGE_STATION.z / TILE_SIZE) * cell;
-    ctx.fillStyle = '#22c55e';
-    ctx.fillRect(cx - 2.5, cz - 2.5, 5, 5);
+    // Doors are always marked clearly once discovered (and Exit/Doors show pulsing outline when discovered)
+    if (doors) {
+      for (const [dKey, dObj] of Object.entries(doors)) {
+        if (!this.explored.has(`${dObj.col},${dObj.row}`)) continue;
+        const dx = (dObj.col + 0.5) * cellX;
+        const dz = (dObj.row + 0.5) * cellY;
+        ctx.strokeStyle = dObj.unlocked ? '#4ade80' : '#ffffff';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(dx - cellX * 0.45, dz - cellY * 0.45, cellX * 0.9, cellY * 0.9);
+      }
+    }
 
-    // Circuit Breakers / Fuses
+    // Battery Recharger (if discovered)
+    const cg = worldToGrid(CHARGE_STATION.x, CHARGE_STATION.z);
+    if (this.explored.has(`${cg.col},${cg.row}`)) {
+      const cx = (CHARGE_STATION.x / TILE_SIZE) * cellX;
+      const cz = (CHARGE_STATION.z / TILE_SIZE) * cellY;
+      ctx.fillStyle = '#22c55e';
+      ctx.fillRect(cx - 2.5, cz - 2.5, 5, 5);
+    }
+
+    // Circuit Breakers / Fuses (only in discovered areas)
     if (fuses) {
       for (const f of Object.values(fuses)) {
-        const fx = (f.x / TILE_SIZE) * cell;
-        const fz = (f.z / TILE_SIZE) * cell;
+        const fg = worldToGrid(f.x, f.z);
+        if (!this.explored.has(`${fg.col},${fg.row}`)) continue;
+        const fx = (f.x / TILE_SIZE) * cellX;
+        const fz = (f.z / TILE_SIZE) * cellY;
         ctx.fillStyle = f.fixed ? '#4ade80' : '#f97316';
         ctx.beginPath();
         ctx.arc(fx, fz, 3.2, 0, Math.PI * 2);
@@ -146,77 +173,80 @@ export class TacticalMinimap {
       }
     }
 
-    // Ammo crates & Medikits (when explored)
+    // Medkits (clearly shown with red cross in discovered areas)
+    if (medkits) {
+      for (const m of medkits) {
+        if (!m.available) continue;
+        const mg = worldToGrid(m.x, m.z);
+        if (!this.explored.has(`${mg.col},${mg.row}`)) continue;
+        const mx = (m.x / TILE_SIZE) * cellX;
+        const mz = (m.z / TILE_SIZE) * cellY;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(mx - 3.6, mz - 3.6, 7.2, 7.2);
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(mx - 2.8, mz - 1, 5.6, 2);
+        ctx.fillRect(mx - 1, mz - 2.8, 2, 5.6);
+      }
+    }
+
+    // Ammo crates (when discovered)
     if (ammos) {
       ctx.fillStyle = '#facc15';
       for (const a of ammos) {
         if (!a.available) continue;
         const ag = worldToGrid(a.x, a.z);
         if (!this.explored.has(`${ag.col},${ag.row}`)) continue;
-        ctx.fillRect((a.x / TILE_SIZE) * cell - 2.2, (a.z / TILE_SIZE) * cell - 2.2, 4.4, 4.4);
-      }
-    }
-    if (medkits) {
-      ctx.fillStyle = '#ef4444';
-      for (const m of medkits) {
-        if (!m.available) continue;
-        const mg = worldToGrid(m.x, m.z);
-        if (!this.explored.has(`${mg.col},${mg.row}`)) continue;
-        const mx = (m.x / TILE_SIZE) * cell;
-        const mz = (m.z / TILE_SIZE) * cell;
-        ctx.fillRect(mx - 3, mz - 1, 6, 2);
-        ctx.fillRect(mx - 1, mz - 3, 2, 6);
+        ctx.fillRect((a.x / TILE_SIZE) * cellX - 2.1, (a.z / TILE_SIZE) * cellY - 2.1, 4.2, 4.2);
       }
     }
 
     // Placed Shock Traps
     if (traps) {
       for (const t of Object.values(traps)) {
-        const tx = (t.x / TILE_SIZE) * cell;
-        const tz = (t.z / TILE_SIZE) * cell;
+        const tg = worldToGrid(t.x, t.z);
+        if (!this.explored.has(`${tg.col},${tg.row}`)) continue;
+        const tx = (t.x / TILE_SIZE) * cellX;
+        const tz = (t.z / TILE_SIZE) * cellY;
         ctx.strokeStyle = t.triggered ? '#38bdf8' : '#facc15';
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.moveTo(tx, tz - 3.5);
-        ctx.lineTo(tx + 3.5, tz);
-        ctx.lineTo(tx, tz + 3.5);
-        ctx.lineTo(tx - 3.5, tz);
+        ctx.moveTo(tx, tz - 3.2);
+        ctx.lineTo(tx + 3.2, tz);
+        ctx.lineTo(tx, tz + 3.2);
+        ctx.lineTo(tx - 3.2, tz);
         ctx.closePath();
         ctx.stroke();
       }
     }
 
-    // Active Acoustic Decoys / Lures (pulsing golden rings!)
+    // Active Acoustic Decoys
     if (decoys) {
       for (const dec of decoys) {
         const age = (now - dec.createdAt) / 1000;
-        if (age > 8.5) continue;
-        const dx = (dec.x / TILE_SIZE) * cell;
-        const dz = (dec.z / TILE_SIZE) * cell;
+        if (age > 10.5) continue;
+        const dx = (dec.x / TILE_SIZE) * cellX;
+        const dz = (dec.z / TILE_SIZE) * cellY;
         const pulse = (age * 2.2) % 1;
         ctx.strokeStyle = `rgba(250, 204, 21, ${1 - pulse})`;
-        ctx.lineWidth = 1.8;
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(dx, dz, 3 + pulse * 14, 0, Math.PI * 2);
+        ctx.arc(dx, dz, 3 + pulse * 12, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.fillStyle = '#facc15';
-        ctx.beginPath();
-        ctx.arc(dx, dz, 2.5, 0, Math.PI * 2);
-        ctx.fill();
       }
     }
 
-    // Keys
+    // Keys (only in discovered areas)
     if (keys) {
       for (const k of Object.values(keys)) {
         if (k.collected) continue;
         const kg = worldToGrid(k.x, k.z);
         if (!this.explored.has(`${kg.col},${kg.row}`)) continue;
-        const kx = (k.x / TILE_SIZE) * cell;
-        const kz = (k.z / TILE_SIZE) * cell;
-        ctx.fillStyle = k.id === 'red' ? '#ff4444' : k.id === 'blue' ? '#60a5fa' : '#facc15';
+        const kx = (k.x / TILE_SIZE) * cellX;
+        const kz = (k.z / TILE_SIZE) * cellY;
+        ctx.fillStyle =
+          k.id === 'red' ? '#ff4444' : k.id === 'blue' ? '#60a5fa' : k.id === 'green' ? '#c084fc' : '#facc15';
         ctx.beginPath();
-        ctx.arc(kx, kz, 3.5, 0, Math.PI * 2);
+        ctx.arc(kx, kz, 3.6, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -226,8 +256,8 @@ export class TacticalMinimap {
       for (const ping of pings) {
         const age = (now - ping.createdAt) / 1000;
         if (age > 8) continue;
-        const px = (ping.x / TILE_SIZE) * cell;
-        const pz = (ping.z / TILE_SIZE) * cell;
+        const px = (ping.x / TILE_SIZE) * cellX;
+        const pz = (ping.z / TILE_SIZE) * cellY;
         const pulse = (age * 2) % 1;
         ctx.strokeStyle = `rgba(56, 189, 248, ${1 - pulse})`;
         ctx.lineWidth = 1.6;
@@ -237,80 +267,35 @@ export class TacticalMinimap {
       }
     }
 
-    // Motion sensor pings for Calvanico entities within 28m
-    let closestEnemyDist = Infinity;
-    if (entities) {
-      for (const ent of entities) {
-        const d = Math.hypot(ent.x - localPlayer.x, ent.z - localPlayer.z);
-        if (ent.mode !== 'KO' && d < closestEnemyDist) closestEnemyDist = d;
-        const pingData = radarPingMap.get(ent.id);
-        if (!pingData || d > 28) continue;
-        const age = (now - pingData.time) / 1000;
-        if (age < 1.35) {
-          const ax = (pingData.x / TILE_SIZE) * cell;
-          const az = (pingData.z / TILE_SIZE) * cell;
-          const alpha = Math.max(0, 1 - age / 1.35);
-          const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
-          const col =
-            ent.mode === 'KO'
-              ? '#94a3b8'
-              : ent.mode === 'LURED'
-                ? '#facc15'
-                : ent.mode === 'TRAPPED'
-                  ? '#38bdf8'
-                  : spec.cssColor;
-          ctx.strokeStyle = col;
-          ctx.globalAlpha = alpha;
-          ctx.lineWidth = 1.6;
-          ctx.beginPath();
-          ctx.arc(ax, az, 3 + age * 8.5, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.fillStyle = col;
-          ctx.beginPath();
-          ctx.arc(ax, az, 3, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.globalAlpha = 1;
-        }
-      }
-    }
-
     // Teammates
     if (players) {
       for (const p of Object.values(players)) {
         if (!p.alive || p.code === localCode) continue;
-        const px = (p.x / TILE_SIZE) * cell;
-        const pz = (p.z / TILE_SIZE) * cell;
+        const px = (p.x / TILE_SIZE) * cellX;
+        const pz = (p.z / TILE_SIZE) * cellY;
         ctx.fillStyle = p.downed ? '#fb923c' : p.hiding ? '#38bdf8' : '#4ade80';
         ctx.beginPath();
-        ctx.arc(px, pz, 3.6, 0, Math.PI * 2);
+        ctx.arc(px, pz, 3.5, 0, Math.PI * 2);
         ctx.fill();
       }
     }
 
     // Local Player Arrow + Vision Cone
     if (localPlayer.alive) {
-      const lx = (localPlayer.x / TILE_SIZE) * cell;
-      const lz = (localPlayer.z / TILE_SIZE) * cell;
+      const lx = (localPlayer.x / TILE_SIZE) * cellX;
+      const lz = (localPlayer.z / TILE_SIZE) * cellY;
       const dirAngle = Math.atan2(-Math.cos(localPlayer.yaw), -Math.sin(localPlayer.yaw));
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
       ctx.beginPath();
       ctx.moveTo(lx, lz);
-      ctx.arc(lx, lz, 18, dirAngle - 0.42, dirAngle + 0.42);
+      ctx.arc(lx, lz, 16, dirAngle - 0.42, dirAngle + 0.42);
       ctx.closePath();
       ctx.fill();
 
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(lx, lz, 3.8, 0, Math.PI * 2);
+      ctx.arc(lx, lz, 3.6, 0, Math.PI * 2);
       ctx.fill();
-    }
-
-    if (closestEnemyDist < 7.5) {
-      const staticCount = Math.floor(((7.5 - closestEnemyDist) / 7.5) * 45);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-      for (let i = 0; i < staticCount; i++) {
-        ctx.fillRect(Math.random() * w, Math.random() * h, 6 + Math.random() * 14, 1.5);
-      }
     }
   }
 }

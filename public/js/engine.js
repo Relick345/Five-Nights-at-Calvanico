@@ -9,34 +9,67 @@ import {
   CCTV_CAMERAS,
   CHARGE_STATION,
   ENTITY_ORDER,
+  FURNITURE_SPOTS,
   LOCKERS,
   MAP_COLS,
   MAP_ROWS,
   RAW_MAP,
   TILE_SIZE,
+  isVentNorthSouth,
 } from './config.js';
 import {
   buildBlenderGuard,
   buildCalvanicoEntity,
   createAmmoPickup,
   createArcadeMachine,
+  createAreaRug,
+  createAutoShotgunViewmodel,
+  createBatViewmodel,
   createBlastDoor,
+  createBookshelf,
+  createBowViewmodel,
+  createChalkboard,
   createCoffeePickup,
+  createConsumableViewmodel,
+  createCrowbarViewmodel,
+  createDaggerViewmodel,
+  createDecoyViewmodel,
+  createDiningBooth,
+  createDoubleBarrelViewmodel,
+  createEMPViewmodel,
+  createExplosionMesh,
+  createExtinguisherWallSlot,
+  createFilingCabinet,
+  createFlashbangBlastMesh,
+  createFlashbangViewmodel,
   createFlashlightViewmodel,
   createFusePanel,
+  createHallBench,
   createKeyPickup,
+  createKnucklesViewmodel,
   createLabBench,
   createLockerMesh,
   createMedkitPickup,
+  createMedkitWallSlot,
+  createNarrowAlleyArch,
+  createPartyChair,
   createPartyTable,
+  createPottedPlant,
+  createRPGViewmodel,
+  createRestaurantCounter,
+  createSMGViewmodel,
   createSchoolDesk,
   createSecurityCameraProp,
   createSecurityDesk,
   createShockTrapMesh,
   createShotgunViewmodel,
+  createStorageShelf,
   createTaserViewmodel,
+  createTeacherDesk,
+  createThrowablePropMesh,
   createThrownDecoyMesh,
   createTrapViewmodel,
+  createVendingMachine,
   createVentTile,
 } from './models.js';
 
@@ -73,33 +106,35 @@ const HorrorCinematicShader = {
 
     void main() {
       vec2 uv = vUv;
-      float chaos = clamp(uDanger * 0.65 + uSanity + uJumpscare * 1.45, 0.0, 1.6);
+      float chaos = clamp(uDanger * 0.65 + uSanity + uJumpscare * 1.65, 0.0, 1.8);
 
-      float tearBand = smoothstep(0.0, 0.06, abs(sin(uv.y * 14.0 - uTime * 3.8)));
-      float tearShift = (hash12(vec2(floor(uv.y * 140.0), floor(uTime * 18.0))) - 0.5) * 0.022 * chaos * (1.0 - tearBand);
+      float tearBand = smoothstep(0.0, 0.06, abs(sin(uv.y * 14.0 - uTime * 4.2)));
+      float tearShift = (hash12(vec2(floor(uv.y * 140.0), floor(uTime * 20.0))) - 0.5) * 0.026 * chaos * (1.0 - tearBand);
       uv.x = clamp(uv.x + tearShift, 0.0, 1.0);
 
-      float ab = 0.001 + chaos * 0.007;
+      float ab = 0.0012 + chaos * 0.009 + uJumpscare * 0.015;
       float r = texture2D(tDiffuse, vec2(clamp(uv.x + ab, 0.0, 1.0), uv.y)).r;
       float g = texture2D(tDiffuse, uv).g;
       float b = texture2D(tDiffuse, vec2(clamp(uv.x - ab, 0.0, 1.0), uv.y)).b;
       vec3 col = vec3(r, g, b);
 
-      col = mix(col, col * vec3(0.93, 0.96, 1.05), 0.18);
+      col = mix(col, col * vec3(0.92, 0.96, 1.07), 0.16);
+      if (uJumpscare > 0.05) {
+        col = mix(col, col * vec3(1.32, 0.82, 0.80), uJumpscare * 0.62);
+      }
 
       float scan = 0.97 + 0.03 * sin(vUv.y * 540.0 + uTime * 8.0);
-      float grain = (hash12(vUv * 900.0 + fract(uTime * 13.7)) - 0.5) * (0.04 + chaos * 0.065);
+      float grain = (hash12(vUv * 900.0 + fract(uTime * 13.7)) - 0.5) * (0.036 + chaos * 0.085);
       col = col * scan + grain;
 
       vec2 d = vUv - 0.5;
       float distSq = dot(d, d);
-      float vig = smoothstep(0.94, 0.26, distSq * (1.18 + chaos * 0.42));
-      col *= mix(1.0, vig, 0.52);
+      float vig = smoothstep(0.95, 0.24, distSq * (1.16 + chaos * 0.5));
+      col *= mix(1.0, vig, 0.54);
 
-      // Crimson edge pulse when wounded
       if (uBlood > 0.01) {
         float edge = smoothstep(0.14, 0.52, distSq);
-        col = mix(col, vec3(0.55, 0.02, 0.04), edge * uBlood * 0.65);
+        col = mix(col, vec3(0.58, 0.02, 0.04), edge * uBlood * 0.72);
       }
 
       gl_FragColor = vec4(max(col, 0.0), 1.0);
@@ -123,9 +158,9 @@ export class CalvanicoEngine {
     this.TEX = TEX;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x05050a);
-    this.scene.fog = new THREE.FogExp2(0x05050a, 0.042);
+    this.scene.fog = new THREE.FogExp2(0x05050a, 0.041);
 
-    this.camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.08, 85);
+    this.camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.08, 92);
     this.camera.rotation.order = 'YXZ';
 
     this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
@@ -134,23 +169,21 @@ export class CalvanicoEngine {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.35));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.18;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     document.body.appendChild(this.renderer.domElement);
 
-    // Subtle PBR environment reflections for endoskeleton metal, weapons, keys & Diva's sequins
     try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
       this.scene.environment = envTex;
-      this.scene.environmentIntensity = 0.28;
+      this.scene.environmentIntensity = 0.36;
       pmrem.dispose();
     } catch {
       // Optional fallback
     }
 
-    // WebGL context loss resilience
     this.contextLost = false;
     this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
@@ -160,7 +193,6 @@ export class CalvanicoEngine {
       this.contextLost = false;
     });
 
-    // Post-processing composer (bypassed on software GL for crisp zero-lag frames)
     this.useComposer = !this.isSoftwareGl;
     this.composer = null;
     this.bloomPass = null;
@@ -185,10 +217,10 @@ export class CalvanicoEngine {
       }
     }
 
-    // Player flashlight
-    this.flashlight = new THREE.SpotLight(0xfff1dc, 0, 40, Math.PI / 4.4, 0.52, 1.28);
-    this.flashlight.position.set(0.2, -0.14, 0);
-    this.flashlight.target.position.set(0, -0.08, -1);
+    // Player tactical flashlight
+    this.flashlight = new THREE.SpotLight(0xfff4df, 0, 48, Math.PI / 4.2, 0.56, 1.2);
+    this.flashlight.position.set(-0.22, -0.14, 0);
+    this.flashlight.target.position.set(0, -0.06, -1);
     this.flashlight.castShadow = !this.isSoftwareGl;
     this.flashlight.shadow.mapSize.set(1024, 1024);
     this.flashlight.shadow.focus = 0.85;
@@ -197,50 +229,75 @@ export class CalvanicoEngine {
     this.camera.add(this.flashlight);
     this.camera.add(this.flashlight.target);
 
-    // Muzzle / Taser weapon dynamic flash light
-    this.weaponFlashLight = new THREE.PointLight(0xffb703, 0, 12, 1.6);
-    this.weaponFlashLight.position.set(0.18, -0.1, -0.6);
+    // Muzzle / RPG / Taser weapon dynamic flash light
+    this.weaponFlashLight = new THREE.PointLight(0xffb703, 0, 18, 1.45);
+    this.weaponFlashLight.position.set(0.18, -0.1, -0.65);
     this.camera.add(this.weaponFlashLight);
     this.weaponFlashTimer = 0;
 
     // Subtle flashlight volumetric cone
     this.flashVolCone = new THREE.Mesh(
-      new THREE.ConeGeometry(1.15, 5.5, 12, 1, true),
+      new THREE.ConeGeometry(1.18, 5.8, 12, 1, true),
       new THREE.MeshBasicMaterial({
-        color: 0xfff3d4,
+        color: 0xfff5dc,
         transparent: true,
-        opacity: 0.035,
+        opacity: 0.032,
         side: THREE.DoubleSide,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       })
     );
     this.flashVolCone.rotation.x = Math.PI / 2;
-    this.flashVolCone.position.set(0.2, -0.14, -2.8);
+    this.flashVolCone.position.set(-0.18, -0.14, -2.95);
     this.flashVolCone.visible = false;
     this.camera.add(this.flashVolCone);
 
-    // First-person 3D weapon viewmodels
+    // All 20 Arsenal First-Person 3D Viewmodels + flashlight fallback
     this.flashlightVM = createFlashlightViewmodel();
-    this.taserVM = createTaserViewmodel();
-    this.shotgunVM = createShotgunViewmodel();
-    this.trapVM = createTrapViewmodel();
     this.weaponVMs = {
       flashlight: this.flashlightVM,
-      taser: this.taserVM,
-      shotgun: this.shotgunVM,
-      trap: this.trapVM,
+      shotgun: createShotgunViewmodel(),
+      double_barrel: createDoubleBarrelViewmodel(),
+      auto_shotgun: createAutoShotgunViewmodel(),
+      rpg: createRPGViewmodel(),
+      smg: createSMGViewmodel(),
+      bow: createBowViewmodel(),
+      dagger: createDaggerViewmodel(),
+      knuckles: createKnucklesViewmodel(),
+      bat: createBatViewmodel(),
+      crowbar: createCrowbarViewmodel(),
+      taser: createTaserViewmodel(),
+      flashbang: createFlashbangViewmodel(),
+      trap: createTrapViewmodel(),
+      emp: createEMPViewmodel(),
+      decoy: createDecoyViewmodel(),
+      energy_drink: createConsumableViewmodel('energy_drink'),
+      adrenaline: createConsumableViewmodel('adrenaline'),
+      medkit_bag: createConsumableViewmodel('medkit_bag'),
+      battery_pack: createConsumableViewmodel('battery_pack'),
+      ammo_pouch: createConsumableViewmodel('ammo_pouch'),
     };
     Object.values(this.weaponVMs).forEach((vm) => {
       vm.group.visible = false;
       this.camera.add(vm.group);
     });
-    this.activeWeaponId = 'flashlight';
+    this.activeWeaponId = 'shotgun';
     this.weaponRecoil = 0;
     this.meleeSwing = 0;
     this.shotgunPump = 0;
+    this.throwAnim = 0;
+
+    // Held throwable prop viewmodel (appears in front of player when carrying chair/bottle/extinguisher/etc.)
+    this.heldPropGroup = new THREE.Group();
+    this.heldPropGroup.position.set(0.0, -0.34, -0.78);
+    this.heldPropGroup.visible = false;
+    this.heldPropType = null;
+    this.camera.add(this.heldPropGroup);
 
     this.qualityLevel = this.isSoftwareGl ? 'low' : 'high';
+    this.lockerPreviewActive = false;
+    this.lockerPreviewAngle = 0;
+    this.localLobbyAvatar = null;
 
     // Prebuild wall-clip-proof Jumpscare rigs attached to camera
     this.jumpscareRigs = {};
@@ -254,9 +311,11 @@ export class CalvanicoEngine {
       this.jumpscareRigs[id] = rig;
     }
     this.activeJumpscareId = null;
-    this.jumpscareLight = new THREE.PointLight(0xff2222, 0, 5.5, 1.3);
-    this.jumpscareLight.position.set(0, 0.12, -0.3);
-    this.camera.add(this.jumpscareLight);
+    this.jumpscareLight = new THREE.PointLight(0xff2222, 0, 7.5, 1.15);
+    this.jumpscareLight.position.set(0, 0.16, -0.22);
+    this.jumpscareRimLight = new THREE.PointLight(0xdbeafe, 0, 6.8, 1.25);
+    this.jumpscareRimLight.position.set(0.35, 0.45, -0.72);
+    this.camera.add(this.jumpscareLight, this.jumpscareRimLight);
 
     this.scene.add(this.camera);
 
@@ -277,9 +336,13 @@ export class CalvanicoEngine {
     this.ammoMeshes = {};
     this.medkitMeshes = {};
     this.trapMeshes = {};
+    this.propMeshes = {};
     this.remoteMeshes = {};
     this.entityMeshes = {};
     this.decoyMeshes = [];
+    this.flashbangMeshes = [];
+    this.explosionMeshes = [];
+    this.flyingPropMeshes = [];
     this.pingBeacons = [];
     this.bloodDecals = [];
     this.impactParticles = [];
@@ -290,13 +353,14 @@ export class CalvanicoEngine {
     this.animatedMonitors = [];
     this.corridorLightSpots = [];
     this.corridorLightPool = [];
+    this.corridorDust = null;
     this.lastLightPoolUpdate = 0;
     this.exitBeacon = null;
 
-    // Shared geometries/materials for zero-GC pooled VFX
     this._bloodFloorGeo = new THREE.PlaneGeometry(1.55, 1.55);
     this._bloodWallGeo = new THREE.PlaneGeometry(1.35, 1.45);
-    this._dropGeo = new THREE.SphereGeometry(0.042, 6, 5);
+    this._dropGeo = new THREE.SphereGeometry(0.044, 6, 5);
+    this._shardGeo = new THREE.BoxGeometry(0.11, 0.08, 0.05);
     this._bloodFloorMat = new THREE.MeshStandardMaterial({
       map: TEX.bloodPool,
       transparent: true,
@@ -337,17 +401,22 @@ export class CalvanicoEngine {
     if (this.composer) this.composer.setSize(w, h);
   }
 
+  setLockerPreview(active, angle = null) {
+    this.lockerPreviewActive = !!active;
+    if (typeof angle === 'number') this.lockerPreviewAngle = angle;
+  }
+
   buildLobbyEnvironment() {
     const TEX = this.TEX;
-    this.lobbyGroup.add(new THREE.HemisphereLight(0x2d385e, 0x0b0910, 0.78));
+    this.lobbyGroup.add(new THREE.HemisphereLight(0x2d385e, 0x0b0910, 0.85));
 
-    const spotRed = new THREE.SpotLight(0xff2a44, 115, 26, Math.PI / 4, 0.55, 1.5);
+    const spotRed = new THREE.SpotLight(0xff2a44, 118, 26, Math.PI / 4, 0.55, 1.5);
     spotRed.position.set(-4.5, 7.5, 4.5);
     spotRed.castShadow = !this.isSoftwareGl;
-    const spotBlue = new THREE.SpotLight(0x2a7bff, 115, 26, Math.PI / 4, 0.55, 1.5);
+    const spotBlue = new THREE.SpotLight(0x2a7bff, 118, 26, Math.PI / 4, 0.55, 1.5);
     spotBlue.position.set(4.5, 7.5, 4.5);
     spotBlue.castShadow = !this.isSoftwareGl;
-    const rimBack = new THREE.PointLight(0xffaa55, 34, 15, 1.5);
+    const rimBack = new THREE.PointLight(0xffaa55, 36, 16, 1.5);
     rimBack.position.set(0, 3.6, -3.5);
     this.lobbyGroup.add(spotRed, spotBlue, rimBack);
 
@@ -418,20 +487,14 @@ export class CalvanicoEngine {
     this.lobbyGroup.add(curtL, curtR);
 
     this.lobbyGroup.add(createArcadeMachine(TEX, -4.8, -2.5, 0.65, 0xff2a6d, true));
-    const pizzaMat = new THREE.MeshStandardMaterial({ map: TEX.pizzaBox, roughness: 0.7 });
-    for (let p = 0; p < 3; p++) {
-      const pb = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.08, 0.65), pizzaMat);
-      pb.position.set(-4.3, 0.04 + p * 0.082, -1.2);
-      pb.rotation.y = p * 0.25;
-      this.lobbyGroup.add(pb);
-    }
+    this.lobbyGroup.add(createPartyTable(TEX, 4.4, -1.6, -0.4));
 
     const bgOffsets = [
-      { id: 'votozero', x: -3.2, z: -3.0, ry: 0.35 },
+      { id: 'votozero', x: -3.25, z: -3.0, ry: 0.35 },
       { id: 'neko', x: -1.65, z: -3.35, ry: 0.18 },
       { id: 'gaudieri', x: 0.0, z: -3.55, ry: 0.0 },
       { id: 'diva', x: 1.65, z: -3.35, ry: -0.18 },
-      { id: 'ziobenni', x: 3.2, z: -3.0, ry: -0.35 },
+      { id: 'ziobenni', x: 3.35, z: -3.1, ry: -0.36 },
     ];
     for (const cfg of bgOffsets) {
       const ent = buildCalvanicoEntity(cfg.id, TEX, false);
@@ -456,22 +519,115 @@ export class CalvanicoEngine {
     this.lobbyGroup.add(this.lobbyAvatarsGroup);
   }
 
-  rebuildLobbyAvatars(members) {
+  rebuildLobbyAvatars(members, localCode = null) {
     while (this.lobbyAvatarsGroup.children.length > 0) {
       this.lobbyAvatarsGroup.remove(this.lobbyAvatarsGroup.children[0]);
     }
-    const spacing = 1.65;
-    const total = members.length;
-    const startX = -((total - 1) * spacing) / 2;
+    this.localLobbyAvatar = null;
+    const total = Math.max(1, members.length);
+    const frontCount = total <= 4 ? total : Math.ceil(total / 2);
+    const backCount = total - frontCount;
+
     members.forEach((m, i) => {
-      const av = buildBlenderGuard(this.TEX, m.name, m.ready, m.isHost, m.skin || 'guard', true);
-      av.position.set(startX + i * spacing, 0.02, 0.9 + Math.abs(i - (total - 1) / 2) * -0.35);
-      av.rotation.y = (startX + i * spacing) * -0.08;
+      const av = buildBlenderGuard(
+        this.TEX,
+        m.name,
+        m.ready,
+        m.isHost,
+        m.skin || 'guard',
+        true,
+        m.custom || null
+      );
+      const isBackRow = i >= frontCount;
+      const rowIdx = isBackRow ? i - frontCount : i;
+      const rowTotal = isBackRow ? backCount : frontCount;
+      const spacing = total > 4 ? 1.48 : 1.65;
+      const startX = -((rowTotal - 1) * spacing) / 2;
+      const px = startX + rowIdx * spacing;
+      const pz = isBackRow
+        ? -0.45 + Math.abs(rowIdx - (rowTotal - 1) / 2) * -0.22
+        : 1.05 + Math.abs(rowIdx - (rowTotal - 1) / 2) * -0.28;
+      av.position.set(px, 0.02, pz);
+      av.rotation.y = px * -0.075;
+      av.userData.baseRotY = av.rotation.y;
+      av.userData.memberCode = m.code;
+      av.userData.memberName = m.name;
+      av.traverse((ch) => {
+        ch.userData.lobbyMemberCode = m.code;
+        ch.userData.lobbyMemberName = m.name;
+      });
+      if (localCode && m.code === localCode) this.localLobbyAvatar = av;
       this.lobbyAvatarsGroup.add(av);
     });
+    this.lobbyMemberCount = total;
+    if (!this.localLobbyAvatar && this.lobbyAvatarsGroup.children.length > 0) {
+      this.localLobbyAvatar = this.lobbyAvatarsGroup.children[0];
+    }
+  }
+
+  pickLobbyAvatarAt(clientX, clientY) {
+    if (!this.lobbyGroup.visible || !this.lobbyAvatarsGroup.children.length) return null;
+    if (!this._lobbyRaycaster) {
+      this._lobbyRaycaster = new THREE.Raycaster();
+      this._lobbyPointer = new THREE.Vector2();
+    }
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this._lobbyPointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this._lobbyPointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this._lobbyRaycaster.setFromCamera(this._lobbyPointer, this.camera);
+    const hits = this._lobbyRaycaster.intersectObjects(this.lobbyAvatarsGroup.children, true);
+    for (const h of hits) {
+      if (h.object && h.object.userData && h.object.userData.lobbyMemberCode) {
+        return {
+          code: h.object.userData.lobbyMemberCode,
+          name: h.object.userData.lobbyMemberName,
+        };
+      }
+    }
+    return null;
+  }
+
+  hideFirstPersonRig() {
+    this.activeWeaponId = null;
+    this.weaponRecoil = 0;
+    this.meleeSwing = 0;
+    this.weaponFlashTimer = 0;
+    if (this.weaponFlashLight) this.weaponFlashLight.intensity = 0;
+    if (this.flashlight) this.flashlight.intensity = 0;
+    if (this.flashVolCone) this.flashVolCone.visible = false;
+    if (this.weaponVMs) {
+      for (const vm of Object.values(this.weaponVMs)) {
+        if (vm && vm.group) vm.group.visible = false;
+        if (vm && vm.flashMat) vm.flashMat.opacity = 0;
+      }
+    }
+    this.setHeldProp(null);
   }
 
   clearGameWorld() {
+    const sharedGeos = new Set([this._bloodFloorGeo, this._bloodWallGeo, this._dropGeo, this._shardGeo]);
+    const sharedMats = new Set([
+      this._bloodFloorMat,
+      this._oilFloorMat,
+      this._bloodWallMat,
+      ...(this._shardMatCache ? this._shardMatCache.values() : []),
+      ...(this._dropMatCache ? this._dropMatCache.values() : []),
+    ]);
+
+    this.gameGroup.traverse((obj) => {
+      if (obj.geometry && !sharedGeos.has(obj.geometry) && typeof obj.geometry.dispose === 'function') {
+        obj.geometry.dispose();
+      }
+      if (obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m && !sharedMats.has(m) && typeof m.dispose === 'function') {
+            m.dispose();
+          }
+        }
+      }
+    });
+
     while (this.gameGroup.children.length > 0) {
       this.gameGroup.remove(this.gameGroup.children[0]);
     }
@@ -483,9 +639,13 @@ export class CalvanicoEngine {
     this.ammoMeshes = {};
     this.medkitMeshes = {};
     this.trapMeshes = {};
+    this.propMeshes = {};
     this.remoteMeshes = {};
     this.entityMeshes = {};
     this.decoyMeshes = [];
+    this.flashbangMeshes = [];
+    this.explosionMeshes = [];
+    this.flyingPropMeshes = [];
     this.pingBeacons = [];
     this.bloodDecals = [];
     this.impactParticles = [];
@@ -496,31 +656,76 @@ export class CalvanicoEngine {
     this.animatedMonitors = [];
     this.corridorLightSpots = [];
     this.corridorLightPool = [];
+    this.teammateSpotPool = [];
+    this.corridorDust = null;
     this.exitBeacon = null;
+    this.hideFirstPersonRig();
   }
 
   buildGameWorld(gameState, localCode) {
     this.clearGameWorld();
     const TEX = this.TEX;
 
-    this.gameGroup.add(new THREE.HemisphereLight(0x3a4a75, 0x120f18, 0.72));
+    // Fixed 2-SpotLight pool for teammates (zero shader recompiles & silky 60fps even with 8 players!)
+    this.teammateSpotPool = [];
+    const spotPoolCount = this.qualityLevel === 'low' || this.isSoftwareGl ? 1 : 2;
+    for (let i = 0; i < spotPoolCount; i++) {
+      const sp = new THREE.SpotLight(0xfff4df, 0, 26, Math.PI / 4.2, 0.58, 1.32);
+      sp.castShadow = false;
+      const tgt = new THREE.Object3D();
+      this.gameGroup.add(sp, tgt);
+      sp.target = tgt;
+      this.teammateSpotPool.push({ light: sp, target: tgt });
+    }
+
+    // Darker starting ambient so Fuses + Flashlights make a dramatic visual difference!
+    this.ambientHemi = new THREE.HemisphereLight(0x30426e, 0x0d0b14, 0.56);
+    this.gameGroup.add(this.ambientHemi);
 
     const worldW = MAP_COLS * TILE_SIZE;
     const worldH = MAP_ROWS * TILE_SIZE;
+
+    // Match repeating floor/ceiling textures to active map size (16x16 .. 26x26)
+    if (TEX.floor) TEX.floor.repeat.set(MAP_COLS, MAP_ROWS);
+    if (TEX.floorBump) TEX.floorBump.repeat.set(MAP_COLS, MAP_ROWS);
+    if (TEX.ceiling) TEX.ceiling.repeat.set(MAP_COLS, MAP_ROWS);
 
     const floor = new THREE.Mesh(
       new THREE.PlaneGeometry(worldW, worldH),
       new THREE.MeshStandardMaterial({
         map: TEX.floor,
         bumpMap: TEX.floorBump,
-        bumpScale: 0.02,
-        roughness: 0.76,
+        bumpScale: 0.028,
+        roughness: 0.48,
+        metalness: 0.14,
       })
     );
     floor.rotation.x = -Math.PI / 2;
     floor.position.set(worldW / 2, 0, worldH / 2);
     floor.receiveShadow = true;
     this.gameGroup.add(floor);
+
+    const dustCount = this.isSoftwareGl ? 130 : Math.min(420, Math.round(MAP_COLS * MAP_ROWS * 0.72));
+    const dustGeo = new THREE.BufferGeometry();
+    const dustPos = new Float32Array(dustCount * 3);
+    for (let i = 0; i < dustCount; i++) {
+      dustPos[i * 3] = 4 + Math.random() * (worldW - 8);
+      dustPos[i * 3 + 1] = 0.35 + Math.random() * 3.1;
+      dustPos[i * 3 + 2] = 4 + Math.random() * (worldH - 8);
+    }
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+    this.corridorDust = new THREE.Points(
+      dustGeo,
+      new THREE.PointsMaterial({
+        color: 0xcbd5e1,
+        size: 0.065,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    this.gameGroup.add(this.corridorDust);
 
     const ceil = new THREE.Mesh(
       new THREE.PlaneGeometry(worldW, worldH),
@@ -530,16 +735,10 @@ export class CalvanicoEngine {
     ceil.position.set(worldW / 2, 3.8, worldH / 2);
     this.gameGroup.add(ceil);
 
-    const wallPositions = [];
-    const neonTubeMat = new THREE.MeshBasicMaterial({ color: 0xbfd7ff });
-    const tubeHaloMat = new THREE.SpriteMaterial({
-      map: TEX.glow,
-      color: 0x7aa8ff,
-      transparent: true,
-      opacity: 0.24,
-      blending: THREE.AdditiveBlending,
-    });
+    const fuseList = Object.values(gameState.fuses || {});
+    const fuseCount = Math.max(1, fuseList.length);
 
+    const wallPositions = [];
     for (let r = 0; r < MAP_ROWS; r++) {
       for (let c = 0; c < MAP_COLS; c++) {
         const ch = RAW_MAP[r][c];
@@ -550,7 +749,9 @@ export class CalvanicoEngine {
           wallPositions.push({ cx, cz });
         } else if (ch === 'V') {
           this.gameGroup.add(createVentTile(TEX, c, r, this.ventFans));
-        } else if (ch === 'R' || ch === 'B' || ch === 'E') {
+        } else if (ch === 'a') {
+          this.gameGroup.add(createNarrowAlleyArch(TEX, c, r, isVentNorthSouth(c, r)));
+        } else if (ch === 'R' || ch === 'B' || ch === 'G' || ch === 'E') {
           const isVertical =
             r > 0 && r < MAP_ROWS - 1 && RAW_MAP[r - 1][c] === '#' && RAW_MAP[r + 1][c] === '#';
           const door = createBlastDoor(TEX, ch, cx, cz, isVertical);
@@ -567,22 +768,48 @@ export class CalvanicoEngine {
             this.exitBeacon = { meshMat: beaconMat, light: beaconLight };
           }
         } else {
-          if ((r + c) % 7 === 0 && ch === '.') {
-            const fixture = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.35), neonTubeMat);
+          if ((r + c) % 6 === 0 && ch === '.') {
+            // Map each ceiling fixture to the nearest fuse sector so repairing a fuse physically ignites its corridor lights!
+            let sectorIdx = 0;
+            if (fuseList.length > 0) {
+              let bestD = Infinity;
+              fuseList.forEach((f, idx) => {
+                const d = (f.x - cx) * (f.x - cx) + (f.z - cz) * (f.z - cz);
+                if (d < bestD) {
+                  bestD = d;
+                  sectorIdx = idx;
+                }
+              });
+            }
+            const fixtureMat = new THREE.MeshBasicMaterial({ color: 0x3b1218 });
+            const fixture = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.08, 0.36), fixtureMat);
             fixture.position.set(cx, 3.74, cz);
-            const halo = new THREE.Sprite(tubeHaloMat);
+            const haloMat = new THREE.SpriteMaterial({
+              map: TEX.glow,
+              color: 0x7f1d1d,
+              transparent: true,
+              opacity: 0.14,
+              blending: THREE.AdditiveBlending,
+            });
+            const halo = new THREE.Sprite(haloMat);
             halo.position.set(cx, 3.55, cz);
             halo.scale.set(3.2, 2.2, 1);
             this.gameGroup.add(fixture, halo);
-            // Register spot for pooled dynamic PointLights (zero shader bloat!)
+
             this.corridorLightSpots.push({
               x: cx,
-              y: 3.4,
+              y: 3.42,
               z: cz,
-              color: 0x7aa8ff,
-              base: 16,
-              flicker: (r + c) % 14 === 0,
-              seed: r * 7 + c,
+              baseX: cx,
+              baseZ: cz,
+              fixture,
+              fixtureMat,
+              halo,
+              haloMat,
+              sectorIdx: sectorIdx % fuseCount,
+              alwaysOn: false,
+              seed: r * 11 + c * 7,
+              poweredAt: 0,
             });
           }
           if (ch === 'P') {
@@ -590,25 +817,40 @@ export class CalvanicoEngine {
               x: cx,
               y: 3.3,
               z: cz,
-              color: 0x5599ff,
-              base: 18,
-              flicker: false,
+              baseX: cx,
+              baseZ: cz,
+              fixture: null,
+              fixtureMat: null,
+              halo: null,
+              haloMat: null,
+              sectorIdx: -1,
+              alwaysOn: true,
               seed: 1,
+              poweredAt: 0,
             });
           }
         }
       }
     }
 
-    // Dynamic Corridor Light Pool: only 5 active GPU PointLights smoothly assigned to nearest fixtures!
-    for (let i = 0; i < 5; i++) {
-      const pl = new THREE.PointLight(0x7aa8ff, 16, 15, 1.45);
+    // Dynamic Corridor Light Pool (2 in low/perf mode, 4 in medium, 6 in high)
+    const poolCount = this.qualityLevel === 'low' || this.isSoftwareGl ? 2 : this.qualityLevel === 'medium' ? 4 : 6;
+    for (let i = 0; i < poolCount; i++) {
+      const pl = new THREE.PointLight(0x7aa8ff, 12, 18, 1.42);
       pl.position.set(6, 3.3, 6);
       this.gameGroup.add(pl);
       this.corridorLightPool.push({ light: pl, spot: null });
     }
 
-    // Instanced walls & trims
+    // Single permanent reusable explosion/flash FX PointLight (ZERO runtime shader recompilations!)
+    this.fxLight = new THREE.PointLight(0xff6b00, 0, 22, 1.3);
+    this.fxLight.position.set(6, 2, 6);
+    this.fxLightUntil = 0;
+    this.gameGroup.add(this.fxLight);
+    if (!this._shardMatCache) this._shardMatCache = new Map();
+    if (!this._dropMatCache) this._dropMatCache = new Map();
+
+    // Instanced walls & trims (super fast even on 26x26 Night 5!)
     const wallMat = new THREE.MeshStandardMaterial({
       map: TEX.wall,
       bumpMap: TEX.grimeBump,
@@ -647,14 +889,14 @@ export class CalvanicoEngine {
     });
     this.gameGroup.add(wallInst, baseInst, crownInst);
 
-    // Overhead pipes
+    // Overhead pipes scaled to current map width/height
     const pipeMat = new THREE.MeshStandardMaterial({ color: 0x3b424d, roughness: 0.4, metalness: 0.75 });
-    [10, 42, 58, 74].forEach((pz) => {
-      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 72, 8), pipeMat);
+    for (let z = 10; z < worldH - 6; z += 18) {
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, worldW - 8, 8), pipeMat);
       pipe.rotation.z = Math.PI / 2;
-      pipe.position.set(40, 3.58, pz);
+      pipe.position.set(worldW / 2, 3.58, z);
       this.gameGroup.add(pipe);
-    });
+    }
 
     // Battery Recharger in Security Office
     const chGroup = new THREE.Group();
@@ -668,53 +910,76 @@ export class CalvanicoEngine {
     chGroup.add(chBox, chLed);
     this.gameGroup.add(chGroup);
 
-    // Security Desk
-    const desk = createSecurityDesk(TEX, 11.2, 5.2, this.animatedMonitors);
+    // Security Desk near spawn
+    const desk = createSecurityDesk(TEX, 10.6, 5.2, this.animatedMonitors);
     this.gameGroup.add(desk.group);
     this.ceilingFans.push(desk.fan);
 
-    // Science Lab Benches
-    this.gameGroup.add(createLabBench(58.0, 5.5, 0));
-    this.gameGroup.add(createLabBench(68.0, 15.0, Math.PI / 2));
+    // Rich Structured Interior Furniture Placement (tables, booths, counters, desks, benches, storage racks, wall extinguisher & medkit cabinets!)
+    for (const fs of FURNITURE_SPOTS || []) {
+      const rot = fs.ry ?? fs.rot ?? 0;
+      const fKind = fs.kind || fs.type;
+      if (fKind === 'party_table') {
+        this.gameGroup.add(createPartyTable(TEX, fs.x, fs.z, rot));
+      } else if (fKind === 'rug_table') {
+        this.gameGroup.add(createAreaRug(fs.x, fs.z, rot, 3.0, 2.3, 0x7f1d1d));
+        this.gameGroup.add(createPartyTable(TEX, fs.x, fs.z, rot));
+      } else if (fKind === 'dining_booth') {
+        this.gameGroup.add(createDiningBooth(TEX, fs.x, fs.z, rot));
+      } else if (fKind === 'restaurant_counter') {
+        this.gameGroup.add(createRestaurantCounter(TEX, fs.x, fs.z, rot));
+      } else if (fKind === 'teacher_desk') {
+        this.gameGroup.add(createTeacherDesk(TEX, fs.x, fs.z, rot));
+      } else if (fKind === 'desk_chair') {
+        this.gameGroup.add(createSchoolDesk(TEX, fs.x, fs.z, rot));
+      } else if (fKind === 'lab_bench') {
+        this.gameGroup.add(createLabBench(fs.x, fs.z, rot));
+      } else if (fKind === 'hall_bench') {
+        this.gameGroup.add(createHallBench(TEX, fs.x, fs.z, rot));
+      } else if (fKind === 'storage_shelf') {
+        this.gameGroup.add(createStorageShelf(TEX, fs.x, fs.z, rot));
+      } else if (fKind === 'extinguisher_slot') {
+        this.gameGroup.add(createExtinguisherWallSlot(TEX, fs.x, fs.z, rot));
+      } else if (fKind === 'medkit_slot') {
+        this.gameGroup.add(createMedkitWallSlot(TEX, fs.x, fs.z, rot));
+      } else if (fKind === 'vending') {
+        this.gameGroup.add(createVendingMachine(TEX, fs.x, fs.z, rot));
+      } else if (fKind === 'bookshelf') {
+        this.gameGroup.add(createBookshelf(TEX, fs.x, fs.z, rot));
+      } else if (fKind === 'arcade') {
+        this.gameGroup.add(createArcadeMachine(TEX, fs.x, fs.z, rot, 0xf59e0b, true));
+      } else if (fKind === 'plant') {
+        this.gameGroup.add(createPottedPlant(fs.x, fs.z, rot));
+      } else if (fKind === 'chalkboard') {
+        this.gameGroup.add(createChalkboard(TEX, fs.x, fs.z, rot));
+      } else if (fKind === 'cabinet') {
+        this.gameGroup.add(createFilingCabinet(fs.x, fs.z, rot));
+      } else if (fKind === 'party_chairs') {
+        this.gameGroup.add(createAreaRug(fs.x, fs.z, rot, 2.5, 2.0, 0x1e3a5f));
+      }
+    }
 
-    // Aula "VOTO = 0"
-    const chalk = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.4, 1.6),
-      new THREE.MeshStandardMaterial({ map: TEX.chalkboard, roughness: 0.85 })
-    );
-    chalk.position.set(16.0, 2.05, 24.06);
-    this.gameGroup.add(chalk);
-    this.gameGroup.add(createSchoolDesk(TEX, 10.0, 29.0, 0));
-    this.gameGroup.add(createSchoolDesk(TEX, 18.0, 29.0, 0));
-
-    // Sala "Da Zio Benni"
-    const zbCurtain = new THREE.Mesh(
-      new THREE.PlaneGeometry(5.5, 3.4),
-      new THREE.MeshStandardMaterial({ color: 0x6b0c18, roughness: 0.88 })
-    );
-    zbCurtain.position.set(60.0, 1.7, 24.06);
-    this.gameGroup.add(zbCurtain);
-    this.gameGroup.add(createArcadeMachine(TEX, 53.0, 25.0, 0, 0xf59e0b, true));
-    this.gameGroup.add(createPartyTable(TEX, 62.0, 30.0));
-
-    // Eerie ambient horror blood splatters across the institute
-    this.spawnBloodDecal(38.0, 0.02, 22.0, 'floor', 1.25, false);
-    this.spawnBloodDecal(14.5, 0.02, 29.5, 'floor', 1.05, false);
-    this.spawnBloodDecal(60.0, 0.02, 11.5, 'floor', 1.3, true);
-    this.spawnBloodDecal(38.0, 0.02, 58.0, 'floor', 1.4, false);
-    this.spawnBloodDecal(22.0, 1.45, 4.06, 'wall_z', 1.15, false);
-    this.spawnBloodDecal(40.0, 1.35, 75.94, 'wall_nz', 1.2, false);
-
-    // Posters & signs
-    const posterPlacements = [
-      { tex: TEX.noSmoking, x: 15.9, z: 10.0, ry: -Math.PI / 2, w: 0.7, h: 0.9 },
-      { tex: TEX.poster_fng_dark, x: 30.0, z: 4.08, ry: 0, w: 1.9, h: 1.1 },
-      { tex: TEX.poster_votozero, x: 27.9, z: 30.0, ry: -Math.PI / 2, w: 0.9, h: 1.4 },
-      { tex: TEX.poster_ziobenni_stage, x: 75.9, z: 30.0, ry: -Math.PI / 2, w: 0.9, h: 1.4 },
-      { tex: TEX.poster_gtg_cover, x: 36.0, z: 40.08, ry: 0, w: 1.1, h: 1.45 },
-      { tex: TEX.poster_fng_smile, x: 40.0, z: 75.92, ry: Math.PI, w: 1.9, h: 1.1 },
+    // Ambient eerie blood puddles spread dynamically across map
+    const bloodSeeds = [
+      [worldW * 0.48, worldH * 0.28, false],
+      [worldW * 0.22, worldH * 0.42, false],
+      [worldW * 0.74, worldH * 0.22, true],
+      [worldW * 0.5, worldH * 0.74, false],
+      [worldW * 0.78, worldH * 0.65, true],
     ];
-    for (const p of posterPlacements) {
+    for (const [bx, bz, oil] of bloodSeeds) {
+      this.spawnBloodDecal(bx, 0.02, bz, 'floor', 1.25, oil);
+    }
+
+    // Wall Posters placed safely along outer perimeter walls inside any map size
+    const posters = [
+      { tex: TEX.poster_fng_dark, x: Math.min(worldW - 10, 26), z: 4.08, ry: 0, w: 1.9, h: 1.1 },
+      { tex: TEX.poster_gtg_cover, x: worldW * 0.5, z: 4.08, ry: 0, w: 1.1, h: 1.45 },
+      { tex: TEX.poster_votozero, x: 4.08, z: worldH * 0.45, ry: Math.PI / 2, w: 0.95, h: 1.45 },
+      { tex: TEX.poster_ziobenni_stage, x: worldW - 4.08, z: worldH * 0.45, ry: -Math.PI / 2, w: 0.95, h: 1.45 },
+      { tex: TEX.poster_fng_smile, x: worldW * 0.5, z: worldH - 4.08, ry: Math.PI, w: 1.9, h: 1.1 },
+    ];
+    for (const p of posters) {
       if (!p.tex) continue;
       const pm = new THREE.Mesh(
         new THREE.PlaneGeometry(p.w, p.h),
@@ -742,56 +1007,62 @@ export class CalvanicoEngine {
       }
     }
 
-    // Battery pickups
+    // Battery pickups (rest flush on desks/benches/shelves when b.y > 0)
     const batMat = new THREE.MeshStandardMaterial({
       color: 0xfacc15,
       emissive: 0xfacc15,
-      emissiveIntensity: 0.7,
+      emissiveIntensity: 0.65,
       metalness: 0.6,
     });
     const batCapMat = new THREE.MeshStandardMaterial({ color: 0x333333, metalness: 0.8 });
     (gameState.batteries || []).forEach((b) => {
       const bg = new THREE.Group();
-      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.36, 12), batMat);
-      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.06, 10), batCapMat);
-      cap.position.y = 0.21;
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.3, 12), batMat);
+      cyl.position.y = 0.15;
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 10), batCapMat);
+      cap.position.y = 0.325;
       bg.add(cyl, cap);
-      bg.position.set(b.x, 0.85, b.z);
+      const baseY = b.y || 0;
+      bg.position.set(b.x, baseY > 0.05 ? baseY : 0.42, b.z);
+      bg.rotation.y = b.ry || 0;
+      bg.userData = { baseY, onSurface: baseY > 0.05 };
       this.gameGroup.add(bg);
       this.batteryMeshes[b.id] = bg;
     });
 
-    // Coffee pickups
     (gameState.coffees || []).forEach((c) => {
-      const cg = createCoffeePickup(c.x, c.z);
+      const cg = createCoffeePickup(c.x, c.z, c.y || 0, c.ry || 0);
       this.gameGroup.add(cg);
       this.coffeeMeshes[c.id] = cg;
     });
 
-    // Ammo crates
     (gameState.ammos || []).forEach((a) => {
-      const ag = createAmmoPickup(TEX, a.x, a.z);
+      const ag = createAmmoPickup(TEX, a.x, a.z, a.y || 0, a.ry || 0);
       this.gameGroup.add(ag);
       this.ammoMeshes[a.id] = ag;
     });
 
-    // Medikits
     (gameState.medkits || []).forEach((m) => {
-      const mg = createMedkitPickup(TEX, m.x, m.z);
+      const mg = createMedkitPickup(TEX, m.x, m.z, m.y || 0, m.ry || 0);
       this.gameGroup.add(mg);
       this.medkitMeshes[m.id] = mg;
     });
 
-    // Keys
     Object.values(gameState.keys).forEach((k) => {
       const km = createKeyPickup(TEX, k);
       this.gameGroup.add(km);
       this.keyMeshes[k.id] = km;
     });
 
-    // Calvanico Entities
+    // Interactive Throwable Physics Props
+    if (gameState.props) {
+      this.syncThrowableProps(gameState.props);
+    }
+
+    // Calvanico Entities (skip per-entity PointLight in low/performance mode for huge FPS boost!)
+    const useEntLights = !this.isSoftwareGl && this.qualityLevel !== 'low';
     (gameState.entities || []).forEach((ent) => {
-      const mesh = buildCalvanicoEntity(ent.id, TEX, !this.isSoftwareGl);
+      const mesh = buildCalvanicoEntity(ent.id, TEX, useEntLights);
       mesh.position.set(ent.x, 0, ent.z);
       this.gameGroup.add(mesh);
       this.entityMeshes[ent.id] = mesh;
@@ -803,7 +1074,6 @@ export class CalvanicoEngine {
     });
   }
 
-  // Pre-compile shaders & warm up WebGL pipeline while loading screen is still visible (ZERO entry stutter!)
   async prewarmWorld() {
     await new Promise((r) => requestAnimationFrame(r));
     this.updateCorridorLightPool(performance.now(), true);
@@ -814,7 +1084,6 @@ export class CalvanicoEngine {
         // Ignore
       }
     }
-    // Render 2 warm-up frames while covered by the loading screen
     this.render();
     await new Promise((r) => requestAnimationFrame(r));
     this.render();
@@ -823,13 +1092,15 @@ export class CalvanicoEngine {
 
   ensureRemotePlayer(p) {
     if (this.remoteMeshes[p.code]) return this.remoteMeshes[p.code];
-    const g = buildBlenderGuard(this.TEX, p.name, false, false, p.skin || 'guard', true);
+    const g = buildBlenderGuard(this.TEX, p.name, false, false, p.skin || 'guard', true, p.custom || null);
+
+    // Volumetric cone
     const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(0.75, 4.5, 12, 1, true),
+      new THREE.ConeGeometry(0.75, 4.6, 12, 1, true),
       new THREE.MeshBasicMaterial({
         color: 0xfff5d6,
         transparent: true,
-        opacity: 0.08,
+        opacity: 0.085,
         side: THREE.DoubleSide,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
@@ -841,17 +1112,53 @@ export class CalvanicoEngine {
 
     g.position.set(p.x, 0, p.z);
     g.userData.cone = cone;
+    g.userData.spotLight = null;
+    g.userData.spotTarget = null;
+    g.userData.flashOn = !!p.flashOn;
     g.userData.targetX = p.x;
     g.userData.targetZ = p.z;
     g.userData.vx = 0;
     g.userData.vz = 0;
     g.userData.lastNetTime = performance.now();
     g.userData.targetYaw = 0;
+    g.userData.targetPitch = 0;
     g.userData.crouching = false;
     g.userData.downed = false;
     this.gameGroup.add(g);
     this.remoteMeshes[p.code] = g;
     return g;
+  }
+
+  updateTeammateFlashlightPool() {
+    if (!this.teammateSpotPool || !this.teammateSpotPool.length) return;
+    const cx = this.camera.position.x;
+    const cz = this.camera.position.z;
+    const candidates = [];
+    for (const g of Object.values(this.remoteMeshes)) {
+      if (!g.visible || !g.userData.cone || !g.userData.cone.visible) continue;
+      const d2 = (g.position.x - cx) ** 2 + (g.position.z - cz) ** 2;
+      if (d2 < 32 * 32) candidates.push({ g, d2 });
+    }
+    candidates.sort((a, b) => a.d2 - b.d2);
+    for (let i = 0; i < this.teammateSpotPool.length; i++) {
+      const slot = this.teammateSpotPool[i];
+      const pick = candidates[i];
+      if (!pick) {
+        slot.light.intensity = 0;
+        continue;
+      }
+      const g = pick.g;
+      const yaw = g.rotation.y || 0;
+      const pitch = g.userData.targetPitch || 0;
+      const yOff = g.userData.crouching ? 0.92 : 1.48;
+      slot.light.position.set(g.position.x, yOff, g.position.z);
+      slot.target.position.set(
+        g.position.x + Math.sin(yaw) * 8.0,
+        Math.max(0.2, yOff + Math.sin(pitch) * 6.0),
+        g.position.z + Math.cos(yaw) * 8.0
+      );
+      slot.light.intensity = 18;
+    }
   }
 
   removeStaleRemotePlayers(activeCodesSet) {
@@ -866,104 +1173,322 @@ export class CalvanicoEngine {
   setQuality(level) {
     this.qualityLevel = level;
     if (level === 'low' || this.isSoftwareGl) {
-      this.renderer.setPixelRatio(1);
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.78));
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
+      this.camera.far = 42;
+      this.camera.updateProjectionMatrix();
+      if (this.corridorDust) this.corridorDust.visible = false;
+      if (this.flashlight) this.flashlight.castShadow = false;
     } else if (level === 'medium') {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.15));
-      this.renderer.shadowMap.enabled = true;
-      this.useComposer = !!this.composer;
-      if (this.bloomPass) this.bloomPass.enabled = false;
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
+      this.renderer.shadowMap.enabled = false;
+      this.useComposer = false;
+      this.camera.far = 58;
+      this.camera.updateProjectionMatrix();
+      if (this.corridorDust) this.corridorDust.visible = true;
+      if (this.flashlight) this.flashlight.castShadow = false;
     } else {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.35));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
       this.renderer.shadowMap.enabled = true;
       this.useComposer = !!this.composer;
       if (this.bloomPass) this.bloomPass.enabled = true;
+      this.camera.far = 85;
+      this.camera.updateProjectionMatrix();
+      if (this.corridorDust) this.corridorDust.visible = true;
+      if (this.flashlight) this.flashlight.castShadow = !this.isSoftwareGl;
     }
     this.onResize();
   }
 
   // =========================================================
-  // WEAPON VIEWMODELS, BLOOD DECALS, PARTICLES & TRAPS
+  // WEAPON VIEWMODELS & HELD THROWABLE PROP
   // =========================================================
+  setHeldProp(propType) {
+    if (this.heldPropType === propType) return;
+    this.heldPropType = propType || null;
+    while (this.heldPropGroup.children.length > 0) {
+      this.heldPropGroup.remove(this.heldPropGroup.children[0]);
+    }
+    if (!propType) {
+      this.heldPropGroup.visible = false;
+      return;
+    }
+    const m = createThrowablePropMesh(propType, this.TEX);
+    if (m.userData.ring) m.userData.ring.visible = false;
+    const sc = propType === 'chair' ? 0.56 : propType === 'monitor' ? 0.65 : 0.78;
+    m.scale.setScalar(sc);
+    m.position.set(0, -0.14, 0);
+    m.rotation.set(0.22, 0.35, 0);
+    this.heldPropGroup.add(m);
+    this.heldPropGroup.visible = true;
+  }
+
   setActiveWeapon(weaponId) {
     this.activeWeaponId = weaponId;
     for (const [id, vm] of Object.entries(this.weaponVMs)) {
-      vm.group.visible = id === weaponId;
+      vm.group.visible = !this.heldPropType && id === weaponId;
     }
   }
 
   triggerWeaponRecoil(weaponId) {
-    if (weaponId === 'flashlight') {
+    if (['flashlight', 'crowbar', 'bat', 'dagger', 'knuckles'].includes(weaponId)) {
       this.meleeSwing = 1.0;
-    } else if (weaponId === 'shotgun') {
-      this.weaponRecoil = 1.0;
-      this.shotgunPump = 1.0;
-      this.weaponFlashLight.color.setHex(0xffb703);
-      this.weaponFlashLight.intensity = 28;
-      this.weaponFlashTimer = 0.08;
-      if (this.shotgunVM && this.shotgunVM.flashMat) {
-        this.shotgunVM.flashMat.opacity = 1.0;
-        this.shotgunVM.muzzleFlash.rotation.z = Math.random() * Math.PI;
+    } else if (weaponId === 'shotgun' || weaponId === 'double_barrel' || weaponId === 'auto_shotgun') {
+      this.weaponRecoil = weaponId === 'double_barrel' ? 1.65 : weaponId === 'auto_shotgun' ? 0.85 : 1.25;
+      if (weaponId === 'shotgun') this.shotgunPump = 1.0;
+      this.weaponFlashLight.color.setHex(0xff9f1c);
+      this.weaponFlashLight.intensity = weaponId === 'double_barrel' ? 56 : 40;
+      this.weaponFlashTimer = 0.095;
+      const vm = this.weaponVMs[weaponId];
+      if (vm && vm.flashMat) {
+        vm.flashMat.opacity = 1.0;
+        vm.muzzleFlash.scale.setScalar(weaponId === 'double_barrel' ? 1.7 : 1.35);
+        vm.muzzleFlash.rotation.z = Math.random() * Math.PI;
       }
-    } else if (weaponId === 'taser') {
-      this.weaponRecoil = 0.55;
+    } else if (weaponId === 'rpg') {
+      this.weaponRecoil = 1.8;
+      this.weaponFlashLight.color.setHex(0xff5500);
+      this.weaponFlashLight.intensity = 62;
+      this.weaponFlashTimer = 0.14;
+    } else if (weaponId === 'smg') {
+      this.weaponRecoil = 0.42;
+      this.weaponFlashLight.color.setHex(0xffd166);
+      this.weaponFlashLight.intensity = 22;
+      this.weaponFlashTimer = 0.055;
+      const vm = this.weaponVMs.smg;
+      if (vm && vm.flashMat) {
+        vm.flashMat.opacity = 0.95;
+        vm.muzzleFlash.rotation.z = Math.random() * Math.PI;
+      }
+    } else if (weaponId === 'bow') {
+      this.weaponRecoil = 0.65;
+    } else if (weaponId === 'taser' || weaponId === 'emp') {
+      this.weaponRecoil = 0.62;
       this.weaponFlashLight.color.setHex(0x38bdf8);
-      this.weaponFlashLight.intensity = 20;
-      this.weaponFlashTimer = 0.1;
-    } else if (weaponId === 'trap') {
-      this.weaponRecoil = 0.45;
+      this.weaponFlashLight.intensity = 28;
+      this.weaponFlashTimer = 0.12;
+    } else if (weaponId === 'flashbang' || weaponId === 'decoy') {
+      this.throwAnim = 1.0;
+    } else {
+      this.weaponRecoil = 0.48;
     }
   }
 
   updateWeaponViewmodels(now, dt, { weaponId, flashOn, battery, hasAmmo, bobX = 0, bobY = 0, swayX = 0, swayY = 0, visible = true }) {
-    this.weaponRecoil = Math.max(0, this.weaponRecoil - dt * 4.5);
-    this.meleeSwing = Math.max(0, this.meleeSwing - dt * 4.2);
-    this.shotgunPump = Math.max(0, this.shotgunPump - dt * 1.45);
+    this.weaponRecoil = Math.max(0, this.weaponRecoil - dt * 4.8);
+    this.meleeSwing = Math.max(0, this.meleeSwing - dt * 4.5);
+    this.shotgunPump = Math.max(0, this.shotgunPump - dt * 1.48);
+    this.throwAnim = Math.max(0, this.throwAnim - dt * 3.8);
 
     if (this.weaponFlashTimer > 0) {
       this.weaponFlashTimer = Math.max(0, this.weaponFlashTimer - dt);
       if (this.weaponFlashTimer <= 0) {
         this.weaponFlashLight.intensity = 0;
-        if (this.shotgunVM && this.shotgunVM.flashMat) this.shotgunVM.flashMat.opacity = 0;
+        for (const id of ['shotgun', 'double_barrel', 'auto_shotgun', 'smg']) {
+          const vm = this.weaponVMs[id];
+          if (vm && vm.flashMat) vm.flashMat.opacity = 0;
+        }
       }
     }
 
-    for (const [id, vm] of Object.entries(this.weaponVMs)) {
-      vm.group.visible = visible && id === weaponId;
+    const carrying = !!this.heldPropType && visible;
+    this.heldPropGroup.visible = carrying;
+    if (carrying) {
+      this.heldPropGroup.position.set(0.0 + bobX * 1.1 + swayX, -0.32 + bobY * 1.1 + swayY, -0.78);
+      this.heldPropGroup.rotation.y = Math.sin(now * 0.002) * 0.06;
     }
-    if (!visible) return;
+
+    for (const [id, vm] of Object.entries(this.weaponVMs)) {
+      vm.group.visible = visible && !carrying && id === weaponId;
+    }
+    if (!visible || carrying) return;
+
+    const vm = this.weaponVMs[weaponId];
+    if (!vm) return;
 
     const rKickZ = this.weaponRecoil * 0.11;
     const rKickPitch = this.weaponRecoil * 0.24;
 
     if (weaponId === 'flashlight') {
-      this.flashlightVM.setState(flashOn, battery);
-      const swingCurve = Math.sin(this.meleeSwing * Math.PI);
-      this.flashlightVM.group.position.set(
-        0.28 + bobX + swayX - swingCurve * 0.22,
-        -0.24 + bobY + swayY + swingCurve * 0.08,
-        -0.45 - swingCurve * 0.18
+      vm.setState(flashOn, battery);
+      const sw = Math.sin(this.meleeSwing * Math.PI);
+      vm.group.position.set(0.28 + bobX + swayX - sw * 0.22, -0.24 + bobY + swayY + sw * 0.08, -0.45 - sw * 0.18);
+      vm.group.rotation.set(0.06 + swayY * 1.4 - sw * 0.55, -0.08 - swayX * 1.4 + sw * 0.65, sw * 0.55);
+    } else if (weaponId === 'crowbar' || weaponId === 'bat' || weaponId === 'dagger' || weaponId === 'knuckles') {
+      const sw = Math.sin(this.meleeSwing * Math.PI);
+      const jab = weaponId === 'knuckles' || weaponId === 'dagger';
+      vm.group.position.set(
+        0.29 + bobX + swayX - sw * (jab ? 0.16 : 0.36),
+        -0.25 + bobY + swayY + sw * 0.12,
+        -0.43 - sw * (jab ? 0.32 : 0.22)
       );
-      this.flashlightVM.group.rotation.set(
-        0.06 + swayY * 1.4 - swingCurve * 0.55,
-        -0.08 - swayX * 1.4 + swingCurve * 0.65,
-        swingCurve * 0.55
+      vm.group.rotation.set(
+        -0.34 + swayY * 1.3 - sw * (jab ? 0.45 : 1.05),
+        -0.18 - swayX * 1.3 + sw * (jab ? 0.35 : 0.92),
+        0.16 + sw * (jab ? 0.2 : 0.78)
       );
     } else if (weaponId === 'taser') {
-      this.taserVM.update(now, hasAmmo);
-      this.taserVM.group.position.set(0.27 + bobX + swayX, -0.23 + bobY + swayY, -0.46 + rKickZ);
-      this.taserVM.group.rotation.set(0.04 + swayY * 1.2 + rKickPitch, -0.06 - swayX * 1.2, 0);
+      vm.update(now, hasAmmo);
+      vm.group.position.set(0.27 + bobX + swayX, -0.23 + bobY + swayY, -0.46 + rKickZ);
+      vm.group.rotation.set(0.04 + swayY * 1.2 + rKickPitch, -0.06 - swayX * 1.2, 0);
     } else if (weaponId === 'shotgun') {
-      this.shotgunVM.group.position.set(0.24 + bobX + swayX, -0.24 + bobY + swayY, -0.44 + rKickZ * 1.35);
-      this.shotgunVM.group.rotation.set(0.03 + swayY * 1.1 + rKickPitch * 1.25, -0.05 - swayX * 1.1, 0);
-      // Slide pump back & forth after shot
-      const pumpWave = this.shotgunPump > 0.2 && this.shotgunPump < 0.72 ? Math.sin(((this.shotgunPump - 0.2) / 0.52) * Math.PI) : 0;
-      this.shotgunVM.pump.position.z = -0.26 + pumpWave * 0.11;
+      vm.group.position.set(0.24 + bobX + swayX, -0.24 + bobY + swayY, -0.44 + rKickZ * 1.35);
+      vm.group.rotation.set(0.03 + swayY * 1.1 + rKickPitch * 1.25, -0.05 - swayX * 1.1, 0);
+      const pumpWave =
+        this.shotgunPump > 0.2 && this.shotgunPump < 0.72
+          ? Math.sin(((this.shotgunPump - 0.2) / 0.52) * Math.PI)
+          : 0;
+      vm.pump.position.z = -0.26 + pumpWave * 0.11;
+    } else if (weaponId === 'double_barrel' || weaponId === 'auto_shotgun' || weaponId === 'rpg') {
+      vm.group.position.set(0.24 + bobX + swayX, -0.23 + bobY + swayY, -0.43 + rKickZ * 1.45);
+      vm.group.rotation.set(0.03 + swayY * 1.1 + rKickPitch * 1.3, -0.05 - swayX * 1.1, 0);
+      if (weaponId === 'rpg' && vm.warhead) vm.warhead.visible = !!hasAmmo;
+    } else if (weaponId === 'smg') {
+      vm.group.position.set(0.24 + bobX + swayX, -0.22 + bobY + swayY, -0.44 + rKickZ * 0.85);
+      vm.group.rotation.set(
+        0.03 + swayY * 1.15 + rKickPitch * 0.72,
+        -0.05 - swayX * 1.15,
+        (Math.random() - 0.5) * this.weaponRecoil * 0.05
+      );
+    } else if (weaponId === 'bow') {
+      vm.group.position.set(0.26 + bobX + swayX, -0.18 + bobY + swayY, -0.48 + rKickZ);
+      vm.group.rotation.set(0.02 + swayY + rKickPitch * 0.5, -0.08 - swayX, -0.18);
+      if (vm.arrow) vm.arrow.visible = !!hasAmmo;
+    } else if (weaponId === 'flashbang' || weaponId === 'decoy') {
+      const throwArc = Math.sin(this.throwAnim * Math.PI);
+      vm.group.position.set(0.28 + bobX + swayX - throwArc * 0.12, -0.24 + bobY + swayY + throwArc * 0.14, -0.45 - throwArc * 0.24);
+      vm.group.rotation.set(0.24 - throwArc * 0.85, -0.2, 0.16);
+      if (vm.bandMat) vm.bandMat.emissiveIntensity = hasAmmo ? 0.65 + Math.sin(now * 0.009) * 0.35 : 0.05;
+    } else if (weaponId === 'emp') {
+      vm.group.position.set(0.28 + bobX + swayX, -0.24 + bobY + swayY, -0.46 + rKickZ);
+      if (vm.r1) vm.r1.rotation.z = now * 0.004;
+      if (vm.r2) vm.r2.rotation.x = now * 0.005;
     } else if (weaponId === 'trap') {
-      this.trapVM.group.position.set(0.28 + bobX + swayX, -0.26 + bobY + swayY, -0.48 + rKickZ);
-      this.trapVM.led.material.color.setHex(Math.floor(now / 260) % 2 === 0 ? 0xef4444 : 0xfacc15);
+      vm.group.position.set(0.28 + bobX + swayX, -0.26 + bobY + swayY, -0.48 + rKickZ);
+      vm.led.material.color.setHex(Math.floor(now / 260) % 2 === 0 ? 0xef4444 : 0xfacc15);
+    } else {
+      // Consumable items (energy_drink, adrenaline, medkit_bag, battery_pack, ammo_pouch)
+      vm.group.position.set(0.28 + bobX + swayX, -0.24 + bobY + swayY + rKickZ * 0.6, -0.45 + rKickZ);
+      vm.group.rotation.set(0.15 + rKickPitch, -0.2, 0.1);
     }
+  }
+
+  // =========================================================
+  // THROWABLE PROPS, SHATTER DEBRIS, EXPLOSIONS & BLOOD VFX
+  // =========================================================
+  syncThrowableProps(propsMap) {
+    const activeIds = new Set(Object.keys(propsMap || {}));
+    for (const id of Object.keys(this.propMeshes)) {
+      if (!activeIds.has(id)) {
+        this.gameGroup.remove(this.propMeshes[id]);
+        delete this.propMeshes[id];
+      }
+    }
+    for (const [id, pr] of Object.entries(propsMap || {})) {
+      let mesh = this.propMeshes[id];
+      if (!mesh) {
+        mesh = createThrowablePropMesh(pr.type, this.TEX);
+        this.gameGroup.add(mesh);
+        this.propMeshes[id] = mesh;
+      }
+      mesh.visible = !pr.broken && !pr.heldBy;
+      mesh.position.set(pr.x, pr.y || 0, pr.z);
+      mesh.rotation.y = pr.ry || 0;
+      if (mesh.userData && mesh.userData.ring) {
+        mesh.userData.ring.visible = pr.surface !== 'wall_slot';
+        mesh.userData.ring.material.opacity = (pr.y || 0) > 0.05 ? 0.28 : 0.42;
+      }
+    }
+  }
+
+  spawnFlyingProp(propType, x, y, z, vx, vy, vz, maxLife = 1.6, id = null) {
+    const m = createThrowablePropMesh(propType, this.TEX);
+    if (m.userData.ring) m.userData.ring.visible = false;
+    m.position.set(x, y, z);
+    this.gameGroup.add(m);
+    const entry = {
+      id,
+      mesh: m,
+      vx,
+      vy,
+      vz,
+      rx: (Math.random() - 0.5) * 14,
+      ry: (Math.random() - 0.5) * 14,
+      life: maxLife,
+    };
+    this.flyingPropMeshes.push(entry);
+    return entry;
+  }
+
+  removeFlyingProp(id, x = null, z = null) {
+    if (!this.flyingPropMeshes.length) return;
+    let idx = -1;
+    if (id) {
+      idx = this.flyingPropMeshes.findIndex((fp) => fp.id === id);
+    }
+    if (idx === -1 && x != null && z != null) {
+      let bestD = 3.2;
+      this.flyingPropMeshes.forEach((fp, i) => {
+        const d = Math.hypot(fp.mesh.position.x - x, fp.mesh.position.z - z);
+        if (d < bestD) {
+          bestD = d;
+          idx = i;
+        }
+      });
+    }
+    if (idx !== -1) {
+      const removed = this.flyingPropMeshes.splice(idx, 1)[0];
+      this.gameGroup.remove(removed.mesh);
+    }
+  }
+
+  spawnPropShatter(x, y, z, color = 0x3b82f6, count = 16, explosive = false, id = null) {
+    this.removeFlyingProp(id, x, z);
+    if (!this._shardMatCache) this._shardMatCache = new Map();
+    let mat = this._shardMatCache.get(color);
+    if (!mat) {
+      mat = new THREE.MeshLambertMaterial({ color });
+      this._shardMatCache.set(color, mat);
+    }
+    const maxP = this.qualityLevel === 'low' ? 28 : this.qualityLevel === 'medium' ? 54 : 88;
+    const spawnCount = this.qualityLevel === 'low' ? Math.min(7, count) : this.qualityLevel === 'medium' ? Math.min(11, count) : Math.min(16, count);
+    for (let i = 0; i < spawnCount; i++) {
+      const m = new THREE.Mesh(this._shardGeo, mat);
+      m.position.set(x, Math.max(0.25, y), z);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 2.2 + Math.random() * 6.0;
+      m.scale.set(0.6 + Math.random() * 1.0, 0.5 + Math.random() * 0.8, 0.6 + Math.random() * 0.9);
+      this.gameGroup.add(m);
+      this.impactParticles.push({
+        mesh: m,
+        vx: Math.cos(ang) * spd,
+        vy: 1.8 + Math.random() * 4.2,
+        vz: Math.sin(ang) * spd,
+        life: 0.72 + Math.random() * 0.45,
+        spin: true,
+      });
+    }
+    if (explosive) {
+      this.spawnExplosionEffect(x, z, 0xff5500, 6.0);
+    }
+    while (this.impactParticles.length > maxP) {
+      const old = this.impactParticles.shift();
+      this.gameGroup.remove(old.mesh);
+    }
+  }
+
+  spawnExplosionEffect(x, z, color = 0xff6b00, radius = 7.5) {
+    const g = createExplosionMesh(x, z, color);
+    this.gameGroup.add(g);
+    this.explosionMeshes.push({ group: g, born: performance.now(), radius });
+    if (this.fxLight) {
+      this.fxLight.color.setHex(color);
+      this.fxLight.position.set(x, 1.5, z);
+      this.fxLight.intensity = 62;
+      this.fxLightUntil = performance.now() + 580;
+    }
+    this.spawnImpactBurst(x, 0.85, z, color, this.qualityLevel === 'low' ? 8 : 16);
   }
 
   spawnBloodDecal(x, y, z, orientation = 'floor', scale = 1.0, isOil = false) {
@@ -983,30 +1508,36 @@ export class CalvanicoEngine {
     mesh.scale.set(scale, scale, 1);
     this.gameGroup.add(mesh);
     this.bloodDecals.push(mesh);
-    // Keep decal count bounded for steady FPS
-    while (this.bloodDecals.length > 48) {
+    const maxDecals = this.qualityLevel === 'low' ? 16 : this.qualityLevel === 'medium' ? 30 : 48;
+    while (this.bloodDecals.length > maxDecals) {
       const old = this.bloodDecals.shift();
       this.gameGroup.remove(old);
     }
   }
 
-  spawnImpactBurst(x, y, z, color = 0xb91c1c, count = 14) {
-    const mat = new THREE.MeshBasicMaterial({ color });
-    for (let i = 0; i < count; i++) {
+  spawnImpactBurst(x, y, z, color = 0xb91c1c, count = 12) {
+    if (!this._dropMatCache) this._dropMatCache = new Map();
+    let mat = this._dropMatCache.get(color);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({ color });
+      this._dropMatCache.set(color, mat);
+    }
+    const spawnCount = this.qualityLevel === 'low' ? Math.min(6, count) : Math.min(12, count);
+    for (let i = 0; i < spawnCount; i++) {
       const m = new THREE.Mesh(this._dropGeo, mat);
       m.position.set(x, y, z);
       const ang = Math.random() * Math.PI * 2;
-      const spd = 1.4 + Math.random() * 3.8;
+      const spd = 1.4 + Math.random() * 4.2;
       this.gameGroup.add(m);
       this.impactParticles.push({
         mesh: m,
         vx: Math.cos(ang) * spd,
-        vy: 1.2 + Math.random() * 3.0,
+        vy: 1.2 + Math.random() * 3.2,
         vz: Math.sin(ang) * spd,
-        life: 0.55 + Math.random() * 0.4,
+        life: 0.55 + Math.random() * 0.45,
       });
     }
-    while (this.impactParticles.length > 96) {
+    while (this.impactParticles.length > 130) {
       const old = this.impactParticles.shift();
       this.gameGroup.remove(old.mesh);
     }
@@ -1030,7 +1561,7 @@ export class CalvanicoEngine {
     const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.95 });
     const line = new THREE.Line(geo, mat);
     this.gameGroup.add(line);
-    this.tracers.push({ line, geo, mat, life: isLightning ? 0.24 : 0.13 });
+    this.tracers.push({ line, geo, mat, life: isLightning ? 0.25 : 0.15 });
   }
 
   syncShockTraps(trapsMap) {
@@ -1062,6 +1593,19 @@ export class CalvanicoEngine {
     this.decoyMeshes.push({ group: g, born: performance.now() });
   }
 
+  spawnFlashbangExplosion(x, z) {
+    const g = createFlashbangBlastMesh(x, z);
+    this.gameGroup.add(g);
+    this.flashbangMeshes.push({ group: g, born: performance.now() });
+    if (this.fxLight) {
+      this.fxLight.color.setHex(0xe0f2fe);
+      this.fxLight.position.set(x, 1.5, z);
+      this.fxLight.intensity = 58;
+      this.fxLightUntil = performance.now() + 450;
+    }
+    this.spawnImpactBurst(x, 0.85, z, 0xe0f2fe, this.qualityLevel === 'low' ? 8 : 18);
+  }
+
   spawnPingBeacon(x, z, labelText = 'PING') {
     const g = new THREE.Group();
     const beam = new THREE.Mesh(
@@ -1082,11 +1626,18 @@ export class CalvanicoEngine {
 
   startJumpscare(entityId) {
     for (const id of ENTITY_ORDER) {
-      if (this.jumpscareRigs[id]) this.jumpscareRigs[id].visible = id === entityId;
+      if (this.jumpscareRigs[id]) {
+        const show = id === entityId;
+        this.jumpscareRigs[id].visible = show;
+        if (show && this.jumpscareRigs[id].userData.setCombatState) {
+          this.jumpscareRigs[id].userData.setCombatState({ mode: 'CHASE', hitFlash: 0.55 });
+        }
+      }
     }
     this.activeJumpscareId = entityId;
     this.flashlight.intensity = 0;
     this.flashVolCone.visible = false;
+    this.heldPropGroup.visible = false;
     Object.values(this.weaponVMs).forEach((vm) => {
       vm.group.visible = false;
     });
@@ -1098,33 +1649,38 @@ export class CalvanicoEngine {
     }
     this.activeJumpscareId = null;
     this.jumpscareLight.intensity = 0;
+    if (this.jumpscareRimLight) this.jumpscareRimLight.intensity = 0;
+    if (this.camera.fov !== 72) {
+      this.camera.fov = 72;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   updateCorridorLightPool(now, force = false) {
-    if (!force && now - this.lastLightPoolUpdate < 150) return;
+    if (!force && now - this.lastLightPoolUpdate < 160) return;
     this.lastLightPoolUpdate = now;
     if (this.corridorLightPool.length === 0 || this.corridorLightSpots.length === 0) return;
 
     const cx = this.camera.position.x;
     const cz = this.camera.position.z;
-    const scored = this.corridorLightSpots.map((spot) => {
-      const dx = spot.x - cx;
-      const dz = spot.z - cz;
-      return { spot, d2: dx * dx + dz * dz };
-    });
-    scored.sort((a, b) => a.d2 - b.d2);
+    for (let i = 0; i < this.corridorLightSpots.length; i++) {
+      const sp = this.corridorLightSpots[i];
+      const dx = sp.x - cx;
+      const dz = sp.z - cz;
+      sp._d2 = dx * dx + dz * dz;
+    }
+    this.corridorLightSpots.sort((a, b) => a._d2 - b._d2);
 
     for (let i = 0; i < this.corridorLightPool.length; i++) {
       const slot = this.corridorLightPool[i];
-      const pick = scored[i];
+      const pick = this.corridorLightSpots[i];
       if (!pick) {
         slot.light.intensity = 0;
         slot.spot = null;
         continue;
       }
-      slot.spot = pick.spot;
-      slot.light.position.set(pick.spot.x, pick.spot.y, pick.spot.z);
-      slot.light.color.setHex(pick.spot.color);
+      slot.spot = pick;
+      slot.light.position.set(pick.x, pick.y, pick.z);
     }
   }
 
@@ -1134,15 +1690,68 @@ export class CalvanicoEngine {
     { danger = 0, sanity = 0, jumpscare = 0, blood = 0, doors = {}, fuses = {}, allFusesFixed = false }
   ) {
     const smooth = 1 - Math.exp(-15 * dt);
+    const fuseArr = Object.values(fuses || {});
+    const fixedCount = fuseArr.filter((f) => f.fixed).length;
+
+    // Gradually brighten ambient hemisphere slightly as real electrical panels come online
+    if (this.ambientHemi) {
+      const targetHemi = 0.48 + (fuseArr.length > 0 ? (fixedCount / fuseArr.length) * 0.42 : 0.25);
+      this.ambientHemi.intensity += (targetHemi - this.ambientHemi.intensity) * Math.min(1, dt * 2.5);
+    }
+
+    // Update fixture visuals + physical vibration/flicker whenever their sector's Fuse is repaired!
+    for (const spot of this.corridorLightSpots) {
+      const sectorFuse = spot.sectorIdx >= 0 ? fuseArr[spot.sectorIdx] : null;
+      const isPowered = spot.alwaysOn || (sectorFuse && sectorFuse.fixed) || allFusesFixed;
+
+      if (isPowered && !spot.poweredAt) {
+        spot.poweredAt = now;
+      }
+
+      if (spot.fixture && spot.fixtureMat && spot.haloMat) {
+        if (isPowered) {
+          const ageSec = (now - spot.poweredAt) / 1000;
+          const bootSurge = ageSec < 2.2 ? Math.sin(now * 0.085 + spot.seed) > -0.25 : true;
+          const vibBuzz = Math.sin(now * 0.062 + spot.seed) * Math.sin(now * 0.023 + spot.seed * 1.7);
+          const onNow = bootSurge && vibBuzz > -0.68;
+          spot.fixtureMat.color.setHex(onNow ? 0xe0f2fe : 0x475569);
+          spot.haloMat.color.setHex(0x93c5fd);
+          spot.haloMat.opacity = onNow ? 0.36 + vibBuzz * 0.08 : 0.07;
+          // Physical micro-vibration on energized fluorescent tube
+          const jitter = (ageSec < 2.5 ? 0.026 : 0.008) * Math.sin(now * 0.14 + spot.seed);
+          spot.fixture.position.x = spot.baseX + jitter;
+          spot.fixture.position.z = spot.baseZ - jitter * 0.6;
+        } else {
+          spot.fixtureMat.color.setHex(0x361015);
+          spot.haloMat.color.setHex(0x7f1d1d);
+          spot.haloMat.opacity = 0.09 + Math.sin(now * 0.004 + spot.seed) * 0.03;
+          spot.fixture.position.x = spot.baseX;
+          spot.fixture.position.z = spot.baseZ;
+        }
+      }
+      spot._powered = isPowered;
+    }
 
     this.updateCorridorLightPool(now, false);
+    this.updateTeammateFlashlightPool();
     for (const slot of this.corridorLightPool) {
       if (!slot.spot) continue;
-      if (slot.spot.flicker) {
-        const n = Math.sin(now * 0.017 + slot.spot.seed) * Math.sin(now * 0.043 + slot.spot.seed * 2);
-        slot.light.intensity = n > 0.72 ? slot.spot.base * 0.25 : slot.spot.base;
+      if (slot.spot._powered) {
+        const ageSec = (now - (slot.spot.poweredAt || 0)) / 1000;
+        const n = Math.sin(now * 0.055 + slot.spot.seed) * Math.sin(now * 0.019 + slot.spot.seed * 2);
+        slot.light.color.setHex(slot.spot.alwaysOn ? 0x7dd3fc : 0xdbeafe);
+        const baseInt = slot.spot.alwaysOn ? 18 : 24;
+        slot.light.intensity =
+          ageSec < 2.2
+            ? n > -0.2
+              ? baseInt * 1.15
+              : 4
+            : n > 0.72
+              ? baseInt * 0.35
+              : baseInt + n * 3.5;
       } else {
-        slot.light.intensity = slot.spot.base;
+        slot.light.color.setHex(0x991b1b);
+        slot.light.intensity = 2.8 + Math.sin(now * 0.005 + slot.spot.seed) * 0.9;
       }
     }
 
@@ -1161,7 +1770,7 @@ export class CalvanicoEngine {
       const open = doors.E && doors.E.unlocked;
       this.exitBeacon.meshMat.color.setHex(open ? 0x22c55e : ready ? 0xfacc15 : 0xff2222);
       this.exitBeacon.light.color.setHex(open ? 0x22c55e : ready ? 0xfacc15 : 0xff2222);
-      this.exitBeacon.light.intensity = open ? 18 : ready ? 10 + Math.sin(now * 0.01) * 8 : 6;
+      this.exitBeacon.light.intensity = open ? 20 : ready ? 10 + Math.sin(now * 0.01) * 8 : 6;
     }
 
     this.ceilingFans.forEach((f) => {
@@ -1193,25 +1802,29 @@ export class CalvanicoEngine {
     }
     for (const bm of Object.values(this.batteryMeshes)) {
       if (bm.visible) {
-        bm.rotation.y += 1.8 * dt;
-        bm.position.y = 0.85 + Math.sin(now * 0.005) * 0.08;
+        bm.rotation.y += 1.4 * dt;
+        if (bm.userData?.onSurface) {
+          bm.position.y = bm.userData.baseY;
+        } else {
+          bm.position.y = 0.42 + Math.sin(now * 0.005) * 0.06;
+        }
       }
     }
     for (const cm of Object.values(this.coffeeMeshes)) {
       if (cm.visible) {
-        cm.rotation.y += 1.6 * dt;
-        cm.position.y = 0.9 + Math.sin(now * 0.006) * 0.07;
+        if (cm.userData?.onSurface) {
+          cm.position.y = cm.userData.baseY;
+        } else {
+          cm.rotation.y += 1.3 * dt;
+          cm.position.y = 0.35 + Math.sin(now * 0.006) * 0.06;
+        }
       }
     }
     for (const am of Object.values(this.ammoMeshes)) {
-      if (am.visible) {
-        am.rotation.y += 1.1 * dt;
-      }
+      if (am.visible && !am.userData?.onSurface) am.rotation.y += 0.9 * dt;
     }
     for (const mm of Object.values(this.medkitMeshes)) {
-      if (mm.visible) {
-        mm.rotation.y += 1.3 * dt;
-      }
+      if (mm.visible && !mm.userData?.onSurface) mm.rotation.y += 1.0 * dt;
     }
     for (const tm of Object.values(this.trapMeshes)) {
       if (tm.userData.shockDome && tm.userData.shockDome.visible) {
@@ -1222,7 +1835,23 @@ export class CalvanicoEngine {
       }
     }
 
-    // Update 3D blood/spark droplets
+    // Update tumbling flying throwable prop meshes (auto-clean on floor/ceiling to prevent visual ghosting)
+    for (let i = this.flyingPropMeshes.length - 1; i >= 0; i--) {
+      const fp = this.flyingPropMeshes[i];
+      fp.life -= dt;
+      fp.vy -= 14.5 * dt;
+      fp.mesh.position.x += fp.vx * dt;
+      fp.mesh.position.y += fp.vy * dt;
+      fp.mesh.position.z += fp.vz * dt;
+      fp.mesh.rotation.x += fp.rx * dt;
+      fp.mesh.rotation.y += fp.ry * dt;
+      if (fp.life <= 0 || fp.mesh.position.y <= 0.2 || fp.mesh.position.y >= 3.4) {
+        this.gameGroup.remove(fp.mesh);
+        this.flyingPropMeshes.splice(i, 1);
+      }
+    }
+
+    // Update 3D blood/spark/shatter debris particles
     for (let i = this.impactParticles.length - 1; i >= 0; i--) {
       const p = this.impactParticles[i];
       p.life -= dt;
@@ -1230,11 +1859,19 @@ export class CalvanicoEngine {
         this.gameGroup.remove(p.mesh);
         this.impactParticles.splice(i, 1);
       } else {
-        p.vy -= 9.5 * dt;
+        p.vy -= 10.5 * dt;
         p.mesh.position.x += p.vx * dt;
-        p.mesh.position.y = Math.max(0.03, p.mesh.position.y + p.vy * dt);
+        p.mesh.position.y = Math.max(0.04, p.mesh.position.y + p.vy * dt);
         p.mesh.position.z += p.vz * dt;
-        const s = Math.max(0.1, p.life * 1.4);
+        if (p.mesh.position.y <= 0.05) {
+          p.vx *= 0.85;
+          p.vz *= 0.85;
+        }
+        if (p.spin) {
+          p.mesh.rotation.x += 9 * dt;
+          p.mesh.rotation.z += 7 * dt;
+        }
+        const s = Math.max(0.12, p.life * 1.25);
         p.mesh.scale.setScalar(s);
       }
     }
@@ -1253,7 +1890,7 @@ export class CalvanicoEngine {
       }
     }
 
-    // Decoys pulse loudly for 8.5 seconds!
+    // Decoys pulse loudly
     for (let i = this.decoyMeshes.length - 1; i >= 0; i--) {
       const d = this.decoyMeshes[i];
       const age = (now - d.born) / 1000;
@@ -1266,6 +1903,51 @@ export class CalvanicoEngine {
         d.group.userData.pulseRing.scale.set(s, s, 1);
         d.group.userData.pulseMat.opacity = Math.max(0, 0.9 - phase);
         d.group.userData.beaconMat.color.setHex(Math.floor(now / 130) % 2 === 0 ? 0xff2222 : 0xfacc15);
+      }
+    }
+
+    if (this.corridorDust) {
+      this.corridorDust.position.y = Math.sin(now * 0.0007) * 0.14;
+    }
+
+    // Reusable FX Light smooth fadeout (zero runtime light additions)
+    if (this.fxLight && this.fxLight.intensity > 0.1) {
+      const rem = Math.max(0, (this.fxLightUntil - now) / 560);
+      this.fxLight.intensity = rem > 0 ? rem * 60 : 0;
+    }
+
+    // Flashbang shockwaves
+    for (let i = this.flashbangMeshes.length - 1; i >= 0; i--) {
+      const fb = this.flashbangMeshes[i];
+      const age = (now - fb.born) / 1000;
+      if (age > 0.72) {
+        this.gameGroup.remove(fb.group);
+        this.flashbangMeshes.splice(i, 1);
+      } else {
+        const p = age / 0.72;
+        const u = fb.group.userData;
+        u.dome.scale.setScalar(1 + p * 11.5);
+        u.domeMat.opacity = Math.max(0, (1 - p) * 0.85);
+        u.ring.scale.set(1 + p * 14.5, 1 + p * 14.5, 1);
+        u.ringMat.opacity = Math.max(0, 1 - p);
+      }
+    }
+
+    // RPG / Extinguisher / EMP Explosions
+    for (let i = this.explosionMeshes.length - 1; i >= 0; i--) {
+      const ex = this.explosionMeshes[i];
+      const age = (now - ex.born) / 1000;
+      if (age > 0.82) {
+        this.gameGroup.remove(ex.group);
+        this.explosionMeshes.splice(i, 1);
+      } else {
+        const p = age / 0.82;
+        const u = ex.group.userData;
+        const sc = 1 + p * (ex.radius * 1.45);
+        u.dome.scale.setScalar(sc);
+        u.domeMat.opacity = Math.max(0, (1 - p) * 0.92);
+        u.ring.scale.set(sc * 1.25, sc * 1.25, 1);
+        u.ringMat.opacity = Math.max(0, 1 - p);
       }
     }
 

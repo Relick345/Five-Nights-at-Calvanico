@@ -13,6 +13,37 @@ const ICE_CONFIG = {
 
 const HIGH_FREQ_TYPES = new Set(['FAST_TICK', 'PLAYER_MOVE']);
 
+const P2P_HOST_BROADCAST = new Set([
+  'WORLD_SYNC',
+  'GAME_STATE',
+  'GAME_EVENT',
+  'MATCH_END',
+  'WEAPON_FX',
+  'BLOOD_EVENT',
+  'TRAP_EVENT',
+  'TAUNT_EVENT',
+  'FLASHBANG_FX',
+  'PROP_THROW_FX',
+  'PROP_SHATTER_FX',
+  'ROCKET_FX',
+  'EMP_FX',
+  'CONSUMABLE_FX',
+  'DRAFT_START',
+  'DRAFT_TICK',
+  'GROUP_PROGRESS',
+]);
+
+const P2P_HOST_TARGETED = new Set([
+  'JUMPSCARE',
+  'GIVE_BATTERY',
+  'GIVE_COFFEE',
+  'GIVE_AMMO',
+  'GIVE_MEDKIT',
+  'PLAYER_HIT',
+  'FRIENDLY_FIRE_HIT',
+  'SPECTATE_SYNC',
+]);
+
 function sendUnreliableFast(conn, payload) {
   if (!conn || !conn.open) return false;
   const dc = conn.dataChannel;
@@ -53,6 +84,8 @@ export class CalvanicoNetwork {
     this.code = '';
     this.name = 'Giocatore';
     this.skin = 'guard';
+    this.custom = { hat: 'default', glasses: 'none', color: 'default' };
+    this.clearedNights = [];
 
     this.isHost = true;
     this.roomId = '';
@@ -60,18 +93,18 @@ export class CalvanicoNetwork {
     this.members = [];
     this.settings = {
       night: 1,
+      difficulty: 'normal',
+      friendlyFire: true,
       activeEntities: ['gaudieri', 'ziobenni'],
       publicRoom: true,
     };
 
-    // Primary WebSocket state (works across all Wi-Fi / 4G / NAT / firewalls)
     this.ws = null;
     this.wsReconnectTimer = null;
     this.wsReconnectAttempt = 0;
     this.wsOutQueue = [];
     this.wsPingTimer = null;
 
-    // Fallback PeerJS P2P state (for static hosting without server.js)
     this.peer = null;
     this.hostConn = null;
     this.clientConns = new Map();
@@ -124,18 +157,20 @@ export class CalvanicoNetwork {
     }
   }
 
-  async connect({ code, name, skin }) {
+  async connect({ code, name, token, skin, custom, clearedNights }) {
     this.destroyed = false;
-    this.code = String(code || '').trim().toUpperCase();
-    this.name = String(name || this.code).trim().slice(0, 16);
+    this.name = String(name || code || 'Giocatore').trim().slice(0, 16);
+    this.code = String(code || this.name).trim().toUpperCase();
+    this.token = String(token || this.code);
     this.skin = skin || 'guard';
+    if (custom) this.custom = { ...custom };
+    if (Array.isArray(clearedNights)) this.clearedNights = [...clearedNights];
     this.idRetryCount = 0;
     this.wsReconnectAttempt = 0;
 
     this._resetToSoloHostRoom(false);
     this._notifyConn(false, null, 'Connessione al server...');
 
-    // Detect if our WebSocket server is live on the current host (fixes all cross-WiFi / NAT issues!)
     const hasServer = await this._probeBackendServer();
     if (this.destroyed) return;
 
@@ -163,9 +198,6 @@ export class CalvanicoNetwork {
     }
   }
 
-  // =========================================================
-  // PRIMARY TRANSPORT: RELIABLE WEBSOCKET (WORKS ON ANY WI-FI)
-  // =========================================================
   _connectWs() {
     if (this.destroyed) return;
     if (this.wsReconnectTimer) {
@@ -211,7 +243,10 @@ export class CalvanicoNetwork {
           type: 'REGISTER',
           code: this.code,
           name: this.name,
+          token: this.token,
           skin: this.skin,
+          custom: this.custom,
+          clearedNights: this.clearedNights,
           rejoinRoomId,
         })
       );
@@ -237,12 +272,15 @@ export class CalvanicoNetwork {
         return;
       }
 
-      if (msg.type === 'LOBBY_STATE') {
+      if (msg.type === 'REGISTERED' || msg.type === 'NICK_RENAMED') {
+        if (msg.code) this.code = msg.code;
+        if (msg.name) this.name = msg.name;
+      } else if (msg.type === 'LOBBY_STATE') {
         this.roomId = msg.roomId || this.code;
         this.isHost = msg.hostCode === this.code;
         this.roomState = msg.state || 'lobby';
         this.members = msg.members || [];
-        if (msg.settings) this.settings = msg.settings;
+        if (msg.settings) this.settings = { ...this.settings, ...msg.settings };
       } else if (msg.type === 'START_GAME') {
         this.roomState = 'playing';
       } else if (msg.type === 'RETURN_LOBBY') {
@@ -252,9 +290,7 @@ export class CalvanicoNetwork {
       this._emit(msg);
     };
 
-    ws.onerror = () => {
-      // Handled cleanly in onclose
-    };
+    ws.onerror = () => {};
 
     ws.onclose = (ev) => {
       clearTimeout(connectGuard);
@@ -332,10 +368,7 @@ export class CalvanicoNetwork {
       return;
     }
 
-    const peer = new window.Peer(peerId, {
-      debug: 0,
-      config: ICE_CONFIG,
-    });
+    const peer = new window.Peer(peerId, { debug: 0, config: ICE_CONFIG });
     this.peer = peer;
 
     peer.on('open', () => {
@@ -421,6 +454,8 @@ export class CalvanicoNetwork {
         code: this.code,
         name: this.name,
         skin: this.skin,
+        custom: this.custom,
+        clearedNights: this.clearedNights,
         ready: true,
         isHost: true,
       },
@@ -479,27 +514,23 @@ export class CalvanicoNetwork {
         }
         return;
       }
-      if (data.type === 'INVITE') {
-        this._emit({
-          type: 'INVITE',
-          fromCode: data.fromCode,
-          fromName: data.fromName,
-          hostCode: data.hostCode,
-          roomId: data.roomId || data.hostCode,
-        });
-        return;
-      }
-      if (data.type === 'INVITE_DECLINED') {
-        this._emit({ type: 'INVITE_DECLINED', fromCode: data.fromCode, fromName: data.fromName });
+      if (
+        data.type === 'INVITE' ||
+        data.type === 'INVITE_DECLINED' ||
+        data.type === 'FRIEND_REQUEST' ||
+        data.type === 'FRIEND_ACCEPTED' ||
+        data.type === 'FRIEND_DECLINED'
+      ) {
+        this._emit(data);
         return;
       }
 
       if (data.type === 'JOIN_REQUEST') {
-        if (!this.isHost || this.roomState !== 'lobby' || this.members.length >= 4) {
+        if (!this.isHost || this.roomState !== 'lobby' || this.members.length >= 8) {
           if (conn.open) {
             conn.send({
               type: 'JOIN_REJECTED',
-              reason: this.roomState !== 'lobby' ? 'Partita già in corso!' : 'Squadra piena (max 4)!',
+              reason: this.roomState !== 'lobby' ? 'Partita già in corso!' : 'Squadra piena (max 8)!',
             });
           }
           setTimeout(() => { try { conn.close(); } catch {} }, 200);
@@ -518,8 +549,11 @@ export class CalvanicoNetwork {
           code: joinCode,
           name: joinName,
           skin: joinSkin,
+          custom: data.custom || { hat: 'default', glasses: 'none', color: 'default' },
+          clearedNights: Array.isArray(data.clearedNights) ? data.clearedNights : [],
           ready: false,
           isHost: false,
+          inMatch: false,
         });
         this._emitLobbyState();
         return;
@@ -529,15 +563,25 @@ export class CalvanicoNetwork {
       const senderCode = conn._playerCode || data.code;
       if (!senderCode) return;
 
-      if (data.type === 'CHANGE_SKIN') {
+      if (data.type === 'CHANGE_SKIN' || data.type === 'UPDATE_CUSTOM' || data.type === 'UPDATE_PROFILE' || data.type === 'SYNC_PROGRESS') {
         const m = this.members.find((x) => x.code === senderCode);
         if (m) {
-          m.skin = data.skin;
+          if (data.name) m.name = String(data.name).slice(0, 16);
+          if (data.skin) m.skin = data.skin;
+          if (data.custom) m.custom = data.custom;
+          if (Array.isArray(data.clearedNights)) m.clearedNights = data.clearedNights;
           this._emitLobbyState();
         }
         return;
       }
       if (data.type === 'TOGGLE_READY') {
+        if (this.roomState === 'playing') {
+          conn.send({
+            type: 'READY_BLOCKED',
+            reason: 'Non puoi mettere Pronto: i tuoi compagni sono ancora in partita! Puoi solo osservare.',
+          });
+          return;
+        }
         const m = this.members.find((x) => x.code === senderCode);
         if (m && !m.isHost) {
           m.ready = typeof data.ready === 'boolean' ? data.ready : !m.ready;
@@ -545,24 +589,31 @@ export class CalvanicoNetwork {
         }
         return;
       }
-      if (data.type === 'UPDATE_PROFILE') {
+      if (data.type === 'LEAVE_MATCH_TO_LOBBY') {
         const m = this.members.find((x) => x.code === senderCode);
         if (m) {
-          if (data.name) m.name = String(data.name).slice(0, 16);
-          if (data.skin) m.skin = data.skin;
-          this._emitLobbyState();
+          m.inMatch = false;
+          m.ready = false;
         }
+        this._emit({ type: 'PLAYER_LEFT_MATCH', code: senderCode, name: m?.name || senderCode });
+        this._emitLobbyState();
+        return;
+      }
+      if (data.type === 'SPECTATE_MATCH') {
+        const m = this.members.find((x) => x.code === senderCode);
+        this._emit({ type: 'SPECTATE_REQUEST', code: senderCode, name: m?.name || senderCode });
         return;
       }
       if (data.type === 'LOBBY_CHAT') {
         const chatMsg = {
           type: 'LOBBY_CHAT',
+          msgId: data.msgId || `${senderCode}_${Date.now()}`,
           fromCode: senderCode,
           fromName: data.fromName || senderCode,
           text: String(data.text || '').slice(0, 160),
         };
         this._emit(chatMsg);
-        this._broadcastClients(chatMsg, senderCode);
+        this._broadcastClients(chatMsg);
         return;
       }
 
@@ -616,6 +667,8 @@ export class CalvanicoNetwork {
         code: this.code,
         name: this.name,
         skin: this.skin,
+        custom: this.custom,
+        clearedNights: this.clearedNights,
       });
       conn.send({ type: 'P2P_PING', ts: Date.now() });
     });
@@ -635,7 +688,7 @@ export class CalvanicoNetwork {
         this.roomId = data.roomId;
         this.roomState = data.state || 'lobby';
         this.members = data.members || [];
-        if (data.settings) this.settings = data.settings;
+        if (data.settings) this.settings = { ...this.settings, ...data.settings };
         this._emit(data);
         return;
       }
@@ -719,12 +772,20 @@ export class CalvanicoNetwork {
     }
   }
 
-  updateProfile({ name, skin }) {
+  updateProfile({ name, skin, custom, clearedNights }) {
     if (name) this.name = String(name).trim().slice(0, 16);
     if (skin) this.skin = skin;
+    if (custom) this.custom = { ...custom };
+    if (Array.isArray(clearedNights)) this.clearedNights = [...clearedNights];
 
     if (this.transport === 'ws') {
-      this._sendWs({ type: 'UPDATE_PROFILE', name: this.name, skin: this.skin });
+      this._sendWs({
+        type: 'UPDATE_PROFILE',
+        name: this.name,
+        skin: this.skin,
+        custom: this.custom,
+        clearedNights: this.clearedNights,
+      });
       return;
     }
 
@@ -733,10 +794,18 @@ export class CalvanicoNetwork {
       if (m) {
         m.name = this.name;
         m.skin = this.skin;
+        m.custom = this.custom;
+        m.clearedNights = this.clearedNights;
         this._emitLobbyState();
       }
     } else if (this.hostConn && this.hostConn.open) {
-      this.hostConn.send({ type: 'UPDATE_PROFILE', name: this.name, skin: this.skin });
+      this.hostConn.send({
+        type: 'UPDATE_PROFILE',
+        name: this.name,
+        skin: this.skin,
+        custom: this.custom,
+        clearedNights: this.clearedNights,
+      });
     }
   }
 
@@ -767,13 +836,18 @@ export class CalvanicoNetwork {
       this._emit({ type: 'ROOMS_LIST', rooms: [] });
       return true;
     }
-    if (t === 'INVITE' || t === 'INVITE_DECLINED') {
+    if (t === 'LIST_ONLINE') {
+      this._emit({ type: 'ONLINE_LIST', players: [] });
+      return true;
+    }
+    if (['INVITE', 'INVITE_DECLINED', 'FRIEND_REQUEST', 'FRIEND_ACCEPT', 'FRIEND_DECLINE'].includes(t)) {
       if (!this.peer || !this.connected) return false;
       const toCode = String(payload.toCode || '').toUpperCase();
       const ic = this.peer.connect(PEER_PREFIX + toCode, { reliable: true });
       ic.on('open', () => {
         ic.send({
           ...payload,
+          type: t === 'FRIEND_ACCEPT' ? 'FRIEND_ACCEPTED' : t === 'FRIEND_DECLINE' ? 'FRIEND_DECLINED' : t,
           fromCode: this.code,
           fromName: this.name,
           roomId: this.roomId || this.code,
@@ -783,16 +857,24 @@ export class CalvanicoNetwork {
       ic.on('error', () => {
         if (t === 'INVITE') {
           this._emit({ type: 'INVITE_ERROR', reason: `${toCode} è offline o non raggiungibile.` });
+        } else if (t === 'FRIEND_REQUEST') {
+          this._emit({ type: 'FRIEND_ERROR', code: toCode, reason: `${toCode} è offline.` });
         }
       });
       return true;
     }
 
-    if (t === 'CHANGE_SKIN') {
-      this.skin = payload.skin;
+    if (t === 'CHANGE_SKIN' || t === 'UPDATE_CUSTOM' || t === 'SYNC_PROGRESS') {
+      if (payload.skin) this.skin = payload.skin;
+      if (payload.custom) this.custom = { ...payload.custom };
+      if (Array.isArray(payload.clearedNights)) this.clearedNights = [...payload.clearedNights];
       if (this.isHost) {
         const m = this.members.find((x) => x.code === this.code);
-        if (m) m.skin = this.skin;
+        if (m) {
+          m.skin = this.skin;
+          m.custom = this.custom;
+          m.clearedNights = this.clearedNights;
+        }
         this._emitLobbyState();
       } else if (this.hostConn && this.hostConn.open) {
         this.hostConn.send(payload);
@@ -801,15 +883,15 @@ export class CalvanicoNetwork {
     }
 
     if (t === 'TOGGLE_READY') {
-      if (!this.isHost && this.hostConn && this.hostConn.open) {
-        this.hostConn.send(payload);
-      }
+      if (!this.isHost && this.hostConn && this.hostConn.open) this.hostConn.send(payload);
       return true;
     }
 
     if (t === 'SET_SETTINGS') {
       if (!this.isHost) return false;
       if (typeof payload.night === 'number') this.settings.night = payload.night;
+      if (typeof payload.difficulty === 'string') this.settings.difficulty = payload.difficulty;
+      if (typeof payload.friendlyFire === 'boolean') this.settings.friendlyFire = payload.friendlyFire;
       if (Array.isArray(payload.activeEntities)) this.settings.activeEntities = payload.activeEntities;
       if (typeof payload.publicRoom === 'boolean') this.settings.publicRoom = payload.publicRoom;
       this._emitLobbyState();
@@ -819,6 +901,7 @@ export class CalvanicoNetwork {
     if (t === 'LOBBY_CHAT') {
       const chatMsg = {
         type: 'LOBBY_CHAT',
+        msgId: payload.msgId || `${this.code}_${Date.now()}`,
         fromCode: this.code,
         fromName: this.name,
         text: String(payload.text || '').slice(0, 160),
@@ -835,14 +918,19 @@ export class CalvanicoNetwork {
     if (t === 'START_GAME') {
       if (!this.isHost) return false;
       this.roomState = 'playing';
+      for (const m of this.members) m.inMatch = true;
       this._broadcastClients({ ...payload, settings: this.settings });
+      this._emitLobbyState();
       return true;
     }
-    if (t === 'RETURN_LOBBY') {
+    if (t === 'RETURN_LOBBY' || (t === 'LEAVE_MATCH_TO_LOBBY' && this.isHost)) {
       if (!this.isHost) return false;
       this.roomState = 'lobby';
-      for (const m of this.members) m.ready = m.isHost;
-      this._broadcastClients(payload);
+      for (const m of this.members) {
+        m.inMatch = false;
+        m.ready = m.isHost;
+      }
+      this._broadcastClients({ type: 'RETURN_LOBBY' });
       this._emitLobbyState();
       return true;
     }
@@ -851,26 +939,33 @@ export class CalvanicoNetwork {
       this._broadcastClients(payload, null, true);
       return true;
     }
-    if (
-      [
-        'WORLD_SYNC',
-        'GAME_STATE',
-        'GAME_EVENT',
-        'MATCH_END',
-        'WEAPON_FX',
-        'BLOOD_EVENT',
-        'TRAP_EVENT',
-        'TAUNT_EVENT',
-      ].includes(t)
-    ) {
+    if (P2P_HOST_BROADCAST.has(t)) {
       if (!this.isHost) return false;
+      if (t === 'MATCH_END') {
+        this.roomState = 'lobby';
+        for (const m of this.members) {
+          m.inMatch = false;
+          m.ready = m.isHost;
+        }
+      }
       this._broadcastClients(payload, null, false);
+      if (t === 'MATCH_END') this._emitLobbyState();
       return true;
     }
-    if (['JUMPSCARE', 'GIVE_BATTERY', 'GIVE_COFFEE', 'GIVE_AMMO', 'GIVE_MEDKIT', 'PLAYER_HIT'].includes(t)) {
+    if (P2P_HOST_TARGETED.has(t)) {
       if (!this.isHost) return false;
-      const targetConn = this.clientConns.get(String(payload.targetCode || '').toUpperCase());
-      if (targetConn && targetConn.open) targetConn.send(payload);
+      const targetCode = String(payload.targetCode || '').toUpperCase();
+      const targetConn = this.clientConns.get(targetCode);
+      if (targetConn && targetConn.open) {
+        if (t === 'SPECTATE_SYNC') {
+          const tm = this.members.find((x) => x.code === targetCode);
+          if (tm) tm.inMatch = true;
+          targetConn.send(payload);
+          this._emitLobbyState();
+          return true;
+        }
+        targetConn.send(payload);
+      }
       return true;
     }
 

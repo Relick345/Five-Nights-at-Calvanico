@@ -9,12 +9,15 @@ import {
   worldToGrid,
 } from './config.js';
 
-export function isTileWalkableForEntity(col, row, doors) {
+export function isTileWalkableForEntity(col, row, doors, isGiant = false) {
   if (row < 0 || row >= MAP_ROWS || col < 0 || col >= MAP_COLS) return false;
   const ch = RAW_MAP[row][col];
   if (ch === '#' || ch === 'V') return false;
+  // Giant Zio Benni CANNOT fit through narrow alleys ('a')!
+  if (isGiant && ch === 'a') return false;
   if (ch === 'R' && doors && doors.R && !doors.R.unlocked) return false;
   if (ch === 'B' && doors && doors.B && !doors.B.unlocked) return false;
+  if (ch === 'G' && doors && doors.G && !doors.G.unlocked) return false;
   if (ch === 'E' && doors && doors.E && !doors.E.unlocked) return false;
   return true;
 }
@@ -27,14 +30,15 @@ export function hasLineOfSight(x1, z1, x2, z2, doors) {
   for (let i = 1; i < steps; i++) {
     const t = i / steps;
     const g = worldToGrid(x1 + dx * t, z1 + dz * t);
-    if (!isTileWalkableForEntity(g.col, g.row, doors)) return false;
+    // Sight passes through narrow alleys ('a') even for Giant Zio Benni
+    if (!isTileWalkableForEntity(g.col, g.row, doors, false)) return false;
   }
   return true;
 }
 
-export function findNextStepAStar(sc, sr, gc, gr, doors) {
+export function findNextStepAStar(sc, sr, gc, gr, doors, isGiant = false) {
   if (sc === gc && sr === gr) return null;
-  if (!isTileWalkableForEntity(gc, gr, doors)) return null;
+  if (!isTileWalkableForEntity(gc, gr, doors, isGiant)) return null;
 
   const startKey = `${sc},${sr}`;
   const goalKey = `${gc},${gr}`;
@@ -72,7 +76,7 @@ export function findNextStepAStar(sc, sr, gc, gr, doors) {
       const nc = cur.col + dc;
       const nr = cur.row + dr;
       const nk = `${nc},${nr}`;
-      if (closed.has(nk) || !isTileWalkableForEntity(nc, nr, doors)) continue;
+      if (closed.has(nk) || !isTileWalkableForEntity(nc, nr, doors, isGiant)) continue;
       const tentativeG = cur.g + 1;
       if (tentativeG < (gScore.get(nk) ?? Infinity)) {
         cameFrom.set(nk, curKey);
@@ -91,14 +95,19 @@ export function findNextStepAStar(sc, sr, gc, gr, doors) {
   return null;
 }
 
-export function getRandomWalkableTile(doors) {
+export function getRandomWalkableTile(doors, isGiant = false, preferFarFrom = null) {
   const list = [];
   for (let r = 0; r < MAP_ROWS; r++) {
     for (let c = 0; c < MAP_COLS; c++) {
-      if (isTileWalkableForEntity(c, r, doors)) list.push({ col: c, row: r });
+      if (isTileWalkableForEntity(c, r, doors, isGiant)) list.push({ col: c, row: r });
     }
   }
-  return list[Math.floor(Math.random() * list.length)] || { col: 1, row: 1 };
+  if (list.length === 0) return { col: 1, row: 1 };
+  if (preferFarFrom) {
+    const far = list.filter((t) => Math.abs(t.col - preferFarFrom.col) + Math.abs(t.row - preferFarFrom.row) >= 4);
+    if (far.length > 0) return far[Math.floor(Math.random() * far.length)];
+  }
+  return list[Math.floor(Math.random() * list.length)];
 }
 
 export function isPlayerLookingAt(player, entity, threshold = 0.72) {
@@ -123,7 +132,14 @@ export function isInsideVentCoords(x, z) {
   return check(x - r, z - r) || check(x + r, z - r) || check(x - r, z + r) || check(x + r, z + r);
 }
 
-export function hasClearCatchLine(x1, z1, x2, z2, doors) {
+export function isInsideNarrowAlleyCoords(x, z) {
+  const col = Math.floor(x / TILE_SIZE);
+  const row = Math.floor(z / TILE_SIZE);
+  if (row < 0 || row >= MAP_ROWS || col < 0 || col >= MAP_COLS) return false;
+  return RAW_MAP[row][col] === 'a';
+}
+
+export function hasClearCatchLine(x1, z1, x2, z2, doors, isGiant = false) {
   const dx = x2 - x1;
   const dz = z2 - z1;
   const dist = Math.hypot(dx, dz);
@@ -131,7 +147,7 @@ export function hasClearCatchLine(x1, z1, x2, z2, doors) {
   for (let i = 1; i <= steps; i++) {
     const t = i / steps;
     const g = worldToGrid(x1 + dx * t, z1 + dz * t);
-    if (!isTileWalkableForEntity(g.col, g.row, doors)) return false;
+    if (!isTileWalkableForEntity(g.col, g.row, doors, isGiant)) return false;
   }
   return true;
 }
@@ -141,9 +157,13 @@ export function canEntityCatchPlayer(ent, p, doors) {
   if ((p.invulnTimer || 0) > 0) return false;
   if (ent.koTimer > 0 || ent.stunTimer > 0 || ent.trappedTimer > 0) return false;
   if (isInsideVentCoords(p.x, p.z)) return false;
+  const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
+  const isGiant = !!spec.isGiant;
+  if (isGiant && isInsideNarrowAlleyCoords(p.x, p.z)) return false;
   if (p.hiding && ent.mode !== 'CHASE') return false;
-  if (Math.hypot(p.x - ent.x, p.z - ent.z) >= 1.28) return false;
-  return hasClearCatchLine(ent.x, ent.z, p.x, p.z, doors);
+  const reach = isGiant ? 1.52 : 1.28;
+  if (Math.hypot(p.x - ent.x, p.z - ent.z) >= reach) return false;
+  return hasClearCatchLine(ent.x, ent.z, p.x, p.z, doors, isGiant);
 }
 
 export function createEntityState(entityId) {
@@ -151,6 +171,7 @@ export function createEntityState(entityId) {
   const pos = tileCenter(spec.spawnTile.col, spec.spawnTile.row);
   return {
     id: spec.id,
+    name: spec.name,
     x: pos.x,
     z: pos.z,
     vx: 0,
@@ -169,31 +190,38 @@ export function createEntityState(entityId) {
     hitFlash: 0,
     eyesOpen: false,
     gazeSlowed: false,
+    stuckTimer: 0,
+    lastProgressX: pos.x,
+    lastProgressZ: pos.z,
+    patrolHoldTimer: 0,
     contactTimers: {},
   };
 }
 
-// Snap lure coordinates to the nearest guaranteed walkable tile & override patrol/search/distant chase!
 export function applySoundLure(entities, rawX, rawZ, range = 52, duration = 8.5, doors = null) {
-  const snapped = findNearestWalkableTile(rawX, rawZ, {
+  const doorFlags = {
     red: doors && doors.R ? doors.R.unlocked : false,
     blue: doors && doors.B ? doors.B.unlocked : false,
+    green: doors && doors.G ? doors.G.unlocked : false,
     exit: doors && doors.E ? doors.E.unlocked : false,
-  });
+  };
+  const snapped = findNearestWalkableTile(rawX, rawZ, doorFlags, false);
+  const snappedGiant = findNearestWalkableTile(rawX, rawZ, doorFlags, true);
   const luredIds = [];
   for (const ent of entities) {
     if (ent.koTimer > 0) continue;
     const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
-    const dist = Math.hypot(ent.x - snapped.x, ent.z - snapped.z);
+    const tgt = spec.isGiant ? snappedGiant : snapped;
+    const dist = Math.hypot(ent.x - tgt.x, ent.z - tgt.z);
     if (dist <= range * (spec.hearingMult || 1.0)) {
       ent.lureTarget = {
-        x: snapped.x,
-        z: snapped.z,
-        col: snapped.col,
-        row: snapped.row,
+        x: tgt.x,
+        z: tgt.z,
+        col: tgt.col,
+        row: tgt.row,
         timer: duration,
       };
-      ent.investigatePos = { x: snapped.x, z: snapped.z };
+      ent.investigatePos = { x: tgt.x, z: tgt.z };
       ent.searchTimer = 4.5;
       if (ent.stunTimer <= 0 && ent.trappedTimer <= 0) {
         ent.mode = 'LURED';
@@ -207,18 +235,22 @@ export function applySoundLure(entities, rawX, rawZ, range = 52, duration = 8.5,
 export function damageEntity(ent, dmg, stunSec = 0.6, knockbackX = 0, knockbackZ = 0, doors = null) {
   if (!ent || ent.koTimer > 0) return { hit: false, ko: false, hp: 0 };
   const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
+  const isGiant = !!spec.isGiant;
   ent.hp = Math.max(0, (ent.hp ?? spec.maxHp ?? 120) - dmg);
   ent.hitFlash = 1.0;
 
-  // Wall-safe knockback
-  const kbDist = Math.hypot(knockbackX, knockbackZ);
+  // Wall-safe knockback (Giants take slightly less knockback)
+  const kbScale = isGiant ? 0.62 : 1.0;
+  const kbx = knockbackX * kbScale;
+  const kbz = knockbackZ * kbScale;
+  const kbDist = Math.hypot(kbx, kbz);
   if (kbDist > 0.05) {
     const steps = Math.max(1, Math.ceil(kbDist / 0.3));
     for (let i = 1; i <= steps; i++) {
-      const nx = ent.x + knockbackX / steps;
-      const nz = ent.z + knockbackZ / steps;
+      const nx = ent.x + kbx / steps;
+      const nz = ent.z + kbz / steps;
       const ng = worldToGrid(nx, nz);
-      if (isTileWalkableForEntity(ng.col, ng.row, doors)) {
+      if (isTileWalkableForEntity(ng.col, ng.row, doors, isGiant)) {
         ent.x = nx;
         ent.z = nz;
       } else {
@@ -247,6 +279,64 @@ export function damageEntity(ent, dmg, stunSec = 0.6, knockbackX = 0, knockbackZ
   return { hit: true, ko: false, hp: ent.hp };
 }
 
+export function applyFlashbangArea(entities, fx, fz, radius = 9.5, dmg = 45, stunSec = 5.5, knockback = 5.2, doors = null) {
+  const hits = [];
+  for (const ent of entities) {
+    if (!ent || ent.koTimer > 0) continue;
+    const dx = ent.x - fx;
+    const dz = ent.z - fz;
+    const dist = Math.hypot(dx, dz);
+    if (dist > radius) continue;
+    if (!hasLineOfSight(fx, fz, ent.x, ent.z, doors)) continue;
+    const falloff = Math.max(0.55, 1.1 - dist / (radius * 1.25));
+    const dSafe = Math.max(0.25, dist);
+    const res = damageEntity(
+      ent,
+      Math.round(dmg * falloff),
+      stunSec * falloff,
+      (dx / dSafe) * knockback * falloff,
+      (dz / dSafe) * knockback * falloff,
+      doors
+    );
+    if (res.hit) hits.push({ ent, ...res });
+  }
+  return hits;
+}
+
+export function applyExplosionArea(
+  entities,
+  fx,
+  fz,
+  radius = 7.5,
+  dmg = 180,
+  stunSec = 4.5,
+  knockback = 10.0,
+  doors = null,
+  ignoreWalls = false
+) {
+  const hits = [];
+  for (const ent of entities) {
+    if (!ent || ent.koTimer > 0) continue;
+    const dx = ent.x - fx;
+    const dz = ent.z - fz;
+    const dist = Math.hypot(dx, dz);
+    if (dist > radius) continue;
+    if (!ignoreWalls && !hasLineOfSight(fx, fz, ent.x, ent.z, doors)) continue;
+    const falloff = Math.max(0.42, 1.12 - dist / (radius * 1.15));
+    const dSafe = Math.max(0.25, dist);
+    const res = damageEntity(
+      ent,
+      Math.round(dmg * falloff),
+      stunSec * falloff,
+      (dx / dSafe) * knockback * falloff,
+      (dz / dSafe) * knockback * falloff,
+      doors
+    );
+    if (res.hit) hits.push({ ent, ...res });
+  }
+  return hits;
+}
+
 export function stepEntitiesAI({
   entities,
   players,
@@ -264,10 +354,11 @@ export function stepEntitiesAI({
   for (let i = 0; i < entities.length; i++) {
     const ent = entities[i];
     const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
+    const isGiant = !!spec.isGiant;
     if (!ent.contactTimers) ent.contactTimers = {};
     if (ent.hitFlash > 0) ent.hitFlash = Math.max(0, ent.hitFlash - dt * 3.2);
 
-    // 1. Knocked Out state (revives after koDuration with full HP)
+    // 1. Knocked Out state
     if (ent.koTimer > 0) {
       ent.koTimer = Math.max(0, ent.koTimer - dt);
       ent.mode = 'KO';
@@ -294,7 +385,7 @@ export function stepEntitiesAI({
       continue;
     }
 
-    // 3. Stunned (Flash Stun / Taser / Shotgun stagger)
+    // 3. Stunned
     if (ent.stunTimer > 0) {
       ent.stunTimer = Math.max(0, ent.stunTimer - dt);
       ent.mode = 'STUNNED';
@@ -306,15 +397,15 @@ export function stepEntitiesAI({
       continue;
     }
 
-    // 4. Check Shock Trap collision
+    // 4. Shock Trap collision
     if (traps) {
       let triggeredTrap = false;
       for (const trap of Object.values(traps)) {
         if (trap.triggered) continue;
-        if (Math.hypot(ent.x - trap.x, ent.z - trap.z) < 1.25) {
+        if (Math.hypot(ent.x - trap.x, ent.z - trap.z) < (isGiant ? 1.55 : 1.25)) {
           trap.triggered = true;
-          trap.expireTimer = 6.2;
-          ent.trappedTimer = 6.0;
+          trap.expireTimer = 3.2;
+          ent.trappedTimer = 2.8;
           ent.mode = 'TRAPPED';
           ent.lureTarget = null;
           ent.vx = 0;
@@ -329,21 +420,12 @@ export function stepEntitiesAI({
       if (triggeredTrap) continue;
     }
 
-    // Tick active lure timer
     if (ent.lureTarget) {
       ent.lureTarget.timer -= dt;
-      if (ent.lureTarget.timer <= 0) {
-        ent.lureTarget = null;
-      }
+      if (ent.lureTarget.timer <= 0) ent.lureTarget = null;
     }
 
-    if (standing.length === 0) {
-      ent.mode = 'PATROL';
-      ent.vx = 0;
-      ent.vz = 0;
-      continue;
-    }
-
+    // Never freeze when all players are downed! Keep actively patrolling and prowling the halls.
     let chased = null;
     let bestD = Infinity;
     let someoneStaringAtDiva = false;
@@ -358,7 +440,7 @@ export function stepEntitiesAI({
           d < 3.6 &&
           !p.holdingBreath &&
           (p.invulnTimer || 0) <= 0 &&
-          hasClearCatchLine(ent.x, ent.z, p.x, p.z, doors)
+          hasClearCatchLine(ent.x, ent.z, p.x, p.z, doors, false)
         ) {
           if (onLockerCheck) onLockerCheck(p, ent);
         } else if (ent.mode === 'CHASE' && d < 4.5 && los) {
@@ -372,13 +454,14 @@ export function stepEntitiesAI({
 
       if (isInsideVentCoords(p.x, p.z)) continue;
 
-      const effectiveSight = spec.sightRange * (p.flashlight ? 1.0 : 0.62);
+      const effectiveSight = spec.sightRange * (p.flashlight ? 1.38 : 0.54);
       const canSee = d < effectiveSight && los;
+      const flashlightBeamSpotted = p.flashlight && d < 10.5 && (los || d < 7.2);
       const hearDist = p.noise * spec.hearingMult;
       const canHear = hearDist > 1.2 && d < hearDist;
-      const nekoAmbush = ent.id === 'neko' && !p.flashlight && d < 16 && los;
+      const nekoAmbush = ent.id === 'neko' && !p.flashlight && d < 15 && los;
 
-      if (canSee || canHear || nekoAmbush) {
+      if (canSee || flashlightBeamSpotted || canHear || nekoAmbush) {
         if (d < bestD) {
           bestD = d;
           chased = p;
@@ -390,7 +473,6 @@ export function stepEntitiesAI({
       }
     }
 
-    // Sound lure priority! Overrides chase unless player is practically touching the entity (< 2.8m)
     const luredPriority = Boolean(ent.lureTarget && (!chased || bestD > 2.8));
 
     ent.gazeSlowed = ent.id === 'diva' && someoneStaringAtDiva;
@@ -409,11 +491,10 @@ export function stepEntitiesAI({
         if (distToLure > 0.45) {
           targetPos = { x: ent.lureTarget.x, z: ent.lureTarget.z };
         } else {
-          // Arrived at decoy: look around confused until lure expires
           ent.yaw += 2.6 * dt;
         }
       } else {
-        const next = findNextStepAStar(ag.col, ag.row, lg.col, lg.row, doors);
+        const next = findNextStepAStar(ag.col, ag.row, lg.col, lg.row, doors, isGiant);
         if (next) targetPos = tileCenter(next.col, next.row);
         else ent.lureTarget = null;
       }
@@ -431,36 +512,59 @@ export function stepEntitiesAI({
       }
 
       const pg = worldToGrid(chased.x, chased.z);
-      if (ag.col === pg.col && ag.row === pg.row) {
+      // If Giant Zio Benni sees a player hiding inside a narrow alley, path to nearest giant-walkable tile!
+      if (isGiant && !isTileWalkableForEntity(pg.col, pg.row, doors, true)) {
+        const near = findNearestWalkableTile(chased.x, chased.z, {
+          red: doors && doors.R ? doors.R.unlocked : false,
+          blue: doors && doors.B ? doors.B.unlocked : false,
+          green: doors && doors.G ? doors.G.unlocked : false,
+          exit: doors && doors.E ? doors.E.unlocked : false,
+        }, true);
+        if (ag.col === near.col && ag.row === near.row) {
+          // Giant stares angrily at the narrow alley entrance unable to squeeze in!
+          ent.yaw = Math.atan2(chased.x - ent.x, chased.z - ent.z);
+        } else {
+          const next = findNextStepAStar(ag.col, ag.row, near.col, near.row, doors, true);
+          if (next) targetPos = tileCenter(next.col, next.row);
+        }
+      } else if (ag.col === pg.col && ag.row === pg.row) {
         targetPos = { x: chased.x, z: chased.z };
       } else {
-        const next = findNextStepAStar(ag.col, ag.row, pg.col, pg.row, doors);
+        const next = findNextStepAStar(ag.col, ag.row, pg.col, pg.row, doors, isGiant);
         if (next) targetPos = tileCenter(next.col, next.row);
       }
     } else if (ent.investigatePos) {
       ent.mode = ent.searchTimer > 0 ? 'SEARCH' : 'INVESTIGATE';
-      speed = ((spec.patrolSpeed + spec.chaseSpeed) * 0.55) * speedMult;
+      speed = ((spec.patrolSpeed + spec.chaseSpeed) * 0.62) * speedMult;
       const ig = worldToGrid(ent.investigatePos.x, ent.investigatePos.z);
-      if (ag.col === ig.col && ag.row === ig.row) {
+      if (isGiant && !isTileWalkableForEntity(ig.col, ig.row, doors, true)) {
+        ent.investigatePos = null;
+      } else if (ag.col === ig.col && ag.row === ig.row) {
         if (ent.searchTimer > 0) {
           ent.searchTimer = Math.max(0, ent.searchTimer - dt);
-          ent.yaw += 2.2 * dt;
+          ent.yaw += 2.4 * dt;
+          // Sweep smoothly instead of standing completely rigid
+          if (ent.searchTimer < 2.2) {
+            ent.investigatePos = null;
+            ent.targetTile = getRandomWalkableTile(doors, isGiant, ag);
+          }
         } else {
           ent.investigatePos = null;
         }
       } else {
-        const next = findNextStepAStar(ag.col, ag.row, ig.col, ig.row, doors);
+        const next = findNextStepAStar(ag.col, ag.row, ig.col, ig.row, doors, isGiant);
         if (next) targetPos = tileCenter(next.col, next.row);
         else ent.investigatePos = null;
       }
     } else {
       ent.mode = 'PATROL';
+      speed = (spec.patrolSpeed * 1.12) * speedMult;
       if (!ent.targetTile || (ag.col === ent.targetTile.col && ag.row === ent.targetTile.row)) {
-        ent.targetTile = getRandomWalkableTile(doors);
+        ent.targetTile = getRandomWalkableTile(doors, isGiant, ag);
       }
-      const next = findNextStepAStar(ag.col, ag.row, ent.targetTile.col, ent.targetTile.row, doors);
+      const next = findNextStepAStar(ag.col, ag.row, ent.targetTile.col, ent.targetTile.row, doors, isGiant);
       if (next) targetPos = tileCenter(next.col, next.row);
-      else ent.targetTile = getRandomWalkableTile(doors);
+      else ent.targetTile = getRandomWalkableTile(doors, isGiant, ag);
     }
 
     if (targetPos) {
@@ -471,7 +575,6 @@ export function stepEntitiesAI({
         vx /= dist;
         vz /= dist;
 
-        // Anti-stacking separation between active entities
         for (let j = 0; j < entities.length; j++) {
           if (i === j) continue;
           const other = entities[j];
@@ -479,8 +582,8 @@ export function stepEntitiesAI({
           const sx = ent.x - other.x;
           const sz = ent.z - other.z;
           const sd = Math.hypot(sx, sz);
-          if (sd > 0.01 && sd < 1.8) {
-            const push = (1.8 - sd) * 0.45;
+          if (sd > 0.01 && sd < 1.85) {
+            const push = (1.85 - sd) * 0.42;
             vx += (sx / sd) * push;
             vz += (sz / sd) * push;
           }
@@ -495,13 +598,50 @@ export function stepEntitiesAI({
         const nx = ent.x + vx * step;
         const nz = ent.z + vz * step;
         const ng = worldToGrid(nx, nz);
-        if (isTileWalkableForEntity(ng.col, ng.row, doors)) {
+
+        // Smooth wall-corner sliding so animatronics never snag on doorways or corners
+        if (isTileWalkableForEntity(ng.col, ng.row, doors, isGiant)) {
           ent.x = nx;
           ent.z = nz;
+        } else {
+          const ngx = worldToGrid(nx, ent.z);
+          const ngz = worldToGrid(ent.x, nz);
+          if (isTileWalkableForEntity(ngx.col, ngx.row, doors, isGiant)) {
+            ent.x = nx;
+          } else if (isTileWalkableForEntity(ngz.col, ngz.row, doors, isGiant)) {
+            ent.z = nz;
+          } else {
+            // Gently pull toward current walkable tile center to unstick
+            const tc = tileCenter(ag.col, ag.row);
+            ent.x += (tc.x - ent.x) * Math.min(1, dt * 4.5);
+            ent.z += (tc.z - ent.z) * Math.min(1, dt * 4.5);
+          }
         }
-        ent.vx = (ent.x - prevX) / dt;
-        ent.vz = (ent.z - prevZ) / dt;
+
+        const moved = Math.hypot(ent.x - prevX, ent.z - prevZ);
+        ent.vx = (ent.x - prevX) / Math.max(0.001, dt);
+        ent.vz = (ent.z - prevZ) / Math.max(0.001, dt);
         ent.yaw = Math.atan2(vx, vz);
+
+        // Anti-stuck watchdog: if barely moving for >0.85s while trying to walk, re-center & re-plan
+        const progDist = Math.hypot(ent.x - (ent.lastProgressX ?? ent.x), ent.z - (ent.lastProgressZ ?? ent.z));
+        if (moved < step * 0.18 || progDist < 0.08) {
+          ent.stuckTimer = (ent.stuckTimer || 0) + dt;
+          if (ent.stuckTimer > 0.85) {
+            const tc = tileCenter(ag.col, ag.row);
+            ent.x += (tc.x - ent.x) * 0.6;
+            ent.z += (tc.z - ent.z) * 0.6;
+            ent.targetTile = getRandomWalkableTile(doors, isGiant, ag);
+            if (!chased) ent.investigatePos = null;
+            ent.stuckTimer = 0;
+            ent.lastProgressX = ent.x;
+            ent.lastProgressZ = ent.z;
+          }
+        } else {
+          ent.stuckTimer = 0;
+          ent.lastProgressX = ent.x;
+          ent.lastProgressZ = ent.z;
+        }
       } else {
         ent.vx = 0;
         ent.vz = 0;
@@ -511,7 +651,6 @@ export function stepEntitiesAI({
       ent.vz = 0;
     }
 
-    // Raycast-validated catch/attack check with 0.22s lunge confirmation window
     for (const p of standing) {
       if (canEntityCatchPlayer(ent, p, doors)) {
         const prevTimer = ent.contactTimers[p.code] || 0;

@@ -64,19 +64,30 @@ function enhanceFaceTexture(img, key) {
     ctx.putImageData(imgData, 0, 0);
   }
 
-  // Subtle dark horror vignette around the outer edge of the face mask
+  // Crisp contrast + slight brightness lift so real photo faces stay unmistakably clear even in dark hallways
+  const px = ctx.getImageData(0, 0, w, h);
+  const d = px.data;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 16) continue;
+    d[i] = Math.min(255, Math.max(0, Math.round((d[i] - 128) * 1.14 + 136)));
+    d[i + 1] = Math.min(255, Math.max(0, Math.round((d[i + 1] - 128) * 1.14 + 135)));
+    d[i + 2] = Math.min(255, Math.max(0, Math.round((d[i + 2] - 128) * 1.12 + 134)));
+  }
+  ctx.putImageData(px, 0, 0);
+
+  // Very gentle edge feathering only at the outer rim (keeps eyes/nose/mouth 100% sharp & vivid)
   ctx.globalCompositeOperation = 'source-atop';
-  const vig = ctx.createRadialGradient(w * 0.5, h * 0.46, w * 0.24, w * 0.5, h * 0.5, w * 0.54);
+  const vig = ctx.createRadialGradient(w * 0.5, h * 0.46, w * 0.34, w * 0.5, h * 0.5, w * 0.55);
   vig.addColorStop(0, 'rgba(0,0,0,0)');
-  vig.addColorStop(0.72, 'rgba(12,6,8,0.08)');
-  vig.addColorStop(1, 'rgba(8,3,5,0.42)');
+  vig.addColorStop(0.82, 'rgba(10,6,8,0.06)');
+  vig.addColorStop(1, 'rgba(8,4,6,0.28)');
   ctx.fillStyle = vig;
   ctx.fillRect(0, 0, w, h);
   ctx.globalCompositeOperation = 'source-over';
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -445,6 +456,34 @@ export async function createAllTextures(onProgress) {
     ctx.font = 'bold 14px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('ZIO BENNI', 64, 69);
+  }, { srgb: true });
+
+  // Festive red-and-white checkered party tablecloth texture
+  TEX.partyCloth = makeCanvasTex(256, 256, (ctx) => {
+    for (let y = 0; y < 8; y++) {
+      for (let x = 0; x < 8; x++) {
+        ctx.fillStyle = (x + y) % 2 === 0 ? '#dc2626' : '#f8fafc';
+        ctx.fillRect(x * 32, y * 32, 32, 32);
+      }
+    }
+    ctx.fillStyle = 'rgba(0,0,0,0.08)';
+    for (let i = 0; i < 400; i++) ctx.fillRect((i * 53) % 256, (i * 37) % 256, 3, 3);
+  }, { repeat: [2, 1], srgb: true });
+
+  // Narrow alley warning sign ("PASSAGGIO STRETTO · NO GIGANTE")
+  TEX.alleySign = makeCanvasTex(256, 96, (ctx) => {
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(0, 0, 256, 96);
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(4, 4, 248, 88);
+    ctx.fillStyle = '#111827';
+    ctx.font = 'bold 22px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('VICOLETTO STRETTO', 128, 40);
+    ctx.font = 'bold 16px monospace';
+    ctx.fillStyle = '#b91c1c';
+    ctx.fillText('NO ZIO BENNI GIGANTE', 128, 70);
   }, { srgb: true });
 
   TEX.arcadeScreen = makeCanvasTex(128, 128, (ctx) => {
