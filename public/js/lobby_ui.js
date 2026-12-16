@@ -361,6 +361,7 @@ export function renderOnlinePlayersList({
   incomingRequests = [],
   localCode,
   onAddFriend,
+  onAcceptFriend,
 }) {
   if (!containerEl) return;
   containerEl.innerHTML = '';
@@ -382,7 +383,9 @@ export function renderOnlinePlayersList({
     } else if (isPendingOut) {
       actionHtml = '<span class="pill-pending">In attesa…</span>';
     } else if (isPendingIn) {
-      actionHtml = '<span class="pill-pending">Ti ha richiesto</span>';
+      actionHtml = onAcceptFriend
+        ? '<button class="btn-green act-accept">✓ Accetta</button>'
+        : '<span class="pill-pending">Ti ha richiesto</span>';
     } else {
       actionHtml = '<button class="btn-green act-add">+ Amicizia</button>';
     }
@@ -397,6 +400,8 @@ export function renderOnlinePlayersList({
     `;
     const addBtn = row.querySelector('.act-add');
     if (addBtn) addBtn.onclick = () => onAddFriend(p.name);
+    const accBtn = row.querySelector('.act-accept');
+    if (accBtn && onAcceptFriend) accBtn.onclick = () => onAcceptFriend(p.code);
     containerEl.appendChild(row);
   });
 }

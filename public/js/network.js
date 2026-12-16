@@ -110,6 +110,7 @@ export class CalvanicoNetwork {
     this.ws = null;
     this.wsReconnectTimer = null;
     this.wsReconnectAttempt = 0;
+    this.wsEverConnected = false;
     this.wsOutQueue = [];
     this.wsPingTimer = null;
 
@@ -118,6 +119,13 @@ export class CalvanicoNetwork {
     this.clientConns = new Map();
     this.p2pPingTimer = null;
     this.idRetryCount = 0;
+    this.p2pSocial = {
+      friends: [],
+      incomingRequests: [],
+      outgoingRequests: [],
+      pendingInvites: [],
+    };
+    this.p2pPresence = new Map(); // code -> { online, inGame, roomId, name, night, count, max, publicRoom }
 
     this._onOnline = () => {
       if (this.destroyed || !this.code) return;
@@ -175,6 +183,8 @@ export class CalvanicoNetwork {
     if (Array.isArray(clearedNights)) this.clearedNights = [...clearedNights];
     this.idRetryCount = 0;
     this.wsReconnectAttempt = 0;
+    this.wsEverConnected = false;
+    this._loadP2PSocial();
 
     this._resetToSoloHostRoom(false);
     this._notifyConn(false, null, 'Connessione al server...');
@@ -189,6 +199,82 @@ export class CalvanicoNetwork {
       this.transport = 'p2p';
       this._initPeer(toPeerId(this.code));
     }
+  }
+
+  _p2pStorageKey() {
+    return `fnac_p2p_social_v1_${this.code || 'DEFAULT'}`;
+  }
+
+  _loadP2PSocial() {
+    try {
+      const raw = localStorage.getItem(this._p2pStorageKey());
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        this.p2pSocial = {
+          friends: Array.isArray(parsed.friends) ? parsed.friends : [],
+          incomingRequests: Array.isArray(parsed.incomingRequests) ? parsed.incomingRequests : [],
+          outgoingRequests: Array.isArray(parsed.outgoingRequests) ? parsed.outgoingRequests : [],
+          pendingInvites: Array.isArray(parsed.pendingInvites) ? parsed.pendingInvites : [],
+        };
+        return;
+      }
+    } catch {}
+    this.p2pSocial = { friends: [], incomingRequests: [], outgoingRequests: [], pendingInvites: [] };
+  }
+
+  _saveP2PSocial() {
+    try {
+      localStorage.setItem(this._p2pStorageKey(), JSON.stringify(this.p2pSocial));
+    } catch {}
+  }
+
+  _emitP2PSocialSync() {
+    const friends = this.p2pSocial.friends.map((f) => {
+      const st = this.p2pPresence.get(f.code);
+      return {
+        code: f.code,
+        name: st?.name || f.name || f.code,
+        online: !!st?.online,
+        inGame: !!st?.inGame,
+        roomId: st?.roomId || f.code,
+      };
+    });
+    friends.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
+    this._emit({
+      type: 'SOCIAL_SYNC',
+      friends,
+      incomingRequests: [...this.p2pSocial.incomingRequests].sort((a, b) => (b.ts || 0) - (a.ts || 0)),
+      outgoingRequests: [...this.p2pSocial.outgoingRequests].sort((a, b) => (b.ts || 0) - (a.ts || 0)),
+      pendingInvites: [...this.p2pSocial.pendingInvites].sort((a, b) => (b.ts || 0) - (a.ts || 0)),
+    });
+  }
+
+  _emitP2PDirectory() {
+    const online = [];
+    const rooms = [];
+    for (const [code, st] of this.p2pPresence.entries()) {
+      if (!st?.online || code === this.code) continue;
+      online.push({
+        code,
+        name: st.name || code,
+        skin: 'guard',
+        inGame: !!st.inGame,
+        roomId: st.roomId || code,
+      });
+      if (!st.inGame && st.publicRoom !== false && (st.count || 1) < (st.max || 8)) {
+        rooms.push({
+          roomId: st.roomId || code,
+          hostCode: st.roomId || code,
+          hostName: st.name || code,
+          count: st.count || 1,
+          max: st.max || 8,
+          night: st.night || 1,
+          difficulty: st.difficulty || 'normal',
+        });
+      }
+    }
+    this._emit({ type: 'ONLINE_LIST', players: online });
+    this._emit({ type: 'ROOMS_LIST', rooms });
   }
 
   async _probeBackendServer() {
@@ -244,6 +330,7 @@ export class CalvanicoNetwork {
     ws.onopen = () => {
       clearTimeout(connectGuard);
       this.connected = true;
+      this.wsEverConnected = true;
       this.wsReconnectAttempt = 0;
       const rejoinRoomId = !this.isHost && this.roomId && this.roomId !== this.code ? this.roomId : undefined;
       ws.send(
@@ -318,6 +405,12 @@ export class CalvanicoNetwork {
   _scheduleWsReconnect() {
     if (this.destroyed || this.wsReconnectTimer) return;
     this.wsReconnectAttempt++;
+    if (!this.wsEverConnected && this.wsReconnectAttempt >= 2) {
+      this.transport = 'p2p';
+      this._notifyConn(false, null, 'Passaggio a P2P (Cross-WiFi)...');
+      this._initPeer(toPeerId(this.code));
+      return;
+    }
     const delay = Math.min(5000, 600 * Math.pow(1.5, Math.min(this.wsReconnectAttempt, 6)));
     this.wsReconnectTimer = setTimeout(() => {
       this.wsReconnectTimer = null;
@@ -384,7 +477,10 @@ export class CalvanicoNetwork {
       this.idRetryCount = 0;
       this._notifyConn(true, this.rttMs, 'Connesso P2P (Cross-WiFi)');
       this._startP2PPingLoop();
-      this._emit({ type: 'REGISTERED', code: this.code, roomId: this.roomId });
+      this._emit({ type: 'REGISTERED', code: this.code, name: this.name, roomId: this.roomId });
+      this._emitLobbyState();
+      this._emitP2PSocialSync();
+      this._probeOnlineFriends(this.p2pSocial.friends.map((f) => f.code));
     });
 
     peer.on('disconnected', () => {
@@ -518,17 +614,90 @@ export class CalvanicoNetwork {
             name: this.name,
             inGame: this.roomState === 'playing',
             roomId: this.roomId,
+            night: this.settings.night,
+            count: this.members.length,
+            max: 8,
+            publicRoom: this.settings.publicRoom,
           });
         }
         return;
       }
-      if (
-        data.type === 'INVITE' ||
-        data.type === 'INVITE_DECLINED' ||
-        data.type === 'FRIEND_REQUEST' ||
-        data.type === 'FRIEND_ACCEPTED' ||
-        data.type === 'FRIEND_DECLINED'
-      ) {
+      if (data.type === 'FRIEND_REQUEST') {
+        const fromCode = String(data.fromCode || '').trim().toUpperCase();
+        const fromName = String(data.fromName || fromCode).trim().slice(0, 16);
+        if (fromCode && fromCode !== this.code) {
+          if (this.p2pSocial.friends.some((f) => f.code === fromCode)) return;
+          if (!this.p2pSocial.incomingRequests.some((r) => r.fromCode === fromCode)) {
+            this.p2pSocial.incomingRequests.push({ fromCode, fromName, ts: Date.now() });
+            this._saveP2PSocial();
+          }
+          this._emitP2PSocialSync();
+          this._emit({ type: 'FRIEND_REQUEST', fromCode, fromName });
+        }
+        return;
+      }
+      if (data.type === 'FRIEND_ACCEPTED') {
+        const fromCode = String(data.fromCode || '').trim().toUpperCase();
+        const fromName = String(data.fromName || fromCode).trim().slice(0, 16);
+        if (fromCode) {
+          this.p2pSocial.outgoingRequests = this.p2pSocial.outgoingRequests.filter((r) => r.toCode !== fromCode);
+          this.p2pSocial.incomingRequests = this.p2pSocial.incomingRequests.filter((r) => r.fromCode !== fromCode);
+          if (!this.p2pSocial.friends.some((f) => f.code === fromCode)) {
+            this.p2pSocial.friends.push({ code: fromCode, name: fromName });
+          }
+          this.p2pPresence.set(fromCode, {
+            ...(this.p2pPresence.get(fromCode) || {}),
+            online: true,
+            name: fromName,
+            roomId: data.roomId || fromCode,
+          });
+          this._saveP2PSocial();
+          this._emitP2PSocialSync();
+          this._emitP2PDirectory();
+          this._emit({ type: 'FRIEND_ACCEPTED', fromCode, fromName });
+        }
+        return;
+      }
+      if (data.type === 'FRIEND_DECLINED') {
+        const fromCode = String(data.fromCode || '').trim().toUpperCase();
+        const fromName = String(data.fromName || fromCode).trim().slice(0, 16);
+        this.p2pSocial.outgoingRequests = this.p2pSocial.outgoingRequests.filter((r) => r.toCode !== fromCode);
+        this._saveP2PSocial();
+        this._emitP2PSocialSync();
+        this._emit({ type: 'FRIEND_DECLINED', fromCode, fromName });
+        return;
+      }
+      if (data.type === 'FRIEND_REMOVED') {
+        const fromCode = String(data.fromCode || '').trim().toUpperCase();
+        this.p2pSocial.friends = this.p2pSocial.friends.filter((f) => f.code !== fromCode);
+        this._saveP2PSocial();
+        this._emitP2PSocialSync();
+        return;
+      }
+      if (data.type === 'INVITE') {
+        const roomId = String(data.roomId || data.fromCode || '').trim().toUpperCase();
+        const fromCode = String(data.fromCode || '').trim().toUpperCase();
+        const fromName = String(data.fromName || fromCode).trim().slice(0, 16);
+        if (roomId) {
+          this.p2pSocial.pendingInvites = this.p2pSocial.pendingInvites.filter((i) => i.roomId !== roomId);
+          this.p2pSocial.pendingInvites.push({
+            roomId,
+            hostCode: data.hostCode || roomId,
+            hostName: data.hostName || fromName,
+            fromCode,
+            fromName,
+            night: data.night || 1,
+            count: data.count || 1,
+            max: data.max || 8,
+            ts: Date.now(),
+          });
+          this._saveP2PSocial();
+          this._emitP2PSocialSync();
+          this._emit({ ...data, roomId, fromCode, fromName });
+        }
+        return;
+      }
+      if (data.type === 'INVITE_DECLINED') {
         this._emit(data);
         return;
       }
@@ -640,7 +809,16 @@ export class CalvanicoNetwork {
   }
 
   _joinHostPeer(targetCode) {
-    const cleanTarget = String(targetCode || '').trim().toUpperCase();
+    let rawTarget = String(targetCode || '').trim();
+    const joinMatch = /[?&#]join=([^&#\s]+)/i.exec(rawTarget);
+    if (joinMatch) {
+      try {
+        rawTarget = decodeURIComponent(joinMatch[1]);
+      } catch {
+        rawTarget = joinMatch[1];
+      }
+    }
+    const cleanTarget = rawTarget.trim().toUpperCase();
     if (!cleanTarget || cleanTarget === this.code) return;
     if (!this.peer || !this.connected) {
       this._emit({ type: 'JOIN_REJECTED', reason: 'Connessione P2P non ancora pronta.' });
@@ -660,6 +838,7 @@ export class CalvanicoNetwork {
     this.roomId = cleanTarget;
     const conn = this.peer.connect(toPeerId(cleanTarget), { reliable: true });
     this.hostConn = conn;
+    let joinedConfirmed = false;
 
     const joinTimeout = setTimeout(() => {
       if (!conn.open && this.hostConn === conn) {
@@ -697,6 +876,14 @@ export class CalvanicoNetwork {
         this.roomState = data.state || 'lobby';
         this.members = data.members || [];
         if (data.settings) this.settings = { ...this.settings, ...data.settings };
+        if (!joinedConfirmed) {
+          joinedConfirmed = true;
+          this.p2pSocial.pendingInvites = this.p2pSocial.pendingInvites.filter((i) => i.roomId !== data.roomId);
+          this._saveP2PSocial();
+          const hostM = this.members.find((m) => m.code === data.hostCode);
+          this._emit({ type: 'JOINED_ROOM', roomId: data.roomId, hostName: hostM ? hostM.name : data.hostCode });
+          this._emitP2PSocialSync();
+        }
         this._emit(data);
         return;
       }
@@ -731,20 +918,27 @@ export class CalvanicoNetwork {
 
     const finishOne = () => {
       pending--;
-      if (pending <= 0) this._emit({ type: 'ONLINE_STATUS', statuses });
+      if (pending <= 0) {
+        for (const [k, v] of Object.entries(statuses)) {
+          this.p2pPresence.set(k, v);
+        }
+        this._emit({ type: 'ONLINE_STATUS', statuses });
+        this._emitP2PSocialSync();
+        this._emitP2PDirectory();
+      }
     };
 
     for (const rawCode of codes) {
       const uc = String(rawCode).toUpperCase();
       if (uc === this.code) {
-        statuses[uc] = { online: true, inGame: this.roomState === 'playing', name: this.name };
+        statuses[uc] = { online: true, inGame: this.roomState === 'playing', name: this.name, roomId: this.roomId };
         finishOne();
         continue;
       }
       const existingClient = this.clientConns.get(uc);
       if (existingClient && existingClient.open) {
         const m = this.members.find((x) => x.code === uc);
-        statuses[uc] = { online: true, inGame: this.roomState === 'playing', name: m ? m.name : uc };
+        statuses[uc] = { online: true, inGame: this.roomState === 'playing', name: m ? m.name : uc, roomId: this.roomId };
         finishOne();
         continue;
       }
@@ -764,7 +958,16 @@ export class CalvanicoNetwork {
         if (!done && d && d.type === 'ONLINE_PROBE_ACK') {
           done = true;
           clearTimeout(timer);
-          statuses[uc] = { online: true, inGame: !!d.inGame, name: d.name, roomId: d.roomId };
+          statuses[uc] = {
+            online: true,
+            inGame: !!d.inGame,
+            name: d.name,
+            roomId: d.roomId,
+            night: d.night || 1,
+            count: d.count || 1,
+            max: d.max || 8,
+            publicRoom: d.publicRoom !== false,
+          };
           try { pConn.close(); } catch {}
           finishOne();
         }
@@ -836,16 +1039,20 @@ export class CalvanicoNetwork {
       this._resetToSoloHostRoom();
       return true;
     }
+    if (t === 'REQUEST_SOCIAL_SYNC') {
+      this._emitP2PSocialSync();
+      const friendCodes = this.p2pSocial.friends.map((f) => f.code);
+      if (friendCodes.length > 0) this._probeOnlineFriends(friendCodes);
+      return true;
+    }
     if (t === 'CHECK_ONLINE') {
       this._probeOnlineFriends(payload.codes || []);
       return true;
     }
-    if (t === 'LIST_ROOMS') {
-      this._emit({ type: 'ROOMS_LIST', rooms: [] });
-      return true;
-    }
-    if (t === 'LIST_ONLINE') {
-      this._emit({ type: 'ONLINE_LIST', players: [] });
+    if (t === 'LIST_ROOMS' || t === 'LIST_ONLINE') {
+      this._emitP2PDirectory();
+      const friendCodes = this.p2pSocial.friends.map((f) => f.code);
+      if (friendCodes.length > 0) this._probeOnlineFriends(friendCodes);
       return true;
     }
     if (t === 'RENAME_NICK') {
@@ -859,26 +1066,108 @@ export class CalvanicoNetwork {
       }
       return true;
     }
+    if (t === 'FRIEND_REMOVE') {
+      const targetCode = String(payload.code || payload.toCode || '').trim().toUpperCase();
+      this.p2pSocial.friends = this.p2pSocial.friends.filter((f) => f.code !== targetCode);
+      this._saveP2PSocial();
+      this._emitP2PSocialSync();
+      if (this.peer && this.connected && targetCode) {
+        try {
+          const ic = this.peer.connect(toPeerId(targetCode), { reliable: true });
+          ic.on('open', () => {
+            ic.send({ type: 'FRIEND_REMOVED', fromCode: this.code, fromName: this.name });
+            setTimeout(() => { try { ic.close(); } catch {} }, 350);
+          });
+        } catch {}
+      }
+      return true;
+    }
+    if (t === 'INVITE_DECLINED') {
+      const rid = String(payload.roomId || '').trim().toUpperCase();
+      this.p2pSocial.pendingInvites = this.p2pSocial.pendingInvites.filter((i) => i.roomId !== rid);
+      this._saveP2PSocial();
+      this._emitP2PSocialSync();
+    }
     if (['INVITE', 'INVITE_DECLINED', 'FRIEND_REQUEST', 'FRIEND_ACCEPT', 'FRIEND_DECLINE'].includes(t)) {
-      if (!this.peer || !this.connected) return false;
       const toCode = String(payload.toCode || payload.toName || payload.fromCode || '').trim().toUpperCase();
       if (!toCode) return false;
+      if (toCode === this.code && t === 'FRIEND_REQUEST') {
+        this._emit({ type: 'FRIEND_ERROR', reason: 'Non puoi mandare la richiesta di amicizia a te stesso!' });
+        return true;
+      }
+      if (!this.peer || !this.connected) {
+        if (t === 'FRIEND_REQUEST') this._emit({ type: 'FRIEND_ERROR', reason: 'Connessione P2P non ancora pronta. Riprova tra un attimo.' });
+        else if (t === 'INVITE') this._emit({ type: 'INVITE_ERROR', reason: 'Connessione P2P non ancora pronta.' });
+        return false;
+      }
+
+      if (t === 'FRIEND_ACCEPT') {
+        const req = this.p2pSocial.incomingRequests.find((r) => r.fromCode === toCode);
+        const fname = req?.fromName || toCode;
+        this.p2pSocial.incomingRequests = this.p2pSocial.incomingRequests.filter((r) => r.fromCode !== toCode);
+        if (!this.p2pSocial.friends.some((f) => f.code === toCode)) {
+          this.p2pSocial.friends.push({ code: toCode, name: fname });
+        }
+        this.p2pPresence.set(toCode, { ...(this.p2pPresence.get(toCode) || {}), online: true, name: fname, roomId: toCode });
+        this._saveP2PSocial();
+        this._emit({ type: 'FRIEND_ACCEPTED', fromCode: toCode, fromName: fname });
+        this._emitP2PSocialSync();
+      } else if (t === 'FRIEND_DECLINE') {
+        this.p2pSocial.incomingRequests = this.p2pSocial.incomingRequests.filter((r) => r.fromCode !== toCode);
+        this._saveP2PSocial();
+        this._emitP2PSocialSync();
+      }
+
+      const hostM = this.members.find((m) => m.isHost);
       const ic = this.peer.connect(toPeerId(toCode), { reliable: true });
+      let settled = false;
+      const failTimer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try { ic.close(); } catch {}
+        if (t === 'INVITE') {
+          this._emit({ type: 'INVITE_ERROR', reason: `${toCode} è offline o non raggiungibile.` });
+        } else if (t === 'FRIEND_REQUEST') {
+          this._emit({ type: 'FRIEND_ERROR', code: toCode, reason: `${toCode} è offline o non raggiungibile.` });
+        }
+      }, 4500);
+
       ic.on('open', () => {
+        settled = true;
+        clearTimeout(failTimer);
         ic.send({
           ...payload,
           type: t === 'FRIEND_ACCEPT' ? 'FRIEND_ACCEPTED' : t === 'FRIEND_DECLINE' ? 'FRIEND_DECLINED' : t,
           fromCode: this.code,
           fromName: this.name,
           roomId: this.roomId || this.code,
+          hostCode: this.isHost ? this.code : this.roomId,
+          hostName: hostM ? hostM.name : this.name,
+          night: this.settings.night,
+          count: this.members.length,
+          max: 8,
         });
+        if (t === 'FRIEND_REQUEST') {
+          const toName = String(payload.toName || toCode).trim().slice(0, 16);
+          if (!this.p2pSocial.outgoingRequests.some((r) => r.toCode === toCode)) {
+            this.p2pSocial.outgoingRequests.push({ toCode, toName, ts: Date.now() });
+            this._saveP2PSocial();
+          }
+          this._emit({ type: 'FRIEND_SENT', toCode, toName });
+          this._emitP2PSocialSync();
+        } else if (t === 'INVITE') {
+          this._emit({ type: 'INVITE_SENT', toCode, toName: payload.toName || toCode });
+        }
         setTimeout(() => { try { ic.close(); } catch {} }, 400);
       });
       ic.on('error', () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(failTimer);
         if (t === 'INVITE') {
           this._emit({ type: 'INVITE_ERROR', reason: `${toCode} è offline o non raggiungibile.` });
         } else if (t === 'FRIEND_REQUEST') {
-          this._emit({ type: 'FRIEND_ERROR', code: toCode, reason: `${toCode} è offline.` });
+          this._emit({ type: 'FRIEND_ERROR', code: toCode, reason: `${toCode} è offline o non raggiungibile.` });
         }
       });
       return true;

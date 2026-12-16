@@ -10,26 +10,26 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css?v=20261216a" />
+  <link rel="stylesheet" href="./css/style.css?v=20261216b" />
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./js/ai.js": "./js/ai.js?v=20261216a",
-        "./js/audio.js": "./js/audio.js?v=20261216a",
-        "./js/cctv.js": "./js/cctv.js?v=20261216a",
-        "./js/config.js": "./js/config.js?v=20261216a",
-        "./js/engine.js": "./js/engine.js?v=20261216a",
-        "./js/game_state.js": "./js/game_state.js?v=20261216a",
-        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261216a",
-        "./js/minimap.js": "./js/minimap.js?v=20261216a",
-        "./js/models.js": "./js/models.js?v=20261216a",
-        "./js/network.js": "./js/network.js?v=20261216a",
-        "./js/props_combat.js": "./js/props_combat.js?v=20261216a",
-        "./js/textures.js": "./js/textures.js?v=20261216a",
-        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261216a"
+        "./js/ai.js": "./js/ai.js?v=20261216b",
+        "./js/audio.js": "./js/audio.js?v=20261216b",
+        "./js/cctv.js": "./js/cctv.js?v=20261216b",
+        "./js/config.js": "./js/config.js?v=20261216b",
+        "./js/engine.js": "./js/engine.js?v=20261216b",
+        "./js/game_state.js": "./js/game_state.js?v=20261216b",
+        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261216b",
+        "./js/minimap.js": "./js/minimap.js?v=20261216b",
+        "./js/models.js": "./js/models.js?v=20261216b",
+        "./js/network.js": "./js/network.js?v=20261216b",
+        "./js/props_combat.js": "./js/props_combat.js?v=20261216b",
+        "./js/textures.js": "./js/textures.js?v=20261216b",
+        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261216b"
       }
     }
   </script>
@@ -115,6 +115,10 @@
           <button class="btn-dark" id="fullscreen-btn" style="font-size:0.75rem;" title="Schermo intero">⛶</button>
           <button class="btn-dark" id="mute-btn" style="font-size:0.75rem;">🔊 Audio</button>
         </div>
+        <div id="invite-link-box" style="display:none; margin-top:6px; gap:5px; align-items:center;">
+          <input type="text" id="invite-link-input" readonly style="flex:1; min-width:0; font-size:0.7rem; padding:4px 7px; font-family:'JetBrains Mono',monospace;" />
+          <button class="btn-dark" id="invite-link-close-btn" title="Nascondi link" style="padding:4px 8px; font-size:0.72rem;">✕</button>
+        </div>
         <div id="net-status" style="margin-top:8px; font-size:0.74rem; color:#f5c518;">● Connessione Server...</div>
       </div>
 
@@ -155,8 +159,8 @@
           <button id="tab-friends-btn" class="tab-btn active">Amici</button>
           <button id="tab-requests-btn" class="tab-btn">Richieste <span id="req-badge" class="tab-badge" style="display:none;">0</span></button>
           <button id="tab-invites-btn" class="tab-btn">Inviti <span id="inv-badge" class="tab-badge" style="display:none;">0</span></button>
-          <button id="tab-online-btn" class="tab-btn">Online</button>
-          <button id="tab-rooms-btn" class="tab-btn">Stanze</button>
+          <button id="tab-online-btn" class="tab-btn">Online <span id="online-badge" class="tab-badge" style="display:none;">0</span></button>
+          <button id="tab-rooms-btn" class="tab-btn">Stanze <span id="rooms-badge" class="tab-badge" style="display:none;">0</span></button>
         </div>
 
         <div id="friends-tab">
@@ -185,6 +189,10 @@
         </div>
 
         <div id="rooms-tab" style="display:none;">
+          <div style="display:flex; gap:6px; margin-bottom:8px;">
+            <input type="text" id="join-room-input" placeholder="Nickname host o link invito..." style="flex:1; min-width:0; font-size:0.8rem; padding:7px 10px;" />
+            <button class="btn-blue" id="join-room-btn" style="padding:7px 12px; white-space:nowrap;">Entra</button>
+          </div>
           <button id="refresh-rooms-btn" class="btn-dark" style="width:100%; margin-bottom:8px; padding:6px;">↻ Aggiorna Stanze Pubbliche</button>
           <div id="rooms-list" class="social-scroll"></div>
         </div>
@@ -561,6 +569,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js?v=20261216a"></script>
+  <script type="module" src="./js/main.js?v=20261216b"></script>
 </body>
 </html>

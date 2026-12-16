@@ -176,10 +176,69 @@ let socialState = {
   outgoingRequests: [],
   pendingInvites: [],
 };
+function parseJoinParamFromUrl() {
+  try {
+    const fromSearch = new URLSearchParams(window.location.search).get('join');
+    if (fromSearch && fromSearch.trim()) return fromSearch.trim().toUpperCase();
+    const hash = String(window.location.hash || '').replace(/^#/, '');
+    if (hash) {
+      const m = hash.match(/(?:^|&|\?)join=([^&]+)/i);
+      if (m && m[1]) return decodeURIComponent(m[1]).trim().toUpperCase();
+    }
+  } catch {}
+  return '';
+}
+
+function parseJoinInputValue(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const m = s.match(/[?#&]join=([^&#\s]+)/i);
+  if (m && m[1]) {
+    try {
+      return decodeURIComponent(m[1]).trim().toUpperCase();
+    } catch {
+      return m[1].trim().toUpperCase();
+    }
+  }
+  return s.replace(/\s+/g, ' ').slice(0, 32).toUpperCase();
+}
+
+function buildCurrentInviteUrl() {
+  const roomCode = myRoomId || profile.code;
+  return `${window.location.origin}${window.location.pathname}?join=${encodeURIComponent(roomCode)}`;
+}
+
+async function copyTextReliable(text) {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return !!ok;
+  } catch {
+    return false;
+  }
+}
+
 let onlinePlayers = [];
 let publicRooms = [];
 let pendingInvite = null;
 let pendingFriendReq = null;
+let pendingJoinRoomId = parseJoinParamFromUrl();
+let activeSocialTab = 'friends';
 let lockerOpen = false;
 let lockerAngle = 0;
 let ingameMenuOpen = false;
@@ -663,9 +722,17 @@ function renderSocialUI() {
         `;
         row.querySelector('.act-acc').onclick = () => {
           net?.send({ type: 'FRIEND_ACCEPT', fromCode: r.fromCode });
+          if (pendingFriendReq?.fromCode === r.fromCode) {
+            pendingFriendReq = null;
+            $('friend-req-popup').style.display = 'none';
+          }
         };
         row.querySelector('.act-dec').onclick = () => {
           net?.send({ type: 'FRIEND_DECLINE', fromCode: r.fromCode });
+          if (pendingFriendReq?.fromCode === r.fromCode) {
+            pendingFriendReq = null;
+            $('friend-req-popup').style.display = 'none';
+          }
         };
         inEl.appendChild(row);
       });
@@ -717,29 +784,42 @@ function renderSocialUI() {
         `;
         row.querySelector('.act-acc').onclick = () => {
           net?.send({ type: 'JOIN_ROOM', roomId: inv.roomId });
+          if (pendingInvite?.roomId === inv.roomId) {
+            pendingInvite = null;
+            $('invite-popup').style.display = 'none';
+          }
         };
         row.querySelector('.act-dec').onclick = () => {
           net?.send({ type: 'INVITE_DECLINED', roomId: inv.roomId, toCode: inv.fromCode });
+          if (pendingInvite?.roomId === inv.roomId) {
+            pendingInvite = null;
+            $('invite-popup').style.display = 'none';
+          }
         };
         invEl.appendChild(row);
       });
     }
   }
 
-  // Refresh Online list button states if visible
-  if (onlinePlayers.length > 0) {
-    renderOnlinePlayersList({
-      containerEl: $('online-list'),
-      players: onlinePlayers,
-      friends: socialState.friends,
-      outgoingRequests: socialState.outgoingRequests,
-      incomingRequests: socialState.incomingRequests,
-      localCode: profile.code,
-      onAddFriend: (name) => {
-        net?.send({ type: 'FRIEND_REQUEST', toName: name });
-      },
-    });
-  }
+  // Refresh Online list button states cleanly (even when empty)
+  renderOnlinePlayersList({
+    containerEl: $('online-list'),
+    players: onlinePlayers,
+    friends: socialState.friends,
+    outgoingRequests: socialState.outgoingRequests,
+    incomingRequests: socialState.incomingRequests,
+    localCode: profile.code,
+    onAddFriend: (name) => {
+      net?.send({ type: 'FRIEND_REQUEST', toName: name });
+    },
+    onAcceptFriend: (fromCode) => {
+      net?.send({ type: 'FRIEND_ACCEPT', fromCode });
+      if (pendingFriendReq?.fromCode === fromCode) {
+        pendingFriendReq = null;
+        $('friend-req-popup').style.display = 'none';
+      }
+    },
+  });
 }
 
 function renderLobbyState() {
@@ -2383,6 +2463,20 @@ function handleNetworkMessage(msg) {
       $('bottom-center-lobby').style.display = 'flex';
     }
     renderLobbyState();
+    net?.send({ type: 'LIST_ONLINE' });
+    net?.send({ type: 'LIST_ROOMS' });
+    if (pendingJoinRoomId) {
+      const targetRoom = pendingJoinRoomId;
+      pendingJoinRoomId = '';
+      try {
+        const cleanUrl = `${window.location.pathname}${window.location.hash && !window.location.hash.includes('join=') ? window.location.hash : ''}`;
+        window.history.replaceState({}, '', cleanUrl);
+      } catch {}
+      if (targetRoom && targetRoom !== profile.code) {
+        showToast(`Connessione alla squadra di ${targetRoom}...`, '#38bdf8');
+        net?.send({ type: 'JOIN_ROOM', roomId: targetRoom });
+      }
+    }
     return;
   }
 
@@ -2419,12 +2513,31 @@ function handleNetworkMessage(msg) {
     return;
   }
 
+  if (msg.type === 'JOINED_ROOM') {
+    pendingInvite = null;
+    if ($('invite-popup')) $('invite-popup').style.display = 'none';
+    if ($('join-room-input')) $('join-room-input').value = '';
+    showToast(`✓ Entrato nella squadra di ${msg.hostName || msg.roomId}!`, '#4ade80');
+    return;
+  }
+
   if (msg.type === 'LOBBY_STATE') {
     myRoomId = msg.roomId || profile.code;
     isHost = msg.hostCode === profile.code;
     lobbyRoomState = msg.state || 'lobby';
     lobbyMembers = Array.isArray(msg.members) ? msg.members : [];
     if (msg.settings) roomSettings = { ...roomSettings, ...msg.settings };
+    const linkBox = $('invite-link-box');
+    const linkInp = $('invite-link-input');
+    if (linkBox && linkBox.style.display !== 'none' && linkInp) {
+      linkInp.value = buildCurrentInviteUrl();
+    }
+    const roomsBadge = $('rooms-badge');
+    if (roomsBadge) {
+      const otherRoomsCount = publicRooms.filter((r) => r.roomId !== myRoomId).length;
+      roomsBadge.textContent = String(otherRoomsCount);
+      roomsBadge.style.display = otherRoomsCount > 0 ? 'inline-flex' : 'none';
+    }
     if (screen === 'lobby') renderLobbyState();
     else if (ingameMenuOpen) renderIngameMenuContent();
     return;
@@ -2456,6 +2569,12 @@ function handleNetworkMessage(msg) {
 
   if (msg.type === 'ONLINE_LIST') {
     onlinePlayers = msg.players || [];
+    const onlineBadge = $('online-badge');
+    if (onlineBadge) {
+      const otherOnlineCount = onlinePlayers.filter((p) => p.code !== profile.code).length;
+      onlineBadge.textContent = String(otherOnlineCount);
+      onlineBadge.style.display = otherOnlineCount > 0 ? 'inline-flex' : 'none';
+    }
     renderOnlinePlayersList({
       containerEl: $('online-list'),
       players: onlinePlayers,
@@ -2464,7 +2583,14 @@ function handleNetworkMessage(msg) {
       incomingRequests: socialState.incomingRequests,
       localCode: profile.code,
       onAddFriend: (name) => {
-        net.send({ type: 'FRIEND_REQUEST', toName: name });
+        net?.send({ type: 'FRIEND_REQUEST', toName: name });
+      },
+      onAcceptFriend: (fromCode) => {
+        net?.send({ type: 'FRIEND_ACCEPT', fromCode });
+        if (pendingFriendReq?.fromCode === fromCode) {
+          pendingFriendReq = null;
+          $('friend-req-popup').style.display = 'none';
+        }
       },
     });
     return;
@@ -2472,8 +2598,14 @@ function handleNetworkMessage(msg) {
 
   if (msg.type === 'ROOMS_LIST') {
     publicRooms = msg.rooms || [];
+    const roomsBadge = $('rooms-badge');
+    if (roomsBadge) {
+      const otherRoomsCount = publicRooms.filter((r) => r.roomId !== myRoomId).length;
+      roomsBadge.textContent = String(otherRoomsCount);
+      roomsBadge.style.display = otherRoomsCount > 0 ? 'inline-flex' : 'none';
+    }
     renderPublicRoomsList($('rooms-list'), publicRooms, myRoomId, (roomId) => {
-      net.send({ type: 'JOIN_ROOM', roomId });
+      net?.send({ type: 'JOIN_ROOM', roomId });
     });
     return;
   }
@@ -3272,11 +3404,33 @@ function initInputsAndUI() {
   });
 
   // Invite link / Fullscreen / Mute
-  $('copy-link-btn').onclick = () => {
-    const url = `${window.location.origin}${window.location.pathname}?join=${encodeURIComponent(myRoomId || profile.code)}`;
-    navigator.clipboard?.writeText(url).catch(() => {});
-    showToast('Link invito squadra copiato!', '#38bdf8');
+  $('copy-link-btn').onclick = async () => {
+    const url = buildCurrentInviteUrl();
+    const linkBox = $('invite-link-box');
+    const linkInp = $('invite-link-input');
+    if (linkBox && linkInp) {
+      linkInp.value = url;
+      linkBox.style.display = 'flex';
+      linkInp.focus();
+      linkInp.select();
+    }
+    const copied = await copyTextReliable(url);
+    if (copied) {
+      showToast('✓ Link invito squadra copiato! Condividilo con i tuoi amici.', '#4ade80');
+    } else {
+      showToast('Link stanza visibile qui sotto: seleziona e premi Ctrl+C per copiarlo!', '#38bdf8');
+    }
   };
+  const inviteLinkInp = $('invite-link-input');
+  if (inviteLinkInp) {
+    inviteLinkInp.addEventListener('click', () => inviteLinkInp.select());
+  }
+  const inviteLinkClose = $('invite-link-close-btn');
+  if (inviteLinkClose) {
+    inviteLinkClose.onclick = () => {
+      if ($('invite-link-box')) $('invite-link-box').style.display = 'none';
+    };
+  }
   $('fullscreen-btn').onclick = () => {
     if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
     else document.exitFullscreen?.().catch(() => {});
@@ -3303,6 +3457,7 @@ function initInputsAndUI() {
 
   // Social Tabs: Amici / Richieste / Inviti / Online / Stanze
   const switchTab = (tab) => {
+    activeSocialTab = tab;
     $('friends-tab').style.display = tab === 'friends' ? 'block' : 'none';
     $('requests-tab').style.display = tab === 'requests' ? 'block' : 'none';
     $('invites-tab').style.display = tab === 'invites' ? 'block' : 'none';
@@ -3324,8 +3479,45 @@ function initInputsAndUI() {
   $('tab-invites-btn').onclick = () => switchTab('invites');
   $('tab-online-btn').onclick = () => switchTab('online');
   $('tab-rooms-btn').onclick = () => switchTab('rooms');
-  $('refresh-online-btn').onclick = () => net?.send({ type: 'LIST_ONLINE' });
-  $('refresh-rooms-btn').onclick = () => net?.send({ type: 'LIST_ROOMS' });
+  $('refresh-online-btn').onclick = () => {
+    if (!net?.connected) {
+      showToast('Attendi la connessione online...', '#f59e0b');
+      return;
+    }
+    net.send({ type: 'LIST_ONLINE' });
+  };
+  $('refresh-rooms-btn').onclick = () => {
+    if (!net?.connected) {
+      showToast('Attendi la connessione online...', '#f59e0b');
+      return;
+    }
+    net.send({ type: 'LIST_ROOMS' });
+  };
+
+  const submitJoinRoom = () => {
+    const raw = $('join-room-input')?.value || '';
+    const roomId = parseJoinInputValue(raw);
+    if (!roomId) {
+      showToast('Inserisci il nickname dell\'Host o incolla il link invito!', '#ef4444');
+      return;
+    }
+    if (roomId === myRoomId || roomId === profile.code) {
+      showToast('Sei già in questa stanza!', '#f59e0b');
+      return;
+    }
+    if (!net?.connected) {
+      showToast('Connessione online in corso, riprova tra un attimo...', '#f59e0b');
+      return;
+    }
+    showToast(`Connessione alla squadra ${roomId}...`, '#38bdf8');
+    net.send({ type: 'JOIN_ROOM', roomId });
+  };
+  if ($('join-room-btn')) $('join-room-btn').onclick = submitJoinRoom;
+  if ($('join-room-input')) {
+    $('join-room-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitJoinRoom();
+    });
+  }
 
   const submitFriendRequest = () => {
     const nick = $('add-friend-input').value.trim().replace(/\s+/g, ' ').slice(0, 16);
@@ -3337,7 +3529,15 @@ function initInputsAndUI() {
       showToast('Non puoi mandare la richiesta di amicizia a te stesso!', '#ef4444');
       return;
     }
-    net?.send({ type: 'FRIEND_REQUEST', toName: nick });
+    if (!net?.connected) {
+      showToast('Connessione online in corso, riprova tra un attimo...', '#f59e0b');
+      return;
+    }
+    const ok = net.send({ type: 'FRIEND_REQUEST', toName: nick });
+    if (ok === false) {
+      showToast('Impossibile inviare la richiesta: riconnessione in corso.', '#ef4444');
+      return;
+    }
     $('add-friend-input').value = '';
   };
   $('add-friend-btn').onclick = submitFriendRequest;
@@ -3701,16 +3901,12 @@ function enterLobby() {
       clearedNights: profile.clearedNights,
     });
 
-    // Auto-join from invite URL (?join=ROOM)
-    const joinParam = new URLSearchParams(window.location.search).get('join');
-    if (joinParam) {
-      setTimeout(() => net.send({ type: 'JOIN_ROOM', roomId: joinParam.toUpperCase() }), 900);
-    }
-
-    // Periodic social sync (friends online status, requests, invites)
+    // Periodic social + active directory sync (friends online status, requests, invites, online/rooms)
     setInterval(() => {
-      if (screen === 'lobby' && net) {
+      if (screen === 'lobby' && net && net.connected) {
         net.send({ type: 'REQUEST_SOCIAL_SYNC' });
+        if (activeSocialTab === 'online') net.send({ type: 'LIST_ONLINE' });
+        if (activeSocialTab === 'rooms') net.send({ type: 'LIST_ROOMS' });
       }
     }, 6500);
 

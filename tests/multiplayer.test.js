@@ -591,6 +591,11 @@ async function testMultiplayerServer() {
     assert.strictEqual(videoRangeRes.status, 206);
     assert.strictEqual(videoRangeRes.len, 1024);
 
+    // Verify /public/?join=... route also serves index.html cleanly without 404
+    const publicRouteRes = await httpGet(`http://127.0.0.1:${port}/public/?join=RICCARDO`);
+    assert.strictEqual(publicRouteRes.status, 200);
+    assert.ok(publicRouteRes.body.toString('utf8').includes('Five Nights at Calvanico'));
+
     // 2. Connect 3 clients with unique nicknames & tokens + verify NICK_TAKEN rejection
     const host = await connectClient(port);
     const guest1 = await connectClient(port);
@@ -679,7 +684,10 @@ async function testMultiplayerServer() {
     const g1InvSync = await guest1.waitFor((m) => m.type === 'SOCIAL_SYNC' && m.pendingInvites.length === 1);
     assert.strictEqual(g1InvSync.pendingInvites[0].roomId, 'RICCARDO');
 
-    guest1.sendJson({ type: 'JOIN_ROOM', roomId: 'RICCARDO' });
+    guest1.sendJson({ type: 'JOIN_ROOM', roomId: 'https://calvanico.example/public/?join=Riccardo' });
+    const joinedG1 = await guest1.waitFor((m) => m.type === 'JOINED_ROOM');
+    assert.strictEqual(joinedG1.roomId, 'RICCARDO');
+    assert.strictEqual(joinedG1.hostName, 'Riccardo');
     await host.waitFor((m) => m.type === 'LOBBY_STATE' && m.members.length === 2);
 
     // Guest (non-host!) invites their friend Luca into the current lobby
@@ -689,6 +697,8 @@ async function testMultiplayerServer() {
     assert.strictEqual(guestInv.roomId, 'RICCARDO');
 
     guest2.sendJson({ type: 'JOIN_ROOM', roomId: 'RICCARDO' });
+    const joinedG2 = await guest2.waitFor((m) => m.type === 'JOINED_ROOM');
+    assert.strictEqual(joinedG2.roomId, 'RICCARDO');
     const hostLobby = await host.waitFor((m) => m.type === 'LOBBY_STATE' && m.members.length === 3);
     assert.strictEqual(hostLobby.members.length, 3);
     assert.strictEqual(hostLobby.members[0].custom.hat, 'unicorn');
@@ -824,9 +834,54 @@ async function testMultiplayerServer() {
   }
 }
 
+async function testSocialPersistence() {
+  const os = require('os');
+  const persistFile = path.join(os.tmpdir(), `calvanico_social_test_${Date.now()}.json`);
+  try {
+    const srv1 = createCalvanicoServer({ persistPath: persistFile });
+    await new Promise((res) => srv1.httpServer.listen(0, '127.0.0.1', res));
+    const port1 = srv1.httpServer.address().port;
+    try {
+      const a = await connectClient(port1);
+      const b = await connectClient(port1);
+      a.sendJson({ type: 'REGISTER', token: 'tok-a', name: 'Alice', skin: 'guard' });
+      await a.waitFor((m) => m.type === 'REGISTERED');
+      b.sendJson({ type: 'REGISTER', token: 'tok-b', name: 'Bob', skin: 'tech' });
+      await b.waitFor((m) => m.type === 'REGISTERED');
+      a.sendJson({ type: 'FRIEND_REQUEST', toName: 'Bob' });
+      await b.waitFor((m) => m.type === 'FRIEND_REQUEST');
+      b.sendJson({ type: 'FRIEND_ACCEPT', fromCode: 'ALICE' });
+      await a.waitFor((m) => m.type === 'SOCIAL_SYNC' && m.friends.some((f) => f.code === 'BOB'));
+      a.close();
+      b.close();
+    } finally {
+      await srv1.close();
+    }
+
+    // Restart server against the same persist file -> friendship must still exist!
+    const srv2 = createCalvanicoServer({ persistPath: persistFile });
+    await new Promise((res) => srv2.httpServer.listen(0, '127.0.0.1', res));
+    const port2 = srv2.httpServer.address().port;
+    try {
+      const a2 = await connectClient(port2);
+      a2.sendJson({ type: 'REGISTER', token: 'tok-a', name: 'Alice', skin: 'guard' });
+      await a2.waitFor((m) => m.type === 'REGISTERED');
+      const syncAfterRestart = await a2.waitFor((m) => m.type === 'SOCIAL_SYNC');
+      assert.ok(syncAfterRestart.friends.some((f) => f.code === 'BOB'), 'Friendship must persist across server restarts');
+      a2.close();
+    } finally {
+      await srv2.close();
+    }
+    console.log('✓ Social persistence across restarts passed');
+  } finally {
+    try { fs.unlinkSync(persistFile); } catch {}
+  }
+}
+
 (async () => {
   await testMapAndAStar();
   await testMultiplayerServer();
+  await testSocialPersistence();
   console.log('\nALL AUTOMATED TESTS PASSED!');
   process.exit(0);
 })().catch((err) => {

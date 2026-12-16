@@ -124,11 +124,83 @@ function nickKey(str) {
   return normNick(str).toUpperCase();
 }
 
-function createCalvanicoServer() {
+function createCalvanicoServer(options = {}) {
   const clientsByCode = new Map();
   const rooms = new Map();
   // Unique nickname accounts + mutual social graph
   const accounts = new Map();
+  const persistPath = options.persistPath || null;
+  let saveTimer = null;
+
+  function loadPersistedAccounts() {
+    if (!persistPath) return;
+    try {
+      if (!fs.existsSync(persistPath)) return;
+      const raw = JSON.parse(fs.readFileSync(persistPath, 'utf8'));
+      if (!raw || typeof raw !== 'object') return;
+      for (const [key, item] of Object.entries(raw)) {
+        if (!key || !item || typeof item !== 'object') continue;
+        const incoming = new Map();
+        if (Array.isArray(item.incomingRequests)) {
+          for (const r of item.incomingRequests) {
+            if (r && r.fromCode) incoming.set(String(r.fromCode).toUpperCase(), r);
+          }
+        }
+        const outgoing = new Map();
+        if (Array.isArray(item.outgoingRequests)) {
+          for (const r of item.outgoingRequests) {
+            if (r && r.toCode) outgoing.set(String(r.toCode).toUpperCase(), r);
+          }
+        }
+        accounts.set(key, {
+          key,
+          name: normNick(item.name || key) || key,
+          token: String(item.token || key),
+          friends: new Set(Array.isArray(item.friends) ? item.friends.map((f) => nickKey(f)).filter(Boolean) : []),
+          incomingRequests: incoming,
+          outgoingRequests: outgoing,
+          invites: new Map(),
+        });
+      }
+    } catch {}
+  }
+
+  function flushPersistNow() {
+    if (!persistPath) return;
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    try {
+      const dir = path.dirname(persistPath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const dump = {};
+      for (const [key, acc] of accounts.entries()) {
+        dump[key] = {
+          name: acc.name,
+          token: acc.token,
+          friends: Array.from(acc.friends),
+          incomingRequests: Array.from(acc.incomingRequests.values()),
+          outgoingRequests: Array.from(acc.outgoingRequests.values()),
+        };
+      }
+      const tmp = `${persistPath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(dump, null, 2), 'utf8');
+      fs.renameSync(tmp, persistPath);
+    } catch {}
+  }
+
+  function schedulePersist() {
+    if (!persistPath) return;
+    if (saveTimer) return;
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      flushPersistNow();
+    }, 250);
+    if (saveTimer.unref) saveTimer.unref();
+  }
+
+  loadPersistedAccounts();
 
   function getOrCreateAccount(key, name, token) {
     let acc = accounts.get(key);
@@ -143,8 +215,10 @@ function createCalvanicoServer() {
         invites: new Map(), // roomId -> { roomId, fromCode, fromName, hostName, night, count, max, ts }
       };
       accounts.set(key, acc);
-    } else if (name) {
+      schedulePersist();
+    } else if (name && acc.name !== name) {
       acc.name = name;
+      schedulePersist();
     }
     return acc;
   }
@@ -269,6 +343,8 @@ function createCalvanicoServer() {
     }
 
     let relPath = decodeURIComponent(reqUrl.pathname);
+    if (relPath === '/public' || relPath === '/public/') relPath = '/index.html';
+    else if (relPath.startsWith('/public/')) relPath = relPath.slice('/public'.length);
     if (relPath === '/') relPath = '/index.html';
     const filePath = path.normalize(path.join(PUBLIC_DIR, relPath));
 
@@ -361,6 +437,23 @@ function createCalvanicoServer() {
         } catch {}
       }
     }
+  }
+
+  let directoryTimer = null;
+  function broadcastDirectoryUpdate() {
+    if (directoryTimer) return;
+    directoryTimer = setTimeout(() => {
+      directoryTimer = null;
+      const roomsPayload = { type: 'ROOMS_LIST', rooms: getPublicRoomsSummary() };
+      for (const [code, clientWs] of clientsByCode.entries()) {
+        if (clientWs.readyState !== WebSocket.OPEN) continue;
+        const r = rooms.get(clientWs._meta.roomId);
+        if (r && r.state === 'playing') continue;
+        sendJson(clientWs, { type: 'ONLINE_LIST', players: getOnlinePlayersSummary(code) });
+        sendJson(clientWs, roomsPayload);
+      }
+    }, 120);
+    if (directoryTimer.unref) directoryTimer.unref();
   }
 
   function buildLobbyStatePayload(room) {
@@ -562,6 +655,7 @@ function createCalvanicoServer() {
         }
         pushSocialSync(key);
         notifyFriendsPresence(key);
+        broadcastDirectoryUpdate();
         return;
       }
 
@@ -645,8 +739,10 @@ function createCalvanicoServer() {
           }
         }
         sendJson(ws, { type: 'NICK_RENAMED', code: meta.code, name: meta.name });
+        schedulePersist();
         pushSocialSync(meta.code);
         notifyFriendsPresence(meta.code);
+        broadcastDirectoryUpdate();
         return;
       }
 
@@ -734,6 +830,7 @@ function createCalvanicoServer() {
           targetAcc.outgoingRequests.delete(meta.code);
           myAcc.friends.add(toKey);
           targetAcc.friends.add(meta.code);
+          schedulePersist();
           sendJson(ws, { type: 'FRIEND_ACCEPTED', fromCode: toKey, fromName: targetAcc.name });
           const targetWs = clientsByCode.get(toKey);
           if (targetWs && targetWs.readyState === WebSocket.OPEN) {
@@ -751,6 +848,7 @@ function createCalvanicoServer() {
         const ts = Date.now();
         targetAcc.incomingRequests.set(meta.code, { fromCode: meta.code, fromName: meta.name, ts });
         myAcc.outgoingRequests.set(toKey, { toCode: toKey, toName: targetAcc.name, ts });
+        schedulePersist();
 
         const targetWs = clientsByCode.get(toKey);
         if (targetWs && targetWs.readyState === WebSocket.OPEN) {
@@ -782,6 +880,7 @@ function createCalvanicoServer() {
         otherAcc.outgoingRequests.delete(meta.code);
         myAcc.friends.add(fromKey);
         otherAcc.friends.add(meta.code);
+        schedulePersist();
 
         sendJson(ws, { type: 'FRIEND_ACCEPTED', fromCode: fromKey, fromName: otherAcc.name });
         const otherWs = clientsByCode.get(fromKey);
@@ -803,6 +902,7 @@ function createCalvanicoServer() {
         const otherAcc = accounts.get(fromKey);
         myAcc.incomingRequests.delete(fromKey);
         if (otherAcc) otherAcc.outgoingRequests.delete(meta.code);
+        schedulePersist();
         const otherWs = clientsByCode.get(fromKey);
         if (otherWs && otherWs.readyState === WebSocket.OPEN) {
           sendJson(otherWs, {
@@ -822,6 +922,7 @@ function createCalvanicoServer() {
         const otherAcc = accounts.get(otherKey);
         if (myAcc) myAcc.friends.delete(otherKey);
         if (otherAcc) otherAcc.friends.delete(meta.code);
+        schedulePersist();
         pushSocialSync(meta.code);
         pushSocialSync(otherKey);
         return;
@@ -897,11 +998,21 @@ function createCalvanicoServer() {
         const room = createSoloRoomForClient(meta);
         sendJson(ws, buildLobbyStatePayload(room));
         notifyFriendsPresence(meta.code);
+        broadcastDirectoryUpdate();
         return;
       }
 
       if (msg.type === 'JOIN_ROOM') {
-        const targetId = nickKey(msg.roomId);
+        let rawRoom = String(msg.roomId || '').trim();
+        const joinMatch = /[?&#]join=([^&#\s]+)/i.exec(rawRoom);
+        if (joinMatch) {
+          try {
+            rawRoom = decodeURIComponent(joinMatch[1]);
+          } catch {
+            rawRoom = joinMatch[1];
+          }
+        }
+        const targetId = nickKey(rawRoom);
         let targetRoom = rooms.get(targetId);
         if (!targetRoom) {
           const hostClient = clientsByCode.get(targetId);
@@ -910,10 +1021,13 @@ function createCalvanicoServer() {
           }
         }
         if (!targetRoom) {
-          sendJson(ws, { type: 'JOIN_REJECTED', reason: 'Stanza non trovata o chiusa.' });
+          sendJson(ws, { type: 'JOIN_REJECTED', reason: `Stanza "${rawRoom || targetId}" non trovata o chiusa.` });
           return;
         }
-        if (targetRoom.id === meta.roomId) return;
+        if (targetRoom.id === meta.roomId) {
+          sendJson(ws, { type: 'JOINED_ROOM', roomId: targetRoom.id, alreadyInRoom: true });
+          return;
+        }
         if (targetRoom.state !== 'lobby') {
           sendJson(ws, { type: 'JOIN_REJECTED', reason: 'Partita già in corso!' });
           return;
@@ -939,9 +1053,16 @@ function createCalvanicoServer() {
           inMatch: false,
         });
         meta.roomId = targetRoom.id;
+        const hostM = targetRoom.members.find((m) => m.code === targetRoom.hostCode);
+        sendJson(ws, {
+          type: 'JOINED_ROOM',
+          roomId: targetRoom.id,
+          hostName: hostM ? hostM.name : targetRoom.hostCode,
+        });
         broadcastRoom(targetRoom, buildLobbyStatePayload(targetRoom));
         pushSocialSync(meta.code);
         notifyFriendsPresence(meta.code);
+        broadcastDirectoryUpdate();
         return;
       }
 
@@ -1011,6 +1132,7 @@ function createCalvanicoServer() {
         }
         if (typeof msg.publicRoom === 'boolean') room.settings.publicRoom = msg.publicRoom;
         broadcastRoom(room, buildLobbyStatePayload(room));
+        broadcastDirectoryUpdate();
         return;
       }
 
@@ -1145,6 +1267,7 @@ function createCalvanicoServer() {
       }
       removeClientFromCurrentRoom(meta, 'disconnected');
       if (meta.code) notifyFriendsPresence(meta.code);
+      broadcastDirectoryUpdate();
     });
   });
 
@@ -1171,6 +1294,8 @@ function createCalvanicoServer() {
     close: () =>
       new Promise((resolve) => {
         clearInterval(sweepTimer);
+        if (directoryTimer) clearTimeout(directoryTimer);
+        if (saveTimer) flushPersistNow();
         for (const ws of wss.clients) {
           try {
             ws.terminate();
@@ -1183,7 +1308,14 @@ function createCalvanicoServer() {
 
 if (require.main === module) {
   const PORT = parseInt(process.env.PORT || '3000', 10);
-  const srv = createCalvanicoServer();
+  const srv = createCalvanicoServer({
+    persistPath: path.join(__dirname, 'data', 'social_db.json'),
+  });
+  const shutdown = () => {
+    srv.close().finally(() => process.exit(0));
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
   srv.httpServer.listen(PORT, '0.0.0.0', () => {
     console.log('\n=== FIVE NIGHTS AT CALVANICO — ONLINE SERVER ===');
     console.log(`Locale: http://localhost:${PORT}`);
