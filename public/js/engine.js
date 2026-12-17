@@ -15,9 +15,11 @@ import {
   MAP_ROWS,
   RAW_MAP,
   TILE_SIZE,
+  getSquadColorHex,
   isVentNorthSouth,
 } from './config.js';
 import {
+  applyLiveryToViewmodel,
   buildBlenderGuard,
   buildCalvanicoEntity,
   createAmmoPickup,
@@ -71,6 +73,8 @@ import {
   createTrapViewmodel,
   createVendingMachine,
   createVentTile,
+  createWeaponViewmodelById,
+  updateAnimatedLiveryMaterials,
 } from './models.js';
 
 const HorrorCinematicShader = {
@@ -217,14 +221,16 @@ export class CalvanicoEngine {
       }
     }
 
-    // Player tactical flashlight
+    // Player tactical flashlight (optimized shadow frustum & resolution for smooth FPS on older GPUs)
     this.flashlight = new THREE.SpotLight(0xfff4df, 0, 48, Math.PI / 4.2, 0.56, 1.2);
     this.flashlight.position.set(-0.22, -0.14, 0);
     this.flashlight.target.position.set(0, -0.06, -1);
     this.flashlight.castShadow = !this.isSoftwareGl;
-    this.flashlight.shadow.mapSize.set(1024, 1024);
+    this.flashlight.shadow.mapSize.set(512, 512);
+    this.flashlight.shadow.camera.near = 0.4;
+    this.flashlight.shadow.camera.far = 28;
     this.flashlight.shadow.focus = 0.85;
-    this.flashlight.shadow.bias = -0.0004;
+    this.flashlight.shadow.bias = -0.0005;
     this.flashlight.shadow.normalBias = 0.03;
     this.camera.add(this.flashlight);
     this.camera.add(this.flashlight.target);
@@ -286,6 +292,9 @@ export class CalvanicoEngine {
     this.meleeSwing = 0;
     this.shotgunPump = 0;
     this.throwAnim = 0;
+    this.inspectTimer = 0;
+    this._projVec = new THREE.Vector3();
+    this._tmpVec = new THREE.Vector3();
 
     // Held throwable prop viewmodel (appears in front of player when carrying chair/bottle/extinguisher/etc.)
     this.heldPropGroup = new THREE.Group();
@@ -297,7 +306,14 @@ export class CalvanicoEngine {
     this.qualityLevel = this.isSoftwareGl ? 'low' : 'high';
     this.lockerPreviewActive = false;
     this.lockerPreviewAngle = 0;
+    this.lobbyViewMode = 'lobby';
     this.localLobbyAvatar = null;
+    this.liveryPreviewGroup = new THREE.Group();
+    this.liveryPreviewGroup.visible = false;
+    this.liveryPreviewVM = null;
+    this.liveryPreviewWeaponId = null;
+    this.liveryPreviewAngle = 0;
+    this.lobbyEmoteStates = new Map();
 
     // Prebuild wall-clip-proof Jumpscare rigs attached to camera
     this.jumpscareRigs = {};
@@ -403,7 +419,167 @@ export class CalvanicoEngine {
 
   setLockerPreview(active, angle = null) {
     this.lockerPreviewActive = !!active;
+    if (active) this.lobbyViewMode = 'locker';
+    else if (this.lobbyViewMode === 'locker') this.lobbyViewMode = 'lobby';
     if (typeof angle === 'number') this.lockerPreviewAngle = angle;
+    this._syncLobbyViewVisibility();
+  }
+
+  setLobbyViewMode(mode, angle = null) {
+    this.lobbyViewMode = mode || 'lobby';
+    this.lockerPreviewActive = this.lobbyViewMode === 'locker';
+    if (typeof angle === 'number') {
+      if (this.lobbyViewMode === 'liveries') this.liveryPreviewAngle = angle;
+      else this.lockerPreviewAngle = angle;
+    }
+    this._syncLobbyViewVisibility();
+  }
+
+  _syncLobbyViewVisibility() {
+    const showLivery = this.lobbyViewMode === 'liveries';
+    if (this.liveryPreviewGroup) this.liveryPreviewGroup.visible = showLivery;
+    if (this.lobbyAvatarsGroup) {
+      this.lobbyAvatarsGroup.visible = !showLivery;
+      if (this.lobbyViewMode === 'lobby' || this.lobbyViewMode === 'arsenal') {
+        this.lobbyAvatarsGroup.children.forEach((av) => {
+          av.visible = true;
+        });
+      }
+    }
+  }
+
+  setLiveryPreviewWeapon(weaponId, liveryId) {
+    if (!this.liveryPreviewGroup) return;
+    if (this.liveryPreviewWeaponId !== weaponId || !this.liveryPreviewVM) {
+      while (this.liveryPreviewGroup.children.length > 0) {
+        this.liveryPreviewGroup.remove(this.liveryPreviewGroup.children[0]);
+      }
+      // Subtle studio turntable pedestal ring
+      const ped = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.68, 0.78, 0.09, 28),
+        new THREE.MeshStandardMaterial({ color: 0x161a24, metalness: 0.7, roughness: 0.35 })
+      );
+      ped.position.set(0, -0.58, 0);
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(0.69, 0.018, 8, 32),
+        new THREE.MeshBasicMaterial({ color: 0xf59e0b })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(0, -0.53, 0);
+      this.liveryPreviewGroup.add(ped, ring);
+
+      const vm = createWeaponViewmodelById(weaponId || 'shotgun');
+      vm.group.position.set(0, 0, 0);
+      vm.group.rotation.set(0, 0, 0);
+      // Scale to fill center stage nicely
+      const bigWeapons = ['shotgun', 'double_barrel', 'auto_shotgun', 'rpg', 'smg', 'bow'];
+      const sc = bigWeapons.includes(weaponId) ? 2.25 : 2.95;
+      vm.group.scale.setScalar(sc);
+      const holder = new THREE.Group();
+      holder.add(vm.group);
+      this.liveryPreviewGroup.add(holder);
+      this.liveryPreviewVM = { vm, holder };
+      this.liveryPreviewWeaponId = weaponId;
+    }
+    if (this.liveryPreviewVM) {
+      applyLiveryToViewmodel(this.liveryPreviewVM.vm, liveryId || 'default', this.TEX);
+    }
+  }
+
+  applyPlayerLiveries(loadoutIds, liveriesMap = {}) {
+    // Reset all viewmodels first, then apply per-slot liveries cleanly
+    for (const vm of Object.values(this.weaponVMs)) {
+      applyLiveryToViewmodel(vm, 'default', this.TEX);
+    }
+    const slotKeys = ['weapon1', 'weapon2', 'utility', 'item'];
+    (loadoutIds || []).forEach((wId, idx) => {
+      const slotKey = slotKeys[idx];
+      const livId = slotKey ? liveriesMap[slotKey] || 'default' : 'default';
+      if (wId && this.weaponVMs[wId]) {
+        applyLiveryToViewmodel(this.weaponVMs[wId], livId, this.TEX);
+      }
+    });
+  }
+
+  triggerWeaponInspect() {
+    if (this.heldPropType || this.activeJumpscareId) return;
+    this.inspectTimer = 2.55;
+  }
+
+  triggerLobbyEmote(memberCode, emoteId) {
+    if (!memberCode || !emoteId) return;
+    this.lobbyEmoteStates.set(memberCode, { id: emoteId, startedAt: performance.now(), duration: 3.4 });
+  }
+
+  stepLobbyEmote(av, now) {
+    const code = av?.userData?.memberCode;
+    const state = code ? this.lobbyEmoteStates.get(code) : null;
+    const u = av.userData;
+    if (!u || !u.armL || !u.armR || !u.torsoGroup || !u.headGroup) return false;
+    if (!state) return false;
+    const elapsed = (now - state.startedAt) / 1000;
+    if (elapsed > state.duration) {
+      this.lobbyEmoteStates.delete(code);
+      u.pelvis.position.y = 0.92;
+      u.torsoGroup.rotation.set(0, 0, 0);
+      u.headGroup.rotation.set(0, 0, 0);
+      u.armL.shoulderPivot.rotation.set(0, 0, 0);
+      u.armL.elbowPivot.rotation.set(0, 0, 0);
+      u.armR.shoulderPivot.rotation.set(-0.55, 0, 0);
+      u.armR.elbowPivot.rotation.set(-0.5, 0, 0);
+      u.legL.hipPivot.rotation.x = 0;
+      u.legR.hipPivot.rotation.x = 0;
+      return false;
+    }
+    const t = elapsed;
+    if (state.id === 'wave') {
+      u.armL.shoulderPivot.rotation.set(-0.15, 0, -2.55);
+      u.armL.elbowPivot.rotation.set(0, 0, Math.sin(t * 11) * 0.45);
+      u.headGroup.rotation.z = Math.sin(t * 5) * 0.1;
+      u.torsoGroup.rotation.y = Math.sin(t * 3) * 0.08;
+    } else if (state.id === 'salute') {
+      u.armR.shoulderPivot.rotation.set(-2.05, -0.35, 0.35);
+      u.armR.elbowPivot.rotation.set(-1.35, 0, 0.45);
+      u.torsoGroup.rotation.x = -0.04;
+      u.headGroup.rotation.set(0, 0, 0);
+    } else if (state.id === 'victory') {
+      const jump = Math.abs(Math.sin(t * 5.2)) * 0.24;
+      u.pelvis.position.y = 0.92 + jump;
+      u.armL.shoulderPivot.rotation.set(-2.75, 0, -0.32);
+      u.armR.shoulderPivot.rotation.set(-2.75, 0, 0.32);
+      u.armL.elbowPivot.rotation.set(0, 0, 0);
+      u.armR.elbowPivot.rotation.set(0, 0, 0);
+      u.torsoGroup.rotation.y = Math.sin(t * 6) * 0.16;
+    } else if (state.id === 'dance') {
+      const beat = t * 7.8;
+      u.pelvis.position.y = 0.92 + Math.abs(Math.sin(beat)) * 0.1;
+      u.torsoGroup.rotation.z = Math.sin(beat) * 0.16;
+      u.torsoGroup.rotation.y = Math.cos(beat * 0.5) * 0.25;
+      u.armL.shoulderPivot.rotation.set(-0.9 + Math.sin(beat) * 0.75, 0, -0.6);
+      u.armR.shoulderPivot.rotation.set(-0.9 - Math.sin(beat) * 0.75, 0, 0.6);
+      u.legL.hipPivot.rotation.x = Math.sin(beat) * 0.28;
+      u.legR.hipPivot.rotation.x = -Math.sin(beat) * 0.28;
+    } else if (state.id === 'tactical') {
+      u.pelvis.position.y = 0.84;
+      u.torsoGroup.rotation.y = -0.35;
+      u.armR.shoulderPivot.rotation.set(-1.25, -0.25, 0);
+      u.armR.elbowPivot.rotation.set(-0.55, 0, 0);
+      u.armL.shoulderPivot.rotation.set(-1.1, 0.45, 0.15);
+      u.armL.elbowPivot.rotation.set(-0.75, 0, 0);
+      u.headGroup.rotation.y = 0.32;
+    }
+    return true;
+  }
+
+  projectWorldToScreen(x, y, z) {
+    this._projVec.set(x, y, z);
+    this._projVec.project(this.camera);
+    const inFront = this._projVec.z < 1.0 && this._projVec.z > -1.0;
+    return {
+      x: (this._projVec.x * 0.5 + 0.5) * window.innerWidth,
+      y: (-this._projVec.y * 0.5 + 0.5) * window.innerHeight,
+      inFront,
+    };
   }
 
   buildLobbyEnvironment() {
@@ -517,6 +693,9 @@ export class CalvanicoEngine {
     );
     this.lobbyGroup.add(this.lobbyDust);
     this.lobbyGroup.add(this.lobbyAvatarsGroup);
+    // 3D Weapon Livery preview stage (positioned cleanly in front of Lobby camera when LIVREE tab is open)
+    this.liveryPreviewGroup.position.set(0, 1.48, 2.35);
+    this.lobbyGroup.add(this.liveryPreviewGroup);
   }
 
   rebuildLobbyAvatars(members, localCode = null) {
@@ -536,7 +715,8 @@ export class CalvanicoEngine {
         m.isHost,
         m.skin || 'guard',
         true,
-        m.custom || null
+        m.custom || null,
+        getSquadColorHex(m)
       );
       const isBackRow = i >= frontCount;
       const rowIdx = isBackRow ? i - frontCount : i;
@@ -850,7 +1030,12 @@ export class CalvanicoEngine {
     if (!this._shardMatCache) this._shardMatCache = new Map();
     if (!this._dropMatCache) this._dropMatCache = new Map();
 
-    // Instanced walls & trims (super fast even on 26x26 Night 5!)
+    // Permanent CCTV Night-Vision light (always in scene at intensity 0 -> ZERO shader recompile stutter on [M]!)
+    this.cctvNvLight = new THREE.PointLight(0x86efac, 0, 26, 1.35);
+    this.cctvNvLight.position.set(6, 3.2, 6);
+    this.gameGroup.add(this.cctvNvLight);
+
+    // Instanced walls & trims (super fast even on 26x26 Night 5! Walls receiveShadow without redundant castShadow -> huge GPU win, identical quality!)
     const wallMat = new THREE.MeshStandardMaterial({
       map: TEX.wall,
       bumpMap: TEX.grimeBump,
@@ -869,7 +1054,7 @@ export class CalvanicoEngine {
       trimMat,
       wallPositions.length
     );
-    wallInst.castShadow = !this.isSoftwareGl;
+    wallInst.castShadow = false;
     wallInst.receiveShadow = true;
     wallInst.frustumCulled = false;
     baseInst.frustumCulled = false;
@@ -990,6 +1175,23 @@ export class CalvanicoEngine {
       this.gameGroup.add(pm);
     }
 
+    // Glowing overhead corridor emergency signs for richer institutional atmosphere (single shared material!)
+    if (TEX.corridorSign) {
+      const signMat = new THREE.MeshBasicMaterial({ map: TEX.corridorSign });
+      const signGeo = new THREE.BoxGeometry(1.45, 0.48, 0.08);
+      const signSpots = [
+        { x: worldW * 0.25, z: 4.16, ry: 0 },
+        { x: worldW * 0.75, z: 4.16, ry: 0 },
+        { x: worldW * 0.5, z: worldH - 4.16, ry: Math.PI },
+      ];
+      for (const ss of signSpots) {
+        const sm = new THREE.Mesh(signGeo, signMat);
+        sm.position.set(ss.x, 3.28, ss.z);
+        sm.rotation.y = ss.ry;
+        this.gameGroup.add(sm);
+      }
+    }
+
     LOCKERS.forEach((lk) => this.gameGroup.add(createLockerMesh(lk)));
 
     CCTV_CAMERAS.forEach((camCfg) => {
@@ -1091,8 +1293,18 @@ export class CalvanicoEngine {
   }
 
   ensureRemotePlayer(p) {
-    if (this.remoteMeshes[p.code]) return this.remoteMeshes[p.code];
-    const g = buildBlenderGuard(this.TEX, p.name, false, false, p.skin || 'guard', true, p.custom || null);
+    const existing = this.remoteMeshes[p.code];
+    const sqHex = getSquadColorHex(p);
+    if (existing) {
+      // Rebuild once if full skin/custom arrived after initial spawn
+      if (p.skin && existing.userData.skinId !== p.skin) {
+        this.gameGroup.remove(existing);
+        delete this.remoteMeshes[p.code];
+      } else {
+        return existing;
+      }
+    }
+    const g = buildBlenderGuard(this.TEX, p.name, false, false, p.skin || 'guard', true, p.custom || null, sqHex);
 
     // Volumetric cone
     const cone = new THREE.Mesh(
@@ -1111,6 +1323,9 @@ export class CalvanicoEngine {
     g.add(cone);
 
     g.position.set(p.x, 0, p.z);
+    g.visible = true;
+    g.userData.skinId = p.skin || 'guard';
+    g.userData.squadColor = sqHex;
     g.userData.cone = cone;
     g.userData.spotLight = null;
     g.userData.spotTarget = null;
@@ -1120,10 +1335,10 @@ export class CalvanicoEngine {
     g.userData.vx = 0;
     g.userData.vz = 0;
     g.userData.lastNetTime = performance.now();
-    g.userData.targetYaw = 0;
-    g.userData.targetPitch = 0;
-    g.userData.crouching = false;
-    g.userData.downed = false;
+    g.userData.targetYaw = p.yaw || 0;
+    g.userData.targetPitch = p.pitch || 0;
+    g.userData.crouching = !!p.crouching;
+    g.userData.downed = !!p.downed;
     this.gameGroup.add(g);
     this.remoteMeshes[p.code] = g;
     return g;
@@ -1173,18 +1388,19 @@ export class CalvanicoEngine {
   setQuality(level) {
     this.qualityLevel = level;
     if (level === 'low' || this.isSoftwareGl) {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.78));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.82));
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
-      this.camera.far = 42;
+      this.camera.far = 48;
       this.camera.updateProjectionMatrix();
       if (this.corridorDust) this.corridorDust.visible = false;
       if (this.flashlight) this.flashlight.castShadow = false;
     } else if (level === 'medium') {
+      // Full visual crispness with smart GPU savings for older PCs!
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
-      this.camera.far = 58;
+      this.camera.far = 64;
       this.camera.updateProjectionMatrix();
       if (this.corridorDust) this.corridorDust.visible = true;
       if (this.flashlight) this.flashlight.castShadow = false;
@@ -1196,7 +1412,10 @@ export class CalvanicoEngine {
       this.camera.far = 85;
       this.camera.updateProjectionMatrix();
       if (this.corridorDust) this.corridorDust.visible = true;
-      if (this.flashlight) this.flashlight.castShadow = !this.isSoftwareGl;
+      if (this.flashlight) {
+        this.flashlight.castShadow = !this.isSoftwareGl;
+        this.flashlight.shadow.mapSize.set(512, 512);
+      }
     }
     this.onResize();
   }
@@ -1225,6 +1444,7 @@ export class CalvanicoEngine {
   }
 
   setActiveWeapon(weaponId) {
+    if (this.activeWeaponId !== weaponId) this.inspectTimer = 0;
     this.activeWeaponId = weaponId;
     for (const [id, vm] of Object.entries(this.weaponVMs)) {
       vm.group.visible = !this.heldPropType && id === weaponId;
@@ -1232,6 +1452,7 @@ export class CalvanicoEngine {
   }
 
   triggerWeaponRecoil(weaponId) {
+    this.inspectTimer = 0;
     if (['flashlight', 'crowbar', 'bat', 'dagger', 'knuckles'].includes(weaponId)) {
       this.meleeSwing = 1.0;
     } else if (weaponId === 'shotgun' || weaponId === 'double_barrel' || weaponId === 'auto_shotgun') {
@@ -1372,6 +1593,23 @@ export class CalvanicoEngine {
       vm.group.position.set(0.28 + bobX + swayX, -0.24 + bobY + swayY + rKickZ * 0.6, -0.45 + rKickZ);
       vm.group.rotation.set(0.15 + rKickPitch, -0.2, 0.1);
     }
+
+    // Smooth First-Person Weapon Inspect Choreography ([I] key) to admire weapon & custom livery!
+    if (this.inspectTimer > 0) {
+      this.inspectTimer = Math.max(0, this.inspectTimer - dt);
+      const p = 1 - this.inspectTimer / 2.55;
+      const env = Math.sin(p * Math.PI);
+      const twist = Math.sin(p * Math.PI * 2);
+      vm.group.position.x -= env * 0.14;
+      vm.group.position.y += env * 0.085;
+      vm.group.position.z += env * 0.07;
+      vm.group.rotation.y += env * 0.78 + twist * 0.28;
+      vm.group.rotation.z += env * 0.42 - twist * 0.18;
+      vm.group.rotation.x += env * 0.16;
+    }
+
+    // Animate UV-scrolling & pulsing PBR liveries
+    updateAnimatedLiveryMaterials(dt, now);
   }
 
   // =========================================================
@@ -1965,6 +2203,16 @@ export class CalvanicoEngine {
       this.cinemaPass.uniforms.uSanity.value = sanity;
       this.cinemaPass.uniforms.uJumpscare.value = jumpscare;
       this.cinemaPass.uniforms.uBlood.value = blood;
+    }
+  }
+
+  updateLobbyVisuals(now, dt) {
+    updateAnimatedLiveryMaterials(dt, now);
+    if (this.liveryPreviewGroup && this.liveryPreviewGroup.visible && this.liveryPreviewVM) {
+      this.liveryPreviewAngle += dt * 0.65;
+      this.liveryPreviewVM.holder.rotation.y = this.liveryPreviewAngle;
+      this.liveryPreviewVM.holder.rotation.x = Math.sin(now * 0.0016) * 0.12;
+      this.liveryPreviewVM.holder.position.y = Math.sin(now * 0.0024) * 0.05;
     }
   }
 

@@ -10,26 +10,26 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css?v=20261216b" />
+  <link rel="stylesheet" href="./css/style.css?v=20261216c" />
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./js/ai.js": "./js/ai.js?v=20261216b",
-        "./js/audio.js": "./js/audio.js?v=20261216b",
-        "./js/cctv.js": "./js/cctv.js?v=20261216b",
-        "./js/config.js": "./js/config.js?v=20261216b",
-        "./js/engine.js": "./js/engine.js?v=20261216b",
-        "./js/game_state.js": "./js/game_state.js?v=20261216b",
-        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261216b",
-        "./js/minimap.js": "./js/minimap.js?v=20261216b",
-        "./js/models.js": "./js/models.js?v=20261216b",
-        "./js/network.js": "./js/network.js?v=20261216b",
-        "./js/props_combat.js": "./js/props_combat.js?v=20261216b",
-        "./js/textures.js": "./js/textures.js?v=20261216b",
-        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261216b"
+        "./js/ai.js": "./js/ai.js?v=20261216c",
+        "./js/audio.js": "./js/audio.js?v=20261216c",
+        "./js/cctv.js": "./js/cctv.js?v=20261216c",
+        "./js/config.js": "./js/config.js?v=20261216c",
+        "./js/engine.js": "./js/engine.js?v=20261216c",
+        "./js/game_state.js": "./js/game_state.js?v=20261216c",
+        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261216c",
+        "./js/minimap.js": "./js/minimap.js?v=20261216c",
+        "./js/models.js": "./js/models.js?v=20261216c",
+        "./js/network.js": "./js/network.js?v=20261216c",
+        "./js/props_combat.js": "./js/props_combat.js?v=20261216c",
+        "./js/textures.js": "./js/textures.js?v=20261216c",
+        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261216c"
       }
     }
   </script>
@@ -71,7 +71,7 @@
   <div id="login-screen" style="display:none;">
     <h1 class="glitch-title" style="font-size:2.4rem;">FIVE NIGHTS AT CALVANICO</h1>
     <p style="color:#cbd5e1; max-width:480px; margin-bottom:20px; line-height:1.5;">
-      Scegli il tuo <strong>nickname unico</strong>: nessun altro giocatore potrà usare lo stesso nome. I tuoi amici, l'Armadietto 3D e le Notti sbloccate restano salvati.
+      Scegli il tuo <strong>nickname unico</strong>: nessun altro giocatore potrà usare lo stesso nome. I tuoi amici, l'Armadietto 3D, i Preset Arsenale e le Livree restano salvati.
     </p>
     <div class="card" style="display:flex; flex-direction:column; gap:10px; min-width:340px;">
       <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center;">
@@ -95,53 +95,57 @@
     </div>
   </div>
 
-  <!-- 4. Lobby 3D -->
+  <!-- Fortnite-Style Top Navigation Slider (Lobby) -->
+  <header id="lobby-top-nav" style="display:none;">
+    <div class="nav-brand">
+      <span class="nav-brand-tag">FNC</span>
+      <span class="nav-brand-sub">CALVANICO</span>
+    </div>
+
+    <nav class="nav-slider" role="tablist">
+      <button class="nav-tab active" id="nav-tab-lobby" data-nav="lobby">LOBBY</button>
+      <button class="nav-tab" id="nav-tab-locker" data-nav="locker">ARMADIETTO</button>
+      <button class="nav-tab" id="nav-tab-arsenal" data-nav="arsenal">ARSENALE</button>
+      <button class="nav-tab" id="nav-tab-liveries" data-nav="liveries">LIVREE</button>
+    </nav>
+
+    <div class="nav-right">
+      <span id="nav-ping-chip" class="nav-ping-chip mono-num">-- ms</span>
+      <button id="open-option-drawer-btn" class="nav-option-btn" title="Apri Menu Option &amp; Amici [P]">
+        <span>☰ OPTION</span>
+        <span class="nav-key-hint">[P]</span>
+        <span id="option-total-badge" class="tab-badge" style="display:none;">0</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- 4. Clean Lobby 3D View (ONLY Squadra, Chat Squadra & Roster Calvanico!) -->
   <div id="lobby-ui" style="display:none;">
     <div class="lobby-panel" id="left-panel">
       <div class="panel-box">
         <h3>
-          <span>Profilo Operatore</span>
-          <span id="ping-badge" class="mono-num" style="color:#4ade80;">-- ms</span>
-        </h3>
-        <div class="profile-nick-row">
-          <div>
-            <div style="font-size:0.65rem; color:#94a3b8; text-transform:uppercase; letter-spacing:0.8px;">Nickname Unico</div>
-            <strong id="my-nick-display" class="nick-hero"></strong>
-          </div>
-          <button class="btn-dark" id="change-nick-btn" style="padding:5px 10px; font-size:0.74rem;">✏️ Cambia</button>
-        </div>
-        <div style="display:flex; gap:6px; margin-top:8px;">
-          <button class="btn-blue" id="copy-link-btn" style="flex:1; font-size:0.75rem;">🔗 Copia Link Stanza</button>
-          <button class="btn-dark" id="fullscreen-btn" style="font-size:0.75rem;" title="Schermo intero">⛶</button>
-          <button class="btn-dark" id="mute-btn" style="font-size:0.75rem;">🔊 Audio</button>
-        </div>
-        <div id="invite-link-box" style="display:none; margin-top:6px; gap:5px; align-items:center;">
-          <input type="text" id="invite-link-input" readonly style="flex:1; min-width:0; font-size:0.7rem; padding:4px 7px; font-family:'JetBrains Mono',monospace;" />
-          <button class="btn-dark" id="invite-link-close-btn" title="Nascondi link" style="padding:4px 8px; font-size:0.72rem;">✕</button>
-        </div>
-        <div id="net-status" style="margin-top:8px; font-size:0.74rem; color:#f5c518;">● Connessione Server...</div>
-      </div>
-
-      <div class="panel-box">
-        <h3>
-          <span>Armadietto Skin 3D</span>
-          <span style="font-size:0.68rem; color:#f472b6;">🦄 Hat &amp; Zaini</span>
-        </h3>
-        <div class="skin-grid" id="skin-selector"></div>
-        <button class="btn-primary" id="open-locker-btn" style="width:100%; margin-top:8px; padding:9px; font-size:0.84rem;">
-          🎨 APRI ARMADIETTO PERSONALIZZAZIONE
-        </button>
-      </div>
-
-      <div class="panel-box">
-        <h3>
           <span>Squadra (<span id="squad-count" class="mono-num">1</span>/8)</span>
-          <span style="font-size:0.64rem; color:#64748b;">Max 8 giocatori</span>
+          <span style="font-size:0.64rem; color:#94a3b8;">Max 8 giocatori</span>
         </h3>
-        <div class="squad-hint">Tasto destro su un giocatore (o sul suo avatar 3D) per Amicizia o Ruolo Host</div>
-        <div id="squad-list" style="max-height:220px; overflow-y:auto;"></div>
+        <div style="display:flex; gap:6px; margin-bottom:8px;">
+          <button class="btn-blue" id="copy-link-btn" style="flex:1; font-size:0.76rem; padding:7px 10px;">🔗 Copia Link Stanza</button>
+        </div>
+        <div id="invite-link-box" style="display:none; margin-bottom:8px; gap:5px; align-items:center;">
+          <input type="text" id="invite-link-input" readonly style="flex:1; min-width:0; font-size:0.7rem; padding:5px 8px; font-family:'JetBrains Mono',monospace;" />
+          <button class="btn-dark" id="invite-link-close-btn" title="Nascondi link" style="padding:5px 8px; font-size:0.72rem;">✕</button>
+        </div>
+        <div id="squad-list" style="max-height:245px; overflow-y:auto;"></div>
         <div id="progress-badge" style="font-size:0.72rem; color:#94a3b8; margin-top:6px;"></div>
-        <button class="btn-red" id="leave-lobby-btn" style="width:100%; display:none; margin-top:6px;">Lascia Squadra</button>
+        <button class="btn-red" id="leave-lobby-btn" style="width:100%; display:none; margin-top:7px; padding:8px; font-size:0.8rem;">🚪 Esci dalla Squadra</button>
+      </div>
+
+      <div class="panel-box">
+        <h3>Chat Squadra</h3>
+        <div id="chat-log"></div>
+        <div style="display:flex; gap:6px;">
+          <input type="text" id="chat-input" placeholder="Scrivi alla squadra..." maxlength="140" style="flex:1; min-width:0; padding:7px 10px; font-size:0.82rem;" />
+          <button id="chat-send-btn" class="btn-dark" style="padding:7px 13px;">Invia</button>
+        </div>
       </div>
     </div>
 
@@ -154,57 +158,12 @@
         <div id="roster-grid" class="roster-grid"></div>
       </div>
 
-      <div class="panel-box" style="display:flex; flex-direction:column;">
-        <div class="tab-row social-tabs">
-          <button id="tab-friends-btn" class="tab-btn active">Amici</button>
-          <button id="tab-requests-btn" class="tab-btn">Richieste <span id="req-badge" class="tab-badge" style="display:none;">0</span></button>
-          <button id="tab-invites-btn" class="tab-btn">Inviti <span id="inv-badge" class="tab-badge" style="display:none;">0</span></button>
-          <button id="tab-online-btn" class="tab-btn">Online <span id="online-badge" class="tab-badge" style="display:none;">0</span></button>
-          <button id="tab-rooms-btn" class="tab-btn">Stanze <span id="rooms-badge" class="tab-badge" style="display:none;">0</span></button>
-        </div>
-
-        <div id="friends-tab">
-          <div style="display:flex; gap:6px; margin-bottom:8px;">
-            <input type="text" id="add-friend-input" placeholder="Cerca nickname esatto..." maxlength="16" style="flex:1; min-width:0; font-size:0.8rem; padding:7px 10px;" />
-            <button class="btn-green" id="add-friend-btn" title="Invia richiesta di amicizia tramite nickname" style="padding:7px 12px; white-space:nowrap;">+ Richiedi</button>
-          </div>
-          <div id="friends-list" class="social-scroll"></div>
-        </div>
-
-        <div id="requests-tab" style="display:none;">
-          <div class="social-subhead">RICHIESTE RICEVUTE</div>
-          <div id="incoming-req-list" class="social-scroll" style="max-height:110px; margin-bottom:8px;"></div>
-          <div class="social-subhead">INVIATE IN ATTESA</div>
-          <div id="outgoing-req-list" class="social-scroll" style="max-height:86px;"></div>
-        </div>
-
-        <div id="invites-tab" style="display:none;">
-          <div class="social-subhead">INVITI IN SQUADRA RICEVUTI</div>
-          <div id="invites-list" class="social-scroll"></div>
-        </div>
-
-        <div id="online-tab" style="display:none;">
-          <button id="refresh-online-btn" class="btn-dark" style="width:100%; margin-bottom:8px; padding:6px;">↻ Aggiorna Giocatori Online</button>
-          <div id="online-list" class="social-scroll"></div>
-        </div>
-
-        <div id="rooms-tab" style="display:none;">
-          <div style="display:flex; gap:6px; margin-bottom:8px;">
-            <input type="text" id="join-room-input" placeholder="Nickname host o link invito..." style="flex:1; min-width:0; font-size:0.8rem; padding:7px 10px;" />
-            <button class="btn-blue" id="join-room-btn" style="padding:7px 12px; white-space:nowrap;">Entra</button>
-          </div>
-          <button id="refresh-rooms-btn" class="btn-dark" style="width:100%; margin-bottom:8px; padding:6px;">↻ Aggiorna Stanze Pubbliche</button>
-          <div id="rooms-list" class="social-scroll"></div>
-        </div>
-      </div>
-
-      <div class="panel-box">
-        <h3>Chat Squadra</h3>
-        <div id="chat-log"></div>
-        <div style="display:flex; gap:6px;">
-          <input type="text" id="chat-input" placeholder="Scrivi alla squadra..." maxlength="140" style="flex:1; min-width:0; padding:7px 10px; font-size:0.82rem;" />
-          <button id="chat-send-btn" class="btn-dark" style="padding:7px 13px;">Invia</button>
-        </div>
+      <div class="panel-box compact-loadout-card">
+        <h3>
+          <span>Preset Attivo</span>
+          <button id="quick-edit-arsenal-btn" class="btn-dark" style="padding:3px 9px; font-size:0.68rem;">Modifica</button>
+        </h3>
+        <div id="lobby-preset-summary" class="preset-mini-summary"></div>
       </div>
     </div>
   </div>
@@ -212,12 +171,12 @@
   <!-- Right-Click Lobby Player Context Menu -->
   <div id="lobby-context-menu" class="context-menu" style="display:none;"></div>
 
-  <!-- Armadietto 3D Personalizzazione Skin (Locker Panel) -->
+  <!-- ARMADIETTO 3D Personalizzazione Skin (Top Nav Tab) -->
   <div id="locker-panel" style="display:none;">
     <div class="locker-box">
       <div class="locker-header">
-        <strong style="color:#f5c518; font-size:1.05rem; letter-spacing:1px;">🎨 ARMADIETTO CALVANICO</strong>
-        <button id="close-locker-btn" class="btn-dark" style="padding:5px 11px; font-size:0.78rem;">✕</button>
+        <strong style="color:#f5c518; font-size:1.05rem; letter-spacing:1px;">🎨 ARMADIETTO 3D</strong>
+        <button id="close-locker-btn" class="btn-dark" style="padding:5px 11px; font-size:0.78rem;">Torna a Lobby</button>
       </div>
       <div class="locker-scroll">
         <div class="locker-section">
@@ -233,7 +192,7 @@
           <div id="locker-hats" class="cosmetic-grid"></div>
         </div>
         <div class="locker-section">
-          <div class="locker-lbl">Occhiali Strani &amp; Visori</div>
+          <div class="locker-lbl">Occhiali &amp; Visori</div>
           <div id="locker-glasses" class="cosmetic-grid"></div>
         </div>
         <div class="locker-section">
@@ -241,40 +200,230 @@
           <div id="locker-backs" class="cosmetic-grid"></div>
         </div>
         <div class="locker-section">
-          <div class="locker-lbl">Colore Giacca</div>
+          <div class="locker-lbl">Colore Divisa</div>
           <div id="locker-colors" class="color-grid"></div>
         </div>
       </div>
       <div class="locker-footer">
         <button id="locker-done-btn" class="btn-green" style="width:100%; padding:11px; font-size:0.94rem; letter-spacing:0.6px;">
-          ✓ SALVA E CHIUDI ARMADIETTO
+          ✓ SALVA E TORNA IN LOBBY
         </button>
       </div>
     </div>
   </div>
 
-  <!-- Bottom Lobby Controls -->
+  <!-- ARSENALE 3 Preset Salvabili (Top Nav Tab) -->
+  <div id="arsenal-panel" style="display:none;">
+    <div class="arsenal-container">
+      <div class="arsenal-header">
+        <div>
+          <h2 style="margin:0; font-family:var(--font-display); font-size:1.35rem; color:#f8fafc; letter-spacing:1.4px;">ARSENALE · PRESET EQUIPAGGIAMENTO</h2>
+          <div style="font-size:0.78rem; color:#94a3b8; margin-top:2px;">Il preset attivo viene pre-selezionato automaticamente all'inizio dei 30s di preparazione partita!</div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <div id="arsenal-preset-tabs" class="preset-slot-tabs"></div>
+          <input type="text" id="arsenal-preset-name" maxlength="16" placeholder="Nome preset..." style="width:155px; padding:6px 10px; font-size:0.82rem;" />
+          <button id="close-arsenal-btn" class="btn-green" style="padding:8px 16px; font-size:0.84rem;">✓ SALVA &amp; LOBBY</button>
+        </div>
+      </div>
+
+      <div id="arsenal-equipped-bar" class="r6-equipped-bar"></div>
+
+      <div class="draft-columns">
+        <div class="draft-col draft-col-weapons">
+          <div class="draft-col-title">
+            <span>⚔️ ARMI PRINCIPALI &amp; MELEE (2 SLOT)</span>
+            <span id="arsenal-weapons-count" class="draft-badge">2 / 2</span>
+          </div>
+          <div id="arsenal-weapons-grid" class="draft-grid-weapons"></div>
+        </div>
+
+        <div class="draft-col">
+          <div class="draft-col-title">
+            <span>⚡ UTILITY TATTICA (1 SLOT)</span>
+            <span id="arsenal-utility-count" class="draft-badge">1 / 1</span>
+          </div>
+          <div id="arsenal-utility-grid" class="draft-grid-side"></div>
+
+          <div class="draft-col-title" style="margin-top:12px;">
+            <span>🎒 OGGETTO CONSUMABILE (1 SLOT)</span>
+            <span id="arsenal-item-count" class="draft-badge">1 / 1</span>
+          </div>
+          <div id="arsenal-item-grid" class="draft-grid-side"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- LIVREE Personalizzabili 3D (Top Nav Tab) -->
+  <div id="liveries-panel" style="display:none;">
+    <div class="locker-box livery-rail-box">
+      <div class="locker-header">
+        <div>
+          <strong style="color:#f5c518; font-size:1.05rem; letter-spacing:1px;">✨ LIVREE ARMI &amp; OGGETTI</strong>
+          <div style="font-size:0.7rem; color:#94a3b8; margin-top:2px;">Anteprima 3D dal vivo · Tasto [I] in partita per ispezionare</div>
+        </div>
+        <button id="close-liveries-btn" class="btn-dark" style="padding:5px 11px; font-size:0.78rem;">Lobby</button>
+      </div>
+
+      <div class="livery-slot-tabs" id="livery-slot-tabs">
+        <button class="liv-slot-btn active" data-slot="weapon1">Arma 1</button>
+        <button class="liv-slot-btn" data-slot="weapon2">Arma 2</button>
+        <button class="liv-slot-btn" data-slot="utility">Utility</button>
+        <button class="liv-slot-btn" data-slot="item">Oggetto</button>
+      </div>
+
+      <div id="livery-active-weapon-label" class="livery-weapon-banner"></div>
+
+      <div class="livery-cat-row" id="livery-cat-tabs"></div>
+
+      <div class="locker-scroll">
+        <div id="livery-grid" class="livery-grid"></div>
+      </div>
+
+      <div class="locker-footer" style="display:flex; gap:8px;">
+        <button id="livery-apply-all-btn" class="btn-dark" style="flex:1; padding:9px; font-size:0.78rem;">Applica a Tutti gli Slot</button>
+        <button id="liveries-done-btn" class="btn-green" style="flex:1; padding:9px; font-size:0.84rem;">✓ Salva Livree</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fortnite-Style Unified Slide-Out Option Drawer (Works in BOTH Lobby & In-Game via [P]!) -->
+  <div id="option-drawer-backdrop" style="display:none;"></div>
+  <aside id="option-drawer" aria-label="Menu Option">
+    <div class="drawer-header">
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span class="drawer-title">MENU OPTION</span>
+        <span id="ping-badge" class="mono-num" style="font-size:0.74rem; color:#4ade80;">-- ms</span>
+      </div>
+      <div style="display:flex; gap:6px; align-items:center;">
+        <button id="drawer-tab-social" class="drawer-mode-btn active" title="Amici &amp; Social">👥 Social</button>
+        <button id="drawer-tab-menu" class="drawer-mode-btn" title="Profilo, Impostazioni &amp; Uscita">⋯ Menu</button>
+        <button id="close-option-drawer-btn" class="btn-dark" style="padding:5px 10px; font-size:0.8rem;">✕</button>
+      </div>
+    </div>
+
+    <!-- Social Pane (Friends / Requests / Invites / Online / Rooms) -->
+    <div id="drawer-pane-social" class="drawer-pane">
+      <div class="tab-row social-tabs">
+        <button id="tab-friends-btn" class="tab-btn active">Amici</button>
+        <button id="tab-requests-btn" class="tab-btn">Richieste <span id="req-badge" class="tab-badge" style="display:none;">0</span></button>
+        <button id="tab-invites-btn" class="tab-btn">Inviti <span id="inv-badge" class="tab-badge" style="display:none;">0</span></button>
+        <button id="tab-online-btn" class="tab-btn">Online <span id="online-badge" class="tab-badge" style="display:none;">0</span></button>
+        <button id="tab-rooms-btn" class="tab-btn">Stanze <span id="rooms-badge" class="tab-badge" style="display:none;">0</span></button>
+      </div>
+
+      <div id="friends-tab">
+        <div style="display:flex; gap:6px; margin-bottom:8px;">
+          <input type="text" id="add-friend-input" placeholder="Cerca nickname esatto..." maxlength="16" style="flex:1; min-width:0; font-size:0.8rem; padding:7px 10px;" />
+          <button class="btn-green" id="add-friend-btn" title="Invia richiesta di amicizia" style="padding:7px 12px; white-space:nowrap;">+ Richiedi</button>
+        </div>
+        <div id="friends-list" class="social-scroll drawer-scroll-tall"></div>
+      </div>
+
+      <div id="requests-tab" style="display:none;">
+        <div class="social-subhead">RICHIESTE RICEVUTE</div>
+        <div id="incoming-req-list" class="social-scroll" style="max-height:170px; margin-bottom:10px;"></div>
+        <div class="social-subhead">INVIATE IN ATTESA</div>
+        <div id="outgoing-req-list" class="social-scroll" style="max-height:150px;"></div>
+      </div>
+
+      <div id="invites-tab" style="display:none;">
+        <div class="social-subhead">INVITI IN SQUADRA RICEVUTI</div>
+        <div id="invites-list" class="social-scroll drawer-scroll-tall"></div>
+      </div>
+
+      <div id="online-tab" style="display:none;">
+        <button id="refresh-online-btn" class="btn-dark" style="width:100%; margin-bottom:8px; padding:7px;">↻ Aggiorna Giocatori Online</button>
+        <div id="online-list" class="social-scroll drawer-scroll-tall"></div>
+      </div>
+
+      <div id="rooms-tab" style="display:none;">
+        <div style="display:flex; gap:6px; margin-bottom:8px;">
+          <input type="text" id="join-room-input" placeholder="Nickname host o link invito..." style="flex:1; min-width:0; font-size:0.8rem; padding:7px 10px;" />
+          <button class="btn-blue" id="join-room-btn" style="padding:7px 12px; white-space:nowrap;">Entra</button>
+        </div>
+        <button id="refresh-rooms-btn" class="btn-dark" style="width:100%; margin-bottom:8px; padding:7px;">↻ Aggiorna Stanze Pubbliche</button>
+        <div id="rooms-list" class="social-scroll drawer-scroll-tall"></div>
+      </div>
+
+      <!-- In-Game Squad & Chat Quick Section inside Drawer -->
+      <div id="drawer-ingame-social-extra" style="display:none; margin-top:12px; border-top:1px solid rgba(148,163,184,0.18); padding-top:10px;">
+        <div class="ig-sec-title">SQUADRA IN PARTITA</div>
+        <div id="ig-squad-list" class="ig-list"></div>
+        <div class="ig-sec-title" style="margin-top:10px;">CHAT SQUADRA</div>
+        <div id="ig-chat-log" class="ig-chat-log"></div>
+        <div style="display:flex; gap:6px; margin-top:6px;">
+          <input id="ig-chat-input" type="text" maxlength="160" placeholder="Scrivi alla squadra..." style="flex:1; padding:6px 8px; font-size:0.8rem;" />
+          <button id="ig-chat-send-btn" class="btn-primary" style="padding:6px 12px; font-size:0.8rem;">Invia</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ⋯ Menu Pane (Profilo Operatore, Audio, Grafica, Schermo Intero, Torna in Lobby, Esci Squadra) -->
+    <div id="drawer-pane-menu" class="drawer-pane" style="display:none;">
+      <div class="ig-sec-title">PROFILO OPERATORE</div>
+      <div class="profile-nick-row" style="margin-bottom:8px;">
+        <div>
+          <div style="font-size:0.65rem; color:#94a3b8; text-transform:uppercase; letter-spacing:0.8px;">Nickname Unico</div>
+          <strong id="my-nick-display" class="nick-hero"></strong>
+        </div>
+        <button class="btn-dark" id="change-nick-btn" style="padding:6px 11px; font-size:0.76rem;">✏️ Cambia</button>
+      </div>
+      <div id="net-status" style="margin-bottom:12px; font-size:0.75rem; color:#f5c518;">● Connessione Server...</div>
+
+      <div class="ig-sec-title">IMPOSTAZIONI AUDIO &amp; VIDEO</div>
+      <div class="ig-row">
+        <span>Audio di Gioco</span>
+        <button class="btn-dark" id="mute-btn" style="padding:6px 12px; font-size:0.78rem;">🔊 Audio ON</button>
+      </div>
+      <div class="ig-row">
+        <span>Qualità Grafica</span>
+        <select id="quality-select" style="padding:6px 8px; font-size:0.8rem; background:#141827; color:#f5c518; border:1px solid #3c4257; border-radius:6px;">
+          <option value="high">Alta (Ombre &amp; Bloom)</option>
+          <option value="medium">Media (Bilanciata)</option>
+          <option value="low">Prestazioni (Max FPS)</option>
+        </select>
+      </div>
+      <div class="ig-row">
+        <span>Schermo Intero</span>
+        <button class="btn-dark" id="fullscreen-btn" style="padding:6px 12px; font-size:0.78rem;">⛶ Toggle</button>
+      </div>
+
+      <div class="ig-sec-title" style="margin-top:16px;">AZIONI PARTITA &amp; SQUADRA</div>
+      <div id="drawer-ingame-actions" style="display:none; flex-direction:column; gap:8px; margin-bottom:10px;">
+        <button id="ig-resume-btn" class="btn-green" style="width:100%; padding:10px; font-size:0.9rem;">▶ RIPRENDI PARTITA</button>
+        <div id="ig-leave-hint" style="font-size:0.72rem; color:#94a3b8; line-height:1.38;">
+          Tornare in Lobby riguarda solo te: i compagni continuano normalmente la partita!
+        </div>
+        <button id="ig-leave-lobby-btn" class="btn-primary" style="width:100%; padding:10px; font-size:0.86rem;">
+          🏠 TORNA ALLA LOBBY
+        </button>
+      </div>
+
+      <button id="drawer-leave-squad-btn" class="btn-red" style="width:100%; padding:10px; font-size:0.86rem; display:none;">
+        🚪 ESCI DALLA SQUADRA
+      </button>
+    </div>
+  </aside>
+
+  <!-- Bottom Lobby Controls + Compact 3D Emote Bar -->
   <div id="bottom-center-lobby" style="display:none;">
+    <div id="lobby-emote-bar" class="emote-bar"></div>
     <div id="night-lock-hint" style="display:none; font-size:0.76rem; color:#fbbf24; background:rgba(12,10,18,0.92); padding:4px 12px; border-radius:6px; border:1px solid #d97706;"></div>
     <div class="night-bar">
       <label for="night-select" style="font-size:0.74rem; color:#cbd5e1;">Notte:</label>
       <select id="night-select"></select>
       <label for="difficulty-select" style="font-size:0.74rem; color:#cbd5e1;">Difficoltà:</label>
       <select id="difficulty-select">
-        <option value="easy">Facile (Batteria+ / Loot+)</option>
+        <option value="easy">Facile (Loot+)</option>
         <option value="normal" selected>Normale</option>
-        <option value="hard">Difficile (Batteria- / Loot-)</option>
-        <option value="nightmare">Incubo (Estremo)</option>
+        <option value="hard">Difficile</option>
+        <option value="nightmare">Incubo</option>
       </select>
       <label style="font-size:0.74rem; color:#fca5a5; display:flex; align-items:center; gap:4px; cursor:pointer;" title="Armi, razzi e oggetti lanciati danneggiano anche i compagni!">
         <input type="checkbox" id="ff-chk" checked /> Fuoco Amico
       </label>
-      <label for="quality-select" style="font-size:0.74rem; color:#cbd5e1;">Grafica:</label>
-      <select id="quality-select">
-        <option value="high">Alta</option>
-        <option value="medium">Media</option>
-        <option value="low">Prestazioni (Ultra-Ottimizzata)</option>
-      </select>
       <label style="font-size:0.74rem; color:#cbd5e1; display:flex; align-items:center; gap:4px; cursor:pointer;">
         <input type="checkbox" id="public-room-chk" checked /> Pubblica
       </label>
@@ -282,6 +431,7 @@
     <div id="lobby-match-banner" style="display:none; font-size:0.8rem; color:#fde047; background:rgba(12,14,22,0.94); padding:6px 14px; border-radius:8px; border:1px solid #f59e0b; font-weight:700;">
       ⏳ Partita di squadra ancora in corso — non puoi mettere Pronto, ma puoi osservare i compagni!
     </div>
+    <div id="start-ready-hint" style="display:none; font-size:0.75rem; color:#fbbf24; font-weight:700;"></div>
     <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center;">
       <button class="btn-primary" id="start-btn">AVVIA PARTITA (30s ARSENALE)</button>
       <button class="btn-green" id="ready-btn" style="display:none;">PRONTO</button>
@@ -297,9 +447,12 @@
           <h2 style="margin:0; font-size:1.42rem; color:#f8fafc; letter-spacing:1.8px; text-transform:uppercase;">SELEZIONE EQUIPAGGIAMENTO OPERATORE</h2>
           <div id="draft-meta" style="font-size:0.82rem; color:#94a3b8; margin-top:3px;">Notte 1 · Mappa 16x16 · Difficoltà Normale · Fuoco Amico ON</div>
         </div>
-        <div class="draft-timer-box">
-          <div style="font-size:0.65rem; color:#94a3b8; text-transform:uppercase; letter-spacing:1px;">Partenza tra</div>
-          <div id="draft-timer">30s</div>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <div id="draft-preset-switcher" class="preset-slot-tabs"></div>
+          <div class="draft-timer-box">
+            <div style="font-size:0.65rem; color:#94a3b8; text-transform:uppercase; letter-spacing:1px;">Partenza tra</div>
+            <div id="draft-timer">30s</div>
+          </div>
         </div>
       </div>
 
@@ -364,11 +517,11 @@
   <div id="blood-overlay"></div>
   <div id="danger-vignette"></div>
 
-  <!-- Live 3D CCTV Tablet (Full-Screen Zero-Freeze WebGL Feed) -->
+  <!-- Live 3D CCTV Cameras Overlay ([M] or [TAB]) -->
   <div id="tablet-overlay" style="display:none;">
     <div id="tablet-header">
-      <span>● SISTEMA CCTV CALVANICO — LIVE HD</span>
-      <span id="tablet-close-btn" style="cursor:pointer; color:#facc15; font-weight:800;">[TAB / M] CHIUDI TABLET</span>
+      <span>● SISTEMA TELECAMERE CCTV CALVANICO — LIVE HD</span>
+      <span id="tablet-close-btn" style="cursor:pointer; color:#facc15; font-weight:800;">[M / TAB] CHIUDI TELECAMERE</span>
     </div>
     <div id="cctv-viewport">
       <canvas id="cctv-canvas" width="960" height="540"></canvas>
@@ -382,6 +535,9 @@
   </div>
 
   <div id="hud" style="display:none;">
+    <!-- Through-Wall Projected Teammate Nameplates -->
+    <div id="teammate-markers"></div>
+
     <div id="objectives">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
         <h3 style="margin:0;">Obiettivi Fuga</h3>
@@ -391,15 +547,15 @@
       <div id="team-status"></div>
     </div>
 
-    <div id="minimap-wrap" title="Solo zone scoperte da te o compagni! Premi [N] per ingrandire">
+    <div id="minimap-wrap" title="Minimappa tattica sempre visibile · Premi [M] per aprire le Telecamere CCTV">
       <div id="minimap-header">
-        <span>MINIMAPPA (NEBBIA)</span>
+        <span>MINIMAPPA · [M] CCTV</span>
         <span id="zone-label">UFFICIO</span>
       </div>
-      <canvas id="minimap-canvas" width="188" height="188"></canvas>
+      <canvas id="minimap-canvas" width="196" height="196"></canvas>
     </div>
 
-    <div id="pause-banner">Clicca sullo schermo per mirare · [1-4] Armi/Utility/Oggetto · [E] Afferra/Interagisci · [R] Lancia · [F] Torcia · [P] Menu Impostazioni</div>
+    <div id="pause-banner">Clicca sullo schermo per mirare · [1-4] Armi · [I] Ispeziona · [M] CCTV · [V] Ping · [P] Menu Option</div>
 
     <div id="held-prop-hud" style="display:none;">
       <span id="held-prop-label">🪑 SEDIA IN MANO</span>
@@ -459,82 +615,28 @@
           <div class="ab-key">[C] Condotti</div>
           <div id="crouch-status" class="ab-status">In piedi</div>
         </div>
-        <div class="ab-box">
-          <div class="ab-key">[TAB] CCTV</div>
+        <div class="ab-box ab-clickable" id="open-cctv-hud-btn" title="Apri Telecamere CCTV (Tasto M o TAB)">
+          <div class="ab-key">[M] CCTV</div>
           <div id="tablet-status" class="ab-status">Live</div>
         </div>
         <div class="ab-box">
           <div class="ab-key">[V] Ping</div>
-          <div id="ping-status" class="ab-status">Segnala</div>
+          <div id="ping-status" class="ab-status">Minimappa</div>
         </div>
-        <div class="ab-box ab-clickable" id="open-ingame-menu-btn" title="Apri Menu Impostazioni, Amici & Lobby (Tasto P)">
-          <div class="ab-key">[P] Menu</div>
-          <div class="ab-status" style="color:#f5c518;">Opzioni</div>
+        <div class="ab-box">
+          <div class="ab-key">[I] Arma</div>
+          <div class="ab-status" style="color:#38bdf8;">Ispeziona</div>
+        </div>
+        <div class="ab-box ab-clickable" id="open-ingame-menu-btn" title="Apri Menu Option &amp; Amici (Tasto P)">
+          <div class="ab-key">[P] Option</div>
+          <div class="ab-status" style="color:#f5c518;">Menu</div>
         </div>
       </div>
     </div>
 
     <div id="controls-hint">
-      Click SX: Usa Arma / Utility / Oggetto / Lancia · [1-4]: Slot Arsenale · [F] Torcia<br>
-      [E] Afferra Oggetti / Interagisci · [R] Lancia · [C] Condotti · [TAB] CCTV · [P] Menu
-    </div>
-  </div>
-
-  <!-- Fortnite-Style In-Game Pause / Settings / Friends / Lobby Menu ([P]) -->
-  <div id="ingame-menu-overlay" style="display:none;">
-    <div class="ig-menu-panel">
-      <div class="ig-menu-header">
-        <div>
-          <strong style="color:#f5c518; font-size:1.12rem; letter-spacing:1.2px;">⚙️ MENU PARTITA CALVANICO</strong>
-          <div style="font-size:0.72rem; color:#94a3b8; margin-top:2px;">Tasto [P] per aprire / chiudere in qualsiasi momento</div>
-        </div>
-        <button id="ig-resume-btn" class="btn-green" style="padding:8px 16px; font-size:0.86rem;">▶ RIPRENDI</button>
-      </div>
-
-      <div class="ig-menu-grid">
-        <div class="ig-section">
-          <div class="ig-sec-title">IMPOSTAZIONI RAPIDE</div>
-          <div class="ig-row">
-            <span>Audio di Gioco</span>
-            <button id="ig-mute-btn" class="btn-dark" style="padding:6px 12px; font-size:0.8rem;">🔊 Audio ON</button>
-          </div>
-          <div class="ig-row">
-            <span>Qualità Grafica</span>
-            <select id="ig-quality-select" style="padding:5px 8px; font-size:0.8rem;">
-              <option value="high">Alta</option>
-              <option value="medium">Media</option>
-              <option value="low">Prestazioni (Max FPS)</option>
-            </select>
-          </div>
-          <div class="ig-row">
-            <span>Schermo Intero</span>
-            <button id="ig-fullscreen-btn" class="btn-dark" style="padding:6px 12px; font-size:0.8rem;">⛶ Toggle</button>
-          </div>
-
-          <div class="ig-sec-title" style="margin-top:14px;">USCITA &amp; LOBBY</div>
-          <div id="ig-leave-hint" style="font-size:0.73rem; color:#94a3b8; line-height:1.35; margin-bottom:8px;">
-            Puoi tornare alla Lobby anche se i compagni continuano a giocare: li vedrai "In Partita" e potrai solo osservarli!
-          </div>
-          <button id="ig-leave-lobby-btn" class="btn-red" style="width:100%; padding:10px; font-size:0.88rem;">
-            🚪 TORNA ALLA LOBBY
-          </button>
-        </div>
-
-        <div class="ig-section">
-          <div class="ig-sec-title">SQUADRA IN PARTITA</div>
-          <div id="ig-squad-list" class="ig-list"></div>
-
-          <div class="ig-sec-title" style="margin-top:12px;">AMICI ONLINE</div>
-          <div id="ig-friends-list" class="ig-list"></div>
-
-          <div class="ig-sec-title" style="margin-top:12px;">CHAT SQUADRA</div>
-          <div id="ig-chat-log" class="ig-chat-log"></div>
-          <div style="display:flex; gap:6px; margin-top:6px;">
-            <input id="ig-chat-input" type="text" maxlength="160" placeholder="Scrivi alla squadra..." style="flex:1; padding:6px 8px; font-size:0.8rem;" />
-            <button id="ig-chat-send-btn" class="btn-primary" style="padding:6px 12px; font-size:0.8rem;">Invia</button>
-          </div>
-        </div>
-      </div>
+      Click SX: Usa Arma / Utility / Lancia · [1-4]: Arsenale · [I] Ispeziona Livrea · [F] Torcia<br>
+      [E] Interagisci / Afferra · [R] Lancia · [C] Condotti · [M] Telecamere CCTV · [V] Ping · [P] Option
     </div>
   </div>
 
@@ -569,6 +671,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js?v=20261216b"></script>
+  <script type="module" src="./js/main.js?v=20261216c"></script>
 </body>
 </html>

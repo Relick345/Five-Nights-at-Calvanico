@@ -3,15 +3,21 @@ import {
   COSMETIC_COLORS,
   COSMETIC_GLASSES,
   COSMETIC_HATS,
+  DEFAULT_ARSENAL_PRESETS,
   DEFAULT_CUSTOM,
+  DEFAULT_LIVERIES,
   DEFAULT_LOADOUT_CONFIG,
   DIFFICULTIES,
   ENTITIES,
   ENTITY_ORDER,
   GAME_DIFFICULTIES,
+  LIVERY_CATEGORIES,
+  LOBBY_EMOTES,
   SKINS,
   WEAPONS,
   WEAPON_IDS_BY_CAT,
+  WEAPON_LIVERIES,
+  getSquadColorHex,
   isNightUnlockedForSquad,
 } from './config.js';
 import { getWeaponSvg } from './weapon_icons.js';
@@ -431,4 +437,206 @@ export function renderPublicRoomsList(containerEl, rooms, myRoomId, onJoin) {
     containerEl.appendChild(row);
   });
 }
+
+// =========================================================
+// 3-SLOT ARSENAL PRESETS, WEAPON LIVERIES & LOBBY EMOTES
+// =========================================================
+export function sanitizeArsenalPresets(presets) {
+  const out = [];
+  for (let i = 0; i < 3; i++) {
+    const fallback = DEFAULT_ARSENAL_PRESETS[i] || DEFAULT_ARSENAL_PRESETS[0];
+    const src = Array.isArray(presets) && presets[i] ? presets[i] : fallback;
+    const cleanName = String(src.name || fallback.name).trim().slice(0, 16) || fallback.name;
+    out.push({
+      id: `preset_${i + 1}`,
+      name: cleanName,
+      loadout: sanitizeLoadoutConfig(src.loadout || fallback.loadout),
+    });
+  }
+  return out;
+}
+
+export function sanitizeLiveries(liv) {
+  const validIds = new Set(WEAPON_LIVERIES.map((l) => l.id));
+  const src = liv && typeof liv === 'object' ? liv : {};
+  return {
+    weapon1: validIds.has(src.weapon1) ? src.weapon1 : DEFAULT_LIVERIES.weapon1,
+    weapon2: validIds.has(src.weapon2) ? src.weapon2 : DEFAULT_LIVERIES.weapon2,
+    utility: validIds.has(src.utility) ? src.utility : DEFAULT_LIVERIES.utility,
+    item: validIds.has(src.item) ? src.item : DEFAULT_LIVERIES.item,
+  };
+}
+
+export function renderPresetMiniSummary(containerEl, preset, liveries) {
+  if (!containerEl || !preset) return;
+  const ids = getLoadoutArray(preset.loadout);
+  const slotKeys = ['weapon1', 'weapon2', 'utility', 'item'];
+  containerEl.innerHTML = ids
+    .map((id, idx) => {
+      const w = WEAPONS[id];
+      if (!w) return '';
+      const livId = liveries ? liveries[slotKeys[idx]] || 'default' : 'default';
+      const liv = WEAPON_LIVERIES.find((l) => l.id === livId);
+      const swatch = liv && liv.id !== 'default' ? `<span class="mini-liv-dot" style="background:${liv.preview};" title="Livrea: ${escapeHtml(liv.name)}"></span>` : '';
+      return `<div class="preset-mini-item" title="${escapeHtml(w.name)}">
+        <div class="preset-mini-svg">${getWeaponSvg(id)}</div>
+        <div class="preset-mini-lbl">${swatch}${escapeHtml(w.shortName)}</div>
+      </div>`;
+    })
+    .join('');
+}
+
+export function renderArsenalPresetUI({
+  presetTabsEl,
+  presetNameInputEl,
+  equippedBarEl,
+  weaponsGridEl,
+  utilityGridEl,
+  itemGridEl,
+  weaponsCountEl,
+  utilityCountEl,
+  itemCountEl,
+  presets,
+  activePresetIdx,
+  roomSettings,
+  onSelectPreset,
+  onToggleWeapon,
+  onSelectUtility,
+  onSelectItem,
+}) {
+  const cleanPresets = sanitizeArsenalPresets(presets);
+  const idx = Math.max(0, Math.min(2, activePresetIdx || 0));
+  const active = cleanPresets[idx];
+
+  if (presetTabsEl) {
+    presetTabsEl.innerHTML = '';
+    cleanPresets.forEach((p, i) => {
+      const b = document.createElement('button');
+      b.className = 'preset-slot-btn' + (i === idx ? ' active' : '');
+      b.textContent = `${i + 1}. ${p.name}`;
+      b.onclick = () => onSelectPreset(i);
+      presetTabsEl.appendChild(b);
+    });
+  }
+  if (presetNameInputEl && document.activeElement !== presetNameInputEl) {
+    presetNameInputEl.value = active.name;
+  }
+
+  renderDraftUI({
+    equippedBarEl,
+    weaponsGridEl,
+    utilityGridEl,
+    itemGridEl,
+    weaponsCountEl,
+    utilityCountEl,
+    itemCountEl,
+    metaEl: null,
+    loadoutCfg: active.loadout,
+    roomSettings,
+    locked: false,
+    onToggleWeapon,
+    onSelectUtility,
+    onSelectItem,
+  });
+}
+
+export function renderLiveryUI({
+  slotTabsEl,
+  catTabsEl,
+  gridEl,
+  weaponBannerEl,
+  activeSlot,
+  activeCategory,
+  loadoutCfg,
+  liveries,
+  onSelectSlot,
+  onSelectCategory,
+  onSelectLivery,
+}) {
+  const cleanLoadout = sanitizeLoadoutConfig(loadoutCfg);
+  const slotToWeaponId = {
+    weapon1: cleanLoadout.weapons[0],
+    weapon2: cleanLoadout.weapons[1],
+    utility: cleanLoadout.utility,
+    item: cleanLoadout.item,
+  };
+  const slotLabels = {
+    weapon1: 'SLOT 1 · ARMA PRIMARIA',
+    weapon2: 'SLOT 2 · ARMA SECONDARIA',
+    utility: 'SLOT 3 · UTILITY',
+    item: 'SLOT 4 · OGGETTO',
+  };
+  const activeWeaponId = slotToWeaponId[activeSlot] || cleanLoadout.weapons[0];
+  const wDef = WEAPONS[activeWeaponId];
+  const equippedLivId = (liveries && liveries[activeSlot]) || 'default';
+
+  if (slotTabsEl) {
+    slotTabsEl.querySelectorAll('.liv-slot-btn').forEach((btn) => {
+      const s = btn.getAttribute('data-slot');
+      btn.classList.toggle('active', s === activeSlot);
+      btn.onclick = () => onSelectSlot(s);
+    });
+  }
+
+  if (weaponBannerEl && wDef) {
+    const livSpec = WEAPON_LIVERIES.find((l) => l.id === equippedLivId) || WEAPON_LIVERIES[0];
+    weaponBannerEl.innerHTML = `
+      <div class="lwb-svg">${getWeaponSvg(wDef.id)}</div>
+      <div class="lwb-info">
+        <div class="lwb-slot">${slotLabels[activeSlot] || ''}</div>
+        <div class="lwb-name">${escapeHtml(wDef.name)}</div>
+        <div class="lwb-liv">Livrea: <strong>${escapeHtml(livSpec.name)}</strong></div>
+      </div>
+    `;
+  }
+
+  if (catTabsEl) {
+    catTabsEl.innerHTML = '';
+    const cats = [{ id: 'all', name: 'Tutte' }, ...LIVERY_CATEGORIES];
+    cats.forEach((c) => {
+      const b = document.createElement('button');
+      b.className = 'liv-cat-btn' + (activeCategory === c.id ? ' active' : '');
+      b.textContent = c.name;
+      b.onclick = () => onSelectCategory(c.id);
+      catTabsEl.appendChild(b);
+    });
+  }
+
+  if (gridEl) {
+    gridEl.innerHTML = '';
+    const list =
+      activeCategory === 'all'
+        ? WEAPON_LIVERIES
+        : WEAPON_LIVERIES.filter((l) => l.id === 'default' || l.category === activeCategory);
+
+    list.forEach((liv) => {
+      const card = document.createElement('button');
+      card.className = 'livery-card' + (equippedLivId === liv.id ? ' active' : '') + (liv.animated ? ' is-anim' : '');
+      card.innerHTML = `
+        <div class="livery-swatch" style="background:${liv.preview};">
+          ${liv.animated ? '<span class="livery-anim-tag">ANIM</span>' : ''}
+        </div>
+        <div class="livery-name">${escapeHtml(liv.name)}</div>
+      `;
+      card.onclick = () => onSelectLivery(liv.id);
+      gridEl.appendChild(card);
+    });
+  }
+}
+
+export function renderEmoteBar(containerEl, onEmote) {
+  if (!containerEl) return;
+  containerEl.innerHTML = '';
+  LOBBY_EMOTES.forEach((em) => {
+    const b = document.createElement('button');
+    b.className = 'emote-btn';
+    b.title = `Esegui emote: ${em.name}`;
+    b.innerHTML = `<span class="em-ic">${em.icon}</span><span>${escapeHtml(em.name)}</span>`;
+    b.onclick = () => onEmote(em.id);
+    containerEl.appendChild(b);
+  });
+}
+
+export { getSquadColorHex };
+
 

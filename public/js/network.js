@@ -772,13 +772,27 @@ export class CalvanicoNetwork {
           m.inMatch = false;
           m.ready = false;
         }
-        this._emit({ type: 'PLAYER_LEFT_MATCH', code: senderCode, name: m?.name || senderCode });
+        const leftEv = { type: 'PLAYER_LEFT_MATCH', code: senderCode, name: m?.name || senderCode };
+        this._emit(leftEv);
+        this._broadcastClients(leftEv, senderCode);
         this._emitLobbyState();
         return;
       }
       if (data.type === 'SPECTATE_MATCH') {
         const m = this.members.find((x) => x.code === senderCode);
         this._emit({ type: 'SPECTATE_REQUEST', code: senderCode, name: m?.name || senderCode });
+        return;
+      }
+      if (data.type === 'LOBBY_EMOTE') {
+        const em = {
+          type: 'LOBBY_EMOTE',
+          fromCode: senderCode,
+          fromName: data.fromName || senderCode,
+          emoteId: String(data.emoteId || 'wave').slice(0, 24),
+          ts: Date.now(),
+        };
+        this._emit(em);
+        this._broadcastClients(em);
         return;
       }
       if (data.type === 'LOBBY_CHAT') {
@@ -1207,6 +1221,62 @@ export class CalvanicoNetwork {
       return true;
     }
 
+    if (t === 'TRANSFER_HOST') {
+      if (!this.isHost || this.roomState !== 'lobby') return false;
+      const toCode = String(payload.toCode || payload.targetCode || '').trim().toUpperCase();
+      const targetM = this.members.find((m) => m.code === toCode);
+      if (!targetM || targetM.code === this.code) return false;
+      const oldHostName = this.name;
+      for (const m of this.members) {
+        m.isHost = m.code === targetM.code;
+        if (m.code === this.code) m.ready = false;
+        if (m.code === targetM.code) m.ready = true;
+      }
+      const xferEv = {
+        type: 'HOST_TRANSFERRED',
+        newHostCode: targetM.code,
+        newHostName: targetM.name,
+        oldHostName,
+      };
+      this._emit(xferEv);
+      this._broadcastClients(xferEv);
+      // In P2P mode, keep transport relay alive on creator while updating logical host state
+      this._emit({
+        type: 'LOBBY_STATE',
+        roomId: this.roomId || this.code,
+        hostCode: targetM.code,
+        state: this.roomState,
+        members: this.members,
+        settings: this.settings,
+      });
+      this._broadcastClients({
+        type: 'LOBBY_STATE',
+        roomId: this.roomId || this.code,
+        hostCode: targetM.code,
+        state: this.roomState,
+        members: this.members,
+        settings: this.settings,
+      });
+      return true;
+    }
+
+    if (t === 'LOBBY_EMOTE') {
+      const em = {
+        type: 'LOBBY_EMOTE',
+        fromCode: this.code,
+        fromName: this.name,
+        emoteId: String(payload.emoteId || 'wave').slice(0, 24),
+        ts: Date.now(),
+      };
+      if (this.isHost) {
+        this._emit(em);
+        this._broadcastClients(em);
+      } else if (this.hostConn && this.hostConn.open) {
+        this.hostConn.send(em);
+      }
+      return true;
+    }
+
     if (t === 'LOBBY_CHAT') {
       const chatMsg = {
         type: 'LOBBY_CHAT',
@@ -1232,7 +1302,7 @@ export class CalvanicoNetwork {
       this._emitLobbyState();
       return true;
     }
-    if (t === 'RETURN_LOBBY' || (t === 'LEAVE_MATCH_TO_LOBBY' && this.isHost)) {
+    if (t === 'RETURN_LOBBY') {
       if (!this.isHost) return false;
       this.roomState = 'lobby';
       for (const m of this.members) {
@@ -1240,6 +1310,23 @@ export class CalvanicoNetwork {
         m.ready = m.isHost;
       }
       this._broadcastClients({ type: 'RETURN_LOBBY' });
+      this._emitLobbyState();
+      return true;
+    }
+    if (t === 'LEAVE_MATCH_TO_LOBBY' && this.isHost) {
+      // Individual Host return to lobby in P2P: keep remaining teammates in match!
+      const me = this.members.find((m) => m.code === this.code);
+      if (me) me.inMatch = false;
+      const stillIn = this.members.filter((m) => m.inMatch);
+      if (stillIn.length === 0) {
+        this.roomState = 'lobby';
+        for (const m of this.members) {
+          m.inMatch = false;
+          m.ready = m.isHost;
+        }
+      } else {
+        this._broadcastClients({ type: 'PLAYER_LEFT_MATCH', code: this.code, name: this.name });
+      }
       this._emitLobbyState();
       return true;
     }

@@ -39,6 +39,8 @@ const HOST_BROADCAST_TYPES = new Set([
   'DRAFT_START',
   'DRAFT_TICK',
   'GROUP_PROGRESS',
+  'SIM_HOST_CHANGED',
+  'PING_BROADCAST',
 ]);
 
 const HOST_TARGETED_TYPES = new Set([
@@ -50,6 +52,7 @@ const HOST_TARGETED_TYPES = new Set([
   'PLAYER_HIT',
   'FRIENDLY_FIRE_HIT',
   'SPECTATE_SYNC',
+  'SIM_HANDOFF',
 ]);
 
 const CLIENT_TO_HOST_TYPES = new Set([
@@ -456,11 +459,20 @@ function createCalvanicoServer(options = {}) {
     if (directoryTimer.unref) directoryTimer.unref();
   }
 
+  function pickFreeColorIdx(room) {
+    const used = new Set((room?.members || []).map((m) => m.colorIdx).filter((v) => typeof v === 'number'));
+    for (let i = 0; i < 8; i++) {
+      if (!used.has(i)) return i;
+    }
+    return (room?.members?.length || 0) % 8;
+  }
+
   function buildLobbyStatePayload(room) {
     return {
       type: 'LOBBY_STATE',
       roomId: room.id,
       hostCode: room.hostCode,
+      simHostCode: room.simHostCode || room.hostCode,
       state: room.state,
       members: room.members,
       settings: room.settings,
@@ -472,6 +484,7 @@ function createCalvanicoServer(options = {}) {
     const room = {
       id: roomId,
       hostCode: meta.code,
+      simHostCode: null,
       state: 'lobby',
       members: [
         {
@@ -483,6 +496,7 @@ function createCalvanicoServer(options = {}) {
           ready: true,
           isHost: true,
           inMatch: false,
+          colorIdx: 0,
         },
       ],
       settings: {
@@ -505,6 +519,8 @@ function createCalvanicoServer(options = {}) {
     if (!room) return;
 
     const wasHost = room.hostCode === meta.code;
+    const wasSimHost = room.simHostCode === meta.code;
+    const oldHostName = meta.name;
     room.members = room.members.filter((m) => m.code !== meta.code);
 
     if (room.members.length === 0) {
@@ -512,24 +528,46 @@ function createCalvanicoServer(options = {}) {
       return;
     }
 
+    let nextHost = null;
     if (wasHost) {
-      if (room.state === 'playing') {
-        broadcastRoom(room, { type: 'HOST_LEFT', reason: "L'Host si è disconnesso." });
-        for (const rem of room.members) {
-          const remWs = clientsByCode.get(rem.code);
-          if (remWs && remWs._meta) {
-            remWs._meta.roomId = null;
-            const solo = createSoloRoomForClient(remWs._meta);
-            sendJson(remWs, buildLobbyStatePayload(solo));
-          }
-        }
-        rooms.delete(room.id);
-        return;
-      }
-      const nextHost = room.members[0];
+      // Assign new Host RANDOMLY among remaining squad members!
+      const randIdx = Math.floor(Math.random() * room.members.length);
+      nextHost = room.members[randIdx];
       room.hostCode = nextHost.code;
-      nextHost.isHost = true;
+      for (const m of room.members) {
+        m.isHost = m.code === nextHost.code;
+      }
       nextHost.ready = true;
+    }
+
+    if (room.state === 'playing') {
+      const stillInMatch = room.members.filter((m) => m.inMatch);
+      if (stillInMatch.length === 0) {
+        room.state = 'lobby';
+        room.simHostCode = null;
+        for (const m of room.members) {
+          m.inMatch = false;
+          m.ready = m.isHost;
+        }
+      } else if (wasSimHost || !room.simHostCode || !stillInMatch.some((m) => m.code === room.simHostCode)) {
+        const nextSim = stillInMatch[Math.floor(Math.random() * stillInMatch.length)];
+        room.simHostCode = nextSim.code;
+        const simWs = clientsByCode.get(nextSim.code);
+        if (simWs && simWs.readyState === WebSocket.OPEN) {
+          sendJson(simWs, {
+            type: 'SIM_HANDOFF',
+            simHostCode: nextSim.code,
+            simHostName: nextSim.name,
+            fromClientState: true,
+            reason: `${oldHostName} è uscito dalla squadra`,
+          });
+        }
+        broadcastRoom(room, {
+          type: 'SIM_HOST_CHANGED',
+          simHostCode: nextSim.code,
+          simHostName: nextSim.name,
+        });
+      }
     }
 
     broadcastRoom(room, {
@@ -537,7 +575,19 @@ function createCalvanicoServer(options = {}) {
       code: meta.code,
       name: meta.name,
       reason,
+      wasHost,
+      newHostCode: nextHost ? nextHost.code : null,
+      newHostName: nextHost ? nextHost.name : null,
     });
+    if (wasHost && nextHost) {
+      broadcastRoom(room, {
+        type: 'HOST_TRANSFERRED',
+        newHostCode: nextHost.code,
+        newHostName: nextHost.name,
+        oldHostName,
+        dueToLeave: true,
+      });
+    }
     broadcastRoom(room, buildLobbyStatePayload(room));
   }
 
@@ -1051,6 +1101,7 @@ function createCalvanicoServer(options = {}) {
           ready: false,
           isHost: false,
           inMatch: false,
+          colorIdx: pickFreeColorIdx(targetRoom),
         });
         meta.roomId = targetRoom.id;
         const hostM = targetRoom.members.find((m) => m.code === targetRoom.hostCode);
@@ -1150,9 +1201,46 @@ function createCalvanicoServer(options = {}) {
         return;
       }
 
+      if (msg.type === 'LOBBY_EMOTE') {
+        const emoteId = String(msg.emoteId || 'wave').slice(0, 24);
+        broadcastRoom(room, {
+          type: 'LOBBY_EMOTE',
+          fromCode: meta.code,
+          fromName: meta.name,
+          emoteId,
+          ts: Date.now(),
+        });
+        return;
+      }
+
+      if (msg.type === 'DRAFT_START') {
+        if (room.hostCode !== meta.code) return;
+        const unready = room.members.filter((m) => !m.isHost && !m.ready);
+        if (unready.length > 0) {
+          sendJson(ws, {
+            type: 'START_BLOCKED',
+            reason: `Tutti devono mettere Pronto! Mancano: ${unready.map((u) => u.name).join(', ')}`,
+            unreadyNames: unready.map((u) => u.name),
+          });
+          return;
+        }
+        broadcastRoom(room, msg, meta.code, false);
+        return;
+      }
+
       if (msg.type === 'START_GAME') {
         if (room.hostCode !== meta.code) return;
+        const unready = room.members.filter((m) => !m.isHost && !m.ready);
+        if (unready.length > 0) {
+          sendJson(ws, {
+            type: 'START_BLOCKED',
+            reason: `Tutti devono mettere Pronto! Mancano: ${unready.map((u) => u.name).join(', ')}`,
+            unreadyNames: unready.map((u) => u.name),
+          });
+          return;
+        }
         room.state = 'playing';
+        room.simHostCode = meta.code;
         for (const m of room.members) {
           m.inMatch = true;
         }
@@ -1162,6 +1250,7 @@ function createCalvanicoServer(options = {}) {
             type: 'START_GAME',
             initState: msg.initState,
             settings: room.settings,
+            simHostCode: room.simHostCode,
           },
           meta.code
         );
@@ -1170,26 +1259,47 @@ function createCalvanicoServer(options = {}) {
       }
 
       if (msg.type === 'LEAVE_MATCH_TO_LOBBY') {
-        if (room.hostCode === meta.code) {
-          // Host ending match for everyone and returning to lobby
-          room.state = 'lobby';
-          for (const m of room.members) {
-            m.inMatch = false;
-            m.ready = m.isHost;
-          }
-          broadcastRoom(room, { type: 'RETURN_LOBBY', reason: "L'Host ha concluso la partita." }, meta.code);
-          broadcastRoom(room, buildLobbyStatePayload(room));
-          return;
-        }
-        // Guest returns to lobby while squad stays in match (Fortnite-style!)
+        // Individual Fortnite-style return to lobby — NEVER kicks teammates out, even if Host clicks it!
         const m = room.members.find((x) => x.code === meta.code);
         if (m) {
           m.inMatch = false;
-          m.ready = false;
+          m.ready = m.isHost;
         }
-        const hostWs = clientsByCode.get(room.hostCode);
-        if (hostWs && hostWs.readyState === WebSocket.OPEN) {
-          sendJson(hostWs, { type: 'PLAYER_LEFT_MATCH', code: meta.code, name: meta.name });
+        const stillInMatch = room.members.filter((x) => x.inMatch);
+        if (stillInMatch.length === 0) {
+          room.state = 'lobby';
+          room.simHostCode = null;
+          for (const mem of room.members) {
+            mem.inMatch = false;
+            mem.ready = mem.isHost;
+          }
+          broadcastRoom(room, buildLobbyStatePayload(room));
+          return;
+        }
+
+        // Notify everyone still in the room/match that this player returned to lobby
+        broadcastRoom(room, { type: 'PLAYER_LEFT_MATCH', code: meta.code, name: meta.name }, meta.code);
+
+        // If the simulation host returned to lobby, hand off live authoritative simulation to an active in-match teammate!
+        if (room.simHostCode === meta.code) {
+          const nextSim = stillInMatch[0];
+          room.simHostCode = nextSim.code;
+          const simWs = clientsByCode.get(nextSim.code);
+          if (simWs && simWs.readyState === WebSocket.OPEN) {
+            sendJson(simWs, {
+              type: 'SIM_HANDOFF',
+              simHostCode: nextSim.code,
+              simHostName: nextSim.name,
+              snapshot: msg.simSnapshot || null,
+              fromClientState: !msg.simSnapshot,
+              reason: `${meta.name} è tornato in lobby`,
+            });
+          }
+          broadcastRoom(room, {
+            type: 'SIM_HOST_CHANGED',
+            simHostCode: nextSim.code,
+            simHostName: nextSim.name,
+          });
         }
         broadcastRoom(room, buildLobbyStatePayload(room));
         return;
@@ -1200,16 +1310,18 @@ function createCalvanicoServer(options = {}) {
           sendJson(ws, { type: 'JOIN_REJECTED', reason: 'Nessuna partita attiva da osservare.' });
           return;
         }
-        const hostWs = clientsByCode.get(room.hostCode);
-        if (hostWs && hostWs.readyState === WebSocket.OPEN) {
-          sendJson(hostWs, { type: 'SPECTATE_REQUEST', code: meta.code, name: meta.name });
+        const simCode = room.simHostCode || room.hostCode;
+        const simWs = clientsByCode.get(simCode);
+        if (simWs && simWs.readyState === WebSocket.OPEN) {
+          sendJson(simWs, { type: 'SPECTATE_REQUEST', code: meta.code, name: meta.name });
         }
         return;
       }
 
       if (msg.type === 'RETURN_LOBBY') {
-        if (room.hostCode !== meta.code) return;
+        if (room.hostCode !== meta.code && room.simHostCode !== meta.code) return;
         room.state = 'lobby';
+        room.simHostCode = null;
         for (const m of room.members) {
           m.inMatch = false;
           m.ready = m.isHost;
@@ -1219,10 +1331,13 @@ function createCalvanicoServer(options = {}) {
         return;
       }
 
+      const activeSimCode = room.state === 'playing' && room.simHostCode ? room.simHostCode : room.hostCode;
+
       if (HOST_BROADCAST_TYPES.has(msg.type)) {
-        if (room.hostCode !== meta.code) return;
+        if (activeSimCode !== meta.code && room.hostCode !== meta.code) return;
         if (msg.type === 'MATCH_END') {
           room.state = 'lobby';
+          room.simHostCode = null;
           for (const m of room.members) {
             m.inMatch = false;
             m.ready = m.isHost;
@@ -1236,7 +1351,7 @@ function createCalvanicoServer(options = {}) {
       }
 
       if (HOST_TARGETED_TYPES.has(msg.type)) {
-        if (room.hostCode !== meta.code) return;
+        if (activeSimCode !== meta.code && room.hostCode !== meta.code) return;
         const targetCode = String(msg.targetCode || '').toUpperCase();
         const target = clientsByCode.get(targetCode);
         if (target && target._meta.roomId === room.id) {
@@ -1253,9 +1368,9 @@ function createCalvanicoServer(options = {}) {
       }
 
       if (CLIENT_TO_HOST_TYPES.has(msg.type)) {
-        const hostWs = clientsByCode.get(room.hostCode);
-        if (hostWs && hostWs !== ws && hostWs.readyState === WebSocket.OPEN) {
-          sendJson(hostWs, { ...msg, code: meta.code }, DROPPABLE_HIGH_FREQ.has(msg.type));
+        const simWs = clientsByCode.get(activeSimCode);
+        if (simWs && simWs !== ws && simWs.readyState === WebSocket.OPEN) {
+          sendJson(simWs, { ...msg, code: meta.code }, DROPPABLE_HIGH_FREQ.has(msg.type));
         }
       }
     });

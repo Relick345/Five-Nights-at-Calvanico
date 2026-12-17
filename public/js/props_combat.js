@@ -119,9 +119,12 @@ export function hostProcessWeaponAction({
   const def = WEAPONS[weaponId];
   if (!def || !p || !p.alive || p.downed || p.hiding) return { hitCount: 0, koName: null };
 
-  // Noise alert
-  if (def.noiseRange && def.noiseRange > 10) {
-    applySoundLure(gameState.entities, ox, oz, def.noiseRange, 6.5, gameState.doors);
+  // Noise alert only for distant patrolling entities (never overrides entities already close/struck)
+  if (def.noiseRange && def.noiseRange > 14 && !def.isDecoy) {
+    const closeIds = gameState.entities
+      .filter((e) => Math.hypot(e.x - ox, e.z - oz) < 10)
+      .map((e) => e.id);
+    applySoundLure(gameState.entities, ox, oz, def.noiseRange, 5.0, gameState.doors, closeIds);
   }
 
   // --- CONSUMABLE ITEMS ---
@@ -192,7 +195,7 @@ export function hostProcessWeaponAction({
   // --- DECOY RADIO ---
   if (def.isDecoy) {
     const wall = raycastWallPoint(ox, oz, dx, dz, Math.min(def.range || 12, 11), isSolidAt);
-    const lured = applySoundLure(
+    const luredRes = applySoundLure(
       gameState.entities,
       wall.x,
       wall.z,
@@ -200,10 +203,11 @@ export function hostProcessWeaponAction({
       def.lureDuration || 10.5,
       gameState.doors
     );
+    const luredCount = Array.isArray(luredRes?.luredIds) ? luredRes.luredIds.length : 0;
     gameState.decoys.push({ x: wall.x, z: wall.z, born: now });
     emitEvent(
-      lured > 0
-        ? `📻 ${p.name} ha lanciato una Radiolina Esca! ${lured} prof attirati!`
+      luredCount > 0
+        ? `📻 ${p.name} ha lanciato una Radiolina Esca! ${luredCount} prof attirati!`
         : `📻 ${p.name} ha lanciato una Radiolina Esca!`,
       '#38bdf8'
     );
@@ -436,7 +440,8 @@ export function hostProcessWeaponAction({
     const falloff = isSpread ? Math.max(0.5, 1 - (h.dist / (def.range || 16)) * 0.42) : 1.0;
     const finalDmg = Math.round((def.damage + closeBonus) * falloff);
     const kb = def.knockback || 4.0;
-    const res = damageEntity(h.ent, finalDmg, def.stunSec || 1.2, dx * kb, dz * kb, gameState.doors);
+    const stunDuration = def.stunSec ?? 0;
+    const res = damageEntity(h.ent, finalDmg, stunDuration, dx * kb, dz * kb, gameState.doors);
     hitCount++;
     broadcastBlood(h.ent.x, 1.35, h.ent.z, true, isSpread ? 1.45 : 1.0);
     if (res.ko) {
@@ -682,16 +687,20 @@ export function hostStepFlyingProps({
 
     if (!impacted) continue;
 
-    // SHATTER + NOISE LURE + DAMAGE!
+    // SHATTER + DAMAGE (only sound-lure when hitting wall/floor/furniture, NOT on direct hit to avoid clustering/spinning!)
     gameState.flyingProps.splice(i, 1);
-    const lured = applySoundLure(
-      gameState.entities,
-      fp.x,
-      fp.z,
-      def.noiseRange || 30,
-      7.0,
-      gameState.doors
-    );
+    let luredCount = 0;
+    if (!hitEntity && !def.explosive) {
+      const luredRes = applySoundLure(
+        gameState.entities,
+        fp.x,
+        fp.z,
+        def.noiseRange || 30,
+        5.5,
+        gameState.doors
+      );
+      luredCount = Array.isArray(luredRes?.luredIds) ? luredRes.luredIds.length : 0;
+    }
 
     const hSpeed = Math.hypot(fp.vx, fp.vz) || 1;
     const dirX = fp.vx / hSpeed;
@@ -704,9 +713,11 @@ export function hostStepFlyingProps({
         fp.z,
         def.aoeRadius || 5.6,
         def.damage,
-        def.stunSec ?? 1.45,
+        def.stunSec ?? 1.75,
         def.knockback ?? 6.4,
-        gameState.doors
+        gameState.doors,
+        false,
+        { freeze: !!def.freeze }
       );
       for (const a of affected) broadcastBlood(a.ent.x, 1.3, a.ent.z, true, 1.45);
       if (roomSettings.friendlyFire) {
@@ -732,9 +743,9 @@ export function hostStepFlyingProps({
       }
       emitEvent(
         affected.length > 0
-          ? `🧯 BOOOM! ${fp.ownerName} ha fatto esplodere un Estintore respingendo ${affected.length} prof!`
+          ? `🧊🧯 ${fp.ownerName} ha BLOCCATO ${affected.length} prof con l'Estintore!`
           : `🧯 ${fp.ownerName} ha fatto esplodere un Estintore!`,
-        '#ef4444'
+        '#38bdf8'
       );
     } else if (hitEntity) {
       const kb = def.knockback ?? 1.5;
@@ -750,7 +761,7 @@ export function hostStepFlyingProps({
       emitEvent(
         res.ko
           ? `${def.icon} ${fp.ownerName} ha STESO ${hitEntity.name} lanciandogli ${def.name}!`
-          : `${def.icon} ${fp.ownerName} ha colpito ${hitEntity.name} con ${def.name} (-${def.damage} HP)!`,
+          : `${def.icon} ${fp.ownerName} ha respinto ${hitEntity.name} con ${def.name} (-${def.damage} HP)!`,
         '#facc15'
       );
     } else if (hitPlayer) {
@@ -768,11 +779,11 @@ export function hostStepFlyingProps({
         sendFriendlyFireHit,
         onTeamChanged,
       });
-    } else if (lured > 0) {
-      emitEvent(`${def.icon} ${def.name} in frantumi! Il rumore ha attirato ${lured} prof!`, '#94a3b8');
+    } else if (luredCount > 0) {
+      emitEvent(`${def.icon} ${def.name} in frantumi! Il rumore ha attirato ${luredCount} prof!`, '#94a3b8');
     }
 
-    // If our thrown object smashed another standing prop, shatter that prop too (chain explosion if extinguisher!)
+    // If our thrown object smashed another standing prop, shatter that prop too (chain freeze-explosion if extinguisher!)
     if (hitStandingProp && !hitStandingProp.broken) {
       hitStandingProp.broken = true;
       const hitDef = THROWABLE_PROP_TYPES[hitStandingProp.type] || THROWABLE_PROP_TYPES.chair;
@@ -785,10 +796,12 @@ export function hostStepFlyingProps({
           hitDef.damage,
           hitDef.stunSec,
           hitDef.knockback,
-          gameState.doors
+          gameState.doors,
+          false,
+          { freeze: !!hitDef.freeze }
         );
         for (const a of chainHits) broadcastBlood(a.ent.x, 1.3, a.ent.z, true, 1.45);
-        emitEvent(`💥 REAZIONE A CATENA! ${hitDef.name} distrutto ed esploso!`, '#ef4444');
+        emitEvent(`🧊💥 REAZIONE A CATENA! ${hitDef.name} esploso e congelante!`, '#38bdf8');
       }
       broadcastPropShatter({
         id: null,

@@ -561,6 +561,73 @@ async function testMapAndAStar() {
   assert.ok(chainEvents.length >= 2, 'Both thrown prop and struck prop must emit shatter effects');
   assert.strictEqual(syncedWorld, true, 'Chain-shattering a standing prop must trigger world sync');
 
+  // Verify weight-proportional knockback (bottle < chair < monitor), extinguisher FREEZE, and ZERO spinning bug!
+  {
+    const bottleDef = cfg.THROWABLE_PROP_TYPES.bottle;
+    const chairDef = cfg.THROWABLE_PROP_TYPES.chair;
+    const monitorDef = cfg.THROWABLE_PROP_TYPES.monitor;
+    const extDef = cfg.THROWABLE_PROP_TYPES.extinguisher;
+    assert.ok(bottleDef.knockback < chairDef.knockback && chairDef.knockback < monitorDef.knockback, 'Throwable knockback must scale by object weight (bottle < chair < monitor)');
+    assert.strictEqual(extDef.freeze, true, 'Fire extinguisher must freeze/block animatronics');
+    assert.strictEqual(bottleDef.stunSec, 0, 'Standard throwables must push back without spinning/freezing');
+
+    // Step stunned & lured & frozen entities to confirm ZERO yaw spinning bug
+    const testEnt = {
+      id: 'gaudieri',
+      name: 'Prof. Gaudieri',
+      x: 10,
+      z: 10,
+      yaw: 1.23,
+      mode: 'PATROL',
+      hp: 120,
+      maxHp: 120,
+      stunTimer: 1.2,
+      frozenTimer: 0,
+      trappedTimer: 0,
+      koTimer: 0,
+      knockbackVx: 4.5,
+      knockbackVz: 0,
+      knockbackTimer: 0.35,
+      lureTarget: null,
+      lureTimer: 0,
+      path: [],
+      pathIdx: 0,
+      repathTimer: 0,
+    };
+    ai.stepEntitiesAI({ entities: [testEnt], players: {}, doors: {}, traps: {}, speedMult: 1, dt: 0.1 });
+    assert.strictEqual(testEnt.yaw, 1.23, 'Stunned/knocked-back animatronic MUST NOT spin in place!');
+    assert.ok(testEnt.x > 10, 'Knockback velocity must push animatronic backward cleanly');
+
+    const extState = {
+      entities: [
+        { id: 'gaudieri', name: 'Prof. Gaudieri', x: 6.0, z: 6.0, yaw: 0.5, mode: 'PATROL', hp: 160, maxHp: 160, koTimer: 0, stunTimer: 0, frozenTimer: 0 },
+        { id: 'votozero', name: 'Voto Zero', x: 6.8, z: 6.0, yaw: 0.5, mode: 'PATROL', hp: 160, maxHp: 160, koTimer: 0, stunTimer: 0, frozenTimer: 0 },
+      ],
+      players: {},
+      doors: {},
+      props: {},
+      flyingProps: [
+        { id: 'fp-ext-1', propType: 'extinguisher', ownerCode: 'T1', ownerName: 'Tester', x: 5.7, y: 0.9, z: 6.0, vx: 12, vy: 0, vz: 0, life: 2.0 },
+      ],
+    };
+    pc.hostStepFlyingProps({
+      dt: 0.05,
+      roomSettings: { friendlyFire: false },
+      gameState: extState,
+      isSolidAt: () => false,
+      emitEvent: () => {},
+      broadcastPropShatter: () => {},
+      broadcastRocketFx: () => {},
+      broadcastBlood: () => {},
+      sendFriendlyFireHit: () => {},
+      onSyncWorld: () => {},
+    });
+    assert.ok(extState.entities[0].frozenTimer > 0, 'Extinguisher blast must freeze struck animatronic');
+    ai.stepEntitiesAI({ entities: extState.entities, players: {}, doors: {}, traps: {}, speedMult: 1, dt: 0.05 });
+    assert.strictEqual(extState.entities[0].mode, 'FROZEN', 'Frozen animatronic must enter FROZEN mode');
+    assert.strictEqual(extState.entities[0].yaw, 0.5, 'Frozen animatronic must stay locked in place without spinning');
+  }
+
   console.log('✓ Sound lure, 20-item armory, Night 1-5 maps, zone furniture, throwable physics, Giant Zio Benni & AI tests passed');
 }
 
@@ -713,7 +780,7 @@ async function testMultiplayerServer() {
     guest1.sendJson({ type: 'TRANSFER_HOST', toCode: 'RICCARDO' });
     await host.waitFor((m) => m.type === 'LOBBY_STATE' && m.hostCode === 'RICCARDO');
 
-    // 6. Ready toggle, difficulty, friendlyFire, night settings & 30s Draft relay
+    // 6. Ready toggle, mandatory all-ready start gate, difficulty, friendlyFire, night settings & 30s Draft relay
     guest1.sendJson({ type: 'TOGGLE_READY', ready: true });
     const readyState = await host.waitFor((m) => m.type === 'LOBBY_STATE' && m.members.find((x) => x.code === 'MARCO').ready);
     assert.ok(readyState);
@@ -728,6 +795,15 @@ async function testMultiplayerServer() {
     const setState = await guest1.waitFor((m) => m.type === 'LOBBY_STATE' && m.settings.night === 3 && m.settings.difficulty === 'hard');
     assert.deepStrictEqual(setState.settings.activeEntities, ['gaudieri', 'votozero', 'diva']);
     assert.strictEqual(setState.settings.friendlyFire, true);
+
+    // Host MUST be blocked from starting draft while LUCA is not ready!
+    host.sendJson({ type: 'DRAFT_START', seconds: 30, settings: setState.settings });
+    const startBlocked = await host.waitFor((m) => m.type === 'START_BLOCKED');
+    assert.ok(startBlocked.unreadyNames.includes('Luca'), 'Host must not start match until every non-host teammate is Ready');
+
+    // Now LUCA marks Ready -> draft and match can start!
+    guest2.sendJson({ type: 'TOGGLE_READY', ready: true });
+    await host.waitFor((m) => m.type === 'LOBBY_STATE' && m.members.find((x) => x.code === 'LUCA').ready);
 
     host.sendJson({ type: 'DRAFT_START', seconds: 30, settings: setState.settings });
     const draftMsg = await guest1.waitFor((m) => m.type === 'DRAFT_START');
@@ -797,8 +873,20 @@ async function testMultiplayerServer() {
     );
     assert.ok(specLobby);
 
-    // Host ending match unlocks lobby for everyone
-    host.sendJson({ type: 'MATCH_END', won: true, reason: 'Turno finito' });
+    // 7d. Host returning to Lobby individually MUST NOT kick teammates — migrates simulation host seamlessly!
+    host.sendJson({ type: 'LEAVE_MATCH_TO_LOBBY', simSnapshot: { night: 3, status: 'playing', players: { MARCO: { alive: true }, LUCA: { alive: true } } } });
+    const simChanged = await guest1.waitFor((m) => m.type === 'SIM_HOST_CHANGED');
+    assert.ok(simChanged.simHostCode === 'MARCO' || simChanged.simHostCode === 'LUCA', 'Simulation host must transfer to an active in-match teammate');
+    const hostBackLobby = await host.waitFor(
+      (m) => m.type === 'LOBBY_STATE' && m.state === 'playing' && m.members.find((x) => x.code === 'RICCARDO')?.inMatch === false
+    );
+    assert.strictEqual(hostBackLobby.members.find((x) => x.code === 'LUCA').inMatch, true, 'Teammates MUST stay in match when Host returns to lobby');
+    const newSimClient = simChanged.simHostCode === 'MARCO' ? guest1 : guest2;
+    const handoffMsg = await newSimClient.waitFor((m) => m.type === 'SIM_HANDOFF');
+    assert.strictEqual(handoffMsg.snapshot.night, 3, 'New simulation host must receive live match snapshot');
+
+    // New simHost ending match unlocks lobby for everyone
+    newSimClient.sendJson({ type: 'MATCH_END', won: true, reason: 'Turno finito' });
     const unlockedLobby = await guest1.waitFor((m) => m.type === 'LOBBY_STATE' && m.state === 'lobby');
     assert.ok(unlockedLobby.members.every((m) => m.inMatch === false), 'All members must leave IN PARTITA state on MATCH_END');
 
@@ -821,14 +909,21 @@ async function testMultiplayerServer() {
     ninth.close();
     for (const c of extraClients) c.close();
 
-    // 9. Graceful guest disconnect
+    // 9. Graceful guest disconnect + Host LEAVE_ROOM randomly reassigns Host to remaining squad member
     guest2.close();
     const leftMsg = await host.waitFor((m) => m.type === 'PLAYER_LEFT' && m.code === 'LUCA');
     assert.strictEqual(leftMsg.code, 'LUCA');
 
+    host.sendJson({ type: 'LEAVE_ROOM' });
+    const hostLeftNotif = await guest1.waitFor((m) => m.type === 'PLAYER_LEFT' && m.code === 'RICCARDO');
+    assert.strictEqual(hostLeftNotif.wasHost, true, 'PLAYER_LEFT must flag wasHost when Host leaves squad');
+    assert.strictEqual(hostLeftNotif.newHostCode, 'MARCO', 'Remaining squad member must inherit Host role');
+    const hostXferDueToLeave = await guest1.waitFor((m) => m.type === 'HOST_TRANSFERRED' && m.dueToLeave === true);
+    assert.strictEqual(hostXferDueToLeave.newHostCode, 'MARCO');
+
     host.close();
     guest1.close();
-    console.log('✓ Unique nicknames, mutual friends, friends-only guest invites, host transfer, 8-player lobby, Fortnite leave/spectate & draft tests passed');
+    console.log('✓ Unique nicknames, mutual friends, friends-only guest invites, host transfer, random host-leave inheritance, mandatory ready-check, individual host-leave sim handoff, 8-player lobby & draft tests passed');
   } finally {
     await srv.close();
   }

@@ -18,6 +18,7 @@ import {
   findAllTiles,
   findTile,
   findTileOrNull,
+  getSquadColorHex,
   setActiveNightMap,
   tileCenter,
 } from './config.js';
@@ -280,6 +281,7 @@ export function createInitialGameState(lobbyMembers, roomSettings) {
     players[m.code] = {
       code: m.code,
       name: m.name,
+      colorIdx: typeof m.colorIdx === 'number' ? m.colorIdx : i % 8,
       skin: m.skin || 'guard',
       custom: m.custom || { ...DEFAULT_CUSTOM },
       x: sp.x + ox,
@@ -406,6 +408,7 @@ export function renderTeamHUD(containerEl, players, localCode) {
   const list = Object.values(players || {});
   containerEl.innerHTML = list
     .map((p) => {
+      const sqCol = getSquadColorHex(p);
       const tag = p.code === localCode ? ' (Tu)' : '';
       const st = !p.alive
         ? '<span style="color:#ef4444;">☠️ KO</span>'
@@ -415,7 +418,7 @@ export function renderTeamHUD(containerEl, players, localCode) {
       const propTag = p.heldPropType && THROWABLE_PROP_TYPES[p.heldPropType]
         ? ` ${THROWABLE_PROP_TYPES[p.heldPropType].icon}`
         : '';
-      return `<div class="team-row"><span>${escapeHtml(p.name)}${tag}${propTag}</span>${st}</div>`;
+      return `<div class="team-row"><span class="team-name-wrap"><span class="squad-color-dot" style="background:${sqCol};box-shadow:0 0 8px ${sqCol}aa;"></span>${escapeHtml(p.name)}${tag}${propTag}</span>${st}</div>`;
     })
     .join('');
 }

@@ -602,5 +602,258 @@ export async function createAllTextures(onProgress) {
     )
   );
 
+  // Glowing emergency corridor signage texture (zero extra lights needed!)
+  TEX.corridorSign = makeCanvasTex(256, 96, (ctx) => {
+    ctx.fillStyle = '#091118';
+    ctx.fillRect(0, 0, 256, 96);
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(5, 5, 246, 86);
+    ctx.fillStyle = '#f87171';
+    ctx.font = 'bold 26px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('SETTORE CALVANICO', 128, 36);
+    ctx.fillStyle = '#fde047';
+    ctx.font = 'bold 16px monospace';
+    ctx.fillText('ATTENZIONE · COPRIFUOCO', 128, 68);
+  }, { srgb: true });
+
+  // Cached Procedural PBR Weapon Livery Textures (Tattiche, Oro/Metalli, Carbonio, Neon, Animate)
+  TEX.liveries = {};
+  const makeLivTex = (key, drawFn, repeat = [2, 2]) => {
+    TEX.liveries[key] = makeCanvasTex(256, 256, drawFn, { repeat, srgb: true });
+  };
+
+  // TACTICAL CAMOS
+  const drawCamo = (ctx, w, h, palette) => {
+    ctx.fillStyle = palette[0];
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 42; i++) {
+      ctx.fillStyle = palette[1 + (i % (palette.length - 1))];
+      const bx = (i * 67) % w;
+      const by = (i * 103) % h;
+      const bw = 34 + ((i * 29) % 58);
+      const bh = 22 + ((i * 19) % 44);
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx + bw * 0.65, by - bh * 0.25);
+      ctx.lineTo(bx + bw, by + bh * 0.45);
+      ctx.lineTo(bx + bw * 0.4, by + bh);
+      ctx.lineTo(bx - bw * 0.2, by + bh * 0.65);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(0,0,0,0.16)';
+    ctx.lineWidth = 2;
+    for (let y = 0; y < h; y += 16) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+  };
+  makeLivTex('camo_urban', (ctx, w, h) => drawCamo(ctx, w, h, ['#1f2937', '#475569', '#94a3b8', '#0f172a']));
+  makeLivTex('camo_desert', (ctx, w, h) => drawCamo(ctx, w, h, ['#926c47', '#c29b6c', '#5c4028', '#d6b98c']));
+  makeLivTex('camo_night', (ctx, w, h) => drawCamo(ctx, w, h, ['#0b1120', '#1e293b', '#0f172a', '#312e81']));
+
+  // GOLD & METALS
+  makeLivTex('gold_engraved', (ctx, w, h) => {
+    const grd = ctx.createLinearGradient(0, 0, w, h);
+    grd.addColorStop(0, '#fde047');
+    grd.addColorStop(0.5, '#d97706');
+    grd.addColorStop(1, '#fef08a');
+    ctx.fillStyle = grd;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(120, 53, 15, 0.55)';
+    ctx.lineWidth = 3;
+    for (let y = 16; y < h; y += 32) {
+      for (let x = 16; x < w; x += 32) {
+        ctx.beginPath();
+        ctx.arc(x, y, 11, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(x - 14, y);
+        ctx.lineTo(x + 14, y);
+        ctx.stroke();
+      }
+    }
+  });
+  makeLivTex('gold_obsidian', (ctx, w, h) => {
+    ctx.fillStyle = '#09090d';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 5;
+    for (let i = -w; i < w * 2; i += 44) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i + w * 0.4, h);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 2;
+    for (let i = -w + 8; i < w * 2; i += 44) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i + w * 0.4, h);
+      ctx.stroke();
+    }
+  });
+  makeLivTex('brushed_chrome', (ctx, w, h) => {
+    const grd = ctx.createLinearGradient(0, 0, 0, h);
+    grd.addColorStop(0, '#e2e8f0');
+    grd.addColorStop(0.45, '#94a3b8');
+    grd.addColorStop(0.55, '#f8fafc');
+    grd.addColorStop(1, '#64748b');
+    ctx.fillStyle = grd;
+    ctx.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y += 2) {
+      ctx.fillStyle = y % 4 === 0 ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.1)';
+      ctx.fillRect(0, y, w, 1);
+    }
+  });
+
+  // CARBON FIBERS
+  const drawCarbon = (ctx, w, h, base, hi, accent = null) => {
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y += 16) {
+      for (let x = 0; x < w; x += 16) {
+        const odd = ((x + y) / 16) % 2 === 0;
+        ctx.fillStyle = odd ? hi : '#0a0d14';
+        ctx.fillRect(x + 1, y + 1, 14, 7);
+        ctx.fillStyle = odd ? '#0d111a' : hi;
+        ctx.fillRect(x + 1, y + 8, 14, 7);
+      }
+    }
+    if (accent) {
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 4;
+      for (let i = -w; i < w * 2; i += 64) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i + h, h);
+        ctx.stroke();
+      }
+    }
+  };
+  makeLivTex('carbon_weave', (ctx, w, h) => drawCarbon(ctx, w, h, '#0b0e14', '#273043'));
+  makeLivTex('carbon_crimson', (ctx, w, h) => drawCarbon(ctx, w, h, '#0d090c', '#261820', '#ef4444'));
+  makeLivTex('carbon_forged', (ctx, w, h) => {
+    ctx.fillStyle = '#090b10';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 85; i++) {
+      const shade = 20 + ((i * 23) % 44);
+      ctx.fillStyle = `rgb(${shade},${shade + 4},${shade + 12})`;
+      ctx.save();
+      ctx.translate((i * 47) % w, (i * 83) % h);
+      ctx.rotate((i * 0.7) % Math.PI);
+      ctx.fillRect(-14, -7, 28, 14);
+      ctx.restore();
+    }
+  });
+
+  // NEON GRIDS
+  const drawNeonGrid = (ctx, w, h, bg, glow, accent) => {
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = glow;
+    ctx.lineWidth = 3;
+    for (let p = 0; p < w; p += 32) {
+      ctx.beginPath();
+      ctx.moveTo(p, 0);
+      ctx.lineTo(p, h);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, p);
+      ctx.lineTo(w, p);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(0, h * 0.5);
+    ctx.lineTo(w, h * 0.5);
+    ctx.stroke();
+  };
+  makeLivTex('neon_grid_cyan', (ctx, w, h) => drawNeonGrid(ctx, w, h, '#04121f', '#06b6d4', '#67e8f9'));
+  makeLivTex('neon_grid_pink', (ctx, w, h) => drawNeonGrid(ctx, w, h, '#19061a', '#ec4899', '#f472b6'));
+  makeLivTex('neon_grid_lime', (ctx, w, h) => drawNeonGrid(ctx, w, h, '#061a10', '#22c55e', '#86efac'));
+
+  // ANIMATED LIVERY TEXTURES (UV-scrolled smoothly in engine.js with zero per-frame redraws!)
+  makeLivTex('anim_magma', (ctx, w, h) => {
+    ctx.fillStyle = '#180503';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 14; i++) {
+      const y = (i / 14) * h;
+      const grd = ctx.createLinearGradient(0, y, w, y + 26);
+      grd.addColorStop(0, '#7f1d1d');
+      grd.addColorStop(0.35, '#f97316');
+      grd.addColorStop(0.55, '#fde047');
+      grd.addColorStop(0.75, '#dc2626');
+      grd.addColorStop(1, '#450a0a');
+      ctx.strokeStyle = grd;
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(w * 0.33, y + 26, w * 0.66, y - 26, w, y);
+      ctx.stroke();
+    }
+  });
+  makeLivTex('anim_circuit', (ctx, w, h) => {
+    ctx.fillStyle = '#03121e';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#0ea5e9';
+    ctx.lineWidth = 4;
+    for (let i = 16; i < h; i += 32) {
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(w * 0.35, i);
+      ctx.lineTo(w * 0.45, i + 12);
+      ctx.lineTo(w * 0.78, i + 12);
+      ctx.lineTo(w, i);
+      ctx.stroke();
+      ctx.fillStyle = '#7dd3fc';
+      ctx.beginPath();
+      ctx.arc(w * 0.45, i + 12, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+  makeLivTex('anim_holo', (ctx, w, h) => {
+    const grd = ctx.createLinearGradient(0, 0, w, h);
+    grd.addColorStop(0, '#38bdf8');
+    grd.addColorStop(0.25, '#a855f7');
+    grd.addColorStop(0.5, '#f472b6');
+    grd.addColorStop(0.75, '#22d3ee');
+    grd.addColorStop(1, '#38bdf8');
+    ctx.fillStyle = grd;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 3;
+    for (let i = -w; i < w * 2; i += 24) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i + h, h);
+      ctx.stroke();
+    }
+  });
+  makeLivTex('anim_storm', (ctx, w, h) => {
+    ctx.fillStyle = '#0b081f';
+    ctx.fillRect(0, 0, w, h);
+    for (let b = 0; b < 8; b++) {
+      ctx.strokeStyle = b % 2 === 0 ? '#c084fc' : '#38bdf8';
+      ctx.lineWidth = b % 2 === 0 ? 5 : 2.5;
+      ctx.beginPath();
+      let lx = (b * 37) % w;
+      ctx.moveTo(lx, 0);
+      for (let y = 32; y <= h; y += 32) {
+        lx = (lx + ((y + b * 17) % 2 === 0 ? 22 : -18) + w) % w;
+        ctx.lineTo(lx, y);
+      }
+      ctx.stroke();
+    }
+  });
+
   return TEX;
 }
+

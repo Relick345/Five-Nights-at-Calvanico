@@ -44,7 +44,9 @@ import { LiveCCTVSystem } from './cctv.js';
 import {
   CCTV_CAMERAS,
   CHARGE_STATION,
+  DEFAULT_ARSENAL_PRESETS,
   DEFAULT_CUSTOM,
+  DEFAULT_LIVERIES,
   DEFAULT_LOADOUT_CONFIG,
   DIFFICULTIES,
   DRAFT_DURATION_SEC,
@@ -58,8 +60,10 @@ import {
   THROWABLE_PROP_TYPES,
   TILE_SIZE,
   WEAPONS,
+  WEAPON_LIVERIES,
   ZONES,
   getGroupKeyFromMembers,
+  getSquadColorHex,
   getTileAt,
   getTimeBasedEnding,
   isNightUnlockedForSquad,
@@ -83,15 +87,21 @@ import {
   formatClock,
   getLoadoutArray,
   populateNightSelect,
+  renderArsenalPresetUI,
   renderDraftSquadStatus,
   renderDraftUI,
+  renderEmoteBar,
+  renderLiveryUI,
   renderLockerUI,
   renderOnlinePlayersList,
+  renderPresetMiniSummary,
   renderPublicRoomsList,
   renderRosterCards,
   renderSkinGrid,
+  sanitizeArsenalPresets,
   sanitizeClearedNights,
   sanitizeCustom,
+  sanitizeLiveries,
   sanitizeLoadoutConfig,
 } from './lobby_ui.js';
 import { TacticalMinimap } from './minimap.js';
@@ -122,26 +132,39 @@ function loadProfile() {
       const p = JSON.parse(raw);
       const name = String(p.name || '').trim().slice(0, 16);
       const token = String(p.token || '').trim() || createClientToken();
+      const presets = sanitizeArsenalPresets(p.arsenalPresets);
+      if (!Array.isArray(p.arsenalPresets) && p.loadoutCfg) {
+        presets[0].loadout = sanitizeLoadoutConfig(p.loadoutCfg);
+      }
+      const activePresetIdx = Math.max(0, Math.min(2, parseInt(p.activePresetIdx, 10) || 0));
+      const loadoutCfg = sanitizeLoadoutConfig(presets[activePresetIdx]?.loadout || p.loadoutCfg);
       return {
         name,
         code: name ? name.toUpperCase() : '',
         token,
         skin: p.skin || 'guard',
         custom: sanitizeCustom(p.custom),
-        loadoutCfg: sanitizeLoadoutConfig(p.loadoutCfg),
+        arsenalPresets: presets,
+        activePresetIdx,
+        loadoutCfg,
+        liveries: sanitizeLiveries(p.liveries),
         clearedNights: sanitizeClearedNights(p.clearedNights),
         groupCleared: p.groupCleared && typeof p.groupCleared === 'object' ? p.groupCleared : {},
         quality: ['low', 'medium', 'high'].includes(p.quality) ? p.quality : 'high',
       };
     }
   } catch {}
+  const defaultPresets = sanitizeArsenalPresets(DEFAULT_ARSENAL_PRESETS);
   return {
     name: '',
     code: '',
     token: createClientToken(),
     skin: 'guard',
     custom: { ...DEFAULT_CUSTOM },
-    loadoutCfg: { ...DEFAULT_LOADOUT_CONFIG, weapons: [...DEFAULT_LOADOUT_CONFIG.weapons] },
+    arsenalPresets: defaultPresets,
+    activePresetIdx: 0,
+    loadoutCfg: sanitizeLoadoutConfig(defaultPresets[0].loadout),
+    liveries: { ...DEFAULT_LIVERIES },
     clearedNights: [],
     groupCleared: {},
     quality: 'high',
@@ -160,6 +183,7 @@ function saveProfile() {
 // =========================================================
 let screen = 'splash'; // splash | login | lobby | draft | loading | game | end
 let isHost = true;
+let isSimHost = false;
 let myRoomId = '';
 let lobbyRoomState = 'lobby';
 let lobbyMembers = [];
@@ -239,9 +263,16 @@ let pendingInvite = null;
 let pendingFriendReq = null;
 let pendingJoinRoomId = parseJoinParamFromUrl();
 let activeSocialTab = 'friends';
+let lobbyNavTab = 'lobby'; // lobby | locker | arsenal | liveries
+let activeLiverySlot = 'weapon1'; // weapon1 | weapon2 | utility | item
+let activeLiveryCat = 'all';
 let lockerOpen = false;
 let lockerAngle = 0;
+let optionDrawerOpen = false;
+let optionDrawerMode = 'social'; // social | menu
 let ingameMenuOpen = false;
+let activePings = [];
+const teammateMarkerPool = new Map();
 const seenChatIds = new Set();
 let chatSeq = 0;
 const _camTargetPos = new THREE.Vector3();
@@ -520,16 +551,38 @@ function rebuildCCTVButtons() {
 }
 
 // =========================================================
-// LOBBY & LOCKER UI SYNC
+// LOBBY TOP NAV, LOCKER, ARSENAL PRESETS, LIVERIES & DRAWER
 // =========================================================
+function getActivePreset() {
+  profile.arsenalPresets = sanitizeArsenalPresets(profile.arsenalPresets);
+  profile.activePresetIdx = Math.max(0, Math.min(2, profile.activePresetIdx || 0));
+  return profile.arsenalPresets[profile.activePresetIdx];
+}
+
+function getSlotWeaponIdFromLoadout(loadoutCfg, slotKey) {
+  const cfg = sanitizeLoadoutConfig(loadoutCfg);
+  if (slotKey === 'weapon1') return cfg.weapons[0];
+  if (slotKey === 'weapon2') return cfg.weapons[1];
+  if (slotKey === 'utility') return cfg.utility;
+  return cfg.item;
+}
+
+function refreshLobbyPresetSummary() {
+  const preset = getActivePreset();
+  profile.loadoutCfg = sanitizeLoadoutConfig(preset.loadout);
+  renderPresetMiniSummary($('lobby-preset-summary'), preset, profile.liveries);
+}
+
 function refreshSkinAndLockerUI() {
-  renderSkinGrid($('skin-selector'), profile.skin, (skinId) => {
-    profile.skin = skinId;
-    saveProfile();
-    refreshSkinAndLockerUI();
-    net?.send({ type: 'CHANGE_SKIN', skin: profile.skin, custom: profile.custom });
-    playTone(520, 0.06, 'sine', 0.1);
-  });
+  if ($('skin-selector')) {
+    renderSkinGrid($('skin-selector'), profile.skin, (skinId) => {
+      profile.skin = skinId;
+      saveProfile();
+      refreshSkinAndLockerUI();
+      net?.send({ type: 'CHANGE_SKIN', skin: profile.skin, custom: profile.custom });
+      playTone(520, 0.06, 'sine', 0.1);
+    });
+  }
   renderLockerUI({
     skinsEl: $('locker-skins'),
     hatsEl: $('locker-hats'),
@@ -554,12 +607,179 @@ function refreshSkinAndLockerUI() {
   });
 }
 
+function refreshArsenalUI() {
+  const preset = getActivePreset();
+  profile.loadoutCfg = sanitizeLoadoutConfig(preset.loadout);
+  renderArsenalPresetUI({
+    presetTabsEl: $('arsenal-preset-tabs'),
+    presetNameInputEl: $('arsenal-preset-name'),
+    equippedBarEl: $('arsenal-equipped-bar'),
+    weaponsGridEl: $('arsenal-weapons-grid'),
+    utilityGridEl: $('arsenal-utility-grid'),
+    itemGridEl: $('arsenal-item-grid'),
+    weaponsCountEl: $('arsenal-weapons-count'),
+    utilityCountEl: $('arsenal-utility-count'),
+    itemCountEl: $('arsenal-item-count'),
+    presets: profile.arsenalPresets,
+    activePresetIdx: profile.activePresetIdx,
+    roomSettings,
+    onSelectPreset: (idx) => {
+      profile.activePresetIdx = Math.max(0, Math.min(2, idx));
+      profile.loadoutCfg = sanitizeLoadoutConfig(getActivePreset().loadout);
+      saveProfile();
+      playTone(620, 0.05, 'sine', 0.1);
+      refreshArsenalUI();
+      refreshLobbyPresetSummary();
+    },
+    onToggleWeapon: (id) => {
+      const p = getActivePreset();
+      const w = [...p.loadout.weapons];
+      const idx = w.indexOf(id);
+      if (idx !== -1) {
+        if (w.length <= 1) return;
+        w.splice(idx, 1);
+      } else {
+        if (w.length >= 2) w.shift();
+        w.push(id);
+      }
+      p.loadout = sanitizeLoadoutConfig({ ...p.loadout, weapons: w });
+      profile.loadoutCfg = sanitizeLoadoutConfig(p.loadout);
+      saveProfile();
+      playTone(560, 0.05, 'triangle', 0.1);
+      refreshArsenalUI();
+      refreshLobbyPresetSummary();
+    },
+    onSelectUtility: (id) => {
+      const p = getActivePreset();
+      p.loadout = sanitizeLoadoutConfig({ ...p.loadout, utility: id });
+      profile.loadoutCfg = sanitizeLoadoutConfig(p.loadout);
+      saveProfile();
+      playTone(640, 0.05, 'triangle', 0.1);
+      refreshArsenalUI();
+      refreshLobbyPresetSummary();
+    },
+    onSelectItem: (id) => {
+      const p = getActivePreset();
+      p.loadout = sanitizeLoadoutConfig({ ...p.loadout, item: id });
+      profile.loadoutCfg = sanitizeLoadoutConfig(p.loadout);
+      saveProfile();
+      playTone(700, 0.05, 'triangle', 0.1);
+      refreshArsenalUI();
+      refreshLobbyPresetSummary();
+    },
+  });
+}
+
+function refreshLiveriesUI() {
+  const preset = getActivePreset();
+  profile.loadoutCfg = sanitizeLoadoutConfig(preset.loadout);
+  profile.liveries = sanitizeLiveries(profile.liveries);
+  const wId = getSlotWeaponIdFromLoadout(profile.loadoutCfg, activeLiverySlot);
+  const livId = profile.liveries[activeLiverySlot] || 'default';
+  if (engine && lobbyNavTab === 'liveries') {
+    engine.setLiveryPreviewWeapon(wId, livId);
+  }
+  renderLiveryUI({
+    slotTabsEl: $('livery-slot-tabs'),
+    catTabsEl: $('livery-cat-tabs'),
+    gridEl: $('livery-grid'),
+    weaponBannerEl: $('livery-active-weapon-label'),
+    activeSlot: activeLiverySlot,
+    activeCategory: activeLiveryCat,
+    loadoutCfg: profile.loadoutCfg,
+    liveries: profile.liveries,
+    onSelectSlot: (slot) => {
+      activeLiverySlot = slot;
+      playTone(580, 0.05, 'sine', 0.1);
+      refreshLiveriesUI();
+    },
+    onSelectCategory: (cat) => {
+      activeLiveryCat = cat;
+      playTone(520, 0.04, 'sine', 0.08);
+      refreshLiveriesUI();
+    },
+    onSelectLivery: (newLivId) => {
+      profile.liveries[activeLiverySlot] = newLivId;
+      profile.liveries = sanitizeLiveries(profile.liveries);
+      saveProfile();
+      playTone(720, 0.06, 'triangle', 0.11);
+      refreshLiveriesUI();
+      refreshLobbyPresetSummary();
+    },
+  });
+}
+
+function setLobbyNavTab(tab) {
+  const valid = ['lobby', 'locker', 'arsenal', 'liveries'].includes(tab) ? tab : 'lobby';
+  lobbyNavTab = valid;
+  lockerOpen = valid === 'locker';
+
+  const navBar = $('lobby-top-nav');
+  if (navBar) navBar.style.display = screen === 'lobby' ? 'flex' : 'none';
+  ['lobby', 'locker', 'arsenal', 'liveries'].forEach((t) => {
+    const btn = $(`nav-tab-${t}`);
+    if (btn) btn.classList.toggle('active', t === valid);
+  });
+
+  if (screen === 'lobby') {
+    if ($('lobby-ui')) $('lobby-ui').style.display = valid === 'lobby' ? 'flex' : 'none';
+    if ($('bottom-center-lobby')) $('bottom-center-lobby').style.display = valid === 'lobby' ? 'flex' : 'none';
+    if ($('locker-panel')) $('locker-panel').style.display = valid === 'locker' ? 'flex' : 'none';
+    if ($('arsenal-panel')) $('arsenal-panel').style.display = valid === 'arsenal' ? 'flex' : 'none';
+    if ($('liveries-panel')) $('liveries-panel').style.display = valid === 'liveries' ? 'flex' : 'none';
+  } else {
+    if ($('locker-panel')) $('locker-panel').style.display = 'none';
+    if ($('arsenal-panel')) $('arsenal-panel').style.display = 'none';
+    if ($('liveries-panel')) $('liveries-panel').style.display = 'none';
+  }
+
+  if (engine) {
+    engine.setLobbyViewMode(valid, valid === 'locker' ? lockerAngle : null);
+  }
+  if (valid === 'locker') refreshSkinAndLockerUI();
+  else if (valid === 'arsenal') refreshArsenalUI();
+  else if (valid === 'liveries') refreshLiveriesUI();
+  else refreshLobbyPresetSummary();
+}
+
 function setLockerPanelOpen(open) {
-  lockerOpen = !!open;
-  const lp = $('locker-panel');
-  if (lp) lp.style.display = lockerOpen ? 'flex' : 'none';
-  if (engine) engine.setLockerPreview(lockerOpen, lockerAngle);
-  if (lockerOpen) refreshSkinAndLockerUI();
+  setLobbyNavTab(open ? 'locker' : 'lobby');
+}
+
+function setOptionDrawerMode(mode) {
+  optionDrawerMode = mode === 'menu' ? 'menu' : 'social';
+  if ($('drawer-pane-social')) $('drawer-pane-social').style.display = optionDrawerMode === 'social' ? 'flex' : 'none';
+  if ($('drawer-pane-menu')) $('drawer-pane-menu').style.display = optionDrawerMode === 'menu' ? 'flex' : 'none';
+  if ($('drawer-tab-social')) $('drawer-tab-social').classList.toggle('active', optionDrawerMode === 'social');
+  if ($('drawer-tab-menu')) $('drawer-tab-menu').classList.toggle('active', optionDrawerMode === 'menu');
+}
+
+function setOptionDrawerOpen(open, preferredMode = null) {
+  const canOpen = screen === 'lobby' || screen === 'game';
+  optionDrawerOpen = !!open && canOpen;
+  ingameMenuOpen = optionDrawerOpen && screen === 'game';
+
+  const drawer = $('option-drawer');
+  const backdrop = $('option-drawer-backdrop');
+  if (drawer) drawer.classList.toggle('open', optionDrawerOpen);
+  if (backdrop) backdrop.style.display = optionDrawerOpen ? 'block' : 'none';
+
+  if (preferredMode) setOptionDrawerMode(preferredMode);
+
+  if (optionDrawerOpen) {
+    if (screen === 'game') {
+      if (tabletOpen) {
+        tabletOpen = false;
+        $('tablet-overlay').style.display = 'none';
+      }
+      document.exitPointerLock?.();
+    }
+    renderIngameMenuContent();
+    renderSocialUI();
+    net?.send({ type: 'REQUEST_SOCIAL_SYNC' });
+  } else if (screen === 'game' && localPlayer.alive && !tabletOpen) {
+    safeRequestPointerLock();
+  }
 }
 
 function closeLobbyContextMenu() {
@@ -652,6 +872,12 @@ function renderSocialUI() {
   if (invBadge) {
     invBadge.textContent = String(invCount);
     invBadge.style.display = invCount > 0 ? 'inline-flex' : 'none';
+  }
+  const optBadge = $('option-total-badge');
+  if (optBadge) {
+    const tot = reqCount + invCount;
+    optBadge.textContent = String(tot);
+    optBadge.style.display = tot > 0 ? 'inline-flex' : 'none';
   }
 
   // 1. Mutual Friends list (invite allowed for ANY lobby member!)
@@ -823,40 +1049,65 @@ function renderSocialUI() {
 }
 
 function renderLobbyState() {
-  $('my-nick-display').textContent = profile.name;
-  $('squad-count').textContent = String(lobbyMembers.length);
+  if ($('my-nick-display')) $('my-nick-display').textContent = profile.name;
+  if ($('squad-count')) $('squad-count').textContent = String(lobbyMembers.length);
 
   const squadEl = $('squad-list');
-  squadEl.innerHTML = '';
+  if (squadEl) {
+    squadEl.innerHTML = '';
+    const teamStillInMatch = lobbyRoomState === 'playing' && lobbyMembers.some((m) => m.inMatch);
+    lobbyMembers.forEach((m) => {
+      const div = document.createElement('div');
+      const isPlayingNow = !!m.inMatch && lobbyRoomState === 'playing';
+      const isMe = m.code === profile.code;
+      const sqColor = getSquadColorHex(m);
+      div.className = 'squad-member' + (isPlayingNow ? ' in-match' : '') + (!isMe ? ' ctx-enabled' : '');
+      const clr =
+        Array.isArray(m.clearedNights) && m.clearedNights.length > 0
+          ? `Notti superate: ${m.clearedNights.join(', ')}`
+          : 'Nessuna notte completata';
+      const badgeHtml = isPlayingNow
+        ? '<span class="badge badge-inmatch">IN PARTITA</span>'
+        : `<span class="badge ${m.ready || m.isHost ? 'badge-ready' : 'badge-wait'}">${m.ready || m.isHost ? 'PRONTO' : 'IN ATTESA'}</span>`;
+      const transferBtnHtml =
+        isHost && lobbyRoomState === 'lobby' && !isMe && !m.isHost
+          ? `<button class="btn-transfer-host" data-code="${escapeHtml(m.code)}" title="Cedi il ruolo di Host a ${escapeHtml(m.name)}">👑 Cedi Host</button>`
+          : '';
+      div.innerHTML = `
+        <div style="min-width:0; flex:1;">
+          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+            <span class="squad-color-dot" style="background:${sqColor}; box-shadow:0 0 8px ${sqColor}99;"></span>
+            <strong>${escapeHtml(m.name)}</strong>${isMe ? ' <span style="color:#38bdf8; font-size:0.7rem;">(Tu)</span>' : ''} ${m.isHost ? '<span style="color:#f5c518; font-size:0.72rem;">★ HOST</span>' : ''}
+          </div>
+          <div style="font-size:0.68rem; color:#94a3b8; margin-top:2px;">${escapeHtml(clr)}</div>
+        </div>
+        <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
+          ${transferBtnHtml}
+          ${badgeHtml}
+        </div>
+      `;
+      const trBtn = div.querySelector('.btn-transfer-host');
+      if (trBtn) {
+        trBtn.onclick = (e) => {
+          e.stopPropagation();
+          net?.send({ type: 'TRANSFER_HOST', toCode: m.code });
+        };
+      }
+      if (!isMe) {
+        div.title = 'Tasto destro per Amicizia o Cedi Host';
+        div.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openLobbyContextMenu(m, e.clientX, e.clientY);
+        });
+      }
+      squadEl.appendChild(div);
+    });
+  }
+
   const teamStillInMatch = lobbyRoomState === 'playing' && lobbyMembers.some((m) => m.inMatch);
-  lobbyMembers.forEach((m) => {
-    const div = document.createElement('div');
-    const isPlayingNow = !!m.inMatch && lobbyRoomState === 'playing';
-    const isMe = m.code === profile.code;
-    div.className = 'squad-member' + (isPlayingNow ? ' in-match' : '') + (!isMe ? ' ctx-enabled' : '');
-    const clr = Array.isArray(m.clearedNights) && m.clearedNights.length > 0
-      ? `Notti superate: ${m.clearedNights.join(', ')}`
-      : 'Nessuna notte completata';
-    const badgeHtml = isPlayingNow
-      ? '<span class="badge badge-inmatch">IN PARTITA</span>'
-      : `<span class="badge ${m.ready || m.isHost ? 'badge-ready' : 'badge-wait'}">${m.ready || m.isHost ? 'PRONTO' : 'IN ATTESA'}</span>`;
-    div.innerHTML = `
-      <div>
-        <strong>${escapeHtml(m.name)}</strong>${isMe ? ' <span style="color:#38bdf8; font-size:0.7rem;">(Tu)</span>' : ''} ${m.isHost ? '<span style="color:#f5c518; font-size:0.72rem;">★ HOST</span>' : ''}
-        <div style="font-size:0.68rem; color:#94a3b8;">${escapeHtml(clr)}</div>
-      </div>
-      ${badgeHtml}
-    `;
-    if (!isMe) {
-      div.title = 'Tasto destro per Amicizia o Cedi Host';
-      div.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        openLobbyContextMenu(m, e.clientX, e.clientY);
-      });
-    }
-    squadEl.appendChild(div);
-  });
+  const notReadyMembers = lobbyMembers.filter((m) => !m.isHost && !m.ready);
+  const canStartNow = isHost && !teamStillInMatch && notReadyMembers.length === 0;
 
   const gKey = getGroupKeyFromMembers(lobbyMembers);
   const gClr = profile.groupCleared[gKey] || [];
@@ -868,10 +1119,29 @@ function renderLobbyState() {
         : `Progressi personali: ${profile.clearedNights.length > 0 ? 'Notti ' + profile.clearedNights.join(', ') : 'Nessuna notte completata'}`;
   }
 
-  $('leave-lobby-btn').style.display = lobbyMembers.length > 1 || !isHost ? 'block' : 'none';
-  $('start-btn').style.display = isHost && !teamStillInMatch ? 'inline-block' : 'none';
-  $('ready-btn').style.display = !isHost ? 'inline-block' : 'none';
+  const canLeaveSquad = lobbyMembers.length > 1 || !isHost;
+  if ($('leave-lobby-btn')) $('leave-lobby-btn').style.display = canLeaveSquad ? 'block' : 'none';
+  if ($('drawer-leave-squad-btn')) $('drawer-leave-squad-btn').style.display = canLeaveSquad ? 'block' : 'none';
+
+  const startBtn = $('start-btn');
+  const startHint = $('start-ready-hint');
+  if (startBtn) {
+    startBtn.style.display = isHost && !teamStillInMatch ? 'inline-block' : 'none';
+    startBtn.disabled = !canStartNow;
+    startBtn.style.opacity = canStartNow ? '1' : '0.48';
+    startBtn.style.cursor = canStartNow ? 'pointer' : 'not-allowed';
+  }
+  if (startHint) {
+    if (isHost && !teamStillInMatch && notReadyMembers.length > 0) {
+      startHint.style.display = 'block';
+      startHint.textContent = `⏳ In attesa di Pronto: ${notReadyMembers.map((m) => m.name).join(', ')}`;
+    } else {
+      startHint.style.display = 'none';
+    }
+  }
+  if ($('ready-btn')) $('ready-btn').style.display = !isHost ? 'inline-block' : 'none';
   renderSocialUI();
+  refreshLobbyPresetSummary();
 
   const matchBanner = $('lobby-match-banner');
   const spectateBtn = $('spectate-match-btn');
@@ -879,7 +1149,7 @@ function renderLobbyState() {
   if (spectateBtn) spectateBtn.style.display = teamStillInMatch ? 'inline-block' : 'none';
 
   const me = lobbyMembers.find((m) => m.code === profile.code);
-  if (me && !isHost) {
+  if (me && !isHost && $('ready-btn')) {
     $('ready-btn').disabled = teamStillInMatch;
     $('ready-btn').style.opacity = teamStillInMatch ? '0.45' : '1';
     $('ready-btn').textContent = teamStillInMatch
@@ -899,18 +1169,24 @@ function renderLobbyState() {
   });
 
   // Auto-clamp selected night if Host's squad hasn't unlocked it
-  const chosenNight = parseInt($('night-select').value, 10) || 1;
+  const chosenNight = parseInt($('night-select')?.value, 10) || 1;
   if (isHost && chosenNight !== roomSettings.night) {
     roomSettings.night = chosenNight;
     net?.send({ type: 'SET_SETTINGS', ...roomSettings });
   }
 
-  $('difficulty-select').value = roomSettings.difficulty || 'normal';
-  $('difficulty-select').disabled = !isHost;
-  $('ff-chk').checked = !!roomSettings.friendlyFire;
-  $('ff-chk').disabled = !isHost;
-  $('public-room-chk').checked = !!roomSettings.publicRoom;
-  $('public-room-chk').disabled = !isHost;
+  if ($('difficulty-select')) {
+    $('difficulty-select').value = roomSettings.difficulty || 'normal';
+    $('difficulty-select').disabled = !isHost;
+  }
+  if ($('ff-chk')) {
+    $('ff-chk').checked = !!roomSettings.friendlyFire;
+    $('ff-chk').disabled = !isHost;
+  }
+  if ($('public-room-chk')) {
+    $('public-room-chk').checked = !!roomSettings.publicRoom;
+    $('public-room-chk').disabled = !isHost;
+  }
 
   renderRosterCards($('roster-grid'), roomSettings.activeEntities, isHost, (id) => {
     const set = new Set(roomSettings.activeEntities);
@@ -930,6 +1206,7 @@ function renderLobbyState() {
 
   if (engine && screen === 'lobby') {
     engine.rebuildLobbyAvatars(lobbyMembers, profile.code);
+    engine.setLobbyViewMode(lobbyNavTab, lobbyNavTab === 'locker' ? lockerAngle : null);
   }
 }
 
@@ -938,12 +1215,19 @@ function renderLobbyState() {
 // =========================================================
 function openDraftScreen(sec, settings) {
   if (settings) roomSettings = { ...roomSettings, ...settings };
+  // Auto-preload the player's active Arsenal Preset so they can click Ready right away or tweak!
+  profile.loadoutCfg = sanitizeLoadoutConfig(getActivePreset().loadout);
   draftActive = true;
   draftSeconds = sec ?? DRAFT_DURATION_SEC;
   draftLocalLocked = false;
   draftReadySet = new Set();
   screen = 'draft';
-  setLockerPanelOpen(false);
+  setOptionDrawerOpen(false);
+  lockerOpen = false;
+  if ($('lobby-top-nav')) $('lobby-top-nav').style.display = 'none';
+  if ($('locker-panel')) $('locker-panel').style.display = 'none';
+  if ($('arsenal-panel')) $('arsenal-panel').style.display = 'none';
+  if ($('liveries-panel')) $('liveries-panel').style.display = 'none';
   $('lobby-ui').style.display = 'none';
   $('bottom-center-lobby').style.display = 'none';
   $('end-screen').style.display = 'none';
@@ -959,6 +1243,26 @@ function updateDraftDisplay() {
   if (timerEl) {
     timerEl.textContent = `${Math.max(0, draftSeconds)}s`;
     timerEl.style.color = draftSeconds <= 5 ? '#ef4444' : '#f5c518';
+  }
+  const switcher = $('draft-preset-switcher');
+  if (switcher) {
+    switcher.innerHTML = '';
+    const presets = sanitizeArsenalPresets(profile.arsenalPresets);
+    presets.forEach((p, idx) => {
+      const btn = document.createElement('button');
+      btn.className = 'preset-slot-btn' + (idx === profile.activePresetIdx ? ' active' : '');
+      btn.textContent = `${idx + 1}. ${p.name}`;
+      btn.disabled = draftLocalLocked;
+      btn.onclick = () => {
+        if (draftLocalLocked) return;
+        profile.activePresetIdx = idx;
+        profile.loadoutCfg = sanitizeLoadoutConfig(p.loadout);
+        saveProfile();
+        playTone(620, 0.05, 'sine', 0.1);
+        updateDraftDisplay();
+      };
+      switcher.appendChild(btn);
+    });
   }
   renderDraftUI({
     equippedBarEl: $('draft-equipped-bar'),
@@ -1054,7 +1358,11 @@ function checkAllDraftReady() {
 // =========================================================
 async function runSmoothLoadingAndStart(initState, spectateOnly = false) {
   draftActive = false;
-  setIngameMenuOpen(false);
+  setOptionDrawerOpen(false);
+  if ($('lobby-top-nav')) $('lobby-top-nav').style.display = 'none';
+  if ($('locker-panel')) $('locker-panel').style.display = 'none';
+  if ($('arsenal-panel')) $('arsenal-panel').style.display = 'none';
+  if ($('liveries-panel')) $('liveries-panel').style.display = 'none';
   $('draft-screen').style.display = 'none';
   $('lobby-ui').style.display = 'none';
   $('bottom-center-lobby').style.display = 'none';
@@ -1138,10 +1446,22 @@ function prepareGameWorld(initState, spectateOnly = false) {
   gameProps = initState.props || {};
   gameTraps = initState.traps || {};
   gameDecoys = initState.decoys || [];
-  clientPlayers = initState.players || {};
-  clientEntities = initState.entities || [];
+  // Deep-clone players so hostState.players and clientPlayers never alias each other!
+  clientPlayers = {};
+  for (const [k, p] of Object.entries(initState.players || {})) {
+    const mem = lobbyMembers.find((m) => m.code === k);
+    clientPlayers[k] = {
+      ...p,
+      skin: p.skin || mem?.skin || 'guard',
+      custom: p.custom ? { ...p.custom } : mem?.custom ? { ...mem.custom } : null,
+      colorIdx: typeof p.colorIdx === 'number' ? p.colorIdx : mem?.colorIdx,
+    };
+  }
+  clientEntities = (initState.entities || []).map((e) => ({ ...e }));
   matchStartedAt = initState.startedAt || Date.now();
   lastFixedFusesCount = Object.values(gameFuses).filter((f) => f.fixed).length;
+  activePings = [];
+  clearTeammateMarkers();
 
   const me = clientPlayers[profile.code];
   const spTile = tileCenter(1, 1);
@@ -1170,13 +1490,15 @@ function prepareGameWorld(initState, spectateOnly = false) {
   lockerRef = null;
   tabletOpen = false;
   ingameMenuOpen = false;
+  optionDrawerOpen = false;
   $('tablet-overlay').style.display = 'none';
   $('locker-overlay').style.display = 'none';
   $('downed-banner').style.display = 'none';
   $('spectator-hud').style.display = spectateOnly ? 'block' : 'none';
   $('jumpscare-hud').style.display = 'none';
   $('held-prop-hud').style.display = 'none';
-  $('ingame-menu-overlay').style.display = 'none';
+  if ($('option-drawer')) $('option-drawer').classList.remove('open');
+  if ($('option-drawer-backdrop')) $('option-drawer-backdrop').style.display = 'none';
 
   activeLoadout = getLoadoutArray(profile.loadoutCfg);
   activeSlot = 0;
@@ -1189,8 +1511,9 @@ function prepareGameWorld(initState, spectateOnly = false) {
 
   engine.lobbyGroup.visible = false;
   engine.gameGroup.visible = true;
-  engine.setLockerPreview(false);
-  engine.buildGameWorld(initState, profile.code);
+  engine.setLobbyViewMode('lobby');
+  engine.buildGameWorld({ ...initState, players: clientPlayers }, profile.code);
+  engine.applyPlayerLiveries(activeLoadout, profile.liveries);
   engine.setActiveWeapon(activeLoadout[activeSlot]);
 
   minimap.reset();
@@ -1205,6 +1528,7 @@ function prepareGameWorld(initState, spectateOnly = false) {
 
 function launchHostMatchAfterDraft() {
   if (!isHost) return;
+  isSimHost = true;
   hostState = createInitialGameState(lobbyMembers, roomSettings);
   net.send({ type: 'START_GAME', initState: hostState, settings: roomSettings });
   startHostSimulationLoops();
@@ -1560,6 +1884,7 @@ function startHostSimulationLoops() {
         eo: e.eyesOpen ? 1 : 0,
         ko: e.koTimer > 0 ? 1 : 0,
         st: e.stunTimer > 0 || e.trappedTimer > 0 ? 1 : 0,
+        fr: e.frozenTimer > 0 ? 1 : 0,
         hf: Math.round((e.hitFlash || 0) * 10) / 10,
       })),
     };
@@ -1620,7 +1945,17 @@ function applyFastTickLocal(msg) {
     const activeCodes = new Set();
     for (const item of msg.p) {
       activeCodes.add(item.c);
-      const prev = clientPlayers[item.c] || { code: item.c, name: item.c };
+      const mem = lobbyMembers.find((m) => m.code === item.c);
+      const prev = clientPlayers[item.c] || {
+        code: item.c,
+        name: mem?.name || item.c,
+        skin: mem?.skin || 'guard',
+        custom: mem?.custom ? { ...mem.custom } : null,
+        colorIdx: mem?.colorIdx,
+      };
+      if (!prev.skin && mem?.skin) prev.skin = mem.skin;
+      if (!prev.custom && mem?.custom) prev.custom = { ...mem.custom };
+      if (typeof prev.colorIdx !== 'number' && typeof mem?.colorIdx === 'number') prev.colorIdx = mem.colorIdx;
       prev.x = item.x;
       prev.z = item.z;
       prev.yaw = item.y;
@@ -1681,6 +2016,7 @@ function applyFastTickLocal(msg) {
       eyesOpen: !!e.eo,
       ko: !!e.ko,
       stunned: !!e.st,
+      frozen: !!e.fr,
       hitFlash: e.hf || 0,
     }));
   }
@@ -1855,14 +2191,18 @@ function triggerJumpscareLocal(entityId, fatal = false) {
 function showEndScreen(payload) {
   screen = 'end';
   gameStatus = payload.won ? 'won' : 'lost';
+  isSimHost = false;
   stopHostSimulationLoops();
   document.exitPointerLock?.();
   engine?.hideFirstPersonRig();
+  clearTeammateMarkers();
+  activePings = [];
 
   $('hud').style.display = 'none';
   $('jumpscare-hud').style.display = 'none';
   $('tablet-overlay').style.display = 'none';
-  $('ingame-menu-overlay').style.display = 'none';
+  setOptionDrawerOpen(false);
+  if ($('lobby-top-nav')) $('lobby-top-nav').style.display = 'none';
   $('end-screen').style.display = 'flex';
 
   const cardEl = $('end-card');
@@ -1967,100 +2307,235 @@ function showEndScreen(payload) {
 }
 
 function setIngameMenuOpen(open) {
-  ingameMenuOpen = !!open && screen === 'game';
-  const ov = $('ingame-menu-overlay');
-  if (ov) ov.style.display = ingameMenuOpen ? 'flex' : 'none';
-  if (ingameMenuOpen) {
-    if (tabletOpen) {
-      tabletOpen = false;
-      $('tablet-overlay').style.display = 'none';
-    }
-    document.exitPointerLock?.();
-    renderIngameMenuContent();
-    net?.send({ type: 'REQUEST_SOCIAL_SYNC' });
-  } else if (screen === 'game' && localPlayer.alive) {
-    safeRequestPointerLock();
-  }
+  setOptionDrawerOpen(open, open ? 'menu' : null);
 }
 
 function renderIngameMenuContent() {
-  const mBtn = $('ig-mute-btn');
-  if (mBtn) mBtn.textContent = getMuted() ? '🔇 Audio OFF' : '🔊 Audio ON';
-  const qSel = $('ig-quality-select');
-  if (qSel) qSel.value = profile.quality;
+  const inGame = screen === 'game';
+  if ($('my-nick-display')) $('my-nick-display').textContent = profile.name;
+  if ($('mute-btn')) $('mute-btn').textContent = getMuted() ? '🔇 Audio OFF' : '🔊 Audio ON';
+  if ($('quality-select')) $('quality-select').value = profile.quality;
+  if ($('drawer-ingame-social-extra')) $('drawer-ingame-social-extra').style.display = inGame ? 'block' : 'none';
+  if ($('drawer-ingame-actions')) $('drawer-ingame-actions').style.display = inGame ? 'flex' : 'none';
+  const canLeaveSquad = lobbyMembers.length > 1 || !isHost;
+  if ($('drawer-leave-squad-btn')) $('drawer-leave-squad-btn').style.display = canLeaveSquad ? 'block' : 'none';
+
   const lvBtn = $('ig-leave-lobby-btn');
   const lvHint = $('ig-leave-hint');
-  if (lvBtn) {
-    lvBtn.textContent = isHost ? '🚪 TERMINA PARTITA E TORNA IN LOBBY' : '🚪 TORNA ALLA LOBBY (I COMPAGNI CONTINUANO)';
-  }
+  if (lvBtn) lvBtn.textContent = '🏠 TORNA ALLA LOBBY (SOLO TU)';
   if (lvHint) {
-    lvHint.textContent = isHost
-      ? 'Sei l’Host della partita: tornare in Lobby chiuderà il turno attuale per tutta la squadra.'
-      : 'Tornerai subito in Lobby anche se i compagni restano in partita: li vedrai grigi "IN PARTITA" e potrai solo osservarli!';
+    lvHint.textContent =
+      'Tornare in Lobby riguarda solo te: i compagni continuano normalmente la partita anche se sei l’Host!';
   }
 
   const sqEl = $('ig-squad-list');
-  if (sqEl) {
+  if (sqEl && inGame) {
     const list = Object.values(clientPlayers || {});
     sqEl.innerHTML =
       list
         .map((p) => {
+          const sqCol = getSquadColorHex(p);
           const st = !p.alive
             ? '<span style="color:#ef4444; font-weight:700;">SPETTATORE / KO</span>'
             : p.downed
               ? `<span style="color:#f59e0b; font-weight:700;">A TERRA (${Math.ceil(p.bleedout || 0)}s)</span>`
               : `<span style="color:#4ade80; font-weight:700;">♥ ${Math.round(p.hp ?? 100)} HP</span>`;
-          return `<div class="squad-member" style="padding:6px 8px;"><span>${escapeHtml(p.name)}${p.code === profile.code ? ' (Tu)' : ''}</span>${st}</div>`;
+          return `<div class="squad-member" style="padding:6px 8px;">
+            <span style="display:flex; align-items:center; gap:6px;">
+              <span class="squad-color-dot" style="background:${sqCol};"></span>
+              <span>${escapeHtml(p.name)}${p.code === profile.code ? ' (Tu)' : ''}</span>
+            </span>
+            ${st}
+          </div>`;
         })
         .join('') || '<div style="font-size:0.76rem; color:#64748b;">Nessun compagno connesso</div>';
   }
+}
 
-  const frEl = $('ig-friends-list');
-  if (frEl) {
-    const friends = socialState.friends || [];
-    if (!friends.length) {
-      frEl.innerHTML = '<div style="font-size:0.76rem; color:#64748b;">Nessun amico ancora.</div>';
-    } else {
-      frEl.innerHTML = '';
-      friends.forEach((f) => {
-        const row = document.createElement('div');
-        row.className = 'squad-member';
-        row.style.padding = '5px 8px';
-        row.innerHTML = `
-          <div>
-            <strong style="font-size:0.8rem;">${escapeHtml(f.name)}</strong>
-            <div style="font-size:0.66rem; color:${f.online ? '#4ade80' : '#64748b'};">${f.online ? (f.inGame ? '● In Partita' : '● Online') : '○ Offline'}</div>
-          </div>
-        `;
-        frEl.appendChild(row);
-      });
+function clearTeammateMarkers() {
+  const wrap = $('teammate-markers');
+  if (wrap) wrap.innerHTML = '';
+  teammateMarkerPool.clear();
+}
+
+function updateTeammateMarkers() {
+  const wrap = $('teammate-markers');
+  if (!wrap || !engine || screen !== 'game') return;
+  if (tabletOpen) {
+    wrap.style.display = 'none';
+    return;
+  }
+  wrap.style.display = 'block';
+  const activeCodes = new Set();
+
+  for (const p of Object.values(clientPlayers || {})) {
+    if (!p || p.code === profile.code || !p.alive) continue;
+    activeCodes.add(p.code);
+    let el = teammateMarkerPool.get(p.code);
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'tm-marker';
+      wrap.appendChild(el);
+      teammateMarkerPool.set(p.code, el);
+    }
+    const rm = engine.remoteMeshes[p.code];
+    const wx = rm ? rm.position.x : p.x;
+    const wz = rm ? rm.position.z : p.z;
+    const wy = p.downed ? 0.95 : p.crouching ? 1.55 : 2.15;
+    const proj = engine.projectWorldToScreen(wx, wy, wz);
+    if (!proj.inFront || proj.x < -80 || proj.x > window.innerWidth + 80 || proj.y < -40 || proj.y > window.innerHeight + 40) {
+      el.style.display = 'none';
+      continue;
+    }
+    const dist = Math.round(Math.hypot(wx - localPlayer.x, wz - localPlayer.z));
+    const sqCol = getSquadColorHex(p);
+    el.style.display = 'flex';
+    el.style.transform = `translate3d(${Math.round(proj.x)}px, ${Math.round(proj.y)}px, 0) translate(-50%, -100%)`;
+    el.classList.toggle('is-downed', !!p.downed);
+    const sig = `${p.name}|${sqCol}|${p.downed ? 1 : 0}|${Math.round(p.hp ?? 100)}|${dist}`;
+    if (el.dataset.sig !== sig) {
+      el.dataset.sig = sig;
+      el.innerHTML = `
+        <span class="tm-dot" style="background:${sqCol}; box-shadow:0 0 8px ${sqCol};"></span>
+        <span class="tm-name">${escapeHtml(p.name)}</span>
+        <span class="tm-meta">${p.downed ? '🆘 A TERRA' : `${Math.round(p.hp ?? 100)}HP`} · ${dist}m</span>
+      `;
+    }
+  }
+
+  for (const [code, el] of teammateMarkerPool.entries()) {
+    if (!activeCodes.has(code)) {
+      el.remove();
+      teammateMarkerPool.delete(code);
     }
   }
 }
 
+function buildSimSnapshotFromHostState() {
+  if (!hostState) return null;
+  try {
+    const clone = JSON.parse(JSON.stringify(hostState));
+    if (clone.players && clone.players[profile.code]) {
+      clone.players[profile.code].alive = false;
+      clone.players[profile.code].downed = false;
+      clone.players[profile.code].hiding = false;
+    }
+    return clone;
+  } catch {
+    return null;
+  }
+}
+
+function hydrateHostStateFromHandoff(msg) {
+  if (screen !== 'game') return;
+  if (msg && msg.snapshot && msg.snapshot.players) {
+    hostState = msg.snapshot;
+    hostState.status = 'playing';
+    if (!Array.isArray(hostState.flyingProps)) hostState.flyingProps = [];
+  } else {
+    // Reconstruct authoritative hostState seamlessly from our live client world state!
+    const playersCopy = {};
+    for (const [c, p] of Object.entries(clientPlayers || {})) {
+      playersCopy[c] = { ...p };
+    }
+    if (playersCopy[profile.code]) {
+      playersCopy[profile.code].x = localPlayer.x;
+      playersCopy[profile.code].z = localPlayer.z;
+      playersCopy[profile.code].yaw = localPlayer.yaw;
+      playersCopy[profile.code].pitch = localPlayer.pitch;
+      playersCopy[profile.code].alive = localPlayer.alive;
+      playersCopy[profile.code].downed = localPlayer.downed;
+      playersCopy[profile.code].hp = localPlayer.hp;
+      playersCopy[profile.code].selfRevives = localPlayer.selfRevives;
+    }
+    const entitiesCopy = (clientEntities || []).map((e) => {
+      const spec = ENTITIES[e.id] || ENTITIES.gaudieri;
+      return {
+        id: e.id,
+        name: spec.name,
+        x: e.x,
+        z: e.z,
+        yaw: e.yaw || 0,
+        mode: e.mode || 'PATROL',
+        hp: e.hp ?? spec.maxHp ?? 120,
+        maxHp: e.maxHp || spec.maxHp || 120,
+        eyesOpen: !!e.eyesOpen,
+        koTimer: e.ko ? 12 : 0,
+        stunTimer: e.stunned ? 1.2 : 0,
+        frozenTimer: e.frozen ? 1.5 : 0,
+        trappedTimer: e.mode === 'TRAPPED' ? 2.0 : 0,
+        hitFlash: e.hitFlash || 0,
+        knockbackVx: 0,
+        knockbackVz: 0,
+        knockbackTimer: 0,
+        path: [],
+        pathIdx: 0,
+        repathTimer: 0,
+      };
+    });
+    hostState = {
+      status: 'playing',
+      night: roomSettings.night || 1,
+      difficulty: roomSettings.difficulty || 'normal',
+      friendlyFire: !!roomSettings.friendlyFire,
+      startedAt: matchStartedAt || Date.now(),
+      players: playersCopy,
+      entities: entitiesCopy,
+      keys: gameKeys || {},
+      doors: gameDoors || {},
+      fuses: gameFuses || {},
+      batteries: gameBatteries || [],
+      coffees: gameCoffees || [],
+      ammos: gameAmmos || [],
+      medkits: gameMedkits || [],
+      props: gameProps || {},
+      traps: gameTraps || {},
+      decoys: gameDecoys || [],
+      flyingProps: [],
+      stats: { shotsFired: 0, entityKOs: 0, propsThrown: 0, revives: 0 },
+    };
+  }
+  isSimHost = true;
+  startHostSimulationLoops();
+  hostSyncWorld();
+}
+
+function leaveMatchIndividually() {
+  const simSnapshot = isSimHost && hostState ? buildSimSnapshotFromHostState() : null;
+  stopHostSimulationLoops();
+  isSimHost = false;
+  hostState = null;
+  net?.send({ type: 'LEAVE_MATCH_TO_LOBBY', simSnapshot });
+  returnToLobbyUI();
+  showToast('🏠 Sei tornato in Lobby! I compagni continuano normalmente la partita.', '#38bdf8');
+}
+
 function returnToLobbyUI() {
   stopHostSimulationLoops();
+  isSimHost = false;
   if (draftTimerInterval) {
     clearInterval(draftTimerInterval);
     draftTimerInterval = null;
   }
   draftActive = false;
   ingameMenuOpen = false;
+  optionDrawerOpen = false;
   tabletOpen = false;
   screen = 'lobby';
   gameStatus = 'lobby';
   localPlayer.heldPropId = null;
   localPlayer.heldPropType = null;
+  activePings = [];
+  clearTeammateMarkers();
   document.exitPointerLock?.();
 
   $('end-screen').style.display = 'none';
   $('hud').style.display = 'none';
   $('tablet-overlay').style.display = 'none';
-  $('ingame-menu-overlay').style.display = 'none';
+  if ($('option-drawer')) $('option-drawer').classList.remove('open');
+  if ($('option-drawer-backdrop')) $('option-drawer-backdrop').style.display = 'none';
   $('draft-screen').style.display = 'none';
   $('match-loading-screen').style.display = 'none';
-  $('lobby-ui').style.display = 'flex';
-  $('bottom-center-lobby').style.display = 'flex';
 
   if (engine) {
     engine.stopJumpscare();
@@ -2070,6 +2545,7 @@ function returnToLobbyUI() {
     engine.lobbyGroup.visible = true;
     engine.rebuildLobbyAvatars(lobbyMembers, profile.code);
   }
+  setLobbyNavTab('lobby');
   renderLobbyState();
 }
 
@@ -2124,7 +2600,7 @@ function fireCurrentWeaponOrThrow() {
   if (def.isTrap) {
     const tx = localPlayer.x + dx * 1.4;
     const tz = localPlayer.z + dz * 1.4;
-    if (isHost && hostState) {
+    if (isSimHost && hostState) {
       const tid = `trap_${Date.now()}`;
       hostState.traps[tid] = { id: tid, x: tx, z: tz, owner: profile.code, triggered: false };
       hostEmitEvent(`⚙️ ${profile.name} ha piazzato una Trappola Shock!`, '#facc15');
@@ -2135,7 +2611,7 @@ function fireCurrentWeaponOrThrow() {
     return;
   }
 
-  if (isHost && hostState) {
+  if (isSimHost && hostState) {
     const me = hostState.players[profile.code];
     if (hostState.stats) hostState.stats.shotsFired++;
     const res = hostProcessWeaponAction({
@@ -2179,7 +2655,7 @@ function fireCurrentWeaponOrThrow() {
 function triggerThrowHeldProp() {
   if (!localPlayer.heldPropId || !localPlayer.heldPropType) return;
   const dir = getLookDir();
-  if (isHost && hostState) {
+  if (isSimHost && hostState) {
     const me = hostState.players[profile.code];
     if (hostState.stats) hostState.stats.propsThrown++;
     hostThrowHeldProp({
@@ -2282,7 +2758,7 @@ function handleInstantInteract() {
     inter.type === 'ammo' ||
     inter.type === 'medkit'
   ) {
-    if (isHost && hostState) {
+    if (isSimHost && hostState) {
       hostHandleInteract(profile.code, inter.type, inter.target.id);
     } else {
       net.send({ type: 'INTERACT', kind: inter.type, id: inter.target.id });
@@ -2290,7 +2766,7 @@ function handleInstantInteract() {
     return;
   }
   if (inter.type === 'prop_pickup' || inter.type === 'prop_drop') {
-    if (isHost && hostState) {
+    if (isSimHost && hostState) {
       const res = hostPickupOrDropProp(
         hostState.players[profile.code],
         hostState,
@@ -2459,8 +2935,7 @@ function handleNetworkMessage(msg) {
     if ($('login-screen')) $('login-screen').style.display = 'none';
     if (screen === 'login') {
       screen = 'lobby';
-      $('lobby-ui').style.display = 'flex';
-      $('bottom-center-lobby').style.display = 'flex';
+      setLobbyNavTab('lobby');
     }
     renderLobbyState();
     net?.send({ type: 'LIST_ONLINE' });
@@ -2488,6 +2963,7 @@ function handleNetworkMessage(msg) {
       $('rename-error').style.display = 'block';
     } else {
       screen = 'login';
+      if ($('lobby-top-nav')) $('lobby-top-nav').style.display = 'none';
       $('lobby-ui').style.display = 'none';
       $('bottom-center-lobby').style.display = 'none';
       $('login-screen').style.display = 'flex';
@@ -2539,14 +3015,95 @@ function handleNetworkMessage(msg) {
       roomsBadge.style.display = otherRoomsCount > 0 ? 'inline-flex' : 'none';
     }
     if (screen === 'lobby') renderLobbyState();
-    else if (ingameMenuOpen) renderIngameMenuContent();
+    else if (optionDrawerOpen) renderIngameMenuContent();
     return;
   }
 
   if (msg.type === 'HOST_TRANSFERRED') {
-    const text = `👑 ${msg.oldHostName} ha ceduto il ruolo di Host a ${msg.newHostName}!`;
+    if (msg.newHostCode) isHost = msg.newHostCode === profile.code;
+    const text = msg.dueToLeave
+      ? `👑 ${msg.oldHostName} è uscito dalla squadra — il nuovo Host è ${msg.newHostName}!`
+      : `👑 ${msg.oldHostName} ha ceduto il ruolo di Host a ${msg.newHostName}!`;
     showToast(text, '#f5c518');
     addChatLine('Sistema', text, true);
+    if (screen === 'game') addFeed(text, '#f5c518');
+    if (screen === 'lobby') renderLobbyState();
+    return;
+  }
+
+  if (msg.type === 'PLAYER_LEFT') {
+    const leaveName = msg.name || msg.code || 'Un giocatore';
+    const text =
+      msg.wasHost && msg.newHostName
+        ? `🚪 ${leaveName} è uscito dalla squadra — il nuovo Host è ${msg.newHostName} 👑`
+        : `🚪 ${leaveName} è uscito dalla squadra.`;
+    if (!msg.wasHost) {
+      showToast(text, '#f59e0b');
+      addChatLine('Sistema', text, true);
+      if (screen === 'game') addFeed(text, '#f59e0b');
+    }
+    if (msg.code && clientPlayers[msg.code]) {
+      clientPlayers[msg.code].alive = false;
+      clientPlayers[msg.code].downed = false;
+      clientPlayers[msg.code].hiding = false;
+    }
+    if (isSimHost && hostState && msg.code && hostState.players[msg.code]) {
+      hostState.players[msg.code].alive = false;
+      hostState.players[msg.code].downed = false;
+      hostState.players[msg.code].hiding = false;
+    }
+    if (engine && msg.code && engine.remoteMeshes[msg.code]) {
+      engine.gameGroup.remove(engine.remoteMeshes[msg.code]);
+      delete engine.remoteMeshes[msg.code];
+    }
+    if (screen === 'game') renderTeamHUD($('team-status'), clientPlayers, profile.code);
+    return;
+  }
+
+  if (msg.type === 'PLAYER_LEFT_MATCH') {
+    const leaverName = msg.name || clientPlayers[msg.code]?.name || msg.code || 'Un compagno';
+    const text = `🏠 ${leaverName} è tornato in Lobby.`;
+    showToast(text, '#38bdf8');
+    addChatLine('Sistema', text, true);
+    if (screen === 'game') addFeed(text, '#94a3b8');
+    if (msg.code && clientPlayers[msg.code]) {
+      clientPlayers[msg.code].alive = false;
+      clientPlayers[msg.code].downed = false;
+      clientPlayers[msg.code].hiding = false;
+    }
+    if (isSimHost && hostState && msg.code && hostState.players[msg.code]) {
+      hostState.players[msg.code].alive = false;
+      hostState.players[msg.code].downed = false;
+      hostState.players[msg.code].hiding = false;
+    }
+    if (engine && msg.code && engine.remoteMeshes[msg.code]) {
+      engine.gameGroup.remove(engine.remoteMeshes[msg.code]);
+      delete engine.remoteMeshes[msg.code];
+    }
+    if (screen === 'game') renderTeamHUD($('team-status'), clientPlayers, profile.code);
+    return;
+  }
+
+  if (msg.type === 'SIM_HANDOFF') {
+    hydrateHostStateFromHandoff(msg);
+    addFeed('🔄 Continuità partita attiva: simulazione sincronizzata.', '#38bdf8');
+    return;
+  }
+
+  if (msg.type === 'SIM_HOST_CHANGED') {
+    isSimHost = msg.simHostCode === profile.code;
+    return;
+  }
+
+  if (msg.type === 'LOBBY_EMOTE') {
+    if (msg.code && msg.emoteId) {
+      engine?.triggerLobbyEmote(msg.code, msg.emoteId);
+    }
+    return;
+  }
+
+  if (msg.type === 'START_BLOCKED') {
+    showToast(`⏳ ${msg.reason || 'Tutti i giocatori devono mettere Pronto prima di avviare!'}`, '#f59e0b');
     return;
   }
 
@@ -2683,11 +3240,13 @@ function handleNetworkMessage(msg) {
 
   if (msg.type === 'START_GAME') {
     if (msg.settings) roomSettings = { ...roomSettings, ...msg.settings };
+    isSimHost = msg.simHostCode ? msg.simHostCode === profile.code : false;
     runSmoothLoadingAndStart(msg.initState, false);
     return;
   }
   if (msg.type === 'SPECTATE_SYNC') {
     if (msg.settings) roomSettings = { ...roomSettings, ...msg.settings };
+    isSimHost = false;
     runSmoothLoadingAndStart(msg.initState, true);
     return;
   }
@@ -2801,26 +3360,31 @@ function handleNetworkMessage(msg) {
     addFeed(`🩹 Medikit raccolto! (Auto-Rianima x${localPlayer.selfRevives})`, '#4ade80');
     return;
   }
+  if (msg.type === 'PING_BROADCAST') {
+    const col = msg.color || '#38bdf8';
+    activePings.push({
+      x: msg.x,
+      z: msg.z,
+      color: col,
+      label: msg.name || 'Compagno',
+      createdAt: performance.now(),
+    });
+    if (activePings.length > 12) activePings.shift();
+    if (msg.code !== profile.code) {
+      engine?.spawnPingBeacon(msg.x, msg.z, msg.name || 'Compagno');
+      playTone(880, 0.07, 'sine', 0.11);
+    }
+    return;
+  }
   if (msg.type === 'MATCH_END') {
     if (screen === 'game') showEndScreen(msg);
     else showToast('La partita della squadra è terminata! Ora puoi mettere Pronto.', '#4ade80');
     return;
   }
 
-  // Host-only client commands
-  if (!isHost || !hostState || hostState.status !== 'playing') return;
+  // Authoritative SimHost-only client commands
+  if (!isSimHost || !hostState || hostState.status !== 'playing') return;
 
-  if (msg.type === 'PLAYER_LEFT_MATCH') {
-    const leaver = hostState.players[msg.code];
-    if (leaver) {
-      leaver.alive = false;
-      leaver.downed = false;
-      leaver.hiding = false;
-      hostEmitEvent(`🚪 ${leaver.name} è tornato in Lobby.`, '#94a3b8');
-      renderTeamHUD($('team-status'), hostState.players, profile.code);
-    }
-    return;
-  }
   if (msg.type === 'SPECTATE_REQUEST') {
     net.send({
       type: 'SPECTATE_SYNC',
@@ -2901,16 +3465,22 @@ function handleNetworkMessage(msg) {
     hostEmitEvent(`⚙️ ${sender.name} ha piazzato una Trappola Shock!`, '#facc15');
     hostSyncWorld();
   } else if (msg.type === 'DECOY_NOISE' || msg.type === 'CCTV_LURE') {
-    const lured = applySoundLure(hostState.entities, msg.x, msg.z, 54, 9.5, hostState.doors);
+    const luredRes = applySoundLure(hostState.entities, msg.x, msg.z, 54, 9.5, hostState.doors);
+    const luredCount = luredRes?.luredIds?.length || 0;
     hostState.decoys.push({ x: msg.x, z: msg.z, born: performance.now() });
-    hostEmitEvent(`🔊 ${sender.name} ha attivato un richiamo sonoro! (${lured} prof attirati)`, '#38bdf8');
+    hostEmitEvent(`🔊 ${sender.name} ha attivato un richiamo sonoro! (${luredCount} prof attirati)`, '#38bdf8');
     hostSyncWorld();
   } else if (msg.type === 'TAUNT_SHOUT') {
-    const lured = applySoundLure(hostState.entities, sender.x, sender.z, 56, 8.5, hostState.doors);
-    hostEmitEvent(`📢 ${sender.name}: "${msg.line}" (${lured} prof ti hanno sentito!)`, '#f97316');
+    const luredRes = applySoundLure(hostState.entities, sender.x, sender.z, 56, 8.5, hostState.doors);
+    const luredCount = luredRes?.luredIds?.length || 0;
+    hostEmitEvent(`📢 ${sender.name}: "${msg.line}" (${luredCount} prof ti hanno sentito!)`, '#f97316');
   } else if (msg.type === 'PING_MARKER') {
+    const sqCol = getSquadColorHex(sender);
+    activePings.push({ x: msg.x, z: msg.z, color: sqCol, label: sender.name, createdAt: performance.now() });
+    if (activePings.length > 12) activePings.shift();
     engine?.spawnPingBeacon(msg.x, msg.z, sender.name);
-    hostEmitEvent(`📍 ${sender.name} ha segnalato una posizione!`, '#38bdf8');
+    net.send({ type: 'PING_BROADCAST', code: sender.code, name: sender.name, x: msg.x, z: msg.z, color: sqCol });
+    hostEmitEvent(`📍 ${sender.name} ha segnalato una posizione sulla minimappa!`, sqCol);
   } else if (msg.type === 'FLASH_STUN') {
     for (const ent of hostState.entities) {
       if (ent.koTimer <= 0 && Math.hypot(ent.x - sender.x, ent.z - sender.z) < 8.5) {
@@ -2935,7 +3505,12 @@ function animate(now) {
   // --- LOBBY & DRAFT 3D VIEW ---
   if (screen === 'lobby' || screen === 'draft' || screen === 'login' || screen === 'splash') {
     const t = now * 0.001;
-    if (lockerOpen && engine.localLobbyAvatar) {
+    engine.updateLobbyVisuals(now, dt);
+    if (lobbyNavTab === 'liveries' && screen === 'lobby') {
+      _camTargetPos.set(0.32, 1.56, 2.32);
+      engine.camera.position.lerp(_camTargetPos, Math.min(1, dt * 6));
+      engine.camera.lookAt(-0.18, 1.46, 0);
+    } else if (lockerOpen && engine.localLobbyAvatar) {
       const av = engine.localLobbyAvatar;
       av.rotation.y = lockerAngle;
       _camTargetPos.set(av.position.x - 0.55, 1.55, av.position.z + 2.45);
@@ -2948,7 +3523,12 @@ function animate(now) {
       engine.camera.position.lerp(_camTargetPos, Math.min(1, dt * 3.5));
       engine.camera.lookAt(0, 1.25, lobbyMembers.length > 4 ? -0.2 : 0.2);
       engine.lobbyAvatarsGroup.children.forEach((av, idx) => {
-        av.rotation.y = (av.userData.baseRotY || 0) + Math.sin(t * 1.1 + idx) * 0.14;
+        const emoting = engine.stepLobbyEmote(av, now);
+        if (!emoting) {
+          av.rotation.y = (av.userData.baseRotY || 0) + Math.sin(t * 1.1 + idx) * 0.14;
+        } else {
+          av.rotation.y = av.userData.baseRotY || 0;
+        }
       });
     }
     engine.render();
@@ -2969,7 +3549,7 @@ function animate(now) {
   if (clockEl) clockEl.textContent = formatClock((now ? (Date.now() - matchStartedAt) / 1000 : 0));
 
   // Smooth local bleedout countdown (keeps ticking even with Adrenaline!)
-  if (localPlayer.alive && localPlayer.downed && !isHost) {
+  if (localPlayer.alive && localPlayer.downed && !isSimHost) {
     localPlayer.bleedout = Math.max(0, (localPlayer.bleedout ?? 28) - dt);
   }
 
@@ -3091,16 +3671,16 @@ function animate(now) {
     $('hold-bar-fill').style.width = `${Math.round(holdProgress * 100)}%`;
 
     if (inter.type === 'fuse') {
-      if (isHost) hostHandleFuseProgress(profile.code, inter.target.id, rate * dt);
+      if (isSimHost) hostHandleFuseProgress(profile.code, inter.target.id, rate * dt);
       else net.send({ type: 'FUSE_PROGRESS', fuseId: inter.target.id, amount: rate * dt });
     } else if (holdProgress >= 1) {
       holdProgress = 0;
       isHoldingE = false;
       if (inter.type === 'self_revive') {
-        if (isHost) hostHandleSelfRevive(profile.code);
+        if (isSimHost) hostHandleSelfRevive(profile.code);
         else net.send({ type: 'SELF_REVIVE' });
       } else if (inter.type === 'revive') {
-        if (isHost) hostHandleRevive(profile.code, inter.target.code);
+        if (isSimHost) hostHandleRevive(profile.code, inter.target.code);
         else net.send({ type: 'REVIVE_PLAYER', targetCode: inter.target.code });
       }
     }
@@ -3109,14 +3689,34 @@ function animate(now) {
     if (holdWrap) holdWrap.style.display = 'none';
   }
 
-  // Smooth remote players & animatronics interpolation + Giant Zio Benni stomps!
+  // Smooth remote players & animatronics interpolation + walking animation + Giant Zio Benni stomps!
   const lerpK = 1 - Math.exp(-14 * dt);
   for (const rm of Object.values(engine.remoteMeshes)) {
+    const oldX = rm.position.x;
+    const oldZ = rm.position.z;
     rm.position.x += ((rm.userData.targetX ?? rm.position.x) - rm.position.x) * lerpK;
     rm.position.z += ((rm.userData.targetZ ?? rm.position.z) - rm.position.z) * lerpK;
-    rm.rotation.y = rm.userData.targetYaw ?? rm.rotation.y;
+    // buildBlenderGuard faces +Z while FPS camera yaw faces -Z, so add Math.PI to align body & flashlight
+    rm.rotation.y = Math.PI + (rm.userData.targetYaw ?? 0);
     rm.position.y = rm.userData.downed ? -0.95 : rm.userData.crouching ? -0.45 : 0;
     rm.rotation.x = rm.userData.downed ? -1.15 : 0;
+
+    // Animated limb stride when teammate moves!
+    const moveSpd = Math.hypot(rm.position.x - oldX, rm.position.z - oldZ) / Math.max(0.001, dt);
+    const u = rm.userData;
+    if (u && u.legL?.hipPivot && u.legR?.hipPivot) {
+      if (!u.downed && moveSpd > 0.25) {
+        u.walkPhase = (u.walkPhase || 0) + dt * Math.min(14, 4 + moveSpd * 1.4);
+        const s = Math.sin(u.walkPhase) * Math.min(0.68, moveSpd * 0.12);
+        u.legL.hipPivot.rotation.x = s;
+        u.legR.hipPivot.rotation.x = -s;
+        if (u.armL?.shoulderPivot) u.armL.shoulderPivot.rotation.x = -s * 0.65;
+      } else {
+        u.legL.hipPivot.rotation.x *= 0.82;
+        u.legR.hipPivot.rotation.x *= 0.82;
+        if (u.armL?.shoulderPivot) u.armL.shoulderPivot.rotation.x *= 0.82;
+      }
+    }
   }
 
   let closestDist = 999;
@@ -3140,14 +3740,16 @@ function animate(now) {
           ko: !!ent.ko,
           trapped: ent.mode === 'TRAPPED',
           lured: ent.mode === 'LURED',
+          frozen: !!ent.frozen || ent.mode === 'FROZEN',
         });
       }
-      const stride = ent.ko || ent.stunned ? 0 : Math.sin(now * (ent.mode === 'CHASE' ? 0.014 : 0.008));
+      const immobilized = ent.ko || ent.stunned || ent.frozen || ent.mode === 'FROZEN';
+      const stride = immobilized ? 0 : Math.sin(now * (ent.mode === 'CHASE' ? 0.014 : 0.008));
       if (u.legL?.hip) u.legL.hip.rotation.x = stride * 0.55;
       if (u.legR?.hip) u.legR.hip.rotation.x = -stride * 0.55;
       if (u.armL?.shoulder) u.armL.shoulder.rotation.x = ent.mode === 'CHASE' ? -1.15 + stride * 0.25 : -stride * 0.35;
       if (u.armR?.shoulder) u.armR.shoulder.rotation.x = ent.mode === 'CHASE' ? -1.15 - stride * 0.25 : stride * 0.35;
-      if (u.jawGroup) u.jawGroup.rotation.x = ent.mode === 'CHASE' ? 0.22 + Math.abs(Math.sin(now * 0.018)) * 0.28 : 0.04;
+      if (u.jawGroup) u.jawGroup.rotation.x = ent.mode === 'CHASE' && !immobilized ? 0.22 + Math.abs(Math.sin(now * 0.018)) * 0.28 : 0.04;
     }
 
     const d = Math.hypot(ent.x - localPlayer.x, ent.z - localPlayer.z);
@@ -3155,7 +3757,7 @@ function animate(now) {
     if (ent.mode === 'CHASE' && d < 22) maxChase = Math.max(maxChase, 1 - d / 22);
 
     // Giant Zio Benni heavy stomps & screen shake!
-    if (ent.id === 'ziobenni' && !ent.ko && !ent.stunned && d < 18 && now - lastStompAt > 680) {
+    if (ent.id === 'ziobenni' && !ent.ko && !ent.stunned && !ent.frozen && d < 18 && now - lastStompAt > 680) {
       lastStompAt = now;
       const intensity = Math.max(0.15, 1 - d / 18);
       playGiantStomp(intensity);
@@ -3284,10 +3886,13 @@ function animate(now) {
     allFusesFixed,
   });
 
-  // Minimap (Pure Fog-of-War, ZERO Animatronics! Throttled for smooth FPS on low-end PCs)
+  // Minimap (Pure Fog-of-War + Color-Coded Teammates + Tactical Pings, ZERO Animatronics!)
   const mmInterval = engine.qualityLevel === 'low' ? 140 : 75;
   if (!animate._lastMm || now - animate._lastMm >= mmInterval) {
     animate._lastMm = now;
+    if (activePings.length > 0) {
+      activePings = activePings.filter((pg) => now - pg.createdAt < 8600);
+    }
     minimap.render({
       now,
       localPlayer,
@@ -3300,13 +3905,16 @@ function animate(now) {
       medkits: gameMedkits,
       traps: gameTraps,
       decoys: gameDecoys,
-      pings: [],
+      pings: activePings,
     });
   }
 
-  // Live CCTV feed (Zero-Freeze direct WebGL pass — skips player camera render while CCTV is open!)
+  // Through-Wall Teammate Nameplates (color dot + name + HP + distance)
+  updateTeammateMarkers();
+
+  // Live CCTV feed (Zero-Freeze direct WebGL pass with pre-compiled NV light — skips player camera render while CCTV is open!)
   if (tabletOpen && cctv) {
-    cctv.renderLiveFeed(engine.renderer, engine.scene, now, danger > 0.65);
+    cctv.renderLiveFeed(engine.renderer, engine.scene, now, danger > 0.65, engine.cctvNvLight);
   } else {
     engine.render();
   }
@@ -3365,8 +3973,7 @@ function initInputsAndUI() {
         clearedNights: profile.clearedNights,
       });
       screen = 'lobby';
-      $('lobby-ui').style.display = 'flex';
-      $('bottom-center-lobby').style.display = 'flex';
+      setLobbyNavTab('lobby');
       renderLobbyState();
     } else {
       enterLobby();
@@ -3437,23 +4044,120 @@ function initInputsAndUI() {
   };
   $('mute-btn').onclick = () => {
     toggleMute();
-    $('mute-btn').textContent = getMuted() ? '🔇 Muto' : '🔊 Audio';
+    $('mute-btn').textContent = getMuted() ? '🔇 Audio OFF' : '🔊 Audio ON';
   };
 
+  // Fortnite-Style Top Navigation Slider (LOBBY | ARMADIETTO | ARSENALE | LIVREE)
+  ['lobby', 'locker', 'arsenal', 'liveries'].forEach((tab) => {
+    const btn = $(`nav-tab-${tab}`);
+    if (btn) {
+      btn.onclick = () => {
+        if (screen !== 'lobby') return;
+        playTone(580, 0.05, 'sine', 0.08);
+        setLobbyNavTab(tab);
+      };
+    }
+  });
+  if ($('quick-edit-arsenal-btn')) {
+    $('quick-edit-arsenal-btn').onclick = () => setLobbyNavTab('arsenal');
+  }
+
   // 3D Locker Panel ("Armadietto")
-  $('open-locker-btn').onclick = () => setLockerPanelOpen(!lockerOpen);
-  $('close-locker-btn').onclick = () => setLockerPanelOpen(false);
+  if ($('open-locker-btn')) $('open-locker-btn').onclick = () => setLobbyNavTab(lockerOpen ? 'lobby' : 'locker');
+  if ($('close-locker-btn')) $('close-locker-btn').onclick = () => setLobbyNavTab('lobby');
   const doneLocker = $('locker-done-btn');
   if (doneLocker) {
     doneLocker.onclick = () => {
-      setLockerPanelOpen(false);
+      setLobbyNavTab('lobby');
       showToast('🎨 Skin e accessori salvati!', '#4ade80');
     };
   }
-  $('locker-rot-slider').oninput = (e) => {
-    lockerAngle = (parseFloat(e.target.value) || 0) / 100;
-    if (engine) engine.setLockerPreview(lockerOpen, lockerAngle);
-  };
+  if ($('locker-rot-slider')) {
+    $('locker-rot-slider').oninput = (e) => {
+      lockerAngle = (parseFloat(e.target.value) || 0) / 100;
+      if (engine) engine.setLobbyViewMode('locker', lockerAngle);
+    };
+  }
+
+  // Arsenal 3-Preset Editor ("Arsenale")
+  if ($('arsenal-preset-name')) {
+    $('arsenal-preset-name').addEventListener('input', (e) => {
+      const p = getActivePreset();
+      p.name = String(e.target.value || '').slice(0, 16) || `Preset ${profile.activePresetIdx + 1}`;
+      saveProfile();
+      // Update active preset tab label live without losing input focus
+      const tabs = $('arsenal-preset-tabs')?.querySelectorAll('.preset-slot-btn');
+      if (tabs && tabs[profile.activePresetIdx]) {
+        tabs[profile.activePresetIdx].textContent = `${profile.activePresetIdx + 1}. ${p.name}`;
+      }
+    });
+  }
+  if ($('close-arsenal-btn')) {
+    $('close-arsenal-btn').onclick = () => {
+      saveProfile();
+      setLobbyNavTab('lobby');
+      showToast(`⚔️ Preset "${getActivePreset().name}" salvato e pronto per la partita!`, '#4ade80');
+    };
+  }
+
+  // Weapon Liveries 3D Studio ("Livree")
+  if ($('close-liveries-btn')) $('close-liveries-btn').onclick = () => setLobbyNavTab('lobby');
+  if ($('liveries-done-btn')) {
+    $('liveries-done-btn').onclick = () => {
+      saveProfile();
+      setLobbyNavTab('lobby');
+      showToast('✨ Livree salvate e applicate al tuo Arsenale!', '#4ade80');
+    };
+  }
+  if ($('livery-apply-all-btn')) {
+    $('livery-apply-all-btn').onclick = () => {
+      const chosen = profile.liveries[activeLiverySlot] || 'default';
+      profile.liveries = { weapon1: chosen, weapon2: chosen, utility: chosen, item: chosen };
+      saveProfile();
+      playTone(760, 0.08, 'triangle', 0.12);
+      refreshLiveriesUI();
+      refreshLobbyPresetSummary();
+      const spec = WEAPON_LIVERIES.find((l) => l.id === chosen);
+      showToast(`✨ Livrea "${spec ? spec.name : chosen}" applicata a tutti e 4 gli slot!`, '#f5c518');
+    };
+  }
+
+  // 3D Lobby Emote Bar
+  renderEmoteBar($('lobby-emote-bar'), (emoteId) => {
+    if (screen !== 'lobby') return;
+    engine?.triggerLobbyEmote(profile.code, emoteId);
+    net?.send({ type: 'LOBBY_EMOTE', emoteId });
+    playTone(680, 0.06, 'sine', 0.09);
+  });
+
+  // Unified Fortnite-Style Option Drawer ([P] in BOTH Lobby & In-Game!)
+  if ($('open-option-drawer-btn')) {
+    $('open-option-drawer-btn').onclick = () => setOptionDrawerOpen(!optionDrawerOpen);
+  }
+  if ($('close-option-drawer-btn')) {
+    $('close-option-drawer-btn').onclick = () => setOptionDrawerOpen(false);
+  }
+  if ($('option-drawer-backdrop')) {
+    $('option-drawer-backdrop').onclick = () => setOptionDrawerOpen(false);
+  }
+  if ($('drawer-tab-social')) {
+    $('drawer-tab-social').onclick = () => setOptionDrawerMode('social');
+  }
+  if ($('drawer-tab-menu')) {
+    $('drawer-tab-menu').onclick = () => setOptionDrawerMode('menu');
+  }
+  if ($('drawer-leave-squad-btn')) {
+    $('drawer-leave-squad-btn').onclick = () => {
+      setOptionDrawerOpen(false);
+      if (screen === 'game') {
+        stopHostSimulationLoops();
+        isSimHost = false;
+        hostState = null;
+        returnToLobbyUI();
+      }
+      net?.send({ type: 'LEAVE_ROOM' });
+    };
+  }
 
   // Social Tabs: Amici / Richieste / Inviti / Online / Stanze
   const switchTab = (tab) => {
@@ -3597,47 +4301,24 @@ function initInputsAndUI() {
     });
   }
 
-  // Fortnite-Style In-Game Pause/Settings Menu ([P] key & HUD button)
+  // Fortnite-Style In-Game Option Drawer & CCTV HUD buttons
   const openIgBtn = $('open-ingame-menu-btn');
-  if (openIgBtn) openIgBtn.onclick = () => setIngameMenuOpen(!ingameMenuOpen);
+  if (openIgBtn) openIgBtn.onclick = () => setOptionDrawerOpen(!optionDrawerOpen);
+  const openCctvHudBtn = $('open-cctv-hud-btn');
+  if (openCctvHudBtn) {
+    openCctvHudBtn.onclick = () => {
+      if (screen !== 'game' || !localPlayer.alive || localPlayer.downed || inLocker) return;
+      tabletOpen = !tabletOpen;
+      $('tablet-overlay').style.display = tabletOpen ? 'flex' : 'none';
+      if (tabletOpen) document.exitPointerLock?.();
+      else safeRequestPointerLock();
+    };
+  }
   const igResumeBtn = $('ig-resume-btn');
-  if (igResumeBtn) igResumeBtn.onclick = () => setIngameMenuOpen(false);
-  const igMuteBtn = $('ig-mute-btn');
-  if (igMuteBtn) {
-    igMuteBtn.onclick = () => {
-      toggleMute();
-      const muted = getMuted();
-      $('mute-btn').textContent = muted ? '🔇 Muto' : '🔊 Audio';
-      igMuteBtn.textContent = muted ? '🔇 Audio OFF' : '🔊 Audio ON';
-    };
-  }
-  const igQualitySel = $('ig-quality-select');
-  if (igQualitySel) {
-    igQualitySel.onchange = (e) => {
-      profile.quality = e.target.value;
-      saveProfile();
-      $('quality-select').value = profile.quality;
-      engine?.setQuality(profile.quality);
-      showToast(`Grafica aggiornata: ${profile.quality.toUpperCase()}`, '#38bdf8');
-    };
-  }
-  const igFsBtn = $('ig-fullscreen-btn');
-  if (igFsBtn) {
-    igFsBtn.onclick = () => {
-      if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
-      else document.exitFullscreen?.().catch(() => {});
-    };
-  }
+  if (igResumeBtn) igResumeBtn.onclick = () => setOptionDrawerOpen(false);
   const igLeaveBtn = $('ig-leave-lobby-btn');
   if (igLeaveBtn) {
-    igLeaveBtn.onclick = () => {
-      net?.send({ type: 'LEAVE_MATCH_TO_LOBBY' });
-      returnToLobbyUI();
-      showToast(
-        isHost ? 'Partita conclusa: tornato in Lobby.' : 'Tornato in Lobby! I compagni restano in partita: puoi osservarli.',
-        '#38bdf8'
-      );
-    };
+    igLeaveBtn.onclick = () => leaveMatchIndividually();
   }
   const spectateMatchBtn = $('spectate-match-btn');
   if (spectateMatchBtn) {
@@ -3748,7 +4429,14 @@ function initInputsAndUI() {
 
   window.addEventListener('mousedown', (e) => {
     if (screen !== 'game' || tabletOpen || ingameMenuOpen) return;
-    if (e.target.closest('button') || e.target.closest('.hotbar-cube') || e.target.closest('#open-ingame-menu-btn')) return;
+    if (
+      e.target.closest('button') ||
+      e.target.closest('.hotbar-cube') ||
+      e.target.closest('#open-ingame-menu-btn') ||
+      e.target.closest('#open-cctv-hud-btn') ||
+      e.target.closest('#option-drawer')
+    )
+      return;
     if (!pointerLocked) {
       safeRequestPointerLock();
       return;
@@ -3779,14 +4467,18 @@ function initInputsAndUI() {
       skipLoadingNow = true;
       return;
     }
-    if (screen !== 'game') return;
 
-    // [P] opens / closes Fortnite-style Pause/Settings Menu (safe from browser ESC hijack!)
-    if (e.code === 'KeyP') {
+    // [P] opens / closes unified Fortnite-style Option Drawer in BOTH Lobby AND In-Game!
+    if (e.code === 'KeyP' && (screen === 'lobby' || screen === 'game')) {
       e.preventDefault();
-      setIngameMenuOpen(!ingameMenuOpen);
+      setOptionDrawerOpen(!optionDrawerOpen);
       return;
     }
+    if (e.code === 'Escape' && optionDrawerOpen && screen === 'lobby') {
+      setOptionDrawerOpen(false);
+      return;
+    }
+    if (screen !== 'game') return;
     if (ingameMenuOpen) return;
 
     if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4') {
@@ -3794,6 +4486,11 @@ function initInputsAndUI() {
       if (idx < activeLoadout.length) {
         activeSlot = idx;
         refreshHotbar(performance.now());
+      }
+    } else if (e.code === 'KeyI') {
+      if (localPlayer.alive && !localPlayer.downed && !inLocker && !tabletOpen) {
+        engine?.triggerWeaponInspect();
+        playTone(690, 0.05, 'triangle', 0.07);
       }
     } else if (e.code === 'KeyF') {
       if (localPlayer.battery > 0 && !inLocker) {
@@ -3823,8 +4520,6 @@ function initInputsAndUI() {
       $('tablet-overlay').style.display = tabletOpen ? 'flex' : 'none';
       if (tabletOpen) document.exitPointerLock?.();
       else safeRequestPointerLock();
-    } else if (e.code === 'KeyN') {
-      minimap?.toggleExpand();
     } else if (e.code === 'KeyV') {
       triggerPing();
     } else if (e.code === 'Space' && !localPlayer.alive) {
@@ -3841,10 +4536,11 @@ function initInputsAndUI() {
 function triggerCCTVLure() {
   const cam = cctv?.getActiveCamera();
   if (!cam) return;
-  if (isHost && hostState) {
-    const lured = applySoundLure(hostState.entities, cam.x, cam.z, 54, 9.5, hostState.doors);
+  if (isSimHost && hostState) {
+    const luredRes = applySoundLure(hostState.entities, cam.x, cam.z, 54, 9.5, hostState.doors);
+    const luredCount = luredRes?.luredIds?.length || 0;
     hostState.decoys.push({ x: cam.x, z: cam.z, born: performance.now() });
-    hostEmitEvent(`🔊 Sirena CCTV su ${cam.name}! (${lured} prof attirati)`, '#38bdf8');
+    hostEmitEvent(`🔊 Sirena CCTV su ${cam.name}! (${luredCount} prof attirati)`, '#38bdf8');
     hostSyncWorld();
   } else {
     net.send({ type: 'CCTV_LURE', x: cam.x, z: cam.z });
@@ -3857,9 +4553,30 @@ function triggerPing() {
   if (now < pingCooldownUntil || !localPlayer.alive) return;
   pingCooldownUntil = now + 4000;
   playTone(980, 0.08, 'sine', 0.14);
+  const meRec = clientPlayers[profile.code] || lobbyMembers.find((m) => m.code === profile.code);
+  const sqCol = getSquadColorHex(meRec || { code: profile.code });
+  activePings.push({
+    x: localPlayer.x,
+    z: localPlayer.z,
+    color: sqCol,
+    label: profile.name,
+    createdAt: now,
+  });
+  if (activePings.length > 12) activePings.shift();
   engine?.spawnPingBeacon(localPlayer.x, localPlayer.z, profile.name);
-  if (!isHost) net.send({ type: 'PING_MARKER', x: localPlayer.x, z: localPlayer.z });
-  else hostEmitEvent(`📍 ${profile.name} ha segnalato un punto sulla mappa!`, '#38bdf8');
+  if (!isSimHost) {
+    net.send({ type: 'PING_MARKER', x: localPlayer.x, z: localPlayer.z });
+  } else {
+    net.send({
+      type: 'PING_BROADCAST',
+      code: profile.code,
+      name: profile.name,
+      x: localPlayer.x,
+      z: localPlayer.z,
+      color: sqCol,
+    });
+    hostEmitEvent(`📍 ${profile.name} ha segnalato un punto sulla minimappa!`, sqCol);
+  }
 }
 
 function cycleSpectatorTarget() {
@@ -3874,8 +4591,7 @@ function cycleSpectatorTarget() {
 // =========================================================
 function enterLobby() {
   screen = 'lobby';
-  $('lobby-ui').style.display = 'flex';
-  $('bottom-center-lobby').style.display = 'flex';
+  setLobbyNavTab('lobby');
   refreshSkinAndLockerUI();
   renderSocialUI();
 
@@ -3885,11 +4601,14 @@ function enterLobby() {
       onConnectionChange: (connected, rtt, label) => {
         const st = $('net-status');
         const pb = $('ping-badge');
+        const np = $('nav-ping-chip');
         if (st) {
           st.textContent = connected ? `● ${label || 'Online'}` : '● Riconnessione...';
           st.style.color = connected ? '#4ade80' : '#f59e0b';
         }
-        if (pb) pb.textContent = connected && rtt != null ? `${rtt} ms` : '-- ms';
+        const pingTxt = connected && rtt != null ? `${rtt} ms` : '-- ms';
+        if (pb) pb.textContent = pingTxt;
+        if (np) np.textContent = pingTxt;
       },
     });
     net.connect({
@@ -3903,16 +4622,16 @@ function enterLobby() {
 
     // Periodic social + active directory sync (friends online status, requests, invites, online/rooms)
     setInterval(() => {
-      if (screen === 'lobby' && net && net.connected) {
+      if ((screen === 'lobby' || optionDrawerOpen) && net && net.connected) {
         net.send({ type: 'REQUEST_SOCIAL_SYNC' });
         if (activeSocialTab === 'online') net.send({ type: 'LIST_ONLINE' });
         if (activeSocialTab === 'rooms') net.send({ type: 'LIST_ROOMS' });
       }
     }, 6500);
 
-    // Client position sender (adaptive 16-20 Hz)
+    // Client position sender (adaptive 16-20 Hz; stops only when local player is authoritative SimHost)
     clientMoveTimer = createUnthrottledTicker(() => {
-      if (screen !== 'game' || isHost || !net) return;
+      if (screen !== 'game' || isSimHost || !net) return;
       net.send({
         type: 'PLAYER_MOVE',
         x: Math.round(localPlayer.x * 100) / 100,
@@ -3937,7 +4656,7 @@ async function boot() {
 
   // Right-click on any 3D lobby avatar opens the friend/host context menu!
   engine.renderer.domElement.addEventListener('contextmenu', (e) => {
-    if (screen !== 'lobby' || lockerOpen) return;
+    if (screen !== 'lobby' || lobbyNavTab !== 'lobby') return;
     e.preventDefault();
     const picked = engine.pickLobbyAvatarAt(e.clientX, e.clientY);
     if (picked && picked.code && picked.code !== profile.code) {

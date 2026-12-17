@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COSMETIC_COLORS, ENTITIES, SKINS, TILE_SIZE, isVentNorthSouth } from './config.js';
+import { COSMETIC_COLORS, ENTITIES, SKINS, TILE_SIZE, WEAPON_LIVERIES, isVentNorthSouth } from './config.js';
 
 export function makeTextSprite(text, color = '#ffffff') {
   const canvas = document.createElement('canvas');
@@ -48,7 +48,8 @@ export function buildBlenderGuard(
   isHostMember,
   skinId = 'guard',
   showLabel = true,
-  custom = null
+  custom = null,
+  squadColorHex = null
 ) {
   const sk = SKINS.find((s) => s.id === skinId) || SKINS[0];
   const cust = custom && typeof custom === 'object' ? custom : {};
@@ -156,7 +157,56 @@ export function buildBlenderGuard(
   const badge = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.054, 0.024, 8), goldMat);
   badge.rotation.x = Math.PI / 2;
   badge.position.set(0.13, 0.41, 0.185);
-  torsoGroup.add(chest, vestPlate, vestBack, strapL, strapR, scL, scR, padL, padR, badge);
+  // Tactical collar + chest rig pouches + squad color LED insignia
+  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.022, 8, 16), vestMat);
+  collar.rotation.x = Math.PI / 2;
+  collar.position.set(0, 0.555, 0);
+  const magPouchL = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.095, 0.038), darkMat);
+  magPouchL.position.set(-0.085, 0.23, 0.19);
+  const magPouchM = magPouchL.clone();
+  magPouchM.position.x = 0;
+  const magPouchR = magPouchL.clone();
+  magPouchR.position.x = 0.085;
+  torsoGroup.add(chest, vestPlate, vestBack, strapL, strapR, scL, scR, padL, padR, badge, collar, magPouchL, magPouchM, magPouchR);
+
+  // Skin-specific high-detail visual accents
+  if (sk.id === 'medic') {
+    const crossMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const cH = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.032, 0.018), crossMat);
+    cH.position.set(-0.09, 0.41, 0.186);
+    const cV = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.11, 0.018), crossMat);
+    cV.position.set(-0.09, 0.41, 0.186);
+    torsoGroup.add(cH, cV);
+  } else if (sk.id === 'cyborg' || sk.id === 'tech') {
+    const coreCol = sk.id === 'cyborg' ? 0x22d3ee : 0x38bdf8;
+    const coreMat = new THREE.MeshBasicMaterial({ color: coreCol });
+    const chestCore = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.02, 12), coreMat);
+    chestCore.rotation.x = Math.PI / 2;
+    chestCore.position.set(0, 0.36, 0.186);
+    torsoGroup.add(chestCore);
+  } else if (sk.id === 'swat') {
+    const stripeMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.3, metalness: 0.4 });
+    const tag = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.045, 0.015), stripeMat);
+    tag.position.set(0, 0.42, -0.185);
+    torsoGroup.add(tag);
+  }
+
+  // Subtle squad color shoulder light + base ring so teammates match HUD & Minimap dots instantly
+  if (squadColorHex) {
+    const sqMat = new THREE.MeshBasicMaterial({ color: squadColorHex });
+    const shLightL = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.055, 0.11), sqMat);
+    shLightL.position.set(-0.34, 0.51, 0);
+    const shLightR = shLightL.clone();
+    shLightR.position.x = 0.34;
+    torsoGroup.add(shLightL, shLightR);
+    const baseRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.46, 0.54, 24),
+      new THREE.MeshBasicMaterial({ color: squadColorHex, transparent: true, opacity: 0.55, side: THREE.DoubleSide })
+    );
+    baseRing.rotation.x = -Math.PI / 2;
+    baseRing.position.y = 0.02;
+    root.add(baseRing);
+  }
 
   const headGroup = new THREE.Group();
   headGroup.position.y = 0.58;
@@ -1223,6 +1273,25 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
   trapCage.visible = false;
   root.add(trapCage);
 
+  // Cryo-frost cage ring (shown when frozen by Fire Extinguisher!)
+  const frostCage = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.78, 0),
+    new THREE.MeshStandardMaterial({
+      color: 0xa5f3fc,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.65,
+      transparent: true,
+      opacity: 0.34,
+      roughness: 0.15,
+      metalness: 0.25,
+      wireframe: false,
+    })
+  );
+  frostCage.scale.set(0.92, 1.55, 0.92);
+  frostCage.position.y = 1.15;
+  frostCage.visible = false;
+  root.add(frostCage);
+
   if (isJumpscare) {
     // Guarantee jumpscare rig renders in front of walls and never clips!
     root.traverse((obj) => {
@@ -1253,13 +1322,16 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
   const bodyScale = isJumpscare ? (entityId === 'ziobenni' ? 1.15 : 1.0) : (spec.scale || 1.0);
   root.scale.setScalar(bodyScale);
 
-  const setCombatState = ({ chasing = false, hitFlash = 0, ko = false, trapped = false, lured = false } = {}) => {
+  const setCombatState = ({ chasing = false, hitFlash = 0, ko = false, trapped = false, frozen = false, lured = false } = {}) => {
     if (entityId !== 'diva') {
-      eyeGlintMat.opacity = ko ? 0.0 : chasing ? 0.92 : lured ? 0.55 : 0.18;
+      eyeGlintMat.opacity = ko ? 0.0 : frozen ? 0.35 : chasing ? 0.92 : lured ? 0.55 : 0.18;
     }
     if (hitFlash > 0.02) {
       shirtMat.emissive.setHex(0xff2222);
       shirtMat.emissiveIntensity = hitFlash * 1.1;
+    } else if (frozen) {
+      shirtMat.emissive.setHex(0x67e8f9);
+      shirtMat.emissiveIntensity = 0.78;
     } else if (trapped) {
       shirtMat.emissive.setHex(0x38bdf8);
       shirtMat.emissiveIntensity = 0.55;
@@ -1268,7 +1340,8 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
       shirtMat.emissiveIntensity = 0;
     }
     trapCage.visible = !!trapped;
-    coreMat.emissiveIntensity = ko ? 0.05 : chasing ? 1.8 : 0.85;
+    frostCage.visible = !!frozen;
+    coreMat.emissiveIntensity = ko ? 0.05 : frozen ? 0.25 : chasing ? 1.8 : 0.85;
   };
 
   root.userData = {
@@ -1284,6 +1357,7 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     aura,
     faceMat,
     trapCage,
+    frostCage,
     bodyScale,
     setEyesOpen,
     setCombatState,
@@ -3077,4 +3151,101 @@ export function createExplosionMesh(x, z, color = 0xff6b00) {
   g.userData = { dome, domeMat, ring, ringMat };
   return g;
 }
+
+// =========================================================
+// SISTEMA LIVREE ARMI PBR (Con Cache Materiali & Animazioni)
+// =========================================================
+const LIVERY_MAT_CACHE = new Map();
+
+export function getLiveryMaterial(liveryId, TEX) {
+  if (!liveryId || liveryId === 'default') return null;
+  if (LIVERY_MAT_CACHE.has(liveryId)) return LIVERY_MAT_CACHE.get(liveryId);
+  const spec = WEAPON_LIVERIES.find((l) => l.id === liveryId);
+  if (!spec || spec.id === 'default') return null;
+
+  const tex = TEX && TEX.liveries ? TEX.liveries[spec.pattern] || null : null;
+  const mat = new THREE.MeshStandardMaterial({
+    color: tex ? 0xffffff : spec.baseColor,
+    map: tex,
+    metalness: spec.metalness ?? 0.5,
+    roughness: spec.roughness ?? 0.35,
+    emissive: new THREE.Color(spec.emissive || 0x000000),
+    emissiveMap: spec.animated || spec.category === 'neon' ? tex : null,
+    emissiveIntensity: spec.emissiveIntensity || 0,
+  });
+  mat.userData = {
+    liveryId: spec.id,
+    animated: !!spec.animated,
+    baseEmissiveIntensity: spec.emissiveIntensity || 0,
+    pattern: spec.pattern,
+  };
+  LIVERY_MAT_CACHE.set(liveryId, mat);
+  return mat;
+}
+
+export function updateAnimatedLiveryMaterials(dt, now) {
+  for (const mat of LIVERY_MAT_CACHE.values()) {
+    if (!mat.userData || !mat.userData.animated) continue;
+    const pat = mat.userData.pattern;
+    if (mat.map) {
+      if (pat === 'anim_magma') {
+        mat.map.offset.x = (mat.map.offset.x + dt * 0.16) % 1;
+        mat.map.offset.y = (mat.map.offset.y + dt * 0.08) % 1;
+      } else if (pat === 'anim_circuit') {
+        mat.map.offset.x = (mat.map.offset.x + dt * 0.28) % 1;
+      } else if (pat === 'anim_holo') {
+        mat.map.offset.x = (mat.map.offset.x + dt * 0.22) % 1;
+        mat.map.offset.y = (mat.map.offset.y - dt * 0.14 + 1) % 1;
+      } else {
+        mat.map.offset.y = (mat.map.offset.y + dt * 0.42) % 1;
+      }
+    }
+    const baseI = mat.userData.baseEmissiveIntensity || 0.7;
+    mat.emissiveIntensity = baseI * (0.78 + Math.sin(now * 0.0055) * 0.28);
+  }
+}
+
+export function applyLiveryToViewmodel(vmObj, liveryId, TEX) {
+  const group = vmObj && vmObj.group ? vmObj.group : vmObj;
+  if (!group) return;
+  const livMat = getLiveryMaterial(liveryId, TEX);
+  const skipSet = new Set();
+  if (vmObj && vmObj.muzzleFlash) skipSet.add(vmObj.muzzleFlash);
+  if (vmObj && vmObj.led) skipSet.add(vmObj.led);
+
+  group.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    if (skipSet.has(obj)) return;
+    if (!obj.userData._origMat) obj.userData._origMat = obj.material;
+    const orig = obj.userData._origMat;
+    // Preserve translucent muzzle flashes, glowing LEDs, and optic dots
+    if (orig.isMeshBasicMaterial && (orig.transparent || orig.blending === THREE.AdditiveBlending)) return;
+    if (!livMat) {
+      obj.material = orig;
+    } else if (!orig.isMeshBasicMaterial) {
+      obj.material = livMat;
+    }
+  });
+}
+
+export function createWeaponViewmodelById(id) {
+  if (id === 'shotgun') return createShotgunViewmodel();
+  if (id === 'double_barrel') return createDoubleBarrelViewmodel();
+  if (id === 'auto_shotgun') return createAutoShotgunViewmodel();
+  if (id === 'rpg') return createRPGViewmodel();
+  if (id === 'smg') return createSMGViewmodel();
+  if (id === 'bow') return createBowViewmodel();
+  if (id === 'dagger') return createDaggerViewmodel();
+  if (id === 'knuckles') return createKnucklesViewmodel();
+  if (id === 'bat') return createBatViewmodel();
+  if (id === 'crowbar') return createCrowbarViewmodel();
+  if (id === 'taser') return createTaserViewmodel();
+  if (id === 'flashbang') return createFlashbangViewmodel();
+  if (id === 'trap') return createTrapViewmodel();
+  if (id === 'emp') return createEMPViewmodel();
+  if (id === 'decoy') return createDecoyViewmodel();
+  if (id === 'flashlight') return createFlashlightViewmodel();
+  return createConsumableViewmodel(id);
+}
+
 
