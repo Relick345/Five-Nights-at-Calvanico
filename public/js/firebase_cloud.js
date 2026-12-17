@@ -158,6 +158,23 @@ export async function getCurrentFirebaseIdToken(forceRefresh = false) {
   }
 }
 
+async function fetchFirebaseConfigJson() {
+  const candidates = ['./firebase-applet-config.json', '/firebase-applet-config.json'];
+  for (const url of candidates) {
+    try {
+      const res = await fetch(url, { cache: 'no-cache' });
+      if (!res.ok) continue;
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (ct && !ct.includes('json') && !ct.includes('text/plain')) continue;
+      const cfg = await res.json();
+      if (cfg && cfg.apiKey && cfg.projectId && cfg.firestoreDatabaseId) {
+        return cfg;
+      }
+    } catch {}
+  }
+  return null;
+}
+
 export async function initFirebaseCloud(onAuthChange) {
   if (initPromise) {
     const ready = await initPromise;
@@ -169,10 +186,11 @@ export async function initFirebaseCloud(onAuthChange) {
 
   initPromise = (async () => {
     try {
-      const res = await fetch('/firebase-applet-config.json', { cache: 'no-cache' });
-      if (!res.ok) return false;
-      const cfg = await res.json();
-      if (!cfg || !cfg.apiKey || !cfg.projectId || !cfg.firestoreDatabaseId) return false;
+      const cfg = await fetchFirebaseConfigJson();
+      if (!cfg) {
+        initPromise = null;
+        return false;
+      }
 
       app = getApps().length ? getApp() : initializeApp(cfg);
       auth = getAuth(app);
@@ -194,6 +212,7 @@ export async function initFirebaseCloud(onAuthChange) {
       }
       return true;
     } catch (err) {
+      initPromise = null;
       console.warn('[FirebaseCloud] Config unavailable, continuing with server auth:', err?.message || err);
       return false;
     }
@@ -207,7 +226,7 @@ export async function signInWithGoogleAccount() {
     await initFirebaseCloud();
   }
   if (!auth || !googleProvider) {
-    throw new Error('Accesso Google non disponibile su questo server.');
+    throw new Error('Configurazione Firebase Google non trovata su questo host.');
   }
   const cred = await signInWithPopup(auth, googleProvider);
   return cred.user;

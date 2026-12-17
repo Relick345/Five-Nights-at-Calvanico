@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css?v=20261217h" />
+  <link rel="stylesheet" href="./css/style.css?v=20261217i" />
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
@@ -23,12 +23,12 @@
         "./js/cctv.js": "./js/cctv.js?v=20261217f",
         "./js/config.js": "./js/config.js?v=20261217f",
         "./js/engine.js": "./js/engine.js?v=20261217f",
-        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261217h",
+        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261217i",
         "./js/game_state.js": "./js/game_state.js?v=20261217f",
         "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261217f",
         "./js/minimap.js": "./js/minimap.js?v=20261217f",
         "./js/models.js": "./js/models.js?v=20261217f",
-        "./js/network.js": "./js/network.js?v=20261217h",
+        "./js/network.js": "./js/network.js?v=20261217i",
         "./js/props_combat.js": "./js/props_combat.js?v=20261217f",
         "./js/racing_engine.js": "./js/racing_engine.js?v=20261217f",
         "./js/racing_mode.js": "./js/racing_mode.js?v=20261217f",
@@ -141,6 +141,20 @@
         <div class="auth-session-note">
           <span>🔓</span>
           <span>Sessione permanente: resti collegato automaticamente finché non clicchi Esci.</span>
+        </div>
+
+        <div class="auth-server-wrap">
+          <button type="button" id="auth-server-toggle-btn" class="auth-server-toggle">
+            🌐 Server Online (opzionale)
+          </button>
+          <div id="auth-server-panel" class="auth-server-panel" style="display:none;">
+            <label for="auth-server-url-input" class="auth-field-lbl">URL Server Node.js (lascia vuoto per Auto / Cloud P2P)</label>
+            <div class="auth-server-row">
+              <input type="url" id="auth-server-url-input" placeholder="https://tuo-server.run.app" maxlength="200" />
+              <button type="button" id="auth-server-save-btn" class="btn-dark" style="padding:7px 11px; font-size:0.74rem; white-space:nowrap;">Collega</button>
+            </div>
+            <div id="auth-server-msg" class="auth-server-msg"></div>
+          </div>
         </div>
       </div>
 
@@ -1115,6 +1129,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js?v=20261217h"></script>
+  <script type="module" src="./js/main.js?v=20261217i"></script>
 </body>
 </html>

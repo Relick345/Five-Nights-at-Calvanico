@@ -274,6 +274,46 @@ function readJsonBody(req, maxBytes = 8192) {
   });
 }
 
+function isAllowedCorsOrigin(req, origin) {
+  if (!origin || typeof origin !== 'string') return false;
+  try {
+    const parsed = new URL(origin);
+    const reqHost = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    if (reqHost && parsed.host.toLowerCase() === reqHost) return true;
+    const customAllow = String(process.env.ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    if (customAllow.length > 0) {
+      return customAllow.includes(parsed.origin.toLowerCase());
+    }
+    const h = parsed.hostname.toLowerCase();
+    if (parsed.protocol === 'https:' && (h.endsWith('.github.io') || h.endsWith('.run.app') || h.endsWith('.web.app') || h.endsWith('.firebaseapp.com'))) {
+      return true;
+    }
+    if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && (h === 'localhost' || h === '127.0.0.1')) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function applyApiCors(req, res) {
+  const origin = String(req?.headers?.origin || '').trim();
+  if (!origin || !isAllowedCorsOrigin(req, origin)) return false;
+  res.setHeader('Access-Control-Allow-Origin', origin);
+  res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Credentials', 'true');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+  return true;
+}
+
 function sendHttpJson(res, status, obj, extraHeaders = null) {
   const headers = {
     'Content-Type': 'application/json; charset=utf-8',
@@ -1103,6 +1143,15 @@ function createCalvanicoServer(options = {}) {
 
   const httpServer = http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+
+    if (reqUrl.pathname.startsWith('/api/') || reqUrl.pathname === '/firebase-applet-config.json') {
+      applyApiCors(req, res);
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+    }
 
     if (reqUrl.pathname === '/api/status' || reqUrl.pathname === '/api/health') {
       const address = httpServer.address();

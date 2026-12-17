@@ -1,4 +1,56 @@
 const PEER_PREFIX = 'fnac-calv-v3-';
+const SERVER_URL_STORAGE_KEY = 'fnac_online_server_url_v1';
+
+export function normalizeServerBaseUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  try {
+    const withProto = /^https?:\/\//i.test(s) ? s : `https://${s}`;
+    const u = new URL(withProto);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+    return `${u.protocol}//${u.host}`;
+  } catch {
+    return '';
+  }
+}
+
+export function getOnlineServerBaseUrl() {
+  try {
+    const q = new URLSearchParams(window.location.search).get('server');
+    if (q) {
+      const cleanQ = normalizeServerBaseUrl(q);
+      if (cleanQ) {
+        try { localStorage.setItem(SERVER_URL_STORAGE_KEY, cleanQ); } catch {}
+        return cleanQ;
+      }
+    }
+    const saved = localStorage.getItem(SERVER_URL_STORAGE_KEY);
+    if (saved) {
+      const cleanS = normalizeServerBaseUrl(saved);
+      if (cleanS) return cleanS;
+    }
+  } catch {}
+  return '';
+}
+
+export function setOnlineServerBaseUrl(raw) {
+  const clean = normalizeServerBaseUrl(raw);
+  try {
+    if (clean) localStorage.setItem(SERVER_URL_STORAGE_KEY, clean);
+    else localStorage.removeItem(SERVER_URL_STORAGE_KEY);
+  } catch {}
+  return clean;
+}
+
+export function buildApiUrl(pathname) {
+  const base = getOnlineServerBaseUrl();
+  const pathStr = pathname.startsWith('/') ? pathname : `/${pathname}`;
+  return base ? `${base}${pathStr}` : pathStr;
+}
+
+export function getApiCredentialsMode() {
+  return getOnlineServerBaseUrl() ? 'include' : 'same-origin';
+}
 
 function toPeerId(code) {
   const clean = String(code || 'PLAYER')
@@ -342,13 +394,20 @@ export class CalvanicoNetwork {
   }
 
   async _probeBackendServer() {
-    if (location.protocol === 'file:' || /\.github\.io$/i.test(location.hostname)) return false;
+    const customBase = getOnlineServerBaseUrl();
+    if (!customBase && (location.protocol === 'file:' || /\.github\.io$/i.test(location.hostname))) return false;
     try {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 2200);
-      const res = await fetch('/api/status', { cache: 'no-store', signal: ctrl.signal });
+      const timer = setTimeout(() => ctrl.abort(), 2500);
+      const res = await fetch(buildApiUrl('/api/status'), {
+        cache: 'no-store',
+        credentials: getApiCredentialsMode(),
+        signal: ctrl.signal,
+      });
       clearTimeout(timer);
       if (!res.ok) return false;
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (!ct.includes('json')) return false;
       const data = await res.json();
       return Boolean(data && data.ok);
     } catch {
@@ -373,8 +432,16 @@ export class CalvanicoNetwork {
       this.ws = null;
     }
 
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${proto}//${location.host}`;
+    const customBase = getOnlineServerBaseUrl();
+    let wsUrl = '';
+    if (customBase) {
+      const parsed = new URL(customBase);
+      const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+      wsUrl = `${wsProto}//${parsed.host}`;
+    } else {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      wsUrl = `${proto}//${location.host}`;
+    }
 
     let ws;
     try {

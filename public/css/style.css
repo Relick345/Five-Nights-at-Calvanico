@@ -5605,6 +5605,59 @@ button:active {
   background: linear-gradient(90deg, #0ea5e9, #38bdf8 65%, #e0f2fe);
 }
 
+.auth-server-wrap {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.auth-server-toggle {
+  background: transparent;
+  border: none;
+  color: #64748b;
+  font-size: 0.72rem;
+  cursor: pointer;
+  padding: 2px 6px;
+  text-decoration: underline dotted;
+  transition: color 0.15s ease;
+}
+
+.auth-server-toggle:hover {
+  color: #cbd5e1;
+}
+
+.auth-server-panel {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: rgba(2, 6, 23, 0.72);
+  border: 1px solid #1e293b;
+}
+
+.auth-server-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.auth-server-row input {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.78rem;
+  padding: 7px 9px;
+}
+
+.auth-server-msg {
+  font-size: 0.72rem;
+  color: #94a3b8;
+  line-height: 1.35;
+}
+
 
 
 

@@ -1831,11 +1831,30 @@ async function testPermanentSessionAndGoogleEmailLinking() {
 
         const afterLogout = await httpJson('GET', `${base}/api/auth/me`, null, { Cookie: emanueleCookie });
         assert.strictEqual(afterLogout.status, 401, 'Revoked session cookie must be rejected after explicit logout');
+
+        // PHASE 5: Verify scoped CORS (allows *.github.io, blocks untrusted origins) & public Firebase config file
+        const corsAllowed = await httpJson('OPTIONS', `${base}/api/auth/google`, null, {
+          Origin: 'https://calvanico.github.io',
+        });
+        assert.strictEqual(corsAllowed.status, 204);
+        assert.strictEqual(corsAllowed.headers['access-control-allow-origin'], 'https://calvanico.github.io');
+        assert.strictEqual(corsAllowed.headers['access-control-allow-credentials'], 'true');
+
+        const corsBlocked = await httpJson('OPTIONS', `${base}/api/auth/google`, null, {
+          Origin: 'https://evil-untrusted.example',
+        });
+        assert.strictEqual(corsBlocked.status, 204);
+        assert.strictEqual(corsBlocked.headers['access-control-allow-origin'], undefined);
+
+        const pubFbCfgPath = path.join(__dirname, '..', 'public', 'firebase-applet-config.json');
+        assert.ok(fs.existsSync(pubFbCfgPath), 'public/firebase-applet-config.json must exist for GitHub Pages Google login');
+        const pubFbCfg = JSON.parse(fs.readFileSync(pubFbCfgPath, 'utf8'));
+        assert.ok(pubFbCfg.apiKey && pubFbCfg.projectId && pubFbCfg.firestoreDatabaseId);
       } finally {
         await srv2.close();
       }
     }
-    console.log('✓ Never-expiring sessions across restarts, automatic Email↔Google linking, Google+Password signup, CSRF & logout revocation tests passed');
+    console.log('✓ Never-expiring sessions across restarts, automatic Email↔Google linking, Google+Password signup, CSRF, CORS & logout revocation tests passed');
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
   }

@@ -128,7 +128,14 @@ import {
   sanitizeLoadoutConfig,
 } from './lobby_ui.js';
 import { TacticalMinimap } from './minimap.js';
-import { CalvanicoNetwork, createUnthrottledTicker } from './network.js';
+import {
+  CalvanicoNetwork,
+  buildApiUrl,
+  createUnthrottledTicker,
+  getApiCredentialsMode,
+  getOnlineServerBaseUrl,
+  setOnlineServerBaseUrl,
+} from './network.js';
 import {
   hostPickupOrDropProp,
   hostProcessWeaponAction,
@@ -190,6 +197,173 @@ let lastServerProfileFingerprint = '';
 let cloudSocialState = { friends: [], incomingRequests: [], outgoingRequests: [] };
 let wsSocialState = { friends: [], incomingRequests: [], outgoingRequests: [], pendingInvites: [] };
 let periodicSyncInterval = null;
+
+// =========================================================
+// ONLINE API HELPER & STATIC-HOST (GITHUB PAGES) PBKDF2 VAULT FALLBACK
+// =========================================================
+const STATIC_VAULT_KEY = 'fnac_static_accounts_v1';
+const STATIC_ACTIVE_ACC_KEY = 'fnac_static_active_acc_v1';
+
+function isStaticGithubHostWithoutBackend() {
+  return !getOnlineServerBaseUrl() && (location.protocol === 'file:' || /\.github\.io$/i.test(location.hostname));
+}
+
+async function fetchAuthApi(pathname, options = {}) {
+  if (isStaticGithubHostWithoutBackend()) {
+    return { available: false, ok: false, status: 0, data: {} };
+  }
+  try {
+    const res = await fetch(buildApiUrl(pathname), {
+      credentials: getApiCredentialsMode(),
+      ...options,
+      headers: {
+        'X-Requested-With': 'FNC-Auth',
+        ...(options.headers || {}),
+      },
+    });
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    const isJsonApi = ct.includes('json') && res.status !== 404 && res.status !== 405;
+    if (!isJsonApi) {
+      return { available: false, ok: false, status: res.status, data: {} };
+    }
+    const data = await res.json().catch(() => ({}));
+    return { available: true, ok: res.ok, status: res.status, data };
+  } catch {
+    return { available: false, ok: false, status: 0, data: {} };
+  }
+}
+
+function normEmailClient(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s || s.length > 120) return '';
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s) ? s : '';
+}
+
+function bytesToHex(bytes) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function hexToBytes(hex) {
+  const out = new Uint8Array(Math.floor(hex.length / 2));
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+async function staticVaultHashPassword(password, saltHex = '') {
+  const saltBytes = saltHex ? hexToBytes(saltHex) : crypto.getRandomValues(new Uint8Array(16));
+  const enc = new TextEncoder();
+  const keyMat = await crypto.subtle.importKey('raw', enc.encode(String(password)), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: saltBytes, iterations: 100000, hash: 'SHA-256' },
+    keyMat,
+    256
+  );
+  return `${bytesToHex(saltBytes)}:${bytesToHex(new Uint8Array(bits))}`;
+}
+
+async function staticVaultVerifyPassword(password, stored) {
+  if (!stored || !stored.includes(':')) return false;
+  const [saltHex, expectedHex] = stored.split(':');
+  if (!saltHex || !expectedHex) return false;
+  const derived = await staticVaultHashPassword(password, saltHex);
+  const actualHex = derived.split(':')[1] || '';
+  if (actualHex.length !== expectedHex.length) return false;
+  let diff = 0;
+  for (let i = 0; i < actualHex.length; i++) {
+    diff |= actualHex.charCodeAt(i) ^ expectedHex.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function readStaticVault() {
+  try {
+    const raw = localStorage.getItem(STATIC_VAULT_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeStaticVault(vault) {
+  try {
+    localStorage.setItem(STATIC_VAULT_KEY, JSON.stringify(vault || {}));
+  } catch {}
+}
+
+function getStaticActiveAccountId() {
+  try {
+    return String(localStorage.getItem(STATIC_ACTIVE_ACC_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function setStaticActiveAccountId(accountId = '') {
+  try {
+    if (accountId) localStorage.setItem(STATIC_ACTIVE_ACC_KEY, String(accountId));
+    else localStorage.removeItem(STATIC_ACTIVE_ACC_KEY);
+  } catch {}
+}
+
+function findStaticAccountByIdentifier(rawIdent) {
+  const vault = readStaticVault();
+  const q = String(rawIdent || '').trim().toLowerCase();
+  if (!q) return null;
+  for (const acc of Object.values(vault)) {
+    if (!acc || !acc.accountId) continue;
+    if ((acc.email && acc.email.toLowerCase() === q) || (acc.username && acc.username.toLowerCase() === q)) {
+      return acc;
+    }
+  }
+  return null;
+}
+
+function findStaticAccountByGoogleOrEmail(googleUid, verifiedEmail) {
+  const vault = readStaticVault();
+  const em = normEmailClient(verifiedEmail);
+  for (const acc of Object.values(vault)) {
+    if (!acc || !acc.accountId) continue;
+    if (googleUid && (acc.googleUid === googleUid || acc.accountId === googleUid)) return acc;
+  }
+  if (em) {
+    for (const acc of Object.values(vault)) {
+      if (!acc || !acc.accountId) continue;
+      if ((acc.email && acc.email.toLowerCase() === em) || (acc.username && acc.username.toLowerCase() === em)) {
+        return acc;
+      }
+    }
+  }
+  return null;
+}
+
+function upsertStaticVaultAccount(acc) {
+  if (!acc?.accountId) return acc;
+  const vault = readStaticVault();
+  vault[acc.accountId] = acc;
+  writeStaticVault(vault);
+  return acc;
+}
+
+function formatGoogleAuthError(err) {
+  const code = err?.code || '';
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return 'Accesso con Google annullato.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Popup bloccato dal browser: consenti i popup oppure usa Email e Password.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return `Dominio "${location.hostname}" non ancora autorizzato su Firebase Console → Authentication → Settings → Authorized domains. Nel frattempo puoi accedere con Email e Password!`;
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Errore di rete durante il collegamento a Google. Riprova tra un attimo.';
+  }
+  return err?.message || 'Accesso con Google non riuscito.';
+}
 
 function createClientToken() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -290,17 +464,15 @@ function scheduleLocalAccountProfileSave() {
     localProfileSaveTimer = null;
     if (!authSession.sessionToken) return;
     try {
-      const res = await fetch('/api/auth/profile', {
+      const api = await fetchAuthApi('/api/auth/profile', {
         method: 'POST',
-        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
-          'X-Requested-With': 'FNC-Auth',
           Authorization: `Bearer ${authSession.sessionToken}`,
         },
         body: JSON.stringify(payload),
       });
-      if (res.ok) lastLocalProfileFingerprint = fp;
+      if (api.available && api.ok) lastLocalProfileFingerprint = fp;
     } catch {}
   }, 1600);
 }
@@ -407,12 +579,12 @@ function updateAccountMetaUI() {
   const setPassBtn = $('account-set-pass-btn');
   if (setPassBtn) {
     setPassBtn.textContent = authSession.hasPassword ? '🔑 Cambia Password' : '🔑 Imposta Password';
-    setPassBtn.style.display = authSession.sessionToken ? 'block' : 'none';
+    setPassBtn.style.display = authSession.accountId ? 'block' : 'none';
   }
   const linkGoogleBtn = $('account-link-google-btn');
   if (linkGoogleBtn) {
     linkGoogleBtn.style.display =
-      authSession.sessionToken && !authSession.hasGoogle && isFirebaseReady() ? 'block' : 'none';
+      authSession.accountId && !authSession.hasGoogle ? 'block' : 'none';
   }
 
   const splashBadge = $('splash-session-badge');
@@ -526,9 +698,10 @@ function syncCloudFriendsToServer() {
 }
 
 async function refreshCloudSocial(force = false) {
-  if (authSession.mode !== 'google' || !authSession.accountId) return;
+  const fbUid = authSession.firebaseUser?.uid;
+  if (!fbUid) return;
   try {
-    cloudSocialState = await loadCloudSocialGraph(authSession.accountId, force);
+    cloudSocialState = await loadCloudSocialGraph(fbUid, force);
     syncCloudFriendsToServer();
     applyMergedSocialState();
   } catch (err) {
@@ -1459,9 +1632,10 @@ async function sendFriendRequestAction(targetQuery, targetCode = '') {
     showToast('Non puoi mandare la richiesta di amicizia a te stesso!', '#ef4444');
     return;
   }
-  if (authSession.mode === 'google' && authSession.accountId) {
+  const fbUid = authSession.firebaseUser?.uid;
+  if (fbUid) {
     try {
-      const res = await sendCloudFriendRequest(authSession.accountId, targetCode || q);
+      const res = await sendCloudFriendRequest(fbUid, targetCode || q);
       if (res.ok) {
         await refreshCloudSocial(true);
         if (res.autoAccepted) {
@@ -1494,8 +1668,9 @@ async function acceptFriendRequestAction(fromCode) {
     pendingFriendReq = null;
     if ($('friend-req-popup')) $('friend-req-popup').style.display = 'none';
   }
-  if (authSession.mode === 'google' && authSession.accountId) {
-    const cloudOk = await acceptCloudFriendRequest(authSession.accountId, fromCode);
+  const fbUid = authSession.firebaseUser?.uid;
+  if (fbUid) {
+    const cloudOk = await acceptCloudFriendRequest(fbUid, fromCode);
     if (cloudOk) await refreshCloudSocial(true);
   }
   net?.send({ type: 'FRIEND_ACCEPT', fromCode });
@@ -1507,8 +1682,9 @@ async function declineFriendRequestAction(fromCode) {
     pendingFriendReq = null;
     if ($('friend-req-popup')) $('friend-req-popup').style.display = 'none';
   }
-  if (authSession.mode === 'google' && authSession.accountId) {
-    await deleteCloudFriendship(authSession.accountId, fromCode);
+  const fbUid = authSession.firebaseUser?.uid;
+  if (fbUid) {
+    await deleteCloudFriendship(fbUid, fromCode);
     await refreshCloudSocial(true);
   }
   net?.send({ type: 'FRIEND_DECLINE', fromCode });
@@ -1516,8 +1692,9 @@ async function declineFriendRequestAction(fromCode) {
 
 async function removeFriendAction(code, friendName = '') {
   if (!code) return;
-  if (authSession.mode === 'google' && authSession.accountId) {
-    await deleteCloudFriendship(authSession.accountId, code);
+  const fbUid = authSession.firebaseUser?.uid;
+  if (fbUid) {
+    await deleteCloudFriendship(fbUid, code);
     cloudSocialState.friends = (cloudSocialState.friends || []).filter((f) => f.code !== code);
     applyMergedSocialState();
   }
@@ -5441,6 +5618,54 @@ function initInputsAndUI() {
   if ($('auth-tab-register')) $('auth-tab-register').onclick = () => setAuthTabMode('register');
   if ($('google-setup-back-btn')) $('google-setup-back-btn').onclick = () => showMainAuthView();
 
+  // Optional Online Server URL configurator (useful when hosting frontend on GitHub Pages)
+  const serverToggleBtn = $('auth-server-toggle-btn');
+  const serverPanel = $('auth-server-panel');
+  const serverInput = $('auth-server-url-input');
+  const serverSaveBtn = $('auth-server-save-btn');
+  const serverMsg = $('auth-server-msg');
+  if (serverInput) {
+    serverInput.value = getOnlineServerBaseUrl();
+  }
+  if (serverToggleBtn && serverPanel) {
+    serverToggleBtn.onclick = () => {
+      const open = serverPanel.style.display === 'none';
+      serverPanel.style.display = open ? 'flex' : 'none';
+      if (open && serverMsg) {
+        const cur = getOnlineServerBaseUrl();
+        serverMsg.textContent = cur
+          ? `Server configurato: ${cur}`
+          : isStaticGithubHostWithoutBackend()
+          ? 'Modalità attuale: Cloud Firebase + P2P Online (GitHub Pages).'
+          : 'Modalità attuale: Server Online automatico.';
+        serverMsg.style.color = '#94a3b8';
+      }
+    };
+  }
+  if (serverSaveBtn && serverInput && serverMsg) {
+    serverSaveBtn.onclick = async () => {
+      const raw = serverInput.value.trim();
+      const saved = setOnlineServerBaseUrl(raw);
+      serverInput.value = saved;
+      if (!saved) {
+        serverMsg.textContent = '✓ Ripristinata modalità Auto / Cloud Firebase + P2P.';
+        serverMsg.style.color = '#4ade80';
+        return;
+      }
+      serverMsg.textContent = 'Verifica connessione al server online...';
+      serverMsg.style.color = '#38bdf8';
+      const check = await fetchAuthApi('/api/status', { method: 'GET' });
+      if (check.available && check.ok && check.data?.ok) {
+        serverMsg.textContent = `✓ Connesso al server online (${check.data.onlineCount || 0} giocatori online)!`;
+        serverMsg.style.color = '#4ade80';
+        await restorePersistentServerSession();
+      } else {
+        serverMsg.textContent = '⚠ Server non raggiungibile: controlla l\'URL oppure svuota il campo per usare Cloud P2P.';
+        serverMsg.style.color = '#f59e0b';
+      }
+    };
+  }
+
   const googleBtn = $('login-google-btn');
   if (googleBtn) {
     googleBtn.onclick = async () => {
@@ -5454,63 +5679,69 @@ function initInputsAndUI() {
       try {
         const user = await signInWithGoogleAccount();
         const fbToken = await user.getIdToken(true);
-        let serverHandled = false;
 
-        try {
-          const res = await fetch('/api/auth/google', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Requested-With': 'FNC-Auth',
-            },
-            body: JSON.stringify({
+        const apiRes = await fetchAuthApi('/api/auth/google', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            firebaseIdToken: fbToken,
+            mode: authFormMode,
+            displayName: user.displayName || '',
+          }),
+        });
+
+        if (apiRes.available) {
+          const data = apiRes.data || {};
+          if (!apiRes.ok || !data.ok) {
+            setAuthFeedback(data.error || 'Accesso con Google non riuscito.', '');
+          } else if (data.needsPasswordSetup) {
+            showGooglePassSetupView({
+              user,
               firebaseIdToken: fbToken,
-              mode: authFormMode,
-              displayName: user.displayName || '',
-            }),
-          });
-          if (res.status !== 404) {
-            const data = await res.json().catch(() => ({}));
-            if (!res.ok || !data.ok) {
-              setAuthFeedback(data.error || 'Accesso con Google non riuscito.', '');
-              serverHandled = true;
-            } else if (data.needsPasswordSetup) {
-              serverHandled = true;
-              showGooglePassSetupView({
-                user,
-                firebaseIdToken: fbToken,
-                email: data.email || user.email || '',
-                suggestedName: data.suggestedName || user.displayName?.split(' ')[0] || '',
-                isNewAccount: Boolean(data.isNewAccount),
-              });
-            } else if (data.account?.accountId) {
-              serverHandled = true;
-              await applyUnifiedServerAccount(data.account, data.sessionToken, user, false);
-              showToast(
-                data.linkedExisting
-                  ? `✓ Account esistente collegato a Google! Bentornato ${profile.name}!`
-                  : `✓ Accesso Google attivo: benvenuto ${profile.name}!`,
-                '#4ade80'
-              );
-            }
+              email: data.email || user.email || '',
+              suggestedName: data.suggestedName || user.displayName?.split(' ')[0] || '',
+              isNewAccount: Boolean(data.isNewAccount),
+              staticMode: false,
+            });
+          } else if (data.account?.accountId) {
+            await applyUnifiedServerAccount(data.account, data.sessionToken, user, false);
+            showToast(
+              data.linkedExisting
+                ? `✓ Account esistente collegato a Google! Bentornato ${profile.name}!`
+                : `✓ Accesso Google attivo: benvenuto ${profile.name}!`,
+              '#4ade80'
+            );
           }
-        } catch {
-          // Static hosting fallback (e.g., GitHub Pages)
-        }
+        } else {
+          // Static hosting (e.g., GitHub Pages): Firebase Auth + Firestore + Static Vault Email↔Google link!
+          const verifiedEmail = user.emailVerified ? normEmailClient(user.email) : '';
+          const existingStatic = findStaticAccountByGoogleOrEmail(user.uid, verifiedEmail);
 
-        if (!serverHandled) {
-          await completeGoogleLogin(user);
+          if (authFormMode === 'register' && (!existingStatic || !existingStatic.passHash)) {
+            showGooglePassSetupView({
+              user,
+              firebaseIdToken: fbToken,
+              email: verifiedEmail || user.email || '',
+              suggestedName:
+                existingStatic?.name ||
+                user.displayName?.split(' ')[0] ||
+                (verifiedEmail ? verifiedEmail.split('@')[0] : 'Operatore'),
+              isNewAccount: !existingStatic,
+              staticMode: true,
+              existingStaticId: existingStatic?.accountId || '',
+            });
+          } else {
+            if (existingStatic) {
+              existingStatic.googleUid = user.uid;
+              if (verifiedEmail) existingStatic.email = verifiedEmail;
+              upsertStaticVaultAccount(existingStatic);
+              setStaticActiveAccountId(existingStatic.accountId);
+            }
+            await completeGoogleLogin(user, false, existingStatic);
+          }
         }
       } catch (err) {
-        const code = err?.code || '';
-        let msg = err?.message || 'Accesso con Google non riuscito.';
-        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-          msg = 'Accesso con Google annullato.';
-        } else if (code === 'auth/popup-blocked') {
-          msg = 'Popup bloccato dal browser: consenti i popup oppure usa Email e Password.';
-        }
-        setAuthFeedback(msg, '');
+        setAuthFeedback(formatGoogleAuthError(err), '');
       } finally {
         authBusy = false;
         googleBtn.disabled = false;
@@ -5548,31 +5779,70 @@ function initInputsAndUI() {
       setAuthFeedback('', 'Salvataggio account Google + Password...');
       try {
         const freshToken = pending.user ? await pending.user.getIdToken(true) : pending.firebaseIdToken;
-        const res = await fetch('/api/auth/google/complete', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'FNC-Auth',
-          },
-          body: JSON.stringify({
-            firebaseIdToken: freshToken,
-            password: pass,
-            displayName: nick,
-          }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.ok || !data.account?.accountId) {
-          setAuthFeedback(data.error || 'Impossibile completare la registrazione.', '');
-          return;
+        const apiRes = pending.staticMode
+          ? { available: false }
+          : await fetchAuthApi('/api/auth/google/complete', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                firebaseIdToken: freshToken,
+                password: pass,
+                displayName: nick,
+              }),
+            });
+
+        if (apiRes.available) {
+          const data = apiRes.data || {};
+          if (!apiRes.ok || !data.ok || !data.account?.accountId) {
+            setAuthFeedback(data.error || 'Impossibile completare la registrazione.', '');
+            return;
+          }
+          if ($('google-setup-pass')) $('google-setup-pass').value = '';
+          if ($('google-setup-pass2')) $('google-setup-pass2').value = '';
+          authSession.pendingGoogleSetup = null;
+          await applyUnifiedServerAccount(data.account, data.sessionToken, pending.user, false);
+          showToast('✓ Account pronto! Ora puoi accedere sia con Google sia con Email e Password.', '#4ade80');
+        } else {
+          // Static hosting (GitHub Pages): store PBKDF2-SHA256 hash linked to Firebase UID & verified email
+          const verifiedEmail = pending.user?.emailVerified
+            ? normEmailClient(pending.user.email)
+            : normEmailClient(pending.email);
+          const accId = pending.existingStaticId || pending.user?.uid || `ACC_${createClientToken().replace(/[^a-zA-Z0-9]/g, '').slice(0, 16).toUpperCase()}`;
+          const passHash = await staticVaultHashPassword(pass);
+          const rec = upsertStaticVaultAccount({
+            accountId: accId,
+            email: verifiedEmail || pending.email || '',
+            username: '',
+            name: nick.slice(0, 16),
+            googleUid: pending.user?.uid || '',
+            passHash,
+            createdAt: Date.now(),
+          });
+          setStaticActiveAccountId(rec.accountId);
+          if ($('google-setup-pass')) $('google-setup-pass').value = '';
+          if ($('google-setup-pass2')) $('google-setup-pass2').value = '';
+          authSession.pendingGoogleSetup = null;
+          if (pending.user) {
+            await completeGoogleLogin(pending.user, false, rec);
+          } else {
+            await applyUnifiedServerAccount(
+              {
+                accountId: rec.accountId,
+                email: rec.email,
+                name: rec.name,
+                hasPassword: true,
+                hasGoogle: Boolean(rec.googleUid),
+                googleUid: rec.googleUid,
+              },
+              '',
+              null,
+              false
+            );
+          }
+          showToast('✓ Account pronto! Ora puoi accedere sia con Google sia con Email e Password.', '#4ade80');
         }
-        if ($('google-setup-pass')) $('google-setup-pass').value = '';
-        if ($('google-setup-pass2')) $('google-setup-pass2').value = '';
-        authSession.pendingGoogleSetup = null;
-        await applyUnifiedServerAccount(data.account, data.sessionToken, pending.user, false);
-        showToast('✓ Account pronto! Ora puoi accedere sia con Google sia con Email e Password.', '#4ade80');
       } catch {
-        setAuthFeedback('Server non raggiungibile al momento. Riprova tra un attimo.', '');
+        setAuthFeedback('Errore nel salvataggio dell\'account. Riprova tra un attimo.', '');
       } finally {
         authBusy = false;
         if (btn) btn.disabled = false;
@@ -5615,33 +5885,115 @@ function initInputsAndUI() {
                 displayName: displayName || (isEmail ? ident.split('@')[0] : ident),
               }
             : { identifier: ident, username: ident, password };
-        const res = await fetch(endpoint, {
+
+        const apiRes = await fetchAuthApi(endpoint, {
           method: 'POST',
-          credentials: 'same-origin',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'FNC-Auth',
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.ok || !data.account?.accountId) {
-          setAuthFeedback(data.error || data.reason || 'Credenziali non valide o account già registrato.', '');
-          return;
+
+        if (apiRes.available) {
+          const data = apiRes.data || {};
+          if (!apiRes.ok || !data.ok || !data.account?.accountId) {
+            setAuthFeedback(data.error || data.reason || 'Credenziali non valide o account già registrato.', '');
+            return;
+          }
+          if ($('auth-password')) $('auth-password').value = '';
+          await applyUnifiedServerAccount(data.account, data.sessionToken, null, false);
+          showToast(
+            authFormMode === 'register'
+              ? `✓ Account creato! Benvenuto ${profile.name}!`
+              : `✓ Bentornato ${profile.name}!`,
+            '#4ade80'
+          );
+        } else {
+          // Static hosting (GitHub Pages) PBKDF2-SHA256 vault fallback — never breaks on HTTP 405!
+          const emailVal = isEmail ? normEmailClient(ident) : '';
+          if (isEmail && !emailVal) {
+            setAuthFeedback('Inserisci un indirizzo email valido (es. nome@gmail.com).', '');
+            return;
+          }
+
+          if (authFormMode === 'register') {
+            const existing = findStaticAccountByIdentifier(ident);
+            if (existing) {
+              setAuthFeedback(
+                `Esiste già un account con "${ident}". Vai su Accedi oppure usa Continua con Google!`,
+                ''
+              );
+              return;
+            }
+            const accId = `ACC_${createClientToken().replace(/[^a-zA-Z0-9]/g, '').slice(0, 16).toUpperCase()}`;
+            const passHash = await staticVaultHashPassword(password);
+            const nick = (displayName || (emailVal ? emailVal.split('@')[0] : ident)).trim().slice(0, 16) || 'Operatore';
+            const rec = upsertStaticVaultAccount({
+              accountId: accId,
+              email: emailVal,
+              username: isEmail ? '' : ident.toLowerCase(),
+              name: nick,
+              googleUid: '',
+              passHash,
+              createdAt: Date.now(),
+            });
+            setStaticActiveAccountId(rec.accountId);
+            if ($('auth-password')) $('auth-password').value = '';
+            await applyUnifiedServerAccount(
+              {
+                accountId: rec.accountId,
+                email: rec.email,
+                username: rec.username,
+                name: rec.name,
+                hasPassword: true,
+                hasGoogle: false,
+                googleUid: '',
+              },
+              '',
+              null,
+              false
+            );
+            showToast(`✓ Account creato! Benvenuto ${profile.name}!`, '#4ade80');
+          } else {
+            const existing = findStaticAccountByIdentifier(ident);
+            if (!existing) {
+              setAuthFeedback(
+                'Nessun account trovato con queste credenziali su questo browser. Clicca "Iscriviti" per registrarlo qui, oppure entra con "Continua con Google"!',
+                ''
+              );
+              return;
+            }
+            if (!existing.passHash) {
+              setAuthFeedback(
+                'Questo account usa solo Google: entra con "Continua con Google" e poi imposta una password nelle Opzioni!',
+                ''
+              );
+              return;
+            }
+            const okPass = await staticVaultVerifyPassword(password, existing.passHash);
+            if (!okPass) {
+              setAuthFeedback('Password errata. Riprova oppure entra con "Continua con Google" se è collegato.', '');
+              return;
+            }
+            setStaticActiveAccountId(existing.accountId);
+            if ($('auth-password')) $('auth-password').value = '';
+            await applyUnifiedServerAccount(
+              {
+                accountId: existing.accountId,
+                email: existing.email || '',
+                username: existing.username || '',
+                name: existing.name || 'Operatore',
+                hasPassword: true,
+                hasGoogle: Boolean(existing.googleUid),
+                googleUid: existing.googleUid || '',
+              },
+              '',
+              null,
+              false
+            );
+            showToast(`✓ Bentornato ${profile.name}!`, '#4ade80');
+          }
         }
-
-        // Clear password field immediately from DOM!
-        if ($('auth-password')) $('auth-password').value = '';
-
-        await applyUnifiedServerAccount(data.account, data.sessionToken, null, false);
-        showToast(
-          authFormMode === 'register'
-            ? `✓ Account creato! Benvenuto ${profile.name}!`
-            : `✓ Bentornato ${profile.name}!`,
-          '#4ade80'
-        );
       } catch {
-        setAuthFeedback('Server non raggiungibile al momento. Riprova tra un attimo.', '');
+        setAuthFeedback('Errore durante l\'autenticazione. Riprova tra un attimo.', '');
       } finally {
         authBusy = false;
         if (submitBtn) submitBtn.disabled = false;
@@ -5697,23 +6049,48 @@ function initInputsAndUI() {
       if (saveBtn) saveBtn.disabled = true;
       try {
         const fbToken = authSession.firebaseUser ? await getCurrentFirebaseIdToken(false) : '';
-        const res = await fetch('/api/auth/password', {
+        const apiRes = await fetchAuthApi('/api/auth/password', {
           method: 'POST',
-          credentials: 'same-origin',
           headers: {
             'Content-Type': 'application/json',
-            'X-Requested-With': 'FNC-Auth',
             ...(authSession.sessionToken ? { Authorization: `Bearer ${authSession.sessionToken}` } : {}),
           },
           body: JSON.stringify({ currentPassword, newPassword, firebaseIdToken: fbToken || undefined }),
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.ok) {
-          setErr(data.error || 'Impossibile salvare la password.');
-          return;
+
+        if (apiRes.available) {
+          const data = apiRes.data || {};
+          if (!apiRes.ok || !data.ok) {
+            setErr(data.error || 'Impossibile salvare la password.');
+            return;
+          }
+          if (data.account?.email) authSession.email = data.account.email;
+        } else {
+          // Static hosting (GitHub Pages): update/create PBKDF2 hash in local vault
+          const vault = readStaticVault();
+          const existing =
+            vault[authSession.accountId] ||
+            findStaticAccountByGoogleOrEmail(authSession.googleUid, authSession.email) || {
+              accountId: authSession.accountId,
+              email: normEmailClient(authSession.email),
+              username: authSession.username || '',
+              name: profile.name || 'Operatore',
+              googleUid: authSession.googleUid || authSession.firebaseUser?.uid || '',
+              createdAt: Date.now(),
+            };
+          if (existing.passHash && !authSession.firebaseUser) {
+            const validCur = await staticVaultVerifyPassword(currentPassword, existing.passHash);
+            if (!validCur) {
+              setErr('La password attuale non è corretta.');
+              return;
+            }
+          }
+          existing.passHash = await staticVaultHashPassword(newPassword);
+          existing.name = profile.name || existing.name;
+          upsertStaticVaultAccount(existing);
         }
+
         authSession.hasPassword = true;
-        if (data.account?.email) authSession.email = data.account.email;
         updateAccountMetaUI();
         if ($('pw-current-input')) $('pw-current-input').value = '';
         if ($('pw-new-input')) $('pw-new-input').value = '';
@@ -5721,7 +6098,7 @@ function initInputsAndUI() {
         if ($('password-modal')) $('password-modal').style.display = 'none';
         showToast('✓ Password salvata! Ora puoi entrare sia con Email e Password sia con Google.', '#4ade80');
       } catch {
-        setErr('Server non raggiungibile al momento.');
+        setErr('Errore nel salvataggio della password. Riprova tra un attimo.');
       } finally {
         if (saveBtn) saveBtn.disabled = false;
       }
@@ -5736,30 +6113,44 @@ function initInputsAndUI() {
       try {
         const user = await signInWithGoogleAccount();
         const fbToken = await user.getIdToken(true);
-        const res = await fetch('/api/auth/link-google', {
+        const apiRes = await fetchAuthApi('/api/auth/link-google', {
           method: 'POST',
-          credentials: 'same-origin',
           headers: {
             'Content-Type': 'application/json',
-            'X-Requested-With': 'FNC-Auth',
             ...(authSession.sessionToken ? { Authorization: `Bearer ${authSession.sessionToken}` } : {}),
           },
           body: JSON.stringify({ firebaseIdToken: fbToken }),
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.ok) {
-          showToast(data.error || 'Impossibile collegare Google.', '#ef4444');
-          return;
+
+        if (apiRes.available) {
+          const data = apiRes.data || {};
+          if (!apiRes.ok || !data.ok) {
+            showToast(data.error || 'Impossibile collegare Google.', '#ef4444');
+            return;
+          }
+          if (data.account?.email) authSession.email = data.account.email;
+        } else {
+          const vault = readStaticVault();
+          const cur = vault[authSession.accountId];
+          if (cur) {
+            cur.googleUid = user.uid;
+            if (user.emailVerified && user.email) cur.email = normEmailClient(user.email);
+            upsertStaticVaultAccount(cur);
+          }
+          if (user.email) authSession.email = normEmailClient(user.email) || user.email;
+          try {
+            await ensureCloudProfile(user, profile);
+          } catch {}
         }
+
         authSession.hasGoogle = true;
         authSession.googleUid = user.uid;
         authSession.firebaseUser = user;
-        if (data.account?.email) authSession.email = data.account.email;
         updateAccountMetaUI();
         showToast('✓ Account Google collegato! Ora puoi accedere in entrambi i modi.', '#4ade80');
       } catch (err) {
         if (err?.code !== 'auth/popup-closed-by-user') {
-          showToast(err?.message || 'Collegamento Google annullato.', '#f59e0b');
+          showToast(formatGoogleAuthError(err), '#f59e0b');
         }
       } finally {
         if (btn) btn.disabled = false;
@@ -5796,13 +6187,24 @@ function initInputsAndUI() {
     const saveBtn = $('rename-save-btn');
     if (saveBtn) saveBtn.disabled = true;
     try {
-      if (authSession.mode === 'google' && authSession.accountId) {
-        const res = await renameCloudDisplayName(authSession.accountId, authSession.nickSlug, n);
+      const fbUid = authSession.firebaseUser?.uid;
+      if (fbUid) {
+        const res = await renameCloudDisplayName(fbUid, authSession.nickSlug, n);
         authSession.nickSlug = res.nickSlug;
         profile.name = res.displayName;
+        const vault = readStaticVault();
+        if (vault[authSession.accountId]) {
+          vault[authSession.accountId].name = res.displayName;
+          writeStaticVault(vault);
+        }
         saveProfile();
         net?.send({ type: 'RENAME_NICK', name: res.displayName });
       } else {
+        const vault = readStaticVault();
+        if (vault[authSession.accountId]) {
+          vault[authSession.accountId].name = n;
+          writeStaticVault(vault);
+        }
         net?.send({ type: 'RENAME_NICK', name: n });
       }
     } catch (err) {
@@ -6726,71 +7128,106 @@ async function applyUnifiedServerAccount(acc, sessionToken, fbUser = null, autoR
 
 async function restorePersistentServerSession() {
   try {
-    const res = await fetch('/api/auth/me', {
+    const apiRes = await fetchAuthApi('/api/auth/me', {
       method: 'GET',
-      credentials: 'same-origin',
       cache: 'no-store',
     });
-    if (!res.ok) return false;
-    const data = await res.json().catch(() => ({}));
-    if (!data?.ok || !data?.account?.accountId) return false;
-    await applyUnifiedServerAccount(data.account, data.sessionToken || '', authSession.firebaseUser, true);
-    return true;
+    if (apiRes.available) {
+      if (!apiRes.ok || !apiRes.data?.ok || !apiRes.data?.account?.accountId) return false;
+      await applyUnifiedServerAccount(apiRes.data.account, apiRes.data.sessionToken || '', authSession.firebaseUser, true);
+      return true;
+    }
+
+    // Static hosting (GitHub Pages): auto-restore active PBKDF2 vault account so session NEVER expires!
+    const staticId = getStaticActiveAccountId();
+    if (staticId) {
+      const vault = readStaticVault();
+      const rec = vault[staticId];
+      if (rec?.accountId) {
+        await applyUnifiedServerAccount(
+          {
+            accountId: rec.accountId,
+            email: rec.email || '',
+            username: rec.username || '',
+            name: rec.name || 'Operatore',
+            hasPassword: Boolean(rec.passHash),
+            hasGoogle: Boolean(rec.googleUid),
+            googleUid: rec.googleUid || '',
+          },
+          '',
+          authSession.firebaseUser,
+          true
+        );
+        return true;
+      }
+    }
+    return false;
   } catch {
     return false;
   }
 }
 
-async function completeGoogleLogin(user, autoRestored = false) {
+async function completeGoogleLogin(user, autoRestored = false, linkedStaticRec = null) {
   if (!user?.uid) return;
 
   // Try unified backend first so linked Email+Password accounts stay merged on auto-restore too!
   try {
     const fbToken = await user.getIdToken(false);
     if (fbToken) {
-      const res = await fetch('/api/auth/google', {
+      const apiRes = await fetchAuthApi('/api/auth/google', {
         method: 'POST',
-        credentials: 'same-origin',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'FNC-Auth',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           firebaseIdToken: fbToken,
           mode: 'login',
           displayName: user.displayName || '',
         }),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => ({}));
-        if (data?.ok && data?.account?.accountId) {
-          await applyUnifiedServerAccount(data.account, data.sessionToken || '', user, autoRestored);
-          if (!autoRestored) {
-            showToast(`✓ Accesso Google attivo: benvenuto ${profile.name}!`, '#4ade80');
-          }
-          return;
+      if (apiRes.available && apiRes.ok && apiRes.data?.ok && apiRes.data?.account?.accountId) {
+        await applyUnifiedServerAccount(apiRes.data.account, apiRes.data.sessionToken || '', user, autoRestored);
+        if (!autoRestored) {
+          showToast(`✓ Accesso Google attivo: benvenuto ${profile.name}!`, '#4ade80');
         }
+        return;
       }
     }
   } catch {}
 
+  const verifiedEmail = user.emailVerified ? normEmailClient(user.email) : '';
+  const staticMatch = linkedStaticRec || findStaticAccountByGoogleOrEmail(user.uid, verifiedEmail);
+  const effectiveAccountId = staticMatch?.accountId || user.uid;
+  if (staticMatch) {
+    staticMatch.googleUid = user.uid;
+    if (verifiedEmail) staticMatch.email = verifiedEmail;
+    upsertStaticVaultAccount(staticMatch);
+    setStaticActiveAccountId(staticMatch.accountId);
+  }
+
   authSession.mode = 'google';
-  authSession.accountId = user.uid;
-  authSession.username = '';
-  authSession.email = user.email || '';
+  authSession.accountId = effectiveAccountId;
+  authSession.username = staticMatch?.username || '';
+  authSession.email = verifiedEmail || user.email || staticMatch?.email || '';
   authSession.hasGoogle = true;
-  authSession.hasPassword = false;
+  authSession.hasPassword = Boolean(staticMatch?.passHash);
   authSession.googleUid = user.uid;
   authSession.sessionToken = '';
   authSession.firebaseUser = user;
 
-  const fallback = loadProfile(user.uid);
-  const cloudProf = await ensureCloudProfile(user, fallback);
+  const fallback = loadProfile(effectiveAccountId);
+  const cloudProf = await ensureCloudProfile(user, {
+    ...fallback,
+    name: staticMatch?.name || fallback.name,
+  });
   if (cloudProf) {
     authSession.nickSlug = cloudProf.nickSlug || '';
-    hydrateProfileFromAccount(user.uid, cloudProf);
+    hydrateProfileFromAccount(effectiveAccountId, {
+      ...cloudProf,
+      displayName: staticMatch?.name || cloudProf.displayName,
+    });
   } else {
-    hydrateProfileFromAccount(user.uid, { displayName: user.displayName || 'Operatore' });
+    hydrateProfileFromAccount(effectiveAccountId, {
+      displayName: staticMatch?.name || user.displayName || 'Operatore',
+    });
   }
   cloudSocialState = await loadCloudSocialGraph(user.uid, true);
   updateAccountMetaUI();
@@ -6801,9 +7238,16 @@ async function completeGoogleLogin(user, autoRestored = false) {
   }
   if ($('login-status')) $('login-status').style.display = 'none';
   if ($('login-error')) $('login-error').style.display = 'none';
+  if ($('google-pass-setup-panel')) $('google-pass-setup-panel').style.display = 'none';
+  if ($('auth-main-panel')) $('auth-main-panel').style.display = 'block';
   if ($('login-screen')) $('login-screen').style.display = 'none';
   enterLobby();
-  showToast(`✓ Accesso Google attivo: benvenuto ${profile.name}!`, '#4ade80');
+  showToast(
+    staticMatch
+      ? `✓ Account collegato a Google! Bentornato ${profile.name}!`
+      : `✓ Accesso Google attivo: benvenuto ${profile.name}!`,
+    '#4ade80'
+  );
 }
 
 async function logoutAccount(signOutFirebase = true) {
@@ -6825,13 +7269,12 @@ async function logoutAccount(signOutFirebase = true) {
       net.disconnect();
     } catch {}
   }
+  setStaticActiveAccountId('');
   // Explicitly revoke permanent server session cookie & hash on logout
   try {
-    await fetch('/api/auth/logout', {
+    await fetchAuthApi('/api/auth/logout', {
       method: 'POST',
-      credentials: 'same-origin',
       headers: {
-        'X-Requested-With': 'FNC-Auth',
         ...(authSession.sessionToken ? { Authorization: `Bearer ${authSession.sessionToken}` } : {}),
       },
     });
@@ -6995,11 +7438,8 @@ async function boot() {
     } else if (net && authSession.hasGoogle) {
       net.getFirebaseIdToken = getCurrentFirebaseIdToken;
     }
-  }).then((ready) => {
-    const gBtn = $('login-google-btn');
-    if (gBtn && !ready && !isFirebaseReady()) {
-      gBtn.style.display = 'none';
-    }
+  }).then(() => {
+    // Never hide #login-google-btn so Google login is always accessible and can retry on click!
     updateAccountMetaUI();
   });
 
