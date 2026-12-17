@@ -3,18 +3,24 @@ import { applySoundLure, stepEntitiesAI } from './ai.js';
 import {
   ensureAudio,
   getMuted,
+  playAdminBroadcastChime,
   playAmmoPickup,
   playBatCrack,
   playBloodHit,
   playBowRelease,
+  playCameraSmash,
   playCharacterCue,
+  playCinematicSting,
   playCrowbarSwing,
   playDaggerSlash,
   playDamageStun,
   playDecoyAlarm,
+  playDoorBreach,
+  playDoorSlide,
   playDoubleBarrelBlast,
   playDraftTick,
   playEMPPulse,
+  playEmoteWhoosh,
   playEnergyDrinkPop,
   playEntityKO,
   playFlashbangBoom,
@@ -25,6 +31,7 @@ import {
   playHeartbeat,
   playJumpscareSound,
   playKnucklesPunch,
+  playLockerBust,
   playMedkitUse,
   playPropGrab,
   playPropShatter,
@@ -40,15 +47,18 @@ import {
   playTrapSnap,
   playVentDropScream,
   playVentRattle,
+  stopRaceEngineAudio,
   toggleMute,
   updateHorrorMusic,
 } from './audio.js';
+import { VantaCarConfigurator } from './car_configurator.js';
 import { LiveCCTVSystem } from './cctv.js';
 import {
   CCTV_CAMERAS,
   CEILING_VENT_SPOTS,
   CHARGE_STATION,
   DEFAULT_ARSENAL_PRESETS,
+  DEFAULT_CAR_CONFIG,
   DEFAULT_CUSTOM,
   DEFAULT_LIVERIES,
   DEFAULT_LOADOUT_CONFIG,
@@ -56,28 +66,38 @@ import {
   DRAFT_DURATION_SEC,
   ENTITIES,
   GAME_DIFFICULTIES,
+  LOBBY_EMOTES,
   LOCKERS,
   MAP_COLS,
   MAP_ROWS,
+  RACE_DIFFICULTIES,
+  RACE_TRACKS,
   RAW_MAP,
   SURVIVAL_TIPS,
   THROWABLE_PROP_TYPES,
   TILE_SIZE,
+  VANTA_AERO_KITS,
+  VANTA_PAINTS,
+  VANTA_POWER_TIERS,
+  VANTA_WHEELS,
   WEAPONS,
   WEAPON_LIVERIES,
   ZONES,
+  computeCarStats,
   getGroupKeyFromMembers,
   getSquadColorHex,
   getTileAt,
   getTimeBasedEnding,
   isNightUnlockedForSquad,
   isVentNorthSouth,
+  sanitizeCarConfig,
   setActiveNightMap,
   tileCenter,
   worldToGrid,
 } from './config.js';
 import { CalvanicoEngine } from './engine.js';
 import {
+  buildDoorWalkFlags,
   buildStartAmmoMap,
   createInitialGameState,
   findNearestInteractable,
@@ -94,7 +114,6 @@ import {
   renderArsenalPresetUI,
   renderDraftSquadStatus,
   renderDraftUI,
-  renderEmoteBar,
   renderLiveryUI,
   renderLockerUI,
   renderOnlinePlayersList,
@@ -116,11 +135,57 @@ import {
   hostStepFlyingProps,
   hostThrowHeldProp,
 } from './props_combat.js';
+import { CalvanicoRacingMode, buildRaceInitState } from './racing_mode.js';
 import { createAllTextures } from './textures.js';
+import {
+  acceptCloudFriendRequest,
+  deleteCloudFriendship,
+  ensureCloudProfile,
+  getCurrentFirebaseIdToken,
+  initFirebaseCloud,
+  invalidateCloudSocialCache,
+  isFirebaseReady,
+  loadCloudSocialGraph,
+  renameCloudDisplayName,
+  scheduleCloudProfileSave,
+  sendCloudFriendRequest,
+  signInWithGoogleAccount,
+  signOutGoogleAccount,
+} from './firebase_cloud.js';
 
 const STORAGE_KEY = 'fnac_calvanico_profile_v4';
 const LEGACY_KEY = 'fnac_calvanico_profile_v3';
 const $ = (id) => document.getElementById(id);
+
+// =========================================================
+// IN-MEMORY AUTH SESSION (NEVER store sessionToken or password in localStorage!)
+// =========================================================
+const authSession = {
+  mode: null, // 'google' | 'local'
+  accountId: '', // immutable Firebase UID or server ACC_...
+  username: '',
+  email: '',
+  nickSlug: '',
+  sessionToken: '', // kept strictly in JS memory!
+  firebaseUser: null,
+  isAdmin: false, // STRICTLY set from server-verified Firebase ID token only!
+};
+
+let adminModalOpen = false;
+let adminAccountsCache = [];
+let adminEditingCode = '';
+let adminConfirmDeleteCode = '';
+let adminBroadcastTimer = null;
+
+let authFormMode = 'login'; // 'login' | 'register'
+let authBusy = false;
+let localProfileSaveTimer = null;
+let lastLocalProfileFingerprint = '';
+let serverProfileSaveTimer = null;
+let lastServerProfileFingerprint = '';
+let cloudSocialState = { friends: [], incomingRequests: [], outgoingRequests: [] };
+let wsSocialState = { friends: [], incomingRequests: [], outgoingRequests: [], pendingInvites: [] };
+let periodicSyncInterval = null;
 
 function createClientToken() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -129,9 +194,14 @@ function createClientToken() {
   return `tok_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
 }
 
-function loadProfile() {
+function getProfileStorageKey(accountId = '') {
+  return accountId ? `${STORAGE_KEY}_acc_${accountId}` : STORAGE_KEY;
+}
+
+function loadProfile(accountId = '') {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_KEY);
+    const key = getProfileStorageKey(accountId);
+    const raw = localStorage.getItem(key) || (!accountId ? localStorage.getItem(LEGACY_KEY) : null);
     if (raw) {
       const p = JSON.parse(raw);
       const name = String(p.name || '').trim().slice(0, 16);
@@ -144,7 +214,7 @@ function loadProfile() {
       const loadoutCfg = sanitizeLoadoutConfig(presets[activePresetIdx]?.loadout || p.loadoutCfg);
       return {
         name,
-        code: name ? name.toUpperCase() : '',
+        code: accountId || (name ? name.toUpperCase() : ''),
         token,
         skin: p.skin || 'guard',
         custom: sanitizeCustom(p.custom),
@@ -154,14 +224,15 @@ function loadProfile() {
         liveries: sanitizeLiveries(p.liveries),
         clearedNights: sanitizeClearedNights(p.clearedNights),
         groupCleared: p.groupCleared && typeof p.groupCleared === 'object' ? p.groupCleared : {},
-        quality: ['low', 'medium', 'high'].includes(p.quality) ? p.quality : 'high',
+        carConfig: sanitizeCarConfig(p.carConfig || DEFAULT_CAR_CONFIG),
+        quality: ['potato', 'low', 'medium', 'high'].includes(p.quality) ? p.quality : 'high',
       };
     }
   } catch {}
   const defaultPresets = sanitizeArsenalPresets(DEFAULT_ARSENAL_PRESETS);
   return {
     name: '',
-    code: '',
+    code: accountId || '',
     token: createClientToken(),
     skin: 'guard',
     custom: { ...DEFAULT_CUSTOM },
@@ -171,32 +242,167 @@ function loadProfile() {
     liveries: { ...DEFAULT_LIVERIES },
     clearedNights: [],
     groupCleared: {},
+    carConfig: sanitizeCarConfig(DEFAULT_CAR_CONFIG),
     quality: 'high',
   };
 }
 
 let profile = loadProfile();
+
+function buildFullAccountProfilePayload() {
+  return {
+    skin: profile.skin,
+    custom: profile.custom,
+    liveries: profile.liveries,
+    activePresetIdx: profile.activePresetIdx,
+    arsenalPresets: profile.arsenalPresets,
+    clearedNights: profile.clearedNights,
+    groupCleared: profile.groupCleared,
+    carConfig: sanitizeCarConfig(profile.carConfig),
+  };
+}
+
+function scheduleServerFolderProfileSave() {
+  if (!net || !net.connected || !profile.code) return;
+  const payload = buildFullAccountProfilePayload();
+  const fp = JSON.stringify(payload);
+  if (fp === lastServerProfileFingerprint) return;
+  if (serverProfileSaveTimer) clearTimeout(serverProfileSaveTimer);
+  serverProfileSaveTimer = setTimeout(() => {
+    serverProfileSaveTimer = null;
+    if (!net || !net.connected || !profile.code) return;
+    net.send({ type: 'SAVE_ACCOUNT_PROFILE', profileData: payload });
+    lastServerProfileFingerprint = fp;
+  }, 900);
+}
+
+function scheduleLocalAccountProfileSave() {
+  if (authSession.mode !== 'local' || !authSession.sessionToken) return;
+  const payload = buildFullAccountProfilePayload();
+  const fp = JSON.stringify(payload);
+  if (fp === lastLocalProfileFingerprint) return;
+  if (localProfileSaveTimer) clearTimeout(localProfileSaveTimer);
+  localProfileSaveTimer = setTimeout(async () => {
+    localProfileSaveTimer = null;
+    if (authSession.mode !== 'local' || !authSession.sessionToken) return;
+    try {
+      const res = await fetch('/api/auth/profile', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authSession.sessionToken}`,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) lastLocalProfileFingerprint = fp;
+    } catch {}
+  }, 1600);
+}
+
 function saveProfile() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
+    // Store only non-sensitive cosmetic/settings cache (never sessionToken or credentials!)
+    const safeCache = {
+      name: profile.name,
+      skin: profile.skin,
+      custom: profile.custom,
+      arsenalPresets: profile.arsenalPresets,
+      activePresetIdx: profile.activePresetIdx,
+      loadoutCfg: profile.loadoutCfg,
+      liveries: profile.liveries,
+      clearedNights: profile.clearedNights,
+      groupCleared: profile.groupCleared,
+      carConfig: sanitizeCarConfig(profile.carConfig),
+      quality: profile.quality,
+      token: profile.token,
+    };
+    localStorage.setItem(getProfileStorageKey(authSession.accountId), JSON.stringify(safeCache));
   } catch {}
+  if (authSession.mode === 'google' && authSession.accountId) {
+    scheduleCloudProfileSave(authSession.accountId, profile);
+  } else if (authSession.mode === 'local' && authSession.sessionToken) {
+    scheduleLocalAccountProfileSave();
+  }
+  // Persist full profile (presets, liveries, nights, carConfig, skin, custom) in isolated per-account server folder
+  scheduleServerFolderProfileSave();
+}
+
+function hydrateProfileFromAccount(accountId, remote) {
+  const cached = loadProfile(accountId);
+  const presets = Array.isArray(remote?.arsenalPresets) && remote.arsenalPresets.length > 0
+    ? sanitizeArsenalPresets(remote.arsenalPresets)
+    : cached.arsenalPresets;
+  const activePresetIdx = Math.max(
+    0,
+    Math.min(2, typeof remote?.activePresetIdx === 'number' ? remote.activePresetIdx : cached.activePresetIdx || 0)
+  );
+  const mergedCleared = sanitizeClearedNights([...(cached.clearedNights || []), ...(remote?.clearedNights || [])]);
+  const mergedGroupCleared = {
+    ...(cached.groupCleared || {}),
+    ...(remote?.groupCleared && typeof remote.groupCleared === 'object' ? remote.groupCleared : {}),
+  };
+  profile = {
+    ...cached,
+    code: accountId,
+    name: String(remote?.displayName || remote?.name || cached.name || 'Operatore').trim().slice(0, 16),
+    skin: remote?.skin || cached.skin || 'guard',
+    custom: sanitizeCustom(remote?.custom || cached.custom),
+    liveries: sanitizeLiveries(remote?.liveries || cached.liveries),
+    arsenalPresets: presets,
+    activePresetIdx,
+    loadoutCfg: sanitizeLoadoutConfig(presets[activePresetIdx]?.loadout || cached.loadoutCfg),
+    clearedNights: mergedCleared,
+    groupCleared: mergedGroupCleared,
+    carConfig: sanitizeCarConfig(remote?.carConfig || cached.carConfig || DEFAULT_CAR_CONFIG),
+  };
+  activeLoadout = getLoadoutArray(profile.loadoutCfg);
+  const fp = JSON.stringify(buildFullAccountProfilePayload());
+  lastServerProfileFingerprint = fp;
+  if (authSession.mode === 'local') {
+    lastLocalProfileFingerprint = fp;
+  }
+  updateAccountMetaUI();
+}
+
+function updateAccountMetaUI() {
+  const metaEl = $('my-account-meta');
+  if (!metaEl) return;
+  if (authSession.mode === 'google') {
+    metaEl.textContent = authSession.email
+      ? `Google Cloud · ${authSession.email}`
+      : 'Account Google · Cloud Sync';
+    metaEl.style.color = '#38bdf8';
+  } else if (authSession.mode === 'local') {
+    metaEl.textContent = authSession.username
+      ? `@${authSession.username} · Account Sicuro`
+      : 'Account Sicuro';
+    metaEl.style.color = '#4ade80';
+  } else {
+    metaEl.textContent = 'Account Sicuro';
+    metaEl.style.color = '#94a3b8';
+  }
 }
 
 // =========================================================
 // CORE STATE
 // =========================================================
-let screen = 'splash'; // splash | login | lobby | draft | loading | game | end
+let screen = 'splash'; // splash | login | lobby | draft | loading | game | race | end
 let isHost = true;
 let isSimHost = false;
 let myRoomId = '';
 let lobbyRoomState = 'lobby';
 let lobbyMembers = [];
 let roomSettings = {
+  mode: 'survival', // 'survival' | 'racing'
   night: 1,
   difficulty: 'normal',
   friendlyFire: true,
   activeEntities: ['gaudieri', 'ziobenni'],
   publicRoom: true,
+  raceTrack: 'calvanico_school',
+  raceLaps: 3,
+  raceDifficulty: 'normal',
+  raceActiveEntities: ['gaudieri', 'ziobenni'],
 };
 let socialState = {
   friends: [],
@@ -204,14 +410,96 @@ let socialState = {
   outgoingRequests: [],
   pendingInvites: [],
 };
+
+function applyMergedSocialState() {
+  if (authSession.mode !== 'google') {
+    socialState = {
+      friends: Array.isArray(wsSocialState.friends) ? wsSocialState.friends : [],
+      incomingRequests: Array.isArray(wsSocialState.incomingRequests) ? wsSocialState.incomingRequests : [],
+      outgoingRequests: Array.isArray(wsSocialState.outgoingRequests) ? wsSocialState.outgoingRequests : [],
+      pendingInvites: Array.isArray(wsSocialState.pendingInvites) ? wsSocialState.pendingInvites : [],
+    };
+  } else {
+    // Merge persistent Firestore cloud friendships + real-time WS presence/invites & cross-auth friendships
+    const friendMap = new Map();
+    for (const f of cloudSocialState.friends || []) {
+      if (!f?.code || f.code === profile.code) continue;
+      friendMap.set(f.code, { ...f });
+    }
+    for (const f of wsSocialState.friends || []) {
+      if (!f?.code || f.code === profile.code) continue;
+      const existing = friendMap.get(f.code);
+      if (existing) {
+        friendMap.set(f.code, {
+          ...existing,
+          name: f.online && f.name ? f.name : (existing.name || f.name),
+          skin: f.skin || existing.skin,
+          online: !!f.online,
+          inGame: !!f.inGame,
+          roomId: f.roomId || null,
+        });
+      } else {
+        friendMap.set(f.code, { ...f });
+      }
+    }
+    const friends = Array.from(friendMap.values()).sort(
+      (a, b) => Number(b.online) - Number(a.online) || String(a.name).localeCompare(String(b.name))
+    );
+
+    const incMap = new Map();
+    for (const r of cloudSocialState.incomingRequests || []) {
+      if (r?.fromCode && !friendMap.has(r.fromCode)) incMap.set(r.fromCode, r);
+    }
+    for (const r of wsSocialState.incomingRequests || []) {
+      if (r?.fromCode && !friendMap.has(r.fromCode)) incMap.set(r.fromCode, r);
+    }
+
+    const outMap = new Map();
+    for (const r of cloudSocialState.outgoingRequests || []) {
+      if (r?.toCode && !friendMap.has(r.toCode)) outMap.set(r.toCode, r);
+    }
+    for (const r of wsSocialState.outgoingRequests || []) {
+      if (r?.toCode && !friendMap.has(r.toCode)) outMap.set(r.toCode, r);
+    }
+
+    socialState = {
+      friends,
+      incomingRequests: Array.from(incMap.values()),
+      outgoingRequests: Array.from(outMap.values()),
+      pendingInvites: Array.isArray(wsSocialState.pendingInvites) ? wsSocialState.pendingInvites : [],
+    };
+  }
+  renderSocialUI();
+  if (ingameMenuOpen) renderIngameMenuContent();
+}
+
+function syncCloudFriendsToServer() {
+  if (authSession.mode !== 'google' || !net?.connected) return;
+  const list = (cloudSocialState.friends || []).map((f) => ({ code: f.code, name: f.name }));
+  if (list.length > 0) {
+    net.send({ type: 'SYNC_CLOUD_FRIENDS', friends: list });
+  }
+}
+
+async function refreshCloudSocial(force = false) {
+  if (authSession.mode !== 'google' || !authSession.accountId) return;
+  try {
+    cloudSocialState = await loadCloudSocialGraph(authSession.accountId, force);
+    syncCloudFriendsToServer();
+    applyMergedSocialState();
+  } catch (err) {
+    console.warn('[CloudSocial] refresh error:', err?.message || err);
+  }
+}
+
 function parseJoinParamFromUrl() {
   try {
     const fromSearch = new URLSearchParams(window.location.search).get('join');
-    if (fromSearch && fromSearch.trim()) return fromSearch.trim().toUpperCase();
+    if (fromSearch && fromSearch.trim()) return fromSearch.trim();
     const hash = String(window.location.hash || '').replace(/^#/, '');
     if (hash) {
       const m = hash.match(/(?:^|&|\?)join=([^&]+)/i);
-      if (m && m[1]) return decodeURIComponent(m[1]).trim().toUpperCase();
+      if (m && m[1]) return decodeURIComponent(m[1]).trim();
     }
   } catch {}
   return '';
@@ -223,12 +511,12 @@ function parseJoinInputValue(raw) {
   const m = s.match(/[?#&]join=([^&#\s]+)/i);
   if (m && m[1]) {
     try {
-      return decodeURIComponent(m[1]).trim().toUpperCase();
+      return decodeURIComponent(m[1]).trim();
     } catch {
-      return m[1].trim().toUpperCase();
+      return m[1].trim();
     }
   }
-  return s.replace(/\s+/g, ' ').slice(0, 32).toUpperCase();
+  return s.replace(/\s+/g, ' ').slice(0, 64);
 }
 
 function buildCurrentInviteUrl() {
@@ -267,11 +555,12 @@ let pendingInvite = null;
 let pendingFriendReq = null;
 let pendingJoinRoomId = parseJoinParamFromUrl();
 let activeSocialTab = 'friends';
-let lobbyNavTab = 'lobby'; // lobby | locker | arsenal | liveries
+let lobbyNavTab = 'lobby'; // lobby | locker | arsenal | liveries | garage
 let activeLiverySlot = 'weapon1'; // weapon1 | weapon2 | utility | item
 let activeLiveryCat = 'all';
 let lockerOpen = false;
 let lockerAngle = 0;
+let emoteWheelOpen = false;
 let optionDrawerOpen = false;
 let optionDrawerMode = 'social'; // social | menu
 let ingameMenuOpen = false;
@@ -294,6 +583,8 @@ let engine = null;
 let net = null;
 let minimap = null;
 let cctv = null;
+let carConfigurator = null;
+let racingMode = null;
 
 // Game State
 let hostState = null;
@@ -311,6 +602,8 @@ let gameMedkits = [];
 let gameProps = {};
 let gameTraps = {};
 let gameDecoys = [];
+let gameCctv = [];
+let horrorBannerTimer = null;
 let matchStartedAt = 0;
 let gameStatus = 'lobby';
 let lastFixedFusesCount = 0;
@@ -325,7 +618,7 @@ const localPlayer = {
   downed: false,
   bleedout: 28,
   hp: 100,
-  selfRevives: 1,
+  selfRevives: 0,
   caughtBy: null,
   crouching: false,
   hiding: false,
@@ -485,28 +778,37 @@ function isSolidAt(x, z, crouching = false) {
     [x - r, z + r],
     [x + r, z + r],
   ];
+  const doorFlags = buildDoorWalkFlags(gameDoors);
   for (const [px, pz] of pts) {
     const ch = getTileAt(px, pz);
+    const col = Math.floor(px / TILE_SIZE);
+    const row = Math.floor(pz / TILE_SIZE);
     if (ch === '#') return true;
     if (ch === 'V') {
       if (!crouching) return true;
-      const col = Math.floor(px / TILE_SIZE);
-      const row = Math.floor(pz / TILE_SIZE);
       const lx = px - (col + 0.5) * TILE_SIZE;
       const lz = pz - (row + 0.5) * TILE_SIZE;
       const isNS = isVentNorthSouth(col, row);
       if (isNS ? Math.abs(lx) > 1.18 : Math.abs(lz) > 1.18) return true;
     }
     if (ch === 'a') {
-      const col = Math.floor(px / TILE_SIZE);
-      const row = Math.floor(pz / TILE_SIZE);
       const lx = px - (col + 0.5) * TILE_SIZE;
       const lz = pz - (row + 0.5) * TILE_SIZE;
       const isNS = isVentNorthSouth(col, row);
       // Narrow alley side masonry pillars sit at ±0.78m..±2.0m off-axis
       if (isNS ? Math.abs(lx) > 0.72 : Math.abs(lz) > 0.72) return true;
     }
-    if ((ch === 'R' || ch === 'B' || ch === 'G' || ch === 'E') && gameDoors[ch] && !gameDoors[ch].unlocked) {
+    if ((ch === 'R' || ch === 'B' || ch === 'G' || ch === 'E') && gameDoors[ch]) {
+      const d = gameDoors[ch];
+      if (!d.unlocked || (!d.open && !d.broken)) return true;
+    }
+    const closedKey = `${col},${row}`;
+    if (
+      doorFlags.closedTiles &&
+      (typeof doorFlags.closedTiles.has === 'function'
+        ? doorFlags.closedTiles.has(closedKey)
+        : Boolean(doorFlags.closedTiles[closedKey]))
+    ) {
       return true;
     }
   }
@@ -536,22 +838,52 @@ function updateZoneLabel() {
   zl.textContent = found ? found.name : 'CORRIDOIO';
 }
 
+function showHorrorEventBanner(text, variant = 'danger', durationMs = 3000) {
+  const el = $('horror-event-banner');
+  if (!el || screen !== 'game') return;
+  el.textContent = text;
+  el.classList.remove('warn', 'broken');
+  if (variant === 'warn') el.classList.add('warn');
+  else if (variant === 'broken') el.classList.add('broken');
+  el.style.display = 'block';
+  clearTimeout(horrorBannerTimer);
+  horrorBannerTimer = setTimeout(() => {
+    if (el) el.style.display = 'none';
+  }, durationMs);
+}
+
 function rebuildCCTVButtons() {
   const row = $('cctv-btn-row');
   if (!row || !cctv) return;
   row.innerHTML = '';
   CCTV_CAMERAS.forEach((cam, idx) => {
+    const st = gameCctv[idx] || {};
     const b = document.createElement('button');
-    b.className = 'cctv-btn' + (idx === cctv.activeCamIndex ? ' active' : '');
-    b.textContent = cam.name.split(' ')[0];
-    b.title = cam.name;
+    let cls = 'cctv-btn' + (idx === cctv.activeCamIndex ? ' active' : '');
+    if (st.broken) cls += ' cam-broken';
+    else if ((st.lureUses || 0) >= 1) cls += ' cam-suspicious';
+    b.className = cls;
+    const prefix = st.broken ? '✖ ' : (st.lureUses || 0) >= 1 ? '⚠ ' : '';
+    b.textContent = `${prefix}${cam.name.split(' ')[0]}`;
+    b.title = st.broken ? `${cam.name} — DISTRUTTA` : cam.name;
     b.onclick = () => {
       cctv.setCamera(idx);
       rebuildCCTVButtons();
-      playTone(640, 0.05, 'square', 0.09);
+      playTone(st.broken ? 140 : 640, 0.05, 'square', 0.09);
     };
     row.appendChild(b);
   });
+  const activeSt = gameCctv[cctv.activeCamIndex] || {};
+  const lureBtn = $('cctv-lure-btn');
+  if (lureBtn) {
+    lureBtn.disabled = !!activeSt.broken;
+    lureBtn.style.opacity = activeSt.broken ? '0.45' : '1';
+    lureBtn.textContent = activeSt.broken
+      ? '💥 TELECAMERA DISTRUTTA — SEGNALE ASSENTE'
+      : (activeSt.lureUses || 0) >= 1
+        ? '⚠️ Sirena Allarme [R] (PERICOLO: 100% Batteria · Tutti arrivano!)'
+        : '🔊 Sirena Allarme [R] (Consuma 100% Batteria)';
+  }
 }
 
 // =========================================================
@@ -714,17 +1046,290 @@ function refreshLiveriesUI() {
   });
 }
 
+function renderVantaLobbySummary() {
+  const cfg = sanitizeCarConfig(profile.carConfig);
+  const stats = computeCarStats(cfg);
+  const paint = VANTA_PAINTS.find((p) => p.id === cfg.paint) || VANTA_PAINTS[0];
+  const wheel = VANTA_WHEELS.find((w) => w.id === cfg.wheel) || VANTA_WHEELS[0];
+  const power = VANTA_POWER_TIERS.find((p) => p.id === cfg.power) || VANTA_POWER_TIERS[0];
+  const aero = VANTA_AERO_KITS.find((a) => a.id === cfg.aero) || VANTA_AERO_KITS[0];
+
+  const sw = $('vanta-lobby-swatch');
+  if (sw) sw.style.background = paint.swatch;
+  if ($('vanta-lobby-spec')) {
+    $('vanta-lobby-spec').textContent = `${paint.name} · ${wheel.name} · ${power.name} · ${aero.name}`;
+  }
+  if ($('vanta-lobby-stats')) {
+    $('vanta-lobby-stats').innerHTML = `
+      <div class="vanta-mini-stat"><div class="v">${stats.maxSpeedKmh}</div><div class="l">KM/H</div></div>
+      <div class="vanta-mini-stat"><div class="v">${Math.round(stats.accel * 10)}</div><div class="l">SCATTO</div></div>
+      <div class="vanta-mini-stat"><div class="v">${Math.round(stats.grip * 100)}</div><div class="l">GRIP</div></div>
+      <div class="vanta-mini-stat"><div class="v">${Math.round(stats.drift * 100)}</div><div class="l">DRIFT</div></div>
+    `;
+  }
+}
+
+function getEmoteStickSvg(emoteId) {
+  const cls = `em-anim-${emoteId}`;
+  return `
+    <div class="ew-mini-stage">
+      <svg class="ew-fig ${cls}" viewBox="0 0 42 42" aria-hidden="true">
+        <g class="ew-body">
+          <circle cx="21" cy="10" r="4.2"/>
+          <line x1="21" y1="14.5" x2="21" y2="27.5"/>
+          <line class="ew-arm-l" x1="21" y1="18.5" x2="12" y2="24.5"/>
+          <line class="ew-arm-r" x1="21" y1="18.5" x2="30" y2="24.5"/>
+          <line class="ew-leg-l" x1="21" y1="27.5" x2="15" y2="38"/>
+          <line class="ew-leg-r" x1="21" y1="27.5" x2="27" y2="38"/>
+        </g>
+      </svg>
+    </div>
+  `;
+}
+
+function triggerLobbyEmoteChoice(emoteId) {
+  if (screen !== 'lobby') return;
+  const em = LOBBY_EMOTES.find((x) => x.id === emoteId);
+  if (!em) return;
+  engine?.triggerLobbyEmote(profile.code, em.id);
+  net?.send({ type: 'LOBBY_EMOTE', emoteId: em.id });
+  playEmoteWhoosh();
+  setEmoteWheelOpen(false);
+}
+
+function buildEmoteWheel() {
+  const ring = $('emote-wheel-slices');
+  if (!ring) return;
+  ring.innerHTML = '';
+  const total = LOBBY_EMOTES.length;
+  const radiusPct = 40.5;
+
+  LOBBY_EMOTES.forEach((em, idx) => {
+    const angle = (idx / total) * Math.PI * 2 - Math.PI / 2;
+    const xPct = 50 + Math.cos(angle) * radiusPct;
+    const yPct = 50 + Math.sin(angle) * radiusPct;
+    const keyLabel = idx < 9 ? String(idx + 1) : '0';
+    const shortLabel = em.short || em.name || em.id;
+    const fullLabel = em.name || shortLabel;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ew-slice';
+    btn.style.left = `${xPct}%`;
+    btn.style.top = `${yPct}%`;
+    btn.innerHTML = `
+      <span class="ew-slice-num">${keyLabel}</span>
+      ${getEmoteStickSvg(em.id)}
+      <span class="ew-slice-label">${escapeHtml(shortLabel)}</span>
+    `;
+    btn.onmouseenter = () => {
+      if ($('ew-center-title')) $('ew-center-title').textContent = `${em.icon || '🕺'} ${fullLabel}`;
+      if ($('ew-center-desc')) $('ew-center-desc').textContent = em.desc || 'Clicca per ballare';
+    };
+    btn.onclick = () => triggerLobbyEmoteChoice(em.id);
+    ring.appendChild(btn);
+  });
+}
+
+function setEmoteWheelOpen(open) {
+  const canOpen = screen === 'lobby' && lobbyNavTab === 'lobby' && !optionDrawerOpen && !adminModalOpen && (!carConfigurator || !carConfigurator.isOpen);
+  emoteWheelOpen = !!open && canOpen;
+  const overlay = $('emote-wheel-overlay');
+  if (overlay) {
+    overlay.style.display = emoteWheelOpen ? 'flex' : 'none';
+    overlay.setAttribute('aria-hidden', emoteWheelOpen ? 'false' : 'true');
+  }
+  if (emoteWheelOpen) {
+    playEmoteWhoosh();
+    if ($('ew-center-title')) $('ew-center-title').textContent = 'SCEGLI BALLETTO';
+    if ($('ew-center-desc')) $('ew-center-desc').textContent = 'Premi [1-9 / 0] o clicca uno slot · [E] chiude';
+  }
+}
+
+// =========================================================
+// VERIFIED ADMIN PANEL & GLOBAL BROADCAST BANNER
+// =========================================================
+function showAdminBroadcastBanner(text, fromName = 'Amministratore') {
+  const banner = $('admin-broadcast-banner');
+  const senderEl = $('admin-broadcast-sender');
+  const textEl = $('admin-broadcast-text');
+  if (!banner || !textEl) return;
+  if (senderEl) senderEl.textContent = `📢 ANNUNCIO ADMIN · ${String(fromName || 'Admin').toUpperCase()}`;
+  textEl.textContent = String(text || '');
+  banner.style.display = 'block';
+  playAdminBroadcastChime();
+  addChatLine(`👑 ADMIN (${fromName})`, text, true);
+  if (screen === 'game') addFeed(`📢 ADMIN: ${text}`, '#fde047');
+  if (screen === 'race') addRaceFeed(`📢 ADMIN: ${text}`, '#fde047');
+  if (adminBroadcastTimer) clearTimeout(adminBroadcastTimer);
+  adminBroadcastTimer = setTimeout(() => {
+    banner.style.display = 'none';
+    adminBroadcastTimer = null;
+  }, 8500);
+}
+
+function setAdminModalOpen(open) {
+  if (open && !authSession.isAdmin) {
+    showToast('Accesso negato: pannello riservato all\'amministratore verificato.', '#ef4444');
+    return;
+  }
+  adminModalOpen = !!open;
+  const modal = $('admin-panel-modal');
+  if (modal) modal.style.display = adminModalOpen ? 'flex' : 'none';
+  if (adminModalOpen) {
+    setEmoteWheelOpen(false);
+    adminEditingCode = '';
+    adminConfirmDeleteCode = '';
+    if ($('admin-edit-box')) $('admin-edit-box').style.display = 'none';
+    net?.send({ type: 'ADMIN_LIST_ACCOUNTS' });
+  }
+}
+
+function openAdminAccountEditor(acc) {
+  if (!acc || !authSession.isAdmin) return;
+  adminEditingCode = acc.code;
+  const box = $('admin-edit-box');
+  if (!box) return;
+  box.style.display = 'block';
+  if ($('admin-edit-title')) $('admin-edit-title').textContent = `MODIFICA PROFILO: ${acc.name} (${acc.code})`;
+  if ($('admin-edit-name')) $('admin-edit-name').value = acc.name || '';
+  if ($('admin-edit-skin')) $('admin-edit-skin').value = acc.skin || 'guard';
+  if ($('admin-edit-paint')) $('admin-edit-paint').value = acc.carConfig?.paint || 'crimson';
+  const clearedSet = new Set(Array.isArray(acc.clearedNights) ? acc.clearedNights : []);
+  document.querySelectorAll('.admin-night-chk').forEach((chk) => {
+    chk.checked = clearedSet.has(parseInt(chk.value, 10));
+  });
+}
+
+function renderAdminAccountsList() {
+  const listEl = $('admin-accounts-list');
+  const statsEl = $('admin-stats-bar');
+  if (!listEl) return;
+  const q = String($('admin-search-input')?.value || '').trim().toLowerCase();
+  const onlineTotal = adminAccountsCache.filter((a) => a.online).length;
+  if (statsEl) {
+    statsEl.textContent = `ONLINE ORA: ${onlineTotal} · ACCOUNT REGISTRATI: ${adminAccountsCache.length}`;
+  }
+
+  const filtered = adminAccountsCache.filter((a) => {
+    if (!q) return true;
+    return (
+      String(a.name || '').toLowerCase().includes(q) ||
+      String(a.code || '').toLowerCase().includes(q) ||
+      String(a.username || '').toLowerCase().includes(q)
+    );
+  });
+
+  listEl.innerHTML = '';
+  if (filtered.length === 0) {
+    const empty = document.createElement('div');
+    empty.style.cssText = 'color:#94a3b8; font-size:0.82rem; padding:14px; text-align:center;';
+    empty.textContent = 'Nessun account trovato.';
+    listEl.appendChild(empty);
+    return;
+  }
+
+  for (const acc of filtered) {
+    const isMe = acc.code === profile.code;
+    const row = document.createElement('div');
+    row.className = 'admin-acc-row' + (acc.online ? ' online' : '');
+
+    const info = document.createElement('div');
+    info.className = 'admin-acc-info';
+    const nameEl = document.createElement('div');
+    nameEl.className = 'admin-acc-name';
+    nameEl.textContent = `${acc.online ? '🟢' : '⚫'} ${acc.name}${acc.isAdmin ? ' 👑' : ''}${isMe ? ' (Tu)' : ''}`;
+    const metaEl = document.createElement('div');
+    metaEl.className = 'admin-acc-meta';
+    const nightsTxt = acc.clearedNights?.length ? `Notti ${acc.clearedNights.join(',')}` : 'Nessuna notte';
+    metaEl.textContent = `ID: ${acc.code} · ${acc.authType || 'account'}${acc.username ? ` (@${acc.username})` : ''} · Skin: ${acc.skin} · ${nightsTxt}${acc.inGame ? ' · IN PARTITA' : ''}`;
+    info.appendChild(nameEl);
+    info.appendChild(metaEl);
+
+    const actions = document.createElement('div');
+    actions.className = 'admin-acc-actions';
+
+    if (!isMe && acc.online && acc.roomId && !acc.inGame) {
+      const joinBtn = document.createElement('button');
+      joinBtn.type = 'button';
+      joinBtn.className = 'btn-blue';
+      joinBtn.style.cssText = 'padding:5px 9px; font-size:0.72rem;';
+      joinBtn.textContent = 'Entra';
+      joinBtn.onclick = () => {
+        net?.send({ type: 'JOIN_ROOM', roomId: acc.roomId });
+        setAdminModalOpen(false);
+      };
+      actions.appendChild(joinBtn);
+    }
+
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'btn-dark';
+    editBtn.style.cssText = 'padding:5px 9px; font-size:0.72rem;';
+    editBtn.textContent = '✏️ Modifica';
+    editBtn.onclick = () => openAdminAccountEditor(acc);
+    actions.appendChild(editBtn);
+
+    if (!isMe) {
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      const confirming = adminConfirmDeleteCode === acc.code;
+      delBtn.className = confirming ? 'btn-red' : 'btn-dark';
+      delBtn.style.cssText = confirming
+        ? 'padding:5px 9px; font-size:0.72rem; font-weight:800;'
+        : 'padding:5px 9px; font-size:0.72rem; color:#fca5a5; border-color:rgba(239,68,68,0.45);';
+      delBtn.textContent = confirming ? '⚠️ Conferma Elimina' : '🗑️ Elimina';
+      delBtn.onclick = () => {
+        if (adminConfirmDeleteCode !== acc.code) {
+          adminConfirmDeleteCode = acc.code;
+          renderAdminAccountsList();
+          return;
+        }
+        adminConfirmDeleteCode = '';
+        if (adminEditingCode === acc.code && $('admin-edit-box')) {
+          $('admin-edit-box').style.display = 'none';
+          adminEditingCode = '';
+        }
+        net?.send({ type: 'ADMIN_DELETE_ACCOUNT', targetCode: acc.code });
+      };
+      actions.appendChild(delBtn);
+    }
+
+    row.appendChild(info);
+    row.appendChild(actions);
+    listEl.appendChild(row);
+  }
+}
+
 function setLobbyNavTab(tab) {
-  const valid = ['lobby', 'locker', 'arsenal', 'liveries'].includes(tab) ? tab : 'lobby';
+  const valid = ['lobby', 'locker', 'arsenal', 'liveries', 'garage'].includes(tab) ? tab : 'lobby';
   lobbyNavTab = valid;
   lockerOpen = valid === 'locker';
+  if (valid !== 'lobby') setEmoteWheelOpen(false);
 
   const navBar = $('lobby-top-nav');
-  if (navBar) navBar.style.display = screen === 'lobby' ? 'flex' : 'none';
-  ['lobby', 'locker', 'arsenal', 'liveries'].forEach((t) => {
+  if (navBar) navBar.style.display = screen === 'lobby' && valid !== 'garage' ? 'flex' : 'none';
+  ['lobby', 'locker', 'arsenal', 'liveries', 'garage'].forEach((t) => {
     const btn = $(`nav-tab-${t}`);
     if (btn) btn.classList.toggle('active', t === valid);
   });
+
+  if (valid === 'garage' && screen === 'lobby') {
+    if ($('lobby-ui')) $('lobby-ui').style.display = 'none';
+    if ($('bottom-center-lobby')) $('bottom-center-lobby').style.display = 'none';
+    if ($('locker-panel')) $('locker-panel').style.display = 'none';
+    if ($('arsenal-panel')) $('arsenal-panel').style.display = 'none';
+    if ($('liveries-panel')) $('liveries-panel').style.display = 'none';
+    if (carConfigurator) {
+      carConfigurator.setConfig(profile.carConfig);
+      carConfigurator.open('colours');
+    }
+    return;
+  }
+
+  if (carConfigurator && carConfigurator.isOpen) {
+    carConfigurator.close();
+  }
 
   if (screen === 'lobby') {
     if ($('lobby-ui')) $('lobby-ui').style.display = valid === 'lobby' ? 'flex' : 'none';
@@ -740,11 +1345,15 @@ function setLobbyNavTab(tab) {
 
   if (engine) {
     engine.setLobbyViewMode(valid, valid === 'locker' ? lockerAngle : null);
+    engine.setLobbyCarShowcase(screen === 'lobby' && valid === 'lobby' && roomSettings.mode === 'racing', profile.carConfig);
   }
   if (valid === 'locker') refreshSkinAndLockerUI();
   else if (valid === 'arsenal') refreshArsenalUI();
   else if (valid === 'liveries') refreshLiveriesUI();
-  else refreshLobbyPresetSummary();
+  else {
+    refreshLobbyPresetSummary();
+    renderVantaLobbySummary();
+  }
 }
 
 function setLockerPanelOpen(open) {
@@ -759,10 +1368,24 @@ function setOptionDrawerMode(mode) {
   if ($('drawer-tab-menu')) $('drawer-tab-menu').classList.toggle('active', optionDrawerMode === 'menu');
 }
 
+function setTabletOpen(open) {
+  const next = !!open && screen === 'game';
+  tabletOpen = next;
+  const ov = $('tablet-overlay');
+  if (ov) ov.style.display = next ? 'flex' : 'none';
+  const hud = $('hud');
+  if (hud) hud.classList.toggle('cctv-mode-active', next);
+  if (next) {
+    document.exitPointerLock?.();
+  } else if (screen === 'game' && localPlayer.alive && !ingameMenuOpen && !optionDrawerOpen) {
+    safeRequestPointerLock();
+  }
+}
+
 function setOptionDrawerOpen(open, preferredMode = null) {
-  const canOpen = screen === 'lobby' || screen === 'game';
+  const canOpen = screen === 'lobby' || screen === 'game' || screen === 'race';
   optionDrawerOpen = !!open && canOpen;
-  ingameMenuOpen = optionDrawerOpen && screen === 'game';
+  ingameMenuOpen = optionDrawerOpen && (screen === 'game' || screen === 'race');
 
   const drawer = $('option-drawer');
   const backdrop = $('option-drawer-backdrop');
@@ -770,13 +1393,11 @@ function setOptionDrawerOpen(open, preferredMode = null) {
   if (backdrop) backdrop.style.display = optionDrawerOpen ? 'block' : 'none';
 
   if (preferredMode) setOptionDrawerMode(preferredMode);
+  else if (optionDrawerOpen && screen === 'race') setOptionDrawerMode('menu');
 
   if (optionDrawerOpen) {
     if (screen === 'game') {
-      if (tabletOpen) {
-        tabletOpen = false;
-        $('tablet-overlay').style.display = 'none';
-      }
+      if (tabletOpen) setTabletOpen(false);
       document.exitPointerLock?.();
     }
     renderIngameMenuContent();
@@ -785,6 +1406,79 @@ function setOptionDrawerOpen(open, preferredMode = null) {
   } else if (screen === 'game' && localPlayer.alive && !tabletOpen) {
     safeRequestPointerLock();
   }
+}
+
+async function sendFriendRequestAction(targetQuery, targetCode = '') {
+  const q = String(targetQuery || targetCode || '').trim();
+  if (!q) return;
+  if (q.toLowerCase() === String(profile.name || '').toLowerCase() || (targetCode && targetCode === profile.code)) {
+    showToast('Non puoi mandare la richiesta di amicizia a te stesso!', '#ef4444');
+    return;
+  }
+  if (authSession.mode === 'google' && authSession.accountId) {
+    try {
+      const res = await sendCloudFriendRequest(authSession.accountId, targetCode || q);
+      if (res.ok) {
+        await refreshCloudSocial(true);
+        if (res.autoAccepted) {
+          showToast(`🤝 Tu e ${res.targetName} ora siete amici!`, '#4ade80');
+          net?.send({ type: 'FRIEND_ACCEPT', fromCode: res.targetUid });
+        } else {
+          showToast(`Richiesta di amicizia inviata a ${res.targetName}!`, '#38bdf8');
+          net?.send({ type: 'FRIEND_REQUEST', toCode: res.targetUid, toName: res.targetName });
+        }
+        return;
+      }
+      if (!res.notFoundInCloud && !res.notCloud) {
+        showToast(res.reason || 'Impossibile inviare la richiesta.', '#f59e0b');
+        return;
+      }
+    } catch (err) {
+      console.warn('[CloudSocial] send request fallback:', err?.message || err);
+    }
+  }
+  if (!net?.connected) {
+    showToast('Connessione online in corso, riprova tra un attimo...', '#f59e0b');
+    return;
+  }
+  net.send({ type: 'FRIEND_REQUEST', toName: q, toCode: targetCode || undefined });
+}
+
+async function acceptFriendRequestAction(fromCode) {
+  if (!fromCode) return;
+  if (pendingFriendReq?.fromCode === fromCode) {
+    pendingFriendReq = null;
+    if ($('friend-req-popup')) $('friend-req-popup').style.display = 'none';
+  }
+  if (authSession.mode === 'google' && authSession.accountId) {
+    const cloudOk = await acceptCloudFriendRequest(authSession.accountId, fromCode);
+    if (cloudOk) await refreshCloudSocial(true);
+  }
+  net?.send({ type: 'FRIEND_ACCEPT', fromCode });
+}
+
+async function declineFriendRequestAction(fromCode) {
+  if (!fromCode) return;
+  if (pendingFriendReq?.fromCode === fromCode) {
+    pendingFriendReq = null;
+    if ($('friend-req-popup')) $('friend-req-popup').style.display = 'none';
+  }
+  if (authSession.mode === 'google' && authSession.accountId) {
+    await deleteCloudFriendship(authSession.accountId, fromCode);
+    await refreshCloudSocial(true);
+  }
+  net?.send({ type: 'FRIEND_DECLINE', fromCode });
+}
+
+async function removeFriendAction(code, friendName = '') {
+  if (!code) return;
+  if (authSession.mode === 'google' && authSession.accountId) {
+    await deleteCloudFriendship(authSession.accountId, code);
+    cloudSocialState.friends = (cloudSocialState.friends || []).filter((f) => f.code !== code);
+    applyMergedSocialState();
+  }
+  net?.send({ type: 'FRIEND_REMOVE', code });
+  showToast(`${friendName || 'Giocatore'} rimosso dagli amici.`, '#94a3b8');
 }
 
 function closeLobbyContextMenu() {
@@ -821,7 +1515,7 @@ function openLobbyContextMenu(member, clientX, clientY) {
     btn.className = 'ctx-item ctx-green';
     btn.textContent = '🤝 Accetta Richiesta di Amicizia';
     btn.onclick = () => {
-      net?.send({ type: 'FRIEND_ACCEPT', fromCode: member.code });
+      acceptFriendRequestAction(member.code);
       closeLobbyContextMenu();
     };
     menu.appendChild(btn);
@@ -835,7 +1529,7 @@ function openLobbyContextMenu(member, clientX, clientY) {
     btn.className = 'ctx-item';
     btn.textContent = '🤝 Invia Richiesta di Amicizia';
     btn.onclick = () => {
-      net?.send({ type: 'FRIEND_REQUEST', toName: member.name });
+      sendFriendRequestAction(member.name, member.code);
       closeLobbyContextMenu();
     };
     menu.appendChild(btn);
@@ -922,8 +1616,7 @@ function renderSocialUI() {
         const jn = row.querySelector('.act-join');
         if (jn) jn.onclick = () => net?.send({ type: 'JOIN_ROOM', roomId: f.roomId || f.code });
         row.querySelector('.act-del').onclick = () => {
-          net?.send({ type: 'FRIEND_REMOVE', code: f.code });
-          showToast(`${f.name} rimosso dagli amici.`, '#94a3b8');
+          removeFriendAction(f.code, f.name);
         };
         listEl.appendChild(row);
       });
@@ -952,18 +1645,10 @@ function renderSocialUI() {
           </div>
         `;
         row.querySelector('.act-acc').onclick = () => {
-          net?.send({ type: 'FRIEND_ACCEPT', fromCode: r.fromCode });
-          if (pendingFriendReq?.fromCode === r.fromCode) {
-            pendingFriendReq = null;
-            $('friend-req-popup').style.display = 'none';
-          }
+          acceptFriendRequestAction(r.fromCode);
         };
         row.querySelector('.act-dec').onclick = () => {
-          net?.send({ type: 'FRIEND_DECLINE', fromCode: r.fromCode });
-          if (pendingFriendReq?.fromCode === r.fromCode) {
-            pendingFriendReq = null;
-            $('friend-req-popup').style.display = 'none';
-          }
+          declineFriendRequestAction(r.fromCode);
         };
         inEl.appendChild(row);
       });
@@ -1041,14 +1726,11 @@ function renderSocialUI() {
     incomingRequests: socialState.incomingRequests,
     localCode: profile.code,
     onAddFriend: (name) => {
-      net?.send({ type: 'FRIEND_REQUEST', toName: name });
+      const target = onlinePlayers.find((p) => p.name === name);
+      sendFriendRequestAction(name, target?.code || '');
     },
     onAcceptFriend: (fromCode) => {
-      net?.send({ type: 'FRIEND_ACCEPT', fromCode });
-      if (pendingFriendReq?.fromCode === fromCode) {
-        pendingFriendReq = null;
-        $('friend-req-popup').style.display = 'none';
-      }
+      acceptFriendRequestAction(fromCode);
     },
   });
 }
@@ -1128,10 +1810,57 @@ function renderLobbyState() {
   if ($('leave-lobby-btn')) $('leave-lobby-btn').style.display = canLeaveSquad ? 'block' : 'none';
   if ($('drawer-leave-squad-btn')) $('drawer-leave-squad-btn').style.display = canLeaveSquad ? 'block' : 'none';
 
+  const isRacingMode = roomSettings.mode === 'racing';
+  if ($('mode-btn-survival')) {
+    $('mode-btn-survival').classList.toggle('active', !isRacingMode);
+    $('mode-btn-survival').disabled = !isHost;
+  }
+  if ($('mode-btn-racing')) {
+    $('mode-btn-racing').classList.toggle('active', isRacingMode);
+    $('mode-btn-racing').disabled = !isHost;
+  }
+  if ($('survival-roster-box')) $('survival-roster-box').style.display = isRacingMode ? 'none' : 'block';
+  if ($('racing-bot-roster-box')) $('racing-bot-roster-box').style.display = isRacingMode ? 'block' : 'none';
+  if ($('survival-preset-box')) $('survival-preset-box').style.display = isRacingMode ? 'none' : 'block';
+  if ($('vanta-lobby-card')) $('vanta-lobby-card').style.display = isRacingMode ? 'block' : 'none';
+  if ($('survival-settings-bar')) $('survival-settings-bar').style.display = isRacingMode ? 'none' : 'flex';
+  if ($('racing-settings-bar')) $('racing-settings-bar').style.display = isRacingMode ? 'flex' : 'none';
+  if ($('race-track-select')) {
+    $('race-track-select').value = roomSettings.raceTrack || 'calvanico_school';
+    $('race-track-select').disabled = !isHost;
+  }
+  if ($('race-laps-select')) {
+    $('race-laps-select').value = String(roomSettings.raceLaps || 3);
+    $('race-laps-select').disabled = !isHost;
+  }
+  if ($('race-diff-select')) {
+    $('race-diff-select').value = roomSettings.raceDifficulty || 'normal';
+    $('race-diff-select').disabled = !isHost;
+  }
+  if ($('race-ff-chk')) {
+    $('race-ff-chk').checked = !!roomSettings.friendlyFire;
+    $('race-ff-chk').disabled = !isHost;
+  }
+  if ($('race-bots-all-on')) $('race-bots-all-on').disabled = !isHost;
+  if ($('race-bots-all-off')) $('race-bots-all-off').disabled = !isHost;
+  const raceBotsArr = Array.isArray(roomSettings.raceActiveEntities) ? roomSettings.raceActiveEntities : [];
+  if ($('race-bots-count')) $('race-bots-count').textContent = String(raceBotsArr.length);
+  if ($('race-roster-grid')) {
+    renderRosterCards($('race-roster-grid'), raceBotsArr, isHost, (id) => {
+      const set = new Set(Array.isArray(roomSettings.raceActiveEntities) ? roomSettings.raceActiveEntities : []);
+      if (set.has(id)) set.delete(id);
+      else set.add(id);
+      roomSettings.raceActiveEntities = Array.from(set);
+      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      renderLobbyState();
+    });
+  }
+
   const startBtn = $('start-btn');
   const startHint = $('start-ready-hint');
   if (startBtn) {
     startBtn.style.display = isHost && !teamStillInMatch ? 'inline-block' : 'none';
+    startBtn.textContent = isRacingMode ? '🏁 AVVIA GRAN PREMIO' : '▶ AVVIA PARTITA';
     startBtn.disabled = !canStartNow;
     startBtn.style.opacity = canStartNow ? '1' : '0.48';
     startBtn.style.cursor = canStartNow ? 'pointer' : 'not-allowed';
@@ -1147,6 +1876,7 @@ function renderLobbyState() {
   if ($('ready-btn')) $('ready-btn').style.display = !isHost ? 'inline-block' : 'none';
   renderSocialUI();
   refreshLobbyPresetSummary();
+  renderVantaLobbySummary();
 
   const matchBanner = $('lobby-match-banner');
   const spectateBtn = $('spectate-match-btn');
@@ -1212,6 +1942,7 @@ function renderLobbyState() {
   if (engine && screen === 'lobby') {
     engine.rebuildLobbyAvatars(lobbyMembers, profile.code);
     engine.setLobbyViewMode(lobbyNavTab, lobbyNavTab === 'locker' ? lockerAngle : null);
+    engine.setLobbyCarShowcase(lobbyNavTab === 'lobby' && isRacingMode, profile.carConfig);
   }
 }
 
@@ -1312,16 +2043,111 @@ function updateDraftDisplay() {
   renderDraftSquadStatus($('draft-squad-status'), lobbyMembers, draftReadySet);
 }
 
+function addRaceFeed(msg, color = '#f5c518') {
+  const feed = $('race-feed');
+  if (!feed) return;
+  const el = document.createElement('div');
+  el.className = 'race-feed-item';
+  el.style.borderLeftColor = color;
+  el.style.color = color;
+  el.textContent = msg;
+  feed.appendChild(el);
+  while (feed.children.length > 5) feed.firstChild.remove();
+  setTimeout(() => el.remove(), 5000);
+}
+
+function showRacePodium(payload = []) {
+  const modal = $('race-podium-screen');
+  const list = $('race-podium-list');
+  const title = $('race-podium-title');
+  const sub = $('race-podium-sub');
+  if (!modal || !list) return;
+
+  const standings = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload?.standings)
+      ? payload.standings
+      : [];
+  const track = RACE_TRACKS.find((t) => t.id === roomSettings.raceTrack) || RACE_TRACKS[0];
+  const trackLabel = (payload && !Array.isArray(payload) && payload.trackName) || track.name;
+  const winner = standings[0];
+  if (title) {
+    title.textContent = winner
+      ? `🏆 ${String(winner.name || 'PILOTA').toUpperCase()} VINCE IL GP!`
+      : '🏆 FINE GRAN PREMIO CALVANICO!';
+  }
+  if (sub) {
+    sub.textContent = `${String(trackLabel).toUpperCase()} · ${roomSettings.raceLaps || 3} GIRI`;
+  }
+  list.innerHTML = standings
+    .map((r, i) => {
+      const rank = i + 1;
+      const cls = rank === 1 ? 'p1' : rank === 2 ? 'p2' : rank === 3 ? 'p3' : '';
+      const isMe = r.id === profile.code;
+      const timeTxt = r.finished ? `${Number(r.finishTime || 0).toFixed(1)}s` : 'DNF';
+      return `<div class="race-podium-row ${cls}" style="${isMe ? 'outline:1px solid #f5c518;' : ''}">
+        <div class="race-podium-rank">#${rank}</div>
+        <div class="race-podium-name">${r.isAI ? '🤖 ' : '🏎️ '}${escapeHtml(r.name || 'Pilota')}${isMe ? ' (Tu)' : ''}</div>
+        <div class="race-podium-time">${timeTxt}</div>
+      </div>`;
+    })
+    .join('');
+
+  if ($('race-rematch-btn')) $('race-rematch-btn').style.display = isHost ? 'inline-block' : 'none';
+  if ($('race-replay-btn')) $('race-replay-btn').style.display = isHost ? 'inline-block' : 'none';
+  modal.style.display = 'flex';
+}
+
+function startRacingMatch(initState, hostFlag = false) {
+  if (!racingMode) return;
+  draftActive = false;
+  setOptionDrawerOpen(false);
+  setEmoteWheelOpen(false);
+  if (carConfigurator && carConfigurator.isOpen) carConfigurator.close();
+  if ($('lobby-top-nav')) $('lobby-top-nav').style.display = 'none';
+  if ($('locker-panel')) $('locker-panel').style.display = 'none';
+  if ($('arsenal-panel')) $('arsenal-panel').style.display = 'none';
+  if ($('liveries-panel')) $('liveries-panel').style.display = 'none';
+  $('draft-screen').style.display = 'none';
+  $('lobby-ui').style.display = 'none';
+  $('bottom-center-lobby').style.display = 'none';
+  $('end-screen').style.display = 'none';
+  $('hud').style.display = 'none';
+  if ($('race-podium-screen')) $('race-podium-screen').style.display = 'none';
+  if ($('race-hud')) $('race-hud').style.display = 'block';
+
+  screen = 'race';
+  gameStatus = 'playing';
+  isSimHost = !!hostFlag;
+  racingMode.start({ initState, localCode: profile.code, isSimHost, quality: profile.quality });
+  const botCount = Array.isArray(initState?.activeRaceEntities) ? initState.activeRaceEntities.length : 0;
+  const ffTxt = initState?.friendlyFire !== false ? 'Scontri ON (Puoi spingere le auto!)' : 'Scontri OFF (Modalità Ghost)';
+  const diffLabel = (RACE_DIFFICULTIES[initState?.raceDifficulty] || RACE_DIFFICULTIES.normal).label;
+  addRaceFeed(`🏁 CALVANICO GP · ${diffLabel} · ${botCount} Bot · ${ffTxt} · Usa [E / Click] per Oggetti!`, '#f5c518');
+}
+
 function beginHostDraft() {
   if (!isHost) return;
-  const check = isNightUnlockedForSquad(roomSettings.night, lobbyMembers, profile.groupCleared);
-  if (!check.unlocked) {
-    showToast(`Notte ${roomSettings.night} bloccata! ${check.reason}`, '#ef4444');
-    return;
-  }
   const notReady = lobbyMembers.filter((m) => !m.isHost && !m.ready);
   if (notReady.length > 0) {
     showToast(`Aspetta che siano pronti: ${notReady.map((m) => m.name).join(', ')}`, '#f59e0b');
+    return;
+  }
+
+  // Calvanico GP Racing Mode launches straight to the grid (no survival armory draft!)
+  if (roomSettings.mode === 'racing') {
+    const membersWithCar = lobbyMembers.map((m) =>
+      m.code === profile.code ? { ...m, carConfig: sanitizeCarConfig(profile.carConfig) } : m
+    );
+    const raceInit = buildRaceInitState({ members: membersWithCar, settings: roomSettings });
+    net.send({ type: 'START_GAME', initState: raceInit, settings: roomSettings });
+    startRacingMatch(raceInit, true);
+    return;
+  }
+
+  const check = isNightUnlockedForSquad(roomSettings.night, lobbyMembers, profile.groupCleared);
+  if (!check.unlocked) {
+    showToast(`Notte ${roomSettings.night} bloccata! ${check.reason}`, '#ef4444');
     return;
   }
   if (draftTimerInterval) clearInterval(draftTimerInterval);
@@ -1362,8 +2188,14 @@ function checkAllDraftReady() {
 // MATCH LOADING & WORLD PREP
 // =========================================================
 async function runSmoothLoadingAndStart(initState, spectateOnly = false) {
+  if (initState && initState.mode === 'racing') {
+    startRacingMatch(initState, isSimHost);
+    return;
+  }
   draftActive = false;
   setOptionDrawerOpen(false);
+  setEmoteWheelOpen(false);
+  if (carConfigurator && carConfigurator.isOpen) carConfigurator.close();
   if ($('lobby-top-nav')) $('lobby-top-nav').style.display = 'none';
   if ($('locker-panel')) $('locker-panel').style.display = 'none';
   if ($('arsenal-panel')) $('arsenal-panel').style.display = 'none';
@@ -1451,6 +2283,9 @@ function prepareGameWorld(initState, spectateOnly = false) {
   gameProps = initState.props || {};
   gameTraps = initState.traps || {};
   gameDecoys = initState.decoys || [];
+  gameCctv = Array.isArray(initState.cctv)
+    ? initState.cctv.map((c) => ({ ...c }))
+    : CCTV_CAMERAS.map((c, idx) => ({ id: c.id, idx, name: c.name, lureUses: 0, broken: false, punchedBy: null, punchUntil: 0 }));
   // Deep-clone players so hostState.players and clientPlayers never alias each other!
   clientPlayers = {};
   for (const [k, p] of Object.entries(initState.players || {})) {
@@ -1478,7 +2313,7 @@ function prepareGameWorld(initState, spectateOnly = false) {
   localPlayer.downed = false;
   localPlayer.bleedout = 28;
   localPlayer.hp = spectateOnly ? 0 : 100;
-  localPlayer.selfRevives = 1;
+  localPlayer.selfRevives = me ? (me.selfRevives ?? 0) : 0;
   localPlayer.caughtBy = null;
   localPlayer.crouching = false;
   localPlayer.hiding = false;
@@ -1493,7 +2328,7 @@ function prepareGameWorld(initState, spectateOnly = false) {
 
   inLocker = false;
   lockerRef = null;
-  tabletOpen = false;
+  setTabletOpen(false);
   ingameMenuOpen = false;
   optionDrawerOpen = false;
   $('tablet-overlay').style.display = 'none';
@@ -1562,9 +2397,126 @@ function hostSyncWorld() {
     props: hostState.props,
     traps: hostState.traps,
     decoys: hostState.decoys,
+    cctv: hostState.cctv,
   };
   net.send(payload);
   applyWorldSyncLocal(payload);
+}
+
+function handleCctvCamEventLocal(msg) {
+  if (!msg) return;
+  const idx = msg.camIdx ?? 0;
+  const cam = CCTV_CAMERAS[idx];
+  const camName = msg.camName || cam?.name || `CAM-0${idx + 1}`;
+  if (!gameCctv[idx] && cam) {
+    gameCctv[idx] = { id: cam.id, idx, name: cam.name, lureUses: 0, broken: false, punchedBy: null, punchUntil: 0 };
+  }
+  if (msg.phase === 'suspicious') {
+    if (gameCctv[idx]) gameCctv[idx].lureUses = Math.max(1, gameCctv[idx].lureUses || 0);
+    showHorrorEventBanner(`⚠️ GLI ANIMATRONIC SI STANNO INSOSPETTENDO DI ${camName.toUpperCase()}!`, 'warn', 3400);
+    addFeed(`⚠️ Gli animatronic si stanno insospettendo di ${camName}... un altro richiamo li farà impazzire!`, '#f59e0b');
+    rebuildCCTVButtons();
+  } else if (msg.phase === 'rush') {
+    if (gameCctv[idx]) gameCctv[idx].lureUses = Math.max(2, gameCctv[idx].lureUses || 0);
+    showHorrorEventBanner(`🚨 ALLARME! TUTTI GLI ANIMATRONIC STANNO CORRENDO VERSO ${camName.toUpperCase()}!`, 'danger', 3600);
+    addFeed(`🚨 TUTTI gli animatronic hanno scoperto il trucco e stanno caricando ${camName}!`, '#ef4444');
+    rebuildCCTVButtons();
+  } else if (msg.phase === 'smashed') {
+    if (gameCctv[idx]) {
+      gameCctv[idx].broken = true;
+      gameCctv[idx].punchedBy = msg.entityName || 'Animatronic';
+      gameCctv[idx].punchUntil = performance.now() + 1450;
+    }
+    engine?.triggerCameraSmashFx(idx);
+    playCameraSmash();
+    if (tabletOpen && cctv && cctv.activeCamIndex === idx) {
+      screenShake = Math.max(screenShake, 0.9);
+    }
+    showHorrorEventBanner(`💥 ${(msg.entityName || 'UN ANIMATRONIC').toUpperCase()} HA DISTRUTTO ${camName.toUpperCase()} CON UN PUGNO! SEGNALE PERSO!`, 'broken', 3800);
+    addFeed(`💥 ${msg.entityName || 'Un animatronic'} ha tirato un pugno a ${camName} e l'ha distrutta definitivamente!`, '#ef4444');
+    rebuildCCTVButtons();
+  }
+}
+
+function handleDoorBreachEventLocal(msg) {
+  if (!msg) return;
+  const doorLabel = msg.doorLabel || 'Porta';
+  const count = msg.breachCount || 1;
+  const broken = !!msg.broken;
+  engine?.triggerDoorBreachFx(msg.doorId, count, broken);
+  playDoorBreach(broken);
+  const dist = Math.hypot((localPlayer.x || 0) - (msg.x || 0), (localPlayer.z || 0) - (msg.z || 0));
+  if (dist < 14) {
+    screenShake = Math.max(screenShake, broken ? 0.85 : 0.45);
+  }
+  if (broken) {
+    showHorrorEventBanner(`💥 ${(msg.entityName || 'ANIMATRONIC').toUpperCase()} HA SFONDATO DEFINITIVAMENTE ${doorLabel.toUpperCase()} (3/3)!`, 'broken', 3600);
+    addFeed(`💥 ${msg.entityName || 'Animatronic'} ha distrutto ${doorLabel} definitivamente (3/3)!`, '#ef4444');
+    if (dist < 10 && localPlayer.alive && !localPlayer.downed && !inLocker && !tabletOpen) {
+      playCinematicSting();
+      engine?.triggerAmbushCinematic({
+        targetPos: new THREE.Vector3(localPlayer.x, 1.66, localPlayer.z),
+        lookAtPos: new THREE.Vector3(msg.x || localPlayer.x, 1.6, msg.z || localPlayer.z),
+        durationMs: 1150,
+      });
+    }
+  } else {
+    showHorrorEventBanner(`🚪 ${(msg.entityName || 'ANIMATRONIC').toUpperCase()} STA SFONDANDO ${doorLabel.toUpperCase()} (${count}/3)!`, 'warn', 2800);
+    addFeed(`🚪 ${msg.entityName || 'Animatronic'} ha sfondato ${doorLabel} (${count}/3)!`, '#f59e0b');
+  }
+}
+
+function handleLockerAmbushEventLocal(msg) {
+  if (!msg) return;
+  if (typeof msg.lockerIdx === 'number') {
+    engine?.triggerLockerBust(msg.lockerIdx);
+  }
+  playLockerBust();
+  playCharacterCue(msg.entityId || 'gaudieri');
+  showHorrorEventBanner(`🚪😱 ${(msg.entityName || 'ANIMATRONIC').toUpperCase()} È SBUCATO FUORI DA UN ARMADIETTO!`, 'danger', 3400);
+  addFeed(`😱 AGGUATO DALL'ARMADIETTO! ${msg.entityName || 'Un animatronic'} ha sfondato lo sportello!`, '#ef4444');
+  const dist = Math.hypot((localPlayer.x || 0) - (msg.x || 0), (localPlayer.z || 0) - (msg.z || 0));
+  if (dist < 12 && localPlayer.alive && !localPlayer.downed && !inLocker && !tabletOpen) {
+    screenShake = Math.max(screenShake, 0.82);
+    playCinematicSting();
+    engine?.triggerAmbushCinematic({
+      targetPos: new THREE.Vector3(localPlayer.x, 1.66, localPlayer.z),
+      lookAtPos: new THREE.Vector3(msg.x || localPlayer.x, 1.6, msg.z || localPlayer.z),
+      durationMs: 1450,
+    });
+  }
+}
+
+function hostHandleCctvLure(playerCode, camIdx) {
+  if (!hostState) return;
+  const idx = Math.max(0, Math.min(CCTV_CAMERAS.length - 1, parseInt(camIdx, 10) || 0));
+  const cam = CCTV_CAMERAS[idx];
+  if (!cam) return;
+  if (!Array.isArray(hostState.cctv) || !hostState.cctv[idx]) {
+    hostState.cctv = CCTV_CAMERAS.map((c, i) => ({ id: c.id, idx: i, name: c.name, lureUses: 0, broken: false, punchedBy: null, punchUntil: 0 }));
+  }
+  const st = hostState.cctv[idx];
+  if (st.broken) return;
+
+  st.lureUses = (st.lureUses || 0) + 1;
+  const sender = hostState.players[playerCode];
+  const senderName = sender?.name || 'Operatore';
+  hostState.decoys.push({ x: cam.x, z: cam.z, born: performance.now() });
+
+  if (st.lureUses === 1) {
+    const luredRes = applySoundLure(hostState.entities, cam.x, cam.z, 58, 9.5, hostState.doors);
+    const luredCount = luredRes?.luredIds?.length || 0;
+    const ev = { type: 'CCTV_CAM_EVENT', phase: 'suspicious', camIdx: idx, camName: cam.name };
+    net.send(ev);
+    handleCctvCamEventLocal(ev);
+    hostEmitEvent(`🔊 ${senderName} ha suonato la sirena su ${cam.name} (${luredCount} prof attirati · 1/2)`, '#38bdf8');
+  } else {
+    applySoundLure(hostState.entities, cam.x, cam.z, 120, 18.0, hostState.doors, null, { forceAll: true, destroyCamIdx: idx });
+    const ev = { type: 'CCTV_CAM_EVENT', phase: 'rush', camIdx: idx, camName: cam.name };
+    net.send(ev);
+    handleCctvCamEventLocal(ev);
+  }
+  hostSyncWorld();
 }
 
 function hostBroadcastBlood(x, y, z, isOil = false, scale = 1.0) {
@@ -1657,6 +2609,21 @@ function startHostSimulationLoops() {
     const diffDef = GAME_DIFFICULTIES[hostState.difficulty] || GAME_DIFFICULTIES.normal;
     const totalSpeedMult = (nightDef.speedMult || 1) * (diffDef.enemySpeedMult || 1);
 
+    // Decrement invulnerability timers (cinematic ambush grace & spawn protection)
+    for (const p of Object.values(hostState.players)) {
+      if ((p.invulnTimer || 0) > 0) {
+        p.invulnTimer = Math.max(0, p.invulnTimer - dt);
+      }
+    }
+
+    // Check delayed solo-instant-defeat jumpscare finish
+    if (hostState.pendingDefeatAt && now >= hostState.pendingDefeatAt) {
+      const killer = hostState.pendingDefeatKiller || hostState.entities[0]?.id || 'gaudieri';
+      hostState.pendingDefeatAt = 0;
+      hostFinishMatch(false, killer);
+      return;
+    }
+
     // Step AI (NOTE: ai.js passes (player, entity) to onCatchPlayer, onLockerCheck, onLungeStart!)
     stepEntitiesAI({
       entities: hostState.entities,
@@ -1665,11 +2632,13 @@ function startHostSimulationLoops() {
       traps: hostState.traps,
       fuses: hostState.fuses,
       keys: hostState.keys,
+      lockers: LOCKERS,
       ceilingVents: CEILING_VENT_SPOTS,
       speedMult: totalSpeedMult,
       dt,
       onCatchPlayer: (p, ent) => {
         if (!p || !p.alive || p.downed) return;
+        if ((p.invulnTimer || 0) > 0) return;
         if (now - (p.lastHitAt || 0) < 900) return;
         p.lastHitAt = now;
         const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
@@ -1679,17 +2648,39 @@ function startHostSimulationLoops() {
         hostBroadcastBlood(p.x, 1.25, p.z, false, 1.4);
 
         if (p.hp <= 0) {
-          p.downed = true;
-          p.bleedout = 28;
+          const otherAlive = Object.values(hostState.players).some((o) => o.code !== p.code && o.alive);
+          const hasReviveKit = (p.selfRevives || 0) > 0;
           p.caughtBy = ent.id;
-          hostEmitEvent(`🩸 ${ent.name} ha abbattuto ${p.name}! Correte a rianimarlo!`, '#ef4444');
-          if (p.code === profile.code) {
-            localPlayer.hp = 0;
-            localPlayer.downed = true;
-            localPlayer.bleedout = 28;
-            triggerJumpscareLocal(ent.id, false);
+
+          if (!otherAlive && !hasReviveKit) {
+            // SOLO INSTANT DEFEAT: no teammates alive & no Adrenaline kit -> skip crawl countdown!
+            p.alive = false;
+            p.downed = false;
+            p.bleedout = 0;
+            hostState.pendingDefeatAt = now + 1750;
+            hostState.pendingDefeatKiller = ent.id;
+            hostEmitEvent(`☠️ ${ent.name} ti ha preso! Nessun kit di rianimazione: HAI PERSO!`, '#dc2626');
+            if (p.code === profile.code) {
+              localPlayer.hp = 0;
+              localPlayer.alive = false;
+              localPlayer.downed = false;
+              localPlayer.bleedout = 0;
+              triggerJumpscareLocal(ent.id, true);
+            } else {
+              net.send({ type: 'JUMPSCARE', targetCode: p.code, entityId: ent.id, fatal: true });
+            }
           } else {
-            net.send({ type: 'JUMPSCARE', targetCode: p.code, entityId: ent.id, fatal: false });
+            p.downed = true;
+            p.bleedout = 28;
+            hostEmitEvent(`🩸 ${ent.name} ha abbattuto ${p.name}! Correte a rianimarlo!`, '#ef4444');
+            if (p.code === profile.code) {
+              localPlayer.hp = 0;
+              localPlayer.downed = true;
+              localPlayer.bleedout = 28;
+              triggerJumpscareLocal(ent.id, false);
+            } else {
+              net.send({ type: 'JUMPSCARE', targetCode: p.code, entityId: ent.id, fatal: false });
+            }
           }
         } else {
           if (p.code === profile.code) {
@@ -1730,12 +2721,71 @@ function startHostSimulationLoops() {
         net.send(payload);
         handleVentDropEventLocal(payload);
         if (phase === 'drop') {
+          for (const pl of Object.values(hostState.players)) {
+            if (pl.alive && !pl.downed && Math.hypot(pl.x - vent.x, pl.z - vent.z) < 9.5) {
+              pl.invulnTimer = Math.max(pl.invulnTimer || 0, 1.85);
+            }
+          }
           hostEmitEvent(`😱 ${entity.name} è piombato dal condotto in ${vent.zone || 'corridoio'}! SCAPPA!`, '#ef4444');
         }
+      },
+      onDoorBreach: ({ entity, door, breachCount, broken }) => {
+        if (!door || !entity) return;
+        const payload = {
+          type: 'DOOR_BREACH_EVENT',
+          doorId: door.id,
+          doorLabel: door.label || 'Porta',
+          x: door.x,
+          z: door.z,
+          breachCount,
+          broken: !!broken,
+          entityId: entity.id,
+          entityName: entity.name,
+        };
+        net.send(payload);
+        handleDoorBreachEventLocal(payload);
+        hostSyncWorld();
+      },
+      onLockerAmbush: ({ entity, locker, lockerIdx, targetPlayer }) => {
+        if (!locker || !entity) return;
+        if (targetPlayer) {
+          targetPlayer.invulnTimer = Math.max(targetPlayer.invulnTimer || 0, 1.95);
+        }
+        const payload = {
+          type: 'LOCKER_AMBUSH_EVENT',
+          lockerIdx,
+          x: locker.x,
+          z: locker.z,
+          entityId: entity.id,
+          entityName: entity.name,
+        };
+        net.send(payload);
+        handleLockerAmbushEventLocal(payload);
+      },
+      onCameraSmash: ({ entity, camIdx }) => {
+        if (!entity || typeof camIdx !== 'number') return;
+        if (!Array.isArray(hostState.cctv) || !hostState.cctv[camIdx]) return;
+        const st = hostState.cctv[camIdx];
+        if (st.broken) return;
+        st.broken = true;
+        st.punchedBy = entity.name;
+        st.punchUntil = performance.now() + 1450;
+        const payload = {
+          type: 'CCTV_CAM_EVENT',
+          phase: 'smashed',
+          camIdx,
+          camName: st.name || CCTV_CAMERAS[camIdx]?.name || `CAM-0${camIdx + 1}`,
+          entityId: entity.id,
+          entityName: entity.name,
+        };
+        net.send(payload);
+        handleCctvCamEventLocal(payload);
+        hostSyncWorld();
       },
       onAmbushBurst: (ent, chased) => {
         if (!ent) return;
         playCharacterCue(ent.id);
+        showHorrorEventBanner(`⚡ AGGUATO! ${ent.name.toUpperCase()} È SBUCATO DALL'OMBRA!`, 'danger', 2600);
         hostEmitEvent(`⚡ AGGUATO! ${ent.name} è sbucato dall'ombra contro ${chased?.name || 'la squadra'}!`, '#f97316');
       },
     });
@@ -1873,8 +2923,8 @@ function startHostSimulationLoops() {
       hostFinishMatch(true, null);
       return;
     }
-    if (aliveCount <= 0) {
-      const killer = hostState.entities[0]?.id || 'gaudieri';
+    if (aliveCount <= 0 && !hostState.pendingDefeatAt) {
+      const killer = hostState.pendingDefeatKiller || hostState.entities[0]?.id || 'gaudieri';
       hostFinishMatch(false, killer);
       return;
     }
@@ -2090,14 +3140,27 @@ function applyWorldSyncLocal(msg) {
     }
     gameDecoys = msg.decoys;
   }
+  if (Array.isArray(msg.cctv)) {
+    gameCctv = msg.cctv.map((c, idx) => ({
+      ...c,
+      punchUntil: gameCctv[idx]?.punchUntil || c.punchUntil || 0,
+    }));
+    rebuildCCTVButtons();
+  }
 
-  // Sync pickup mesh visibility
+  // Sync pickup mesh visibility & door open/breach/broken states
   if (engine) {
     for (const [id, k] of Object.entries(gameKeys)) {
       if (engine.keyMeshes[id]) engine.keyMeshes[id].visible = !k.collected;
     }
     for (const [id, d] of Object.entries(gameDoors)) {
-      if (engine.doorMeshes[id]) engine.doorMeshes[id].unlocked = !!d.unlocked;
+      const dm = engine.doorMeshes[id];
+      if (dm) {
+        dm.unlocked = !!d.unlocked;
+        dm.open = !!d.open;
+        dm.breachCount = d.breachCount || 0;
+        dm.broken = !!d.broken;
+      }
     }
     for (const b of gameBatteries) {
       if (engine.batteryMeshes[b.id]) engine.batteryMeshes[b.id].visible = !b.taken;
@@ -2199,7 +3262,8 @@ function handleVentDropEventLocal({ phase, ventId, x, z, entityId, entityName })
 
   if (phase === 'rattle') {
     playVentRattle();
-    if (dist < 16 && banner) {
+    showHorrorEventBanner('⚠️ GRIGLIA SUL SOFFITTO VIBRA... QUALCUNO STA SCENDENDO DAL TETTO!', 'warn', 2400);
+    if (dist < 18 && banner) {
       banner.textContent = '⚠️ GRIGLIA SUL SOFFITTO VIBRA... GUARDA IN ALTO!';
       banner.classList.remove('drop');
       banner.style.display = 'block';
@@ -2211,6 +3275,7 @@ function handleVentDropEventLocal({ phase, ventId, x, z, entityId, entityName })
   } else if (phase === 'drop') {
     playVentDropScream(entityId);
     engine?.triggerPowerSurge(2.4);
+    showHorrorEventBanner(`😱 AHHH! ${(entityName || 'ANIMATRONIC').toUpperCase()} È PIOMBATO DAL CONDOTTO SUL TETTO! SCAPPA!`, 'danger', 3400);
     if (dist < 14) {
       screenShake = Math.max(screenShake, dist < 7 ? 0.92 : 0.48);
       if (dist < 8.5) bloodFlash = Math.max(bloodFlash, 0.38);
@@ -2222,6 +3287,14 @@ function handleVentDropEventLocal({ phase, ventId, x, z, entityId, entityName })
         ventBannerTimeout = setTimeout(() => {
           if (banner) banner.style.display = 'none';
         }, 2800);
+      }
+      if (dist < 9.5 && localPlayer.alive && !localPlayer.downed && !inLocker && !tabletOpen) {
+        playCinematicSting();
+        engine?.triggerAmbushCinematic({
+          targetPos: new THREE.Vector3(localPlayer.x, 1.66, localPlayer.z),
+          lookAtPos: new THREE.Vector3(x || localPlayer.x, 2.2, z || localPlayer.z),
+          durationMs: 1350,
+        });
       }
     }
   }
@@ -2238,8 +3311,7 @@ function triggerJumpscareLocal(entityId, fatal = false) {
   screenShake = 1.0;
 
   if (tabletOpen) {
-    tabletOpen = false;
-    $('tablet-overlay').style.display = 'none';
+    setTabletOpen(false);
   }
   if (inLocker) {
     inLocker = false;
@@ -2382,20 +3454,23 @@ function setIngameMenuOpen(open) {
 
 function renderIngameMenuContent() {
   const inGame = screen === 'game';
+  const inRace = screen === 'race';
+  const inMatch = inGame || inRace;
   if ($('my-nick-display')) $('my-nick-display').textContent = profile.name;
   if ($('mute-btn')) $('mute-btn').textContent = getMuted() ? '🔇 Audio OFF' : '🔊 Audio ON';
   if ($('quality-select')) $('quality-select').value = profile.quality;
   if ($('drawer-ingame-social-extra')) $('drawer-ingame-social-extra').style.display = inGame ? 'block' : 'none';
-  if ($('drawer-ingame-actions')) $('drawer-ingame-actions').style.display = inGame ? 'flex' : 'none';
+  if ($('drawer-ingame-actions')) $('drawer-ingame-actions').style.display = inMatch ? 'flex' : 'none';
   const canLeaveSquad = lobbyMembers.length > 1 || !isHost;
   if ($('drawer-leave-squad-btn')) $('drawer-leave-squad-btn').style.display = canLeaveSquad ? 'block' : 'none';
 
   const lvBtn = $('ig-leave-lobby-btn');
   const lvHint = $('ig-leave-hint');
-  if (lvBtn) lvBtn.textContent = '🏠 TORNA ALLA LOBBY (SOLO TU)';
+  if (lvBtn) lvBtn.textContent = inRace ? '🏠 TORNA ALLA LOBBY GP' : '🏠 TORNA ALLA LOBBY (SOLO TU)';
   if (lvHint) {
-    lvHint.textContent =
-      'Tornare in Lobby riguarda solo te: i compagni continuano normalmente la partita anche se sei l’Host!';
+    lvHint.textContent = inRace
+      ? 'Puoi uscire dalla gara e tornare in Lobby o cambiare auto nel Garage.'
+      : 'Tornare in Lobby riguarda solo te: i compagni continuano normalmente la partita anche se sei l’Host!';
   }
 
   const sqEl = $('ig-squad-list');
@@ -2583,6 +3658,14 @@ function leaveMatchIndividually() {
 function returnToLobbyUI() {
   stopHostSimulationLoops();
   isSimHost = false;
+  if (racingMode && racingMode.active) {
+    racingMode.stop();
+  }
+  stopRaceEngineAudio();
+  if (carConfigurator && carConfigurator.isOpen) {
+    carConfigurator.close();
+  }
+  setEmoteWheelOpen(false);
   if (draftTimerInterval) {
     clearInterval(draftTimerInterval);
     draftTimerInterval = null;
@@ -2590,7 +3673,7 @@ function returnToLobbyUI() {
   draftActive = false;
   ingameMenuOpen = false;
   optionDrawerOpen = false;
-  tabletOpen = false;
+  setTabletOpen(false);
   screen = 'lobby';
   gameStatus = 'lobby';
   localPlayer.heldPropId = null;
@@ -2602,6 +3685,9 @@ function returnToLobbyUI() {
   $('end-screen').style.display = 'none';
   $('hud').style.display = 'none';
   $('tablet-overlay').style.display = 'none';
+  if ($('race-hud')) $('race-hud').style.display = 'none';
+  if ($('race-podium-screen')) $('race-podium-screen').style.display = 'none';
+  if ($('horror-event-banner')) $('horror-event-banner').style.display = 'none';
   if ($('option-drawer')) $('option-drawer').classList.remove('open');
   if ($('option-drawer-backdrop')) $('option-drawer-backdrop').style.display = 'none';
   $('draft-screen').style.display = 'none';
@@ -2825,6 +3911,7 @@ function handleInstantInteract() {
   if (
     inter.type === 'key' ||
     inter.type === 'door' ||
+    inter.type === 'door_toggle' ||
     inter.type === 'coffee' ||
     inter.type === 'battery' ||
     inter.type === 'ammo' ||
@@ -2832,6 +3919,8 @@ function handleInstantInteract() {
   ) {
     if (isSimHost && hostState) {
       hostHandleInteract(profile.code, inter.type, inter.target.id);
+    } else if (inter.type === 'door_toggle') {
+      net.send({ type: 'DOOR_TOGGLE', doorId: inter.target.id });
     } else {
       net.send({ type: 'INTERACT', kind: inter.type, id: inter.target.id });
     }
@@ -2880,8 +3969,23 @@ function hostHandleInteract(playerCode, kind, id) {
       if (!allFixed) return;
     }
     d.unlocked = true;
-    playTone(540, 0.2, 'sawtooth', 0.18);
+    d.open = true;
+    playDoorSlide(false);
     hostEmitEvent(`🚪 ${p.name} ha sbloccato ${d.label}!`, '#4ade80');
+    hostSyncWorld();
+    return;
+  }
+  if (kind === 'door_toggle' && hostState.doors[id]) {
+    const d = hostState.doors[id];
+    if (!d.unlocked || d.broken) return;
+    d.open = !d.open;
+    playDoorSlide(!d.open);
+    hostEmitEvent(
+      d.open
+        ? `🚪 ${p.name} ha riaperto ${d.label || 'la porta'}.`
+        : `🔒 ${p.name} ha chiuso ${d.label || 'la porta'} (sfondabile 3 volte)!`,
+      d.open ? '#94a3b8' : '#38bdf8'
+    );
     hostSyncWorld();
     return;
   }
@@ -2999,19 +4103,35 @@ function hostHandleSelfRevive(playerCode) {
 function handleNetworkMessage(msg) {
   if (!msg || !msg.type) return;
 
+  // Calvanico GP Racing messages
+  if (msg.type.startsWith('RACE_') && racingMode && racingMode.handleNetworkMessage(msg)) {
+    return;
+  }
+
   if (msg.type === 'REGISTERED') {
     if (msg.code) profile.code = msg.code;
     if (msg.name) profile.name = msg.name;
+    authSession.isAdmin = Boolean(msg.isAdmin);
+    if ($('open-admin-btn')) $('open-admin-btn').style.display = authSession.isAdmin ? 'inline-flex' : 'none';
+    if (msg.profileData && typeof msg.profileData === 'object') {
+      hydrateProfileFromAccount(profile.code, { name: profile.name, ...msg.profileData });
+    }
     saveProfile();
+    updateAccountMetaUI();
     if ($('login-error')) $('login-error').style.display = 'none';
+    if ($('login-status')) $('login-status').style.display = 'none';
     if ($('login-screen')) $('login-screen').style.display = 'none';
     if (screen === 'login') {
       screen = 'lobby';
       setLobbyNavTab('lobby');
     }
+    syncCloudFriendsToServer();
     renderLobbyState();
     net?.send({ type: 'LIST_ONLINE' });
     net?.send({ type: 'LIST_ROOMS' });
+    if (authSession.isAdmin) {
+      showToast('👑 Accesso Admin Verificato attivo!', '#fde047');
+    }
     if (pendingJoinRoomId) {
       const targetRoom = pendingJoinRoomId;
       pendingJoinRoomId = '';
@@ -3027,37 +4147,85 @@ function handleNetworkMessage(msg) {
     return;
   }
 
+  if (msg.type === 'ADMIN_BROADCAST') {
+    showAdminBroadcastBanner(msg.text, msg.fromName || 'Admin');
+    return;
+  }
+
+  if (msg.type === 'ADMIN_BROADCAST_SENT') {
+    showToast(`📢 Annuncio inviato a ${msg.deliveredCount || 1} giocatori online!`, '#4ade80');
+    return;
+  }
+
+  if (msg.type === 'ADMIN_ACCOUNTS_LIST') {
+    adminAccountsCache = Array.isArray(msg.accounts) ? msg.accounts : [];
+    renderAdminAccountsList();
+    return;
+  }
+
+  if (msg.type === 'ADMIN_ACCOUNT_UPDATED') {
+    if ($('admin-edit-box')) $('admin-edit-box').style.display = 'none';
+    adminEditingCode = '';
+    showToast(`✓ Profilo di ${msg.name || msg.code} aggiornato!`, '#4ade80');
+    return;
+  }
+
+  if (msg.type === 'ADMIN_ACCOUNT_DELETED') {
+    showToast(`🗑️ Account "${msg.name || msg.code}" eliminato dal server!`, '#f59e0b');
+    return;
+  }
+
+  if (msg.type === 'ADMIN_ERROR') {
+    showToast(`⚠️ ${msg.reason || 'Operazione Admin non consentita.'}`, '#ef4444');
+    return;
+  }
+
+  if (msg.type === 'ADMIN_PROFILE_MODIFIED') {
+    if (msg.name) profile.name = msg.name;
+    if (msg.profileData) {
+      hydrateProfileFromAccount(profile.code, { name: profile.name, ...msg.profileData });
+    }
+    saveProfile();
+    renderLobbyState();
+    showToast('👑 Il tuo profilo è stato aggiornato dall\'Amministratore.', '#fde047');
+    return;
+  }
+
+  if (msg.type === 'ACCOUNT_DELETED_BY_ADMIN') {
+    showToast(msg.reason || 'Account rimosso dall\'Amministratore.', '#ef4444');
+    logoutAccount(true);
+    return;
+  }
+
+  if (msg.type === 'AUTH_REQUIRED') {
+    showToast(msg.reason || 'Sessione scaduta: accedi nuovamente al tuo account.', '#ef4444');
+    logoutAccount(false);
+    return;
+  }
+
   if (msg.type === 'NICK_TAKEN') {
     const reason = msg.reason || 'Questo nickname è già in uso! Scegline un altro.';
     const modalOpen = $('nick-modal') && $('nick-modal').style.display === 'flex';
     if (modalOpen && $('rename-error')) {
       $('rename-error').textContent = reason;
       $('rename-error').style.display = 'block';
-    } else {
-      screen = 'login';
-      if ($('lobby-top-nav')) $('lobby-top-nav').style.display = 'none';
-      $('lobby-ui').style.display = 'none';
-      $('bottom-center-lobby').style.display = 'none';
-      $('login-screen').style.display = 'flex';
-      $('login-nick').value = profile.name || '';
-      if ($('login-error')) {
-        $('login-error').textContent = reason;
-        $('login-error').style.display = 'block';
-      }
-      $('login-nick').focus();
+    } else if (screen === 'login' && $('login-error')) {
+      $('login-error').textContent = reason;
+      $('login-error').style.display = 'block';
     }
     showToast(reason, '#ef4444');
     return;
   }
 
   if (msg.type === 'NICK_RENAMED') {
-    profile.code = msg.code || profile.code;
-    profile.name = msg.name || profile.name;
+    if (msg.code) profile.code = msg.code;
+    if (msg.name) profile.name = msg.name;
     saveProfile();
     if ($('rename-error')) $('rename-error').style.display = 'none';
-    $('nick-modal').style.display = 'none';
-    showToast(`Nickname aggiornato: ${profile.name}`, '#4ade80');
+    if ($('nick-modal')) $('nick-modal').style.display = 'none';
+    showToast(`✓ Nome aggiornato: ${profile.name} (amici e inviti mantenuti!)`, '#4ade80');
     renderLobbyState();
+    if (optionDrawerOpen) renderIngameMenuContent();
     return;
   }
 
@@ -3168,8 +4336,9 @@ function handleNetworkMessage(msg) {
   }
 
   if (msg.type === 'LOBBY_EMOTE') {
-    if (msg.code && msg.emoteId) {
-      engine?.triggerLobbyEmote(msg.code, msg.emoteId);
+    const actorCode = msg.fromCode || msg.code;
+    if (actorCode && msg.emoteId) {
+      engine?.triggerLobbyEmote(actorCode, msg.emoteId);
     }
     return;
   }
@@ -3185,14 +4354,13 @@ function handleNetworkMessage(msg) {
   }
 
   if (msg.type === 'SOCIAL_SYNC') {
-    socialState = {
+    wsSocialState = {
       friends: Array.isArray(msg.friends) ? msg.friends : [],
       incomingRequests: Array.isArray(msg.incomingRequests) ? msg.incomingRequests : [],
       outgoingRequests: Array.isArray(msg.outgoingRequests) ? msg.outgoingRequests : [],
       pendingInvites: Array.isArray(msg.pendingInvites) ? msg.pendingInvites : [],
     };
-    renderSocialUI();
-    if (ingameMenuOpen) renderIngameMenuContent();
+    applyMergedSocialState();
     return;
   }
 
@@ -3212,14 +4380,11 @@ function handleNetworkMessage(msg) {
       incomingRequests: socialState.incomingRequests,
       localCode: profile.code,
       onAddFriend: (name) => {
-        net?.send({ type: 'FRIEND_REQUEST', toName: name });
+        const target = onlinePlayers.find((p) => p.name === name);
+        sendFriendRequestAction(name, target?.code || '');
       },
       onAcceptFriend: (fromCode) => {
-        net?.send({ type: 'FRIEND_ACCEPT', fromCode });
-        if (pendingFriendReq?.fromCode === fromCode) {
-          pendingFriendReq = null;
-          $('friend-req-popup').style.display = 'none';
-        }
+        acceptFriendRequestAction(fromCode);
       },
     });
     return;
@@ -3245,6 +4410,10 @@ function handleNetworkMessage(msg) {
     $('friend-req-text').textContent = `${msg.fromName} ti ha inviato una richiesta di amicizia!`;
     $('friend-req-popup').style.display = 'flex';
     playFriendNotify();
+    if (authSession.mode === 'google') {
+      invalidateCloudSocialCache();
+      refreshCloudSocial(true);
+    }
     return;
   }
   if (msg.type === 'FRIEND_SENT') {
@@ -3254,10 +4423,18 @@ function handleNetworkMessage(msg) {
   if (msg.type === 'FRIEND_ACCEPTED') {
     playFriendNotify();
     showToast(`🤝 Tu e ${msg.fromName} ora siete amici!`, '#4ade80');
+    if (authSession.mode === 'google') {
+      invalidateCloudSocialCache();
+      refreshCloudSocial(true);
+    }
     return;
   }
   if (msg.type === 'FRIEND_DECLINED') {
     showToast(`${msg.fromName} ha rifiutato la richiesta di amicizia.`, '#f59e0b');
+    if (authSession.mode === 'google') {
+      invalidateCloudSocialCache();
+      refreshCloudSocial(true);
+    }
     return;
   }
   if (msg.type === 'FRIEND_ERROR') {
@@ -3389,6 +4566,18 @@ function handleNetworkMessage(msg) {
   }
   if (msg.type === 'VENT_DROP_EVENT') {
     handleVentDropEventLocal(msg);
+    return;
+  }
+  if (msg.type === 'CCTV_CAM_EVENT') {
+    handleCctvCamEventLocal(msg);
+    return;
+  }
+  if (msg.type === 'DOOR_BREACH_EVENT') {
+    handleDoorBreachEventLocal(msg);
+    return;
+  }
+  if (msg.type === 'LOCKER_AMBUSH_EVENT') {
+    handleLockerAmbushEventLocal(msg);
     return;
   }
   if (msg.type === 'JUMPSCARE') {
@@ -3541,7 +4730,11 @@ function handleNetworkMessage(msg) {
     hostState.traps[tid] = { id: tid, x: msg.x, z: msg.z, owner: msg.code, triggered: false };
     hostEmitEvent(`⚙️ ${sender.name} ha piazzato una Trappola Shock!`, '#facc15');
     hostSyncWorld();
-  } else if (msg.type === 'DECOY_NOISE' || msg.type === 'CCTV_LURE') {
+  } else if (msg.type === 'DOOR_TOGGLE') {
+    hostHandleInteract(msg.code, 'door_toggle', msg.doorId);
+  } else if (msg.type === 'CCTV_LURE') {
+    hostHandleCctvLure(msg.code, msg.camIdx ?? 0);
+  } else if (msg.type === 'DECOY_NOISE') {
     const luredRes = applySoundLure(hostState.entities, msg.x, msg.z, 54, 9.5, hostState.doors);
     const luredCount = luredRes?.luredIds?.length || 0;
     hostState.decoys.push({ x: msg.x, z: msg.z, born: performance.now() });
@@ -3579,8 +4772,21 @@ function animate(now) {
   prevFrameTime = now;
   if (!engine) return;
 
+  // --- CALVANICO GP RACING LOOP ---
+  if (screen === 'race') {
+    racingMode?.update(now, dt, optionDrawerOpen ? {} : keysPressed);
+    updateHorrorMusic(now, 'racing', 'playing', 0);
+    engine.render();
+    return;
+  }
+
   // --- LOBBY & DRAFT 3D VIEW ---
   if (screen === 'lobby' || screen === 'draft' || screen === 'login' || screen === 'splash') {
+    updateHorrorMusic(now, 'lobby', 'lobby', 0);
+    // Pause 3D WebGL scene completely when fullscreen Garage or Splash video covers viewport (massive FPS win!)
+    if ((carConfigurator && carConfigurator.isOpen) || screen === 'splash') {
+      return;
+    }
     const t = now * 0.001;
     engine.updateLobbyVisuals(now, dt);
     if (lobbyNavTab === 'liveries' && screen === 'lobby') {
@@ -3649,8 +4855,9 @@ function animate(now) {
   }
 
   // Movement & Physics (Standing, Crouching, Crawling Downed, Spectator)
+  const inAmbushCinematic = engine.isAmbushCinematicActive();
   let moving = false;
-  if (localPlayer.alive && !inLocker && !tabletOpen && !ingameMenuOpen && now > jumpscareEndAt) {
+  if (localPlayer.alive && !inLocker && !tabletOpen && !ingameMenuOpen && !inAmbushCinematic && now > jumpscareEndAt) {
     let f = 0;
     let s = 0;
     if (keysPressed['KeyW'] || keysPressed['ArrowUp']) f += 1;
@@ -3703,8 +4910,7 @@ function animate(now) {
     if (localPlayer.battery <= 0) {
       localPlayer.flashOn = false;
       if (tabletOpen) {
-        tabletOpen = false;
-        $('tablet-overlay').style.display = 'none';
+        setTabletOpen(false);
       }
     }
   }
@@ -3886,7 +5092,9 @@ function animate(now) {
         }
       }
 
-      if (inLocker && lockerRef) {
+      if (inAmbushCinematic && engine.updateAmbushCinematic(now)) {
+        // Smooth horror cinematic camera whip to bursting locker / vent / door
+      } else if (inLocker && lockerRef) {
         const camX = lockerRef.x + Math.sin(lockerRef.ry) * 0.38;
         const camZ = lockerRef.z + Math.cos(lockerRef.ry) * 0.38;
         engine.camera.position.set(camX, 1.54, camZ);
@@ -3944,12 +5152,12 @@ function animate(now) {
   }
   $('crouch-status').textContent = localPlayer.crouching ? 'Accovacciato' : 'In piedi';
 
-  // Heartbeat & Horror Music
-  if (danger > 0.25 && localPlayer.alive) playHeartbeat(now, danger);
-  updateHorrorMusic(now, screen, gameStatus, Math.max(danger, maxChase));
-
-  // World VFX (Vibrating Fuse Lights, Explosions, Debris, Blood, Doors)
+  // Heartbeat & Dynamic Cinematic Horror Soundtrack
   const allFusesFixed = Object.values(gameFuses).length > 0 && Object.values(gameFuses).every((f) => f.fixed);
+  if (danger > 0.25 && localPlayer.alive) playHeartbeat(now, danger);
+  updateHorrorMusic(now, screen, gameStatus, Math.max(danger, maxChase), { blackout: !allFusesFixed });
+
+  // World VFX (Vibrating Fuse Lights, Explosions, Debris, Blood, Doors, Lockers, Cameras)
   engine.updateAnimatedEffects(now, dt, {
     danger,
     sanity: localPlayer.downed ? 0.65 : 0,
@@ -3986,12 +5194,25 @@ function animate(now) {
   // Through-Wall Teammate Nameplates (color dot + name + HP + distance)
   updateTeammateMarkers();
 
-  // Live CCTV feed (Zero-Freeze direct WebGL pass with bright Night-Vision boost & live motion detector!)
+  // Live CCTV feed (with punch-down animation & permanent TV No-Signal static when broken!)
   if (tabletOpen && cctv) {
-    const det = cctv.renderLiveFeed(engine.renderer, engine.scene, now, danger > 0.65, engine.cctvNvLight, clientEntities, engine);
+    const activeCamState = gameCctv[cctv.activeCamIndex] || null;
+    const det = cctv.renderLiveFeed(
+      engine.renderer,
+      engine.scene,
+      now,
+      danger > 0.65,
+      engine.cctvNvLight,
+      clientEntities,
+      engine,
+      activeCamState
+    );
     const mb = $('cctv-motion-badge');
     if (mb && det) {
-      if (det.motionDetected) {
+      if (det.broken) {
+        mb.textContent = '✖ SEGNALE ASSENTE — TELECAMERA DISTRUTTA';
+        mb.classList.add('alert');
+      } else if (det.motionDetected) {
         mb.textContent = `⚠ MOVIMENTO: ${det.detectedNames.join(', ')}`;
         mb.classList.add('alert');
       } else {
@@ -4008,18 +5229,48 @@ function animate(now) {
 // INPUT & DOM EVENT WIRING
 // =========================================================
 function initInputsAndUI() {
+  const setAuthFeedback = (errMsg = '', statusMsg = '') => {
+    const errEl = $('login-error');
+    const stEl = $('login-status');
+    if (errEl) {
+      errEl.textContent = errMsg;
+      errEl.style.display = errMsg ? 'block' : 'none';
+    }
+    if (stEl) {
+      stEl.textContent = statusMsg;
+      stEl.style.display = statusMsg ? 'block' : 'none';
+    }
+  };
+
+  const setAuthTabMode = (mode) => {
+    authFormMode = mode === 'register' ? 'register' : 'login';
+    $('auth-tab-login')?.classList.toggle('active', authFormMode === 'login');
+    $('auth-tab-register')?.classList.toggle('active', authFormMode === 'register');
+    $('auth-tab-login')?.setAttribute('aria-selected', String(authFormMode === 'login'));
+    $('auth-tab-register')?.setAttribute('aria-selected', String(authFormMode === 'register'));
+    if ($('auth-display-wrap')) $('auth-display-wrap').style.display = authFormMode === 'register' ? 'flex' : 'none';
+    if ($('auth-password')) {
+      $('auth-password').setAttribute('autocomplete', authFormMode === 'register' ? 'new-password' : 'current-password');
+    }
+    if ($('auth-submit-btn')) {
+      $('auth-submit-btn').textContent = authFormMode === 'register' ? 'CREA ACCOUNT E GIOCA' : "ACCEDI ALL'ACCOUNT";
+    }
+    setAuthFeedback('', '');
+  };
+
   // Splash Screen
-  $('enter-game-btn').onclick = () => {
+  $('enter-game-btn').onclick = async () => {
     ensureAudio();
     const sv = $('splash-video');
     if (sv) sv.pause();
     $('splash-screen').style.display = 'none';
-    if (profile.name && profile.code) {
+    if (authSession.accountId && profile.name) {
       enterLobby();
     } else {
       screen = 'login';
       $('login-screen').style.display = 'flex';
-      $('login-nick').focus();
+      setAuthTabMode('login');
+      $('auth-username')?.focus();
     }
   };
   $('splash-mute-btn').onclick = () => {
@@ -4032,42 +5283,117 @@ function initInputsAndUI() {
     skipLoadingNow = true;
   };
 
-  // Login Screen (Unique Nickname)
-  $('login-save-btn').onclick = () => {
-    const n = $('login-nick').value.trim().replace(/\s+/g, ' ').slice(0, 16);
-    if (n.length < 2) {
-      if ($('login-error')) {
-        $('login-error').textContent = 'Inserisci un nickname di almeno 2 caratteri!';
-        $('login-error').style.display = 'block';
-      }
-      return;
-    }
-    if ($('login-error')) $('login-error').style.display = 'none';
-    profile.name = n;
-    profile.code = n.toUpperCase();
-    saveProfile();
-    $('login-screen').style.display = 'none';
-    if (net) {
-      net.connect({
-        code: profile.code,
-        name: profile.name,
-        token: profile.token,
-        skin: profile.skin,
-        custom: profile.custom,
-        clearedNights: profile.clearedNights,
-      });
-      screen = 'lobby';
-      setLobbyNavTab('lobby');
-      renderLobbyState();
-    } else {
-      enterLobby();
-    }
-  };
-  $('login-nick').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') $('login-save-btn').click();
-  });
+  // Auth Tabs & Google Sign-In + Username/Password Auth
+  if ($('auth-tab-login')) $('auth-tab-login').onclick = () => setAuthTabMode('login');
+  if ($('auth-tab-register')) $('auth-tab-register').onclick = () => setAuthTabMode('register');
 
-  // Rename Modal (Server-validated unique nickname)
+  const googleBtn = $('login-google-btn');
+  if (googleBtn) {
+    googleBtn.onclick = async () => {
+      if (authBusy) return;
+      authBusy = true;
+      googleBtn.disabled = true;
+      setAuthFeedback('', 'Apertura accesso Google Cloud...');
+      try {
+        const user = await signInWithGoogleAccount();
+        await completeGoogleLogin(user);
+      } catch (err) {
+        const code = err?.code || '';
+        let msg = err?.message || 'Accesso con Google non riuscito.';
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          msg = 'Accesso con Google annullato.';
+        } else if (code === 'auth/popup-blocked') {
+          msg = 'Popup bloccato dal browser: consenti i popup oppure usa Nome Utente e Password.';
+        }
+        setAuthFeedback(msg, '');
+      } finally {
+        authBusy = false;
+        googleBtn.disabled = false;
+      }
+    };
+  }
+
+  const authForm = $('auth-form');
+  if (authForm) {
+    authForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (authBusy) return;
+      const username = String($('auth-username')?.value || '').trim();
+      const password = String($('auth-password')?.value || '');
+      const displayName = String($('auth-display-name')?.value || '').trim();
+
+      if (username.length < 3) {
+        setAuthFeedback('Il nome utente deve avere almeno 3 caratteri (lettere, numeri, _ . -).', '');
+        return;
+      }
+      if (password.length < 6) {
+        setAuthFeedback('La password deve avere almeno 6 caratteri.', '');
+        return;
+      }
+
+      authBusy = true;
+      const submitBtn = $('auth-submit-btn');
+      if (submitBtn) submitBtn.disabled = true;
+      setAuthFeedback('', authFormMode === 'register' ? 'Creazione account sicuro...' : 'Verifica credenziali...');
+
+      try {
+        const endpoint = authFormMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+        const body =
+          authFormMode === 'register'
+            ? { username, password, displayName: displayName || username }
+            : { username, password };
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok || !data.account?.accountId) {
+          setAuthFeedback(data.error || data.reason || 'Credenziali non valide o nome utente già in uso.', '');
+          return;
+        }
+
+        // Clear password field immediately from DOM!
+        if ($('auth-password')) $('auth-password').value = '';
+
+        const acc = data.account;
+        authSession.mode = 'local';
+        authSession.accountId = acc.accountId;
+        authSession.username = acc.username || username.toLowerCase();
+        authSession.email = '';
+        authSession.nickSlug = '';
+        authSession.sessionToken = data.sessionToken; // Memory-only Bearer token!
+        authSession.firebaseUser = null;
+        cloudSocialState = { friends: [], incomingRequests: [], outgoingRequests: [] };
+
+        hydrateProfileFromAccount(acc.accountId, {
+          name: acc.name,
+          ...(acc.profileData || {}),
+        });
+        setAuthFeedback('', '');
+        $('login-screen').style.display = 'none';
+        enterLobby();
+        showToast(
+          authFormMode === 'register'
+            ? `✓ Account @${authSession.username} creato! Benvenuto ${profile.name}!`
+            : `✓ Bentornato ${profile.name}!`,
+          '#4ade80'
+        );
+      } catch {
+        setAuthFeedback('Server non raggiungibile al momento. Riprova tra un attimo.', '');
+      } finally {
+        authBusy = false;
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+  }
+
+  // Logout / Switch Account
+  if ($('logout-account-btn')) {
+    $('logout-account-btn').onclick = () => logoutAccount(true);
+  }
+
+  // Rename Modal (Immutable Account ID -> friends stay permanently linked!)
   $('change-nick-btn').onclick = () => {
     $('rename-nick-input').value = profile.name;
     if ($('rename-error')) $('rename-error').style.display = 'none';
@@ -4078,7 +5404,7 @@ function initInputsAndUI() {
     if ($('rename-error')) $('rename-error').style.display = 'none';
     $('nick-modal').style.display = 'none';
   };
-  $('rename-save-btn').onclick = () => {
+  $('rename-save-btn').onclick = async () => {
     const n = $('rename-nick-input').value.trim().replace(/\s+/g, ' ').slice(0, 16);
     if (n.length < 2) {
       if ($('rename-error')) {
@@ -4088,7 +5414,26 @@ function initInputsAndUI() {
       return;
     }
     if ($('rename-error')) $('rename-error').style.display = 'none';
-    net?.send({ type: 'RENAME_NICK', name: n });
+    const saveBtn = $('rename-save-btn');
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      if (authSession.mode === 'google' && authSession.accountId) {
+        const res = await renameCloudDisplayName(authSession.accountId, authSession.nickSlug, n);
+        authSession.nickSlug = res.nickSlug;
+        profile.name = res.displayName;
+        saveProfile();
+        net?.send({ type: 'RENAME_NICK', name: res.displayName });
+      } else {
+        net?.send({ type: 'RENAME_NICK', name: n });
+      }
+    } catch (err) {
+      if ($('rename-error')) {
+        $('rename-error').textContent = err?.message || 'Impossibile aggiornare il nome.';
+        $('rename-error').style.display = 'block';
+      }
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
   };
   $('rename-nick-input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') $('rename-save-btn').click();
@@ -4131,8 +5476,8 @@ function initInputsAndUI() {
     $('mute-btn').textContent = getMuted() ? '🔇 Audio OFF' : '🔊 Audio ON';
   };
 
-  // Fortnite-Style Top Navigation Slider (LOBBY | ARMADIETTO | ARSENALE | LIVREE)
-  ['lobby', 'locker', 'arsenal', 'liveries'].forEach((tab) => {
+  // Fortnite-Style Top Navigation Slider (LOBBY | ARMADIETTO | ARSENALE | LIVREE | VANTA R GARAGE)
+  ['lobby', 'locker', 'arsenal', 'liveries', 'garage'].forEach((tab) => {
     const btn = $(`nav-tab-${tab}`);
     if (btn) {
       btn.onclick = () => {
@@ -4144,6 +5489,180 @@ function initInputsAndUI() {
   });
   if ($('quick-edit-arsenal-btn')) {
     $('quick-edit-arsenal-btn').onclick = () => setLobbyNavTab('arsenal');
+  }
+  if ($('quick-open-garage-btn')) {
+    $('quick-open-garage-btn').onclick = () => setLobbyNavTab('garage');
+  }
+  if ($('bottom-open-garage-btn')) {
+    $('bottom-open-garage-btn').onclick = () => setLobbyNavTab('garage');
+  }
+
+  // Mode Switcher (Survival vs Calvanico GP Racing)
+  if ($('mode-btn-survival')) {
+    $('mode-btn-survival').onclick = () => {
+      if (!isHost || roomSettings.mode === 'survival') return;
+      roomSettings.mode = 'survival';
+      playTone(520, 0.06, 'sine', 0.09);
+      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      renderLobbyState();
+    };
+  }
+  if ($('mode-btn-racing')) {
+    $('mode-btn-racing').onclick = () => {
+      if (!isHost || roomSettings.mode === 'racing') return;
+      roomSettings.mode = 'racing';
+      playTone(720, 0.07, 'triangle', 0.11);
+      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      renderLobbyState();
+    };
+  }
+  if ($('race-track-select')) {
+    $('race-track-select').onchange = (e) => {
+      if (!isHost) return;
+      roomSettings.raceTrack = e.target.value || 'calvanico_school';
+      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+    };
+  }
+  if ($('race-laps-select')) {
+    $('race-laps-select').onchange = (e) => {
+      if (!isHost) return;
+      roomSettings.raceLaps = Math.max(1, Math.min(5, parseInt(e.target.value, 10) || 3));
+      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+    };
+  }
+  if ($('race-diff-select')) {
+    $('race-diff-select').onchange = (e) => {
+      if (!isHost) return;
+      roomSettings.raceDifficulty = e.target.value || 'normal';
+      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+    };
+  }
+  if ($('race-ff-chk')) {
+    $('race-ff-chk').onchange = (e) => {
+      if (!isHost) return;
+      roomSettings.friendlyFire = !!e.target.checked;
+      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      renderLobbyState();
+    };
+  }
+  if ($('race-bots-all-on')) {
+    $('race-bots-all-on').onclick = () => {
+      if (!isHost) return;
+      roomSettings.raceActiveEntities = [...ENTITY_ORDER];
+      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      renderLobbyState();
+      showToast('🤖 Tutti i 5 Animatronic GP attivati!', '#4ade80');
+    };
+  }
+  if ($('race-bots-all-off')) {
+    $('race-bots-all-off').onclick = () => {
+      if (!isHost) return;
+      roomSettings.raceActiveEntities = [];
+      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      renderLobbyState();
+      showToast('🏎️ Tutti i Bot spenti! Gara pura solo tra giocatori.', '#38bdf8');
+    };
+  }
+
+  // Verified Admin Panel controls
+  if ($('open-admin-btn')) $('open-admin-btn').onclick = () => setAdminModalOpen(true);
+  if ($('admin-close-btn')) $('admin-close-btn').onclick = () => setAdminModalOpen(false);
+  if ($('admin-refresh-btn')) {
+    $('admin-refresh-btn').onclick = () => net?.send({ type: 'ADMIN_LIST_ACCOUNTS' });
+  }
+  if ($('admin-panel-modal')) {
+    $('admin-panel-modal').onclick = (e) => {
+      if (e.target === $('admin-panel-modal')) setAdminModalOpen(false);
+    };
+  }
+  if ($('admin-search-input')) {
+    $('admin-search-input').oninput = () => renderAdminAccountsList();
+  }
+  const sendAdminBroadcastNow = () => {
+    const inp = $('admin-broadcast-input');
+    const txt = String(inp?.value || '').trim();
+    if (!txt) {
+      showToast('Scrivi prima il testo dell\'annuncio!', '#f59e0b');
+      return;
+    }
+    net?.send({ type: 'ADMIN_BROADCAST', text: txt });
+    if (inp) inp.value = '';
+  };
+  if ($('admin-broadcast-send-btn')) $('admin-broadcast-send-btn').onclick = sendAdminBroadcastNow;
+  if ($('admin-broadcast-input')) {
+    $('admin-broadcast-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') sendAdminBroadcastNow();
+    });
+  }
+  if ($('admin-edit-cancel-btn')) {
+    $('admin-edit-cancel-btn').onclick = () => {
+      adminEditingCode = '';
+      if ($('admin-edit-box')) $('admin-edit-box').style.display = 'none';
+    };
+  }
+  if ($('admin-edit-save-btn')) {
+    $('admin-edit-save-btn').onclick = () => {
+      if (!adminEditingCode) return;
+      const clearedNights = [];
+      document.querySelectorAll('.admin-night-chk:checked').forEach((chk) => {
+        const n = parseInt(chk.value, 10);
+        if (n >= 1 && n <= 5) clearedNights.push(n);
+      });
+      const existingAcc = adminAccountsCache.find((a) => a.code === adminEditingCode);
+      const nextCar = { ...(existingAcc?.carConfig || DEFAULT_CAR_CONFIG), paint: $('admin-edit-paint')?.value || 'crimson' };
+      net?.send({
+        type: 'ADMIN_UPDATE_ACCOUNT',
+        targetCode: adminEditingCode,
+        name: $('admin-edit-name')?.value?.trim() || undefined,
+        skin: $('admin-edit-skin')?.value || undefined,
+        clearedNights,
+        carConfig: nextCar,
+      });
+    };
+  }
+
+  // Racing HUD & Podium controls
+  if ($('race-cam-btn')) $('race-cam-btn').onclick = () => racingMode?.toggleCamera();
+  if ($('race-reset-btn')) $('race-reset-btn').onclick = () => racingMode?.resetLocalToTrack();
+  if ($('race-menu-btn')) {
+    $('race-menu-btn').onclick = () => {
+      setOptionDrawerOpen(!optionDrawerOpen, 'menu');
+    };
+  }
+  if ($('race-exit-btn')) {
+    $('race-exit-btn').onclick = () => {
+      if (isHost) net?.send({ type: 'RETURN_LOBBY' });
+      returnToLobbyUI();
+    };
+  }
+  if ($('race-rematch-btn')) {
+    $('race-rematch-btn').onclick = () => {
+      if (isHost) beginHostDraft();
+    };
+  }
+  if ($('race-replay-btn')) {
+    $('race-replay-btn').onclick = () => {
+      if (isHost) beginHostDraft();
+    };
+  }
+  if ($('race-garage-btn')) {
+    $('race-garage-btn').onclick = () => {
+      if (isHost) net?.send({ type: 'RETURN_LOBBY' });
+      returnToLobbyUI();
+      setLobbyNavTab('garage');
+    };
+  }
+  if ($('race-lobby-btn')) {
+    $('race-lobby-btn').onclick = () => {
+      if (isHost) net?.send({ type: 'RETURN_LOBBY' });
+      returnToLobbyUI();
+    };
+  }
+  if ($('race-back-lobby-btn')) {
+    $('race-back-lobby-btn').onclick = () => {
+      if (isHost) net?.send({ type: 'RETURN_LOBBY' });
+      returnToLobbyUI();
+    };
   }
 
   // 3D Locker Panel ("Armadietto")
@@ -4206,13 +5725,19 @@ function initInputsAndUI() {
     };
   }
 
-  // 3D Lobby Emote Bar
-  renderEmoteBar($('lobby-emote-bar'), (emoteId) => {
-    if (screen !== 'lobby') return;
-    engine?.triggerLobbyEmote(profile.code, emoteId);
-    net?.send({ type: 'LOBBY_EMOTE', emoteId });
-    playTone(680, 0.06, 'sine', 0.09);
-  });
+  // Fortnite-Style Radial Emote Wheel ([E] in Lobby!)
+  buildEmoteWheel();
+  if ($('emote-wheel-hint')) {
+    $('emote-wheel-hint').onclick = () => setEmoteWheelOpen(!emoteWheelOpen);
+  }
+  if ($('ew-close-btn')) {
+    $('ew-close-btn').onclick = () => setEmoteWheelOpen(false);
+  }
+  if ($('emote-wheel-overlay')) {
+    $('emote-wheel-overlay').onclick = (e) => {
+      if (e.target === $('emote-wheel-overlay')) setEmoteWheelOpen(false);
+    };
+  }
 
   // Unified Fortnite-Style Option Drawer ([P] in BOTH Lobby & In-Game!)
   if ($('open-option-drawer-btn')) {
@@ -4258,6 +5783,7 @@ function initInputsAndUI() {
     $('tab-rooms-btn').classList.toggle('active', tab === 'rooms');
     if (tab === 'friends' || tab === 'requests' || tab === 'invites') {
       net?.send({ type: 'REQUEST_SOCIAL_SYNC' });
+      if (authSession.mode === 'google') refreshCloudSocial(false);
     }
     if (tab === 'online') net?.send({ type: 'LIST_ONLINE' });
     if (tab === 'rooms') net?.send({ type: 'LIST_ROOMS' });
@@ -4313,19 +5839,11 @@ function initInputsAndUI() {
       showToast('Inserisci il nickname esatto del giocatore!', '#ef4444');
       return;
     }
-    if (nick.toUpperCase() === profile.code) {
+    if (nick.toLowerCase() === String(profile.name || '').toLowerCase()) {
       showToast('Non puoi mandare la richiesta di amicizia a te stesso!', '#ef4444');
       return;
     }
-    if (!net?.connected) {
-      showToast('Connessione online in corso, riprova tra un attimo...', '#f59e0b');
-      return;
-    }
-    const ok = net.send({ type: 'FRIEND_REQUEST', toName: nick });
-    if (ok === false) {
-      showToast('Impossibile inviare la richiesta: riconnessione in corso.', '#ef4444');
-      return;
-    }
+    sendFriendRequestAction(nick);
     $('add-friend-input').value = '';
   };
   $('add-friend-btn').onclick = submitFriendRequest;
@@ -4344,15 +5862,13 @@ function initInputsAndUI() {
   // Friend Request & Invite Popups
   $('accept-friend-btn').onclick = () => {
     if (pendingFriendReq) {
-      net?.send({ type: 'FRIEND_ACCEPT', fromCode: pendingFriendReq.fromCode });
-      pendingFriendReq = null;
+      acceptFriendRequestAction(pendingFriendReq.fromCode);
     }
     $('friend-req-popup').style.display = 'none';
   };
   $('decline-friend-btn').onclick = () => {
     if (pendingFriendReq) {
-      net?.send({ type: 'FRIEND_DECLINE', fromCode: pendingFriendReq.fromCode });
-      pendingFriendReq = null;
+      declineFriendRequestAction(pendingFriendReq.fromCode);
     }
     $('friend-req-popup').style.display = 'none';
   };
@@ -4392,10 +5908,7 @@ function initInputsAndUI() {
   if (openCctvHudBtn) {
     openCctvHudBtn.onclick = () => {
       if (screen !== 'game' || !localPlayer.alive || localPlayer.downed || inLocker) return;
-      tabletOpen = !tabletOpen;
-      $('tablet-overlay').style.display = tabletOpen ? 'flex' : 'none';
-      if (tabletOpen) document.exitPointerLock?.();
-      else safeRequestPointerLock();
+      setTabletOpen(!tabletOpen);
     };
   }
   const igResumeBtn = $('ig-resume-btn');
@@ -4483,8 +5996,7 @@ function initInputsAndUI() {
 
   // CCTV Controls (Lure + Manual Pan)
   $('tablet-close-btn').onclick = () => {
-    tabletOpen = false;
-    $('tablet-overlay').style.display = 'none';
+    setTabletOpen(false);
   };
   $('cctv-lure-btn').onclick = () => triggerCCTVLure();
   if ($('cctv-pan-left')) {
@@ -4545,6 +6057,12 @@ function initInputsAndUI() {
       if (engine) engine.liveryUserDragging = true;
       return;
     }
+    if (screen === 'race' && e.button === 0 && !optionDrawerOpen) {
+      if (!e.target.closest('button') && !e.target.closest('#option-drawer') && !e.target.closest('#race-podium-screen')) {
+        racingMode?.triggerUseItem();
+      }
+      return;
+    }
     if (screen !== 'game' || tabletOpen || ingameMenuOpen) return;
     if (
       e.target.closest('button') ||
@@ -4589,16 +6107,70 @@ function initInputsAndUI() {
       return;
     }
 
-    // [P] opens / closes unified Fortnite-style Option Drawer in BOTH Lobby AND In-Game!
-    if (e.code === 'KeyP' && (screen === 'lobby' || screen === 'game')) {
+    // [P] opens / closes unified Fortnite-style Option Drawer in Lobby, Survival AND Racing GP!
+    if (e.code === 'KeyP' && (screen === 'lobby' || screen === 'game' || screen === 'race')) {
       e.preventDefault();
-      setOptionDrawerOpen(!optionDrawerOpen);
+      if (emoteWheelOpen) setEmoteWheelOpen(false);
+      setOptionDrawerOpen(!optionDrawerOpen, screen === 'race' ? 'menu' : null);
       return;
     }
-    if (e.code === 'Escape' && optionDrawerOpen && screen === 'lobby') {
-      setOptionDrawerOpen(false);
+
+    // Calvanico GP Racing hotkeys: [SHIFT] Drift, [F/Q] Nitro, [SPAZIO/E/Click] Usa Oggetto
+    if (screen === 'race') {
+      if (e.code === 'Escape' && optionDrawerOpen) {
+        e.preventDefault();
+        setOptionDrawerOpen(false);
+        return;
+      }
+      if (optionDrawerOpen) return;
+      if (e.code === 'Space' || e.code === 'KeyE') {
+        e.preventDefault();
+        racingMode?.triggerUseItem();
+      } else if (e.code === 'KeyF' || e.code === 'KeyQ') {
+        e.preventDefault();
+        racingMode?.triggerNitro();
+      } else if (e.code === 'KeyC') {
+        racingMode?.toggleCamera();
+      } else if (e.code === 'KeyR') {
+        racingMode?.resetLocalToTrack();
+      }
       return;
     }
+
+    // Lobby Fortnite-Style Radial Emote Wheel ([E] to open/close, [1-9 / 0] quick select)
+    if (screen === 'lobby') {
+      if (e.code === 'Escape') {
+        if (adminModalOpen) {
+          setAdminModalOpen(false);
+          return;
+        }
+        if (emoteWheelOpen) {
+          setEmoteWheelOpen(false);
+          return;
+        }
+        if (optionDrawerOpen) {
+          setOptionDrawerOpen(false);
+          return;
+        }
+      }
+      const modalOpen = ($('nick-modal') && $('nick-modal').style.display === 'flex') || adminModalOpen;
+      if (e.code === 'KeyE' && lobbyNavTab === 'lobby' && !optionDrawerOpen && !modalOpen) {
+        e.preventDefault();
+        setEmoteWheelOpen(!emoteWheelOpen);
+        return;
+      }
+      if (emoteWheelOpen && /^Digit[0-9]$/.test(e.code)) {
+        const d = parseInt(e.code.slice(-1), 10);
+        const idx = d === 0 ? 9 : d - 1;
+        if (LOBBY_EMOTES[idx]) {
+          e.preventDefault();
+          triggerLobbyEmoteChoice(LOBBY_EMOTES[idx].id);
+        }
+        return;
+      }
+      return;
+    }
+
     if (screen !== 'game') return;
     if (ingameMenuOpen) return;
 
@@ -4637,10 +6209,7 @@ function initInputsAndUI() {
     } else if (e.code === 'Tab' || e.code === 'KeyM') {
       e.preventDefault();
       if (!localPlayer.alive || localPlayer.downed || inLocker) return;
-      tabletOpen = !tabletOpen;
-      $('tablet-overlay').style.display = tabletOpen ? 'flex' : 'none';
-      if (tabletOpen) document.exitPointerLock?.();
-      else safeRequestPointerLock();
+      setTabletOpen(!tabletOpen);
     } else if (tabletOpen && (e.code === 'KeyA' || e.code === 'ArrowLeft')) {
       cctv?.panBy(0.2);
     } else if (tabletOpen && (e.code === 'KeyD' || e.code === 'ArrowRight')) {
@@ -4664,14 +6233,28 @@ function initInputsAndUI() {
 function triggerCCTVLure() {
   const cam = cctv?.getActiveCamera();
   if (!cam) return;
+  const camIdx = cctv.activeCamIndex;
+  const camState = gameCctv[camIdx];
+  if (camState && camState.broken) {
+    playTone(130, 0.14, 'sawtooth', 0.14);
+    showToast('💥 Questa telecamera è DISTRUTTA! Impossibile emettere suoni.', '#ef4444');
+    return;
+  }
+  if (localPlayer.battery <= 0) {
+    playTone(160, 0.12, 'square', 0.12);
+    showToast('🔋 Batteria scarica! Ricarica la batteria per usare la sirena CCTV.', '#ef4444');
+    return;
+  }
+
+  // Drain 100% of remaining battery!
+  localPlayer.battery = 0;
+  localPlayer.flashOn = false;
+  showToast('🔋 Sirena CCTV attivata — tutta la batteria è stata consumata (0%)!', '#f59e0b');
+
   if (isSimHost && hostState) {
-    const luredRes = applySoundLure(hostState.entities, cam.x, cam.z, 54, 9.5, hostState.doors);
-    const luredCount = luredRes?.luredIds?.length || 0;
-    hostState.decoys.push({ x: cam.x, z: cam.z, born: performance.now() });
-    hostEmitEvent(`🔊 Sirena CCTV su ${cam.name}! (${luredCount} prof attirati)`, '#38bdf8');
-    hostSyncWorld();
+    hostHandleCctvLure(profile.code, camIdx);
   } else {
-    net.send({ type: 'CCTV_LURE', x: cam.x, z: cam.z });
+    net.send({ type: 'CCTV_LURE', camIdx, x: cam.x, z: cam.z });
   }
   playDecoyAlarm();
 }
@@ -4715,13 +6298,135 @@ function cycleSpectatorTarget() {
 }
 
 // =========================================================
-// BOOTSTRAP & NETWORK START
+// ACCOUNT LIFECYCLE, BOOTSTRAP & NETWORK START
 // =========================================================
+async function completeGoogleLogin(user, autoRestored = false) {
+  if (!user?.uid) return;
+  authSession.mode = 'google';
+  authSession.accountId = user.uid;
+  authSession.username = '';
+  authSession.email = user.email || '';
+  authSession.sessionToken = '';
+  authSession.firebaseUser = user;
+
+  const fallback = loadProfile(user.uid);
+  const cloudProf = await ensureCloudProfile(user, fallback);
+  if (cloudProf) {
+    authSession.nickSlug = cloudProf.nickSlug || '';
+    hydrateProfileFromAccount(user.uid, cloudProf);
+  } else {
+    hydrateProfileFromAccount(user.uid, { displayName: user.displayName || 'Operatore' });
+  }
+  cloudSocialState = await loadCloudSocialGraph(user.uid, true);
+
+  if (autoRestored && screen === 'splash') {
+    // Stay on splash until user clicks ENTRA NEL TURNO, ready to jump straight into lobby!
+    return;
+  }
+  if ($('login-status')) $('login-status').style.display = 'none';
+  if ($('login-error')) $('login-error').style.display = 'none';
+  if ($('login-screen')) $('login-screen').style.display = 'none';
+  enterLobby();
+  showToast(`✓ Accesso Google attivo: benvenuto ${profile.name}!`, '#4ade80');
+}
+
+async function logoutAccount(signOutFirebase = true) {
+  setOptionDrawerOpen(false);
+  setEmoteWheelOpen(false);
+  if (carConfigurator && carConfigurator.isOpen) carConfigurator.close();
+  if (racingMode && racingMode.active) racingMode.stop();
+  stopRaceEngineAudio();
+  if (screen === 'game') {
+    stopHostSimulationLoops();
+    isSimHost = false;
+    hostState = null;
+    document.exitPointerLock?.();
+    engine?.hideFirstPersonRig();
+    clearTeammateMarkers();
+  }
+  if (net) {
+    try {
+      net.disconnect();
+    } catch {}
+  }
+  if (signOutFirebase && authSession.mode === 'google') {
+    try {
+      await signOutGoogleAccount();
+    } catch {}
+  }
+  if (localProfileSaveTimer) {
+    clearTimeout(localProfileSaveTimer);
+    localProfileSaveTimer = null;
+  }
+  if (serverProfileSaveTimer) {
+    clearTimeout(serverProfileSaveTimer);
+    serverProfileSaveTimer = null;
+  }
+  lastServerProfileFingerprint = '';
+  authSession.mode = null;
+  authSession.accountId = '';
+  authSession.username = '';
+  authSession.email = '';
+  authSession.nickSlug = '';
+  authSession.sessionToken = '';
+  authSession.firebaseUser = null;
+  authSession.isAdmin = false;
+  adminModalOpen = false;
+  adminAccountsCache = [];
+  if ($('open-admin-btn')) $('open-admin-btn').style.display = 'none';
+  if ($('admin-panel-modal')) $('admin-panel-modal').style.display = 'none';
+  cloudSocialState = { friends: [], incomingRequests: [], outgoingRequests: [] };
+  wsSocialState = { friends: [], incomingRequests: [], outgoingRequests: [], pendingInvites: [] };
+  socialState = { friends: [], incomingRequests: [], outgoingRequests: [], pendingInvites: [] };
+  lobbyMembers = [];
+  myRoomId = '';
+  pendingInvite = null;
+  pendingFriendReq = null;
+  if ($('invite-popup')) $('invite-popup').style.display = 'none';
+  if ($('friend-req-popup')) $('friend-req-popup').style.display = 'none';
+  if ($('hud')) $('hud').style.display = 'none';
+  if ($('race-hud')) $('race-hud').style.display = 'none';
+  if ($('race-podium-screen')) $('race-podium-screen').style.display = 'none';
+  if ($('horror-event-banner')) $('horror-event-banner').style.display = 'none';
+  if ($('tablet-overlay')) $('tablet-overlay').style.display = 'none';
+  if ($('draft-screen')) $('draft-screen').style.display = 'none';
+  if ($('end-screen')) $('end-screen').style.display = 'none';
+  if ($('lobby-top-nav')) $('lobby-top-nav').style.display = 'none';
+  if ($('lobby-ui')) $('lobby-ui').style.display = 'none';
+  if ($('bottom-center-lobby')) $('bottom-center-lobby').style.display = 'none';
+  if ($('locker-panel')) $('locker-panel').style.display = 'none';
+  if ($('arsenal-panel')) $('arsenal-panel').style.display = 'none';
+  if ($('liveries-panel')) $('liveries-panel').style.display = 'none';
+  if ($('nick-modal')) $('nick-modal').style.display = 'none';
+  screen = 'login';
+  if ($('login-screen')) $('login-screen').style.display = 'flex';
+  if ($('auth-password')) $('auth-password').value = '';
+  $('auth-username')?.focus();
+}
+
 function enterLobby() {
   screen = 'lobby';
   setLobbyNavTab('lobby');
+  updateAccountMetaUI();
   refreshSkinAndLockerUI();
-  renderSocialUI();
+  applyMergedSocialState();
+
+  const connectPayload = {
+    code: profile.code,
+    accountId: authSession.accountId || undefined,
+    sessionToken: authSession.sessionToken || undefined,
+    getFirebaseIdToken: authSession.mode === 'google' ? getCurrentFirebaseIdToken : null,
+    name: profile.name,
+    token: profile.token,
+    skin: profile.skin,
+    custom: profile.custom,
+    carConfig: sanitizeCarConfig(profile.carConfig),
+    clearedNights: profile.clearedNights,
+    cloudFriends:
+      authSession.mode === 'google'
+        ? (cloudSocialState.friends || []).map((f) => ({ code: f.code, name: f.name }))
+        : undefined,
+  };
 
   if (!net) {
     net = new CalvanicoNetwork({
@@ -4739,23 +6444,18 @@ function enterLobby() {
         if (np) np.textContent = pingTxt;
       },
     });
-    net.connect({
-      code: profile.code,
-      name: profile.name,
-      token: profile.token,
-      skin: profile.skin,
-      custom: profile.custom,
-      clearedNights: profile.clearedNights,
-    });
+    net.connect(connectPayload);
 
-    // Periodic social + active directory sync (friends online status, requests, invites, online/rooms)
-    setInterval(() => {
-      if ((screen === 'lobby' || optionDrawerOpen) && net && net.connected) {
-        net.send({ type: 'REQUEST_SOCIAL_SYNC' });
-        if (activeSocialTab === 'online') net.send({ type: 'LIST_ONLINE' });
-        if (activeSocialTab === 'rooms') net.send({ type: 'LIST_ROOMS' });
-      }
-    }, 6500);
+    // Periodic social + active directory sync via WebSocket (0 Firestore reads!)
+    if (!periodicSyncInterval) {
+      periodicSyncInterval = setInterval(() => {
+        if ((screen === 'lobby' || optionDrawerOpen) && net && net.connected) {
+          net.send({ type: 'REQUEST_SOCIAL_SYNC' });
+          if (activeSocialTab === 'online') net.send({ type: 'LIST_ONLINE' });
+          if (activeSocialTab === 'rooms') net.send({ type: 'LIST_ROOMS' });
+        }
+      }, 6500);
+    }
 
     // Client position sender (adaptive 16-20 Hz; stops only when local player is authoritative SimHost)
     clientMoveTimer = createUnthrottledTicker(() => {
@@ -4772,15 +6472,70 @@ function enterLobby() {
         noise: Math.round(localPlayer.noise),
       });
     }, 55);
+  } else {
+    net.connect(connectPayload);
   }
   renderLobbyState();
 }
 
 async function boot() {
   initInputsAndUI();
+
+  // Initialize Firebase Cloud Auth in background (auto-restores existing Google session without blocking render)
+  initFirebaseCloud(async (fbUser) => {
+    if (fbUser && authSession.mode !== 'local' && authSession.accountId !== fbUser.uid) {
+      try {
+        await completeGoogleLogin(fbUser, true);
+      } catch (err) {
+        console.warn('[FirebaseCloud] Auto-restore failed:', err?.message || err);
+      }
+    }
+  }).then((ready) => {
+    const gBtn = $('login-google-btn');
+    if (gBtn && !ready && !isFirebaseReady()) {
+      gBtn.style.display = 'none';
+    }
+  });
+
   TEX = await createAllTextures();
   engine = new CalvanicoEngine(TEX);
   engine.setQuality(profile.quality);
+
+  // VANTA R Luxury Car Configurator
+  const vantaRoot = $('vanta-configurator');
+  if (vantaRoot) {
+    carConfigurator = new VantaCarConfigurator(vantaRoot, {
+      initialConfig: profile.carConfig,
+      onChange: (cfg) => {
+        profile.carConfig = sanitizeCarConfig(cfg);
+        saveProfile();
+        renderVantaLobbySummary();
+        net?.send({ type: 'UPDATE_CAR_CONFIG', carConfig: profile.carConfig });
+      },
+      onSaveAndClose: (cfg) => {
+        profile.carConfig = sanitizeCarConfig(cfg);
+        saveProfile();
+        renderVantaLobbySummary();
+        net?.send({ type: 'UPDATE_CAR_CONFIG', carConfig: profile.carConfig });
+        setLobbyNavTab('lobby');
+        showToast('🏎️ Configurazione VANTA R salvata sul tuo account!', '#4ade80');
+      },
+      onCancel: () => {
+        setLobbyNavTab('lobby');
+      },
+    });
+  }
+
+  // Calvanico GP Mario Kart Racing Mode
+  racingMode = new CalvanicoRacingMode({
+    engine,
+    TEX,
+    net: {
+      send: (payload) => net?.send(payload),
+    },
+    onFeed: (msg, color) => addRaceFeed(msg, color),
+    onFinish: (standings) => showRacePodium(standings),
+  });
 
   // Right-click on any 3D lobby avatar opens the friend/host context menu!
   engine.renderer.domElement.addEventListener('contextmenu', (e) => {

@@ -1,6 +1,7 @@
 import {
   AMMO_SPOTS,
   BATTERY_SPOTS,
+  CCTV_CAMERAS,
   COFFEE_SPOTS,
   DEFAULT_CUSTOM,
   DIFFICULTIES,
@@ -129,9 +130,60 @@ export function createInitialGameState(lobbyMembers, roomSettings) {
         x: c.x,
         z: c.z,
         unlocked: false,
+        open: false,
+        closable: ch !== 'E',
+        breachCount: 0,
+        broken: false,
       };
     }
   }
+
+  // Add closable & breakable Security Corridor Doors on natural 1-tile doorway chokepoints!
+  // Players can slam these shut behind them; animatronics can smash them open (3 breaches = broken forever!)
+  const existingDoorTiles = new Set(Object.values(doors).map((d) => `${d.col},${d.row}`));
+  const secCandidates = [];
+  for (let r = 2; r < MAP_ROWS - 2; r++) {
+    for (let c = 2; c < MAP_COLS - 2; c++) {
+      if (RAW_MAP[r][c] !== '.') continue;
+      if (c <= 4 && r <= 4) continue; // Keep starting office clear
+      if (existingDoorTiles.has(`${c},${r}`)) continue;
+      const nWall = RAW_MAP[r - 1][c] === '#';
+      const sWall = RAW_MAP[r + 1][c] === '#';
+      const wWall = RAW_MAP[r][c - 1] === '#';
+      const eWall = RAW_MAP[r][c + 1] === '#';
+      const horizPass = nWall && sWall && RAW_MAP[r][c - 1] === '.' && RAW_MAP[r][c + 1] === '.';
+      const vertPass = wWall && eWall && RAW_MAP[r - 1][c] === '.' && RAW_MAP[r + 1][c] === '.';
+      if (horizPass || vertPass) {
+        secCandidates.push({ col: c, row: r, vertical: horizPass });
+      }
+    }
+  }
+  const pickedSec = [];
+  for (const cand of secCandidates) {
+    if (pickedSec.length >= 4) break;
+    if (pickedSec.some((p) => Math.hypot(p.col - cand.col, p.row - cand.row) < 4.5)) continue;
+    pickedSec.push(cand);
+  }
+  pickedSec.forEach((sc, idx) => {
+    const id = `sec_${idx}`;
+    const c = tileCenter(sc.col, sc.row);
+    doors[id] = {
+      id,
+      type: 'security',
+      keyId: null,
+      label: `Porta Blindata #${idx + 1}`,
+      col: sc.col,
+      row: sc.row,
+      x: c.x,
+      z: c.z,
+      vertical: !!sc.vertical,
+      unlocked: true,
+      open: true,
+      closable: true,
+      breachCount: 0,
+      broken: false,
+    };
+  });
 
   // Dynamic keys strictly matching existing doors (NEVER in Office col<=3&&row<=3, NEVER overlapping!)
   const k1 = findTileOrNull('1');
@@ -292,7 +344,7 @@ export function createInitialGameState(lobbyMembers, roomSettings) {
       downed: false,
       bleedout: 28,
       hp: 100,
-      selfRevives: 1,
+      selfRevives: 0,
       caughtBy: null,
       crouching: false,
       hiding: false,
@@ -313,6 +365,15 @@ export function createInitialGameState(lobbyMembers, roomSettings) {
       : ['gaudieri', 'ziobenni'];
   const entities = activeIds.map((id) => createEntityState(id));
 
+  const cctv = (CCTV_CAMERAS || []).map((cam, idx) => ({
+    id: idx,
+    name: cam.name,
+    lureUses: 0,
+    broken: false,
+    punchUntil: 0,
+    punchedBy: null,
+  }));
+
   return {
     night,
     difficulty: roomSettings.difficulty || 'normal',
@@ -321,6 +382,7 @@ export function createInitialGameState(lobbyMembers, roomSettings) {
     status: 'playing',
     keys,
     doors,
+    cctv,
     fuses,
     batteries,
     coffees,
@@ -338,6 +400,26 @@ export function createInitialGameState(lobbyMembers, roomSettings) {
       revives: 0,
       propsThrown: 0,
     },
+  };
+}
+
+export function buildDoorWalkFlags(doors) {
+  const closedTiles = {};
+  if (doors) {
+    for (const d of Object.values(doors)) {
+      if (!d || d.broken) continue;
+      const isClosed = !d.unlocked || d.open === false;
+      if (isClosed && typeof d.col === 'number' && typeof d.row === 'number') {
+        closedTiles[`${d.col},${d.row}`] = true;
+      }
+    }
+  }
+  return {
+    red: doors && doors.R ? !!(doors.R.broken || (doors.R.unlocked && doors.R.open !== false)) : false,
+    blue: doors && doors.B ? !!(doors.B.broken || (doors.B.unlocked && doors.B.open !== false)) : false,
+    green: doors && doors.G ? !!(doors.G.broken || (doors.G.unlocked && doors.G.open !== false)) : false,
+    exit: doors && doors.E ? !!doors.E.unlocked : false,
+    closedTiles,
   };
 }
 
@@ -461,9 +543,18 @@ export function findNearestInteractable({
     }
   }
 
-  // 3. Doors
+  // 3. Doors (locked key doors, closable security/unlocked doors, and permanently broken doors!)
   for (const d of Object.values(gameDoors || {})) {
-    if (!d.unlocked && Math.hypot(d.x - localPlayer.x, d.z - localPlayer.z) < 2.95) {
+    const distD = Math.hypot(d.x - localPlayer.x, d.z - localPlayer.z);
+    if (distD >= 2.95) continue;
+    if (d.broken) {
+      return {
+        type: 'door_broken',
+        target: d,
+        label: `💥 ${d.label} distrutta definitivamente (3/3) — Non richiudibile!`,
+      };
+    }
+    if (!d.unlocked) {
       const hasKey = gameKeys[d.keyId] && gameKeys[d.keyId].collected;
       if (d.id === 'E') {
         const fuseArr = Object.values(gameFuses || {});
@@ -475,7 +566,18 @@ export function findNearestInteractable({
       return {
         type: 'door',
         target: d,
-        label: hasKey ? `[E] Apri ${d.label}` : `🔒 Serve ${gameKeys[d.keyId]?.name || 'la Chiave'}`,
+        label: hasKey ? `[E] Sblocca e Apri ${d.label}` : `🔒 Serve ${gameKeys[d.keyId]?.name || 'la Chiave'}`,
+      };
+    }
+    if (d.closable) {
+      const rem = Math.max(0, 3 - (d.breachCount || 0));
+      const isOpen = d.open !== false;
+      return {
+        type: 'door_toggle',
+        target: d,
+        label: isOpen
+          ? `[E] Chiudi ${d.label} (Integrità ${rem}/3)`
+          : `[E] Apri ${d.label} (Integrità ${rem}/3)`,
       };
     }
   }

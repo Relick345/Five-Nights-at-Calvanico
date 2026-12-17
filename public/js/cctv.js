@@ -4,6 +4,7 @@ import { CCTV_CAMERAS } from './config.js';
 // Zero-Freeze High-FPS Live CCTV System:
 // - Uses engine's pre-added cctvNvLight (NEVER calls scene.add at runtime -> ZERO shader recompile freeze!)
 // - Pre-bakes CRT scanlines, green wash & targeting brackets once onto an offscreen canvas (1 drawImage per frame!)
+// - Supports dramatic punch-down camera smash & permanent TV no-signal static snow!
 export class LiveCCTVSystem {
   constructor(canvasEl) {
     this.canvas = canvasEl;
@@ -17,7 +18,10 @@ export class LiveCCTVSystem {
     this._crtCache = null;
     this._crtW = 0;
     this._crtH = 0;
-    this._lastDetection = { motionDetected: false, detectedNames: [] };
+    this._staticCanvas = null;
+    this._staticCtx = null;
+    this._staticImg = null;
+    this._lastDetection = { motionDetected: false, detectedNames: [], broken: false };
   }
 
   get activeCamIndex() {
@@ -97,9 +101,89 @@ export class LiveCCTVSystem {
     this._crtCache = c;
   }
 
-  renderLiveFeed(renderer, scene, now, hasGlitch = false, nvLight = null, entities = null, engine = null) {
+  _drawNoSignalStatic(cfg, now, punchedBy = '') {
+    const ctx = this.ctx;
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    if (!this._staticCanvas) {
+      this._staticCanvas = document.createElement('canvas');
+      this._staticCanvas.width = 160;
+      this._staticCanvas.height = 96;
+      this._staticCtx = this._staticCanvas.getContext('2d');
+      this._staticImg = this._staticCtx.createImageData(160, 96);
+    }
+
+    // Fast TV snow static noise generation
+    const data = this._staticImg.data;
+    for (let i = 0; i < data.length; i += 4) {
+      const v = (Math.random() * 235) | 0;
+      data[i] = v;
+      data[i + 1] = v;
+      data[i + 2] = Math.min(255, v + 8);
+      data[i + 3] = 255;
+    }
+    this._staticCtx.putImageData(this._staticImg, 0, 0);
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this._staticCanvas, 0, 0, cw, ch);
+
+    // Horizontal analog TV tear bands
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    for (let b = 0; b < 5; b++) {
+      const by = ((now * (0.14 + b * 0.04) + b * 97) % (ch + 20)) - 10;
+      ctx.fillRect(0, by, cw, 3 + (b % 3) * 3);
+    }
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+    for (let y = 0; y < ch; y += 4) {
+      ctx.fillRect(0, y, cw, 1.5);
+    }
+
+    // Center "NO SIGNAL" card
+    const bw = Math.min(cw - 40, 440);
+    const bh = 128;
+    const bx = (cw - bw) * 0.5;
+    const by = (ch - bh) * 0.5;
+    ctx.fillStyle = 'rgba(6, 8, 14, 0.88)';
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.strokeStyle = Math.floor(now / 360) % 2 === 0 ? '#ef4444' : '#991b1b';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(bx, by, bw, bh);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ef4444';
+    ctx.font = 'bold 28px monospace';
+    ctx.fillText('✖  NO SIGNAL  ✖', cw * 0.5, by + 44);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 14px monospace';
+    ctx.fillText(`CAM ${this.activeIdx + 1} · ${cfg.name} — DISTRUTTA`, cw * 0.5, by + 76);
+
+    ctx.fillStyle = '#fca5a5';
+    ctx.font = '12px monospace';
+    const sub = punchedBy
+      ? `ABBATTUTA DA ${punchedBy.toUpperCase()} · AUDIO NON DISPONIBILE`
+      : 'SEGNALE ASSENTE · IMPOSSIBILE EMETTERE SUONI';
+    ctx.fillText(sub, cw * 0.5, by + 104);
+    ctx.restore();
+  }
+
+  renderLiveFeed(renderer, scene, now, hasGlitch = false, nvLight = null, entities = null, engine = null, camState = null) {
     const cfg = this.getActiveCamera();
     if (!cfg || !renderer || !scene) return this._lastDetection;
+
+    const isPunching = Boolean(camState && camState.punchUntil && now < camState.punchUntil);
+    const isBroken = Boolean(camState && camState.broken && !isPunching);
+
+    // If camera is permanently destroyed, render pure TV no-signal static (no 3D feed!)
+    if (isBroken) {
+      if (now - this._lastHudDraw >= 45) {
+        this._lastHudDraw = now;
+        this._drawNoSignalStatic(cfg, now, camState.punchedBy || '');
+      }
+      this._lastDetection = { motionDetected: false, detectedNames: [], broken: true };
+      return this._lastDetection;
+    }
 
     const w = renderer.domElement.clientWidth || window.innerWidth;
     const h = renderer.domElement.clientHeight || window.innerHeight;
@@ -109,11 +193,23 @@ export class LiveCCTVSystem {
       this.cam.updateProjectionMatrix();
     }
 
-    // Smooth auto-pan OR manual player pan
+    // Smooth auto-pan OR manual player pan — or violent punch-down impact fall!
     const autoPan = Math.sin(now * 0.00052 + cfg.id * 1.7) * 0.32;
-    const yaw = (cfg.yaw ?? 0) + (this.manualMode ? this.manualPan : autoPan);
-    this.cam.position.set(cfg.x, cfg.y, cfg.z);
-    this.cam.rotation.set(cfg.pitch ?? -0.26, yaw, 0);
+    let yaw = (cfg.yaw ?? 0) + (this.manualMode ? this.manualPan : autoPan);
+    let pitch = cfg.pitch ?? -0.26;
+    let roll = 0;
+    let camY = cfg.y;
+    if (isPunching) {
+      const rem = Math.max(0, (camState.punchUntil - now) / 1350);
+      const prog = 1 - rem;
+      const shake = (1 - prog * 0.4) * 0.24;
+      yaw += (Math.random() - 0.5) * shake;
+      pitch = pitch - prog * 1.05 + (Math.random() - 0.5) * shake;
+      roll = prog * 0.72 + (Math.random() - 0.5) * shake;
+      camY = cfg.y - prog * 0.85;
+    }
+    this.cam.position.set(cfg.x, camY, cfg.z);
+    this.cam.rotation.set(pitch, yaw, roll);
 
     // Temporary Night-Vision illumination boost so CCTV is always crystal-clear even in blackout darkness!
     const prevAmbient = engine && engine.ambientHemi ? engine.ambientHemi.intensity : null;
@@ -130,7 +226,7 @@ export class LiveCCTVSystem {
     }
     if (nvLight) {
       nvLight.position.set(cfg.x, cfg.y - 0.12, cfg.z);
-      nvLight.intensity = 34;
+      nvLight.intensity = isPunching ? 55 : 34;
     }
 
     renderer.render(scene, this.cam);
@@ -160,10 +256,10 @@ export class LiveCCTVSystem {
       }
     }
     const motionDetected = detectedNames.length > 0;
-    this._lastDetection = { motionDetected, detectedNames };
+    this._lastDetection = { motionDetected, detectedNames, broken: false };
 
-    // Throttle lightweight 2D HUD overlay to ~18 Hz
-    if (now - this._lastHudDraw < 55) return this._lastDetection;
+    // Throttle lightweight 2D HUD overlay to ~18 Hz (faster during punch)
+    if (!isPunching && now - this._lastHudDraw < 55) return this._lastDetection;
     this._lastHudDraw = now;
 
     const ctx = this.ctx;
@@ -179,27 +275,43 @@ export class LiveCCTVSystem {
     ctx.fillStyle = 'rgba(134, 239, 172, 0.08)';
     ctx.fillRect(0, sweepY, cw, 16);
 
-    // Subtle interference glitch bars when animatronics are close or spotted
-    if (hasGlitch || motionDetected) {
-      ctx.fillStyle = motionDetected ? 'rgba(248, 113, 113, 0.24)' : 'rgba(220, 255, 225, 0.28)';
-      const count = motionDetected ? 4 : 5;
+    // Subtle interference glitch bars when animatronics are close, spotted, or punching the camera!
+    if (hasGlitch || motionDetected || isPunching) {
+      ctx.fillStyle = isPunching
+        ? 'rgba(255, 80, 40, 0.45)'
+        : motionDetected
+          ? 'rgba(248, 113, 113, 0.24)'
+          : 'rgba(220, 255, 225, 0.28)';
+      const count = isPunching ? 14 : motionDetected ? 4 : 5;
       for (let i = 0; i < count; i++) {
         const gy = Math.random() * ch;
-        ctx.fillRect(0, gy, cw, 2 + Math.random() * 5);
+        ctx.fillRect(0, gy, cw, isPunching ? 4 + Math.random() * 14 : 2 + Math.random() * 5);
       }
     }
 
     const m = 16;
     // Camera title & live REC indicator
     ctx.fillStyle = 'rgba(5, 14, 8, 0.78)';
-    ctx.fillRect(m + 8, m + 8, 308, 28);
-    ctx.fillStyle = '#4ade80';
+    ctx.fillRect(m + 8, m + 8, 336, 28);
+    ctx.fillStyle = isPunching ? '#ef4444' : '#4ade80';
     ctx.font = 'bold 13px monospace';
     const panTag = this.manualMode ? ' [MAN]' : ' [AUTO]';
-    ctx.fillText(`● LIVE  CAM ${this.activeIdx + 1} · ${cfg.name}${panTag}`, m + 16, m + 26);
+    const suspTag = camState && camState.lureUses === 1 ? ' · ⚠ SOSPETTA' : '';
+    ctx.fillText(`● LIVE  CAM ${this.activeIdx + 1} · ${cfg.name}${panTag}${suspTag}`, m + 16, m + 26);
 
-    // Motion alert banner right inside the CRT feed
-    if (motionDetected) {
+    if (isPunching) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(185, 28, 28, 0.9)';
+      ctx.fillRect(cw * 0.5 - 220, ch * 0.5 - 32, 440, 64);
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(cw * 0.5 - 220, ch * 0.5 - 32, 440, 64);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 20px monospace';
+      ctx.fillText(`💥 ${(camState.punchedBy || 'ANIMATRONIC').toUpperCase()} HA COLPITO LA CAM!`, cw * 0.5, ch * 0.5 + 7);
+      ctx.restore();
+    } else if (motionDetected) {
       const pulse = Math.floor(now / 320) % 2 === 0;
       ctx.fillStyle = pulse ? 'rgba(185, 28, 28, 0.88)' : 'rgba(127, 29, 29, 0.72)';
       ctx.fillRect(m + 8, m + 42, 330, 26);

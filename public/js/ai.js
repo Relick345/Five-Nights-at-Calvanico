@@ -1,6 +1,7 @@
 import {
   CEILING_VENT_SPOTS,
   ENTITIES,
+  LOCKERS,
   MAP_COLS,
   MAP_ROWS,
   RAW_MAP,
@@ -16,10 +17,16 @@ export function isTileWalkableForEntity(col, row, doors, isGiant = false) {
   if (ch === '#' || ch === 'V') return false;
   // Giant Zio Benni CANNOT fit through narrow alleys ('a')!
   if (isGiant && ch === 'a') return false;
-  if (ch === 'R' && doors && doors.R && !doors.R.unlocked) return false;
-  if (ch === 'B' && doors && doors.B && !doors.B.unlocked) return false;
-  if (ch === 'G' && doors && doors.G && !doors.G.unlocked) return false;
-  if (ch === 'E' && doors && doors.E && !doors.E.unlocked) return false;
+  if (doors) {
+    if (ch === 'R' && doors.R && !doors.R.broken && (!doors.R.unlocked || doors.R.open === false)) return false;
+    if (ch === 'B' && doors.B && !doors.B.broken && (!doors.B.unlocked || doors.B.open === false)) return false;
+    if (ch === 'G' && doors.G && !doors.G.broken && (!doors.G.unlocked || doors.G.open === false)) return false;
+    if (ch === 'E' && doors.E && !doors.E.unlocked) return false;
+    for (const d of Object.values(doors)) {
+      if (!d || d.broken || !d.closable) continue;
+      if (d.col === col && d.row === row && (!d.unlocked || d.open === false)) return false;
+    }
+  }
   return true;
 }
 
@@ -129,11 +136,23 @@ export function getRandomWalkableTile(doors, isGiant = false, preferFarFrom = nu
 }
 
 function getDoorFlags(doors) {
+  const closedTiles = {};
+  if (doors) {
+    for (const d of Object.values(doors)) {
+      if (!d || d.broken) continue;
+      if (!d.unlocked || d.open === false) {
+        if (typeof d.col === 'number' && typeof d.row === 'number') {
+          closedTiles[`${d.col},${d.row}`] = true;
+        }
+      }
+    }
+  }
   return {
-    red: doors && doors.R ? doors.R.unlocked : false,
-    blue: doors && doors.B ? doors.B.unlocked : false,
-    green: doors && doors.G ? doors.G.unlocked : false,
-    exit: doors && doors.E ? doors.E.unlocked : false,
+    red: doors && doors.R ? !!(doors.R.broken || (doors.R.unlocked && doors.R.open !== false)) : false,
+    blue: doors && doors.B ? !!(doors.B.broken || (doors.B.unlocked && doors.B.open !== false)) : false,
+    green: doors && doors.G ? !!(doors.G.broken || (doors.G.unlocked && doors.G.open !== false)) : false,
+    exit: doors && doors.E ? !!doors.E.unlocked : false,
+    closedTiles,
   };
 }
 
@@ -268,6 +287,8 @@ export function createEntityState(entityId) {
     ambushCooldown: 10 + Math.random() * 6,
     ambushBoostTimer: 0,
     ventDropCooldown: 14 + Math.random() * 10,
+    lockerAmbushCooldown: 16 + Math.random() * 12,
+    doorBreachCd: 0,
     pendingVentDrop: null,
     dropAnimY: 0,
     alleyWaitTimer: 0,
@@ -275,11 +296,19 @@ export function createEntityState(entityId) {
   };
 }
 
-export function applySoundLure(entities, rawX, rawZ, range = 52, duration = 8.5, doors = null, excludeIds = null) {
+export function applySoundLure(entities, rawX, rawZ, range = 52, duration = 8.5, doors = null, excludeIds = null, opts = null) {
   const doorFlags = getDoorFlags(doors);
   const snapped = findNearestWalkableTile(rawX, rawZ, doorFlags, false);
   const snappedGiant = findNearestWalkableTile(rawX, rawZ, doorFlags, true);
-  const excluded = excludeIds ? new Set(Array.isArray(excludeIds) ? excludeIds : [excludeIds]) : null;
+  let effectiveExclude = excludeIds;
+  let effectiveOpts = opts;
+  if (!effectiveOpts && effectiveExclude && typeof effectiveExclude === 'object' && !Array.isArray(effectiveExclude) && !(effectiveExclude instanceof Set)) {
+    effectiveOpts = effectiveExclude;
+    effectiveExclude = null;
+  }
+  const excluded = effectiveExclude ? new Set(Array.isArray(effectiveExclude) ? effectiveExclude : [effectiveExclude]) : null;
+  const forceAll = Boolean(effectiveOpts && effectiveOpts.forceAll);
+  const destroyCamIdx = effectiveOpts && typeof effectiveOpts.destroyCamIdx === 'number' ? effectiveOpts.destroyCamIdx : null;
   const luredIds = [];
   for (const ent of entities) {
     if (ent.koTimer > 0) continue;
@@ -287,15 +316,17 @@ export function applySoundLure(entities, rawX, rawZ, range = 52, duration = 8.5,
     const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
     const tgt = spec.isGiant ? snappedGiant : snapped;
     const dist = Math.hypot(ent.x - tgt.x, ent.z - tgt.z);
-    // Do NOT lure an entity already standing right on the noise tile (prevents pointless spinning/clustering)
-    if (dist <= range * (spec.hearingMult || 1.0) && dist > 1.15) {
+    if (forceAll || (dist <= range * (spec.hearingMult || 1.0) && dist > 1.15)) {
       ent.lureTarget = {
         x: tgt.x,
         z: tgt.z,
         col: tgt.col,
         row: tgt.row,
-        timer: duration,
+        timer: forceAll ? Math.max(16, duration) : duration,
         arrivedTimer: 0,
+        destroyCamIdx,
+        rawCamX: rawX,
+        rawCamZ: rawZ,
       };
       ent.investigatePos = { x: tgt.x, z: tgt.z };
       ent.searchTimer = 1.6;
@@ -474,10 +505,16 @@ export function stepEntitiesAI({
   onTrapTrigger,
   onVentDrop = null,
   onAmbushBurst = null,
+  onDoorBreach = null,
+  onLockerAmbush = null,
+  onCameraSmash = null,
 }) {
   const standing = Object.values(players).filter((p) => p.alive && !p.downed);
   if (entities && typeof entities._globalVentCd === 'number') {
     entities._globalVentCd = Math.max(0, entities._globalVentCd - dt);
+  }
+  if (entities && typeof entities._globalLockerCd === 'number') {
+    entities._globalLockerCd = Math.max(0, entities._globalLockerCd - dt);
   }
   const activeVents = Array.isArray(ceilingVents) ? ceilingVents : null;
 
@@ -493,6 +530,8 @@ export function stepEntitiesAI({
     if (ent.ambushCooldown > 0) ent.ambushCooldown = Math.max(0, ent.ambushCooldown - dt);
     if (ent.ambushBoostTimer > 0) ent.ambushBoostTimer = Math.max(0, ent.ambushBoostTimer - dt);
     if (ent.ventDropCooldown > 0) ent.ventDropCooldown = Math.max(0, ent.ventDropCooldown - dt);
+    if (ent.lockerAmbushCooldown > 0) ent.lockerAmbushCooldown = Math.max(0, ent.lockerAmbushCooldown - dt);
+    if (ent.doorBreachCd > 0) ent.doorBreachCd = Math.max(0, ent.doorBreachCd - dt);
 
     // Smooth wall-safe & alley-safe knockback slide (so thrown chairs / monitors visibly push animatronics back without clipping!)
     if (ent.knockbackTimer > 0) {
@@ -651,6 +690,90 @@ export function stepEntitiesAI({
       }
     }
 
+    // 4.6 Locker Burst-Out Ambush (animatronic suddenly kicks open a nearby locker and charges!)
+    if (
+      !isGiant &&
+      LOCKERS &&
+      LOCKERS.length > 0 &&
+      ent.mode === 'PATROL' &&
+      !ent.lureTarget &&
+      (ent.lockerAmbushCooldown || 0) <= 0 &&
+      (entities._globalLockerCd || 0) <= 0 &&
+      standing.length > 0
+    ) {
+      let farFromEveryone = true;
+      for (const p of standing) {
+        if (Math.hypot(p.x - ent.x, p.z - ent.z) < 12.5) {
+          farFromEveryone = false;
+          break;
+        }
+      }
+      if (farFromEveryone && Math.random() < 0.045) {
+        let pickLk = null;
+        let pickIdx = -1;
+        let pickPlayer = null;
+        for (const p of standing) {
+          if (p.hiding || isInsideVentCoords(p.x, p.z)) continue;
+          for (let li = 0; li < LOCKERS.length; li++) {
+            const lk = LOCKERS[li];
+            const dl = Math.hypot(p.x - lk.x, p.z - lk.z);
+            if (dl >= 2.6 && dl <= 6.8) {
+              // Ensure no player is hiding in this locker
+              const occupied = standing.some((sp) => sp.hiding && Math.hypot(sp.x - lk.x, sp.z - lk.z) < 1.5);
+              if (occupied) continue;
+              const fx = lk.x + Math.sin(lk.ry) * 1.15;
+              const fz = lk.z + Math.cos(lk.ry) * 1.15;
+              if (canEntityStandAt(fx, fz, doors, false)) {
+                pickLk = lk;
+                pickIdx = li;
+                pickPlayer = p;
+                break;
+              }
+            }
+          }
+          if (pickLk) break;
+        }
+        if (pickLk && pickPlayer) {
+          const fx = pickLk.x + Math.sin(pickLk.ry) * 1.15;
+          const fz = pickLk.z + Math.cos(pickLk.ry) * 1.15;
+          ent.x = fx;
+          ent.z = fz;
+          ent.yaw = Math.atan2(pickPlayer.x - fx, pickPlayer.z - fz);
+          ent.mode = 'CHASE';
+          ent.ambushBoostTimer = 2.8;
+          ent.lockerAmbushCooldown = 32 + Math.random() * 14;
+          entities._globalLockerCd = 28;
+          ent.investigatePos = { x: pickPlayer.x, z: pickPlayer.z };
+          ent.searchTimer = 2.5;
+          if (onLockerAmbush) {
+            onLockerAmbush({ entity: ent, locker: pickLk, lockerIdx: pickIdx, targetPlayer: pickPlayer });
+          }
+          continue;
+        }
+      }
+    }
+
+    // 4.7 Breakable Door Breach! If a closed closable door blocks the animatronic, smash it open (3 breaches = broken forever!)
+    if (doors && (ent.doorBreachCd || 0) <= 0 && (ent.mode === 'CHASE' || ent.mode === 'LURED' || ent.mode === 'INVESTIGATE' || ent.mode === 'PATROL')) {
+      for (const d of Object.values(doors)) {
+        if (!d || !d.closable || !d.unlocked || d.broken || d.open !== false) continue;
+        const dd = Math.hypot(ent.x - d.x, ent.z - d.z);
+        if (dd < (isGiant ? 3.2 : 2.8)) {
+          d.open = true;
+          d.breachCount = (d.breachCount || 0) + 1;
+          if (d.breachCount >= 3) {
+            d.broken = true;
+          }
+          ent.doorBreachCd = 1.65;
+          ent.yaw = Math.atan2(d.x - ent.x, d.z - ent.z);
+          if (onDoorBreach) {
+            onDoorBreach({ entity: ent, door: d, breachCount: d.breachCount, broken: d.broken });
+          }
+          break;
+        }
+      }
+    }
+
     if (ent.lureTarget) {
       ent.lureTarget.timer -= dt;
       if (ent.lureTarget.timer <= 0) ent.lureTarget = null;
@@ -740,10 +863,30 @@ export function stepEntitiesAI({
     if (luredPriority) {
       ent.mode = 'LURED';
       ent.alleyWaitTimer = 0;
-      speed = (spec.chaseSpeed * 0.94) * speedMult;
+      const isDestroyRush = typeof ent.lureTarget.destroyCamIdx === 'number';
+      speed = (isDestroyRush ? spec.chaseSpeed * 1.18 : spec.chaseSpeed * 0.94) * speedMult;
       const lg = worldToGrid(ent.lureTarget.x, ent.lureTarget.z);
-      if (ag.col === lg.col && ag.row === lg.row) {
-        const distToLure = Math.hypot(ent.lureTarget.x - ent.x, ent.lureTarget.z - ent.z);
+      const distToLure = Math.hypot(ent.lureTarget.x - ent.x, ent.lureTarget.z - ent.z);
+      const distToCam =
+        isDestroyRush && typeof ent.lureTarget.rawCamX === 'number'
+          ? Math.hypot(ent.lureTarget.rawCamX - ent.x, ent.lureTarget.rawCamZ - ent.z)
+          : distToLure;
+
+      // 2nd lure on a CCTV camera: first animatronic to reach it PUNCHES & DESTROYS the camera permanently!
+      if (isDestroyRush && (distToCam < 3.4 || (ag.col === lg.col && ag.row === lg.row && distToLure < 1.35))) {
+        const smashedIdx = ent.lureTarget.destroyCamIdx;
+        // Clear destroy flag across all entities so it punches cleanly once
+        for (const other of entities) {
+          if (other.lureTarget && other.lureTarget.destroyCamIdx === smashedIdx) {
+            other.lureTarget.destroyCamIdx = null;
+          }
+        }
+        ent.yaw = Math.atan2((ent.lureTarget.rawCamX ?? ent.lureTarget.x) - ent.x, (ent.lureTarget.rawCamZ ?? ent.lureTarget.z) - ent.z);
+        ent.lureTarget.arrivedTimer = 0.01;
+        if (onCameraSmash) {
+          onCameraSmash({ entity: ent, camIdx: smashedIdx });
+        }
+      } else if (ag.col === lg.col && ag.row === lg.row) {
         if (distToLure > 0.55) {
           targetPos = { x: ent.lureTarget.x, z: ent.lureTarget.z };
         } else {

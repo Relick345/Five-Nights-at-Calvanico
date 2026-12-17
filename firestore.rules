@@ -1,0 +1,305 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================
+    // GLOBAL HARDENED PRIMITIVES
+    // =========================================================
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isAdmin() {
+      return isVerified() && request.auth.token.email == 'riccardonicchi27@gmail.com';
+    }
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 2 && slug.size() <= 24 && slug.matches('^[a-z0-9_\\-]+$');
+    }
+    function isValidDisplayName(name) {
+      return name is string && name.size() >= 2 && name.size() <= 16 && name.matches('^[a-zA-Z0-9 _\\-\\.]{2,16}$');
+    }
+    function isValidShortId(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen && val.matches('^[a-z0-9_]+$');
+    }
+    function isValidClearedNights(arr) {
+      return arr is list &&
+        arr.size() <= 5 &&
+        (arr.size() == 0 || (arr[0] is int && arr[0] >= 1 && arr[0] <= 5));
+    }
+    function isPairParticipantId(pairId) {
+      return isSignedIn() && (
+        pairId.matches('^' + request.auth.uid + '__[a-zA-Z0-9_\\-]+$') ||
+        pairId.matches('^[a-zA-Z0-9_\\-]+__' + request.auth.uid + '$')
+      );
+    }
+
+    // =========================================================
+    // ENTITY VALIDATION BLUEPRINTS (Anti-Update-Gap)
+    // =========================================================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'nickSlug', 'skin', 'hat', 'glasses', 'back', 'aura', 'color',
+          'liveryW1', 'liveryW2', 'liveryUtil', 'liveryItem', 'activePresetIdx', 'clearedNights',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'nickSlug', 'skin', 'hat', 'glasses', 'back', 'aura', 'color',
+          'liveryW1', 'liveryW2', 'liveryUtil', 'liveryItem', 'activePresetIdx', 'clearedNights',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        isValidId(data.uid) &&
+        isValidDisplayName(data.displayName) &&
+        isValidSlug(data.nickSlug) &&
+        isValidShortId(data.skin, 24) &&
+        isValidShortId(data.hat, 24) &&
+        isValidShortId(data.glasses, 24) &&
+        isValidShortId(data.back, 24) &&
+        isValidShortId(data.aura, 24) &&
+        isValidShortId(data.color, 24) &&
+        isValidShortId(data.liveryW1, 32) &&
+        isValidShortId(data.liveryW2, 32) &&
+        isValidShortId(data.liveryUtil, 32) &&
+        isValidShortId(data.liveryItem, 32) &&
+        data.activePresetIdx is int && data.activePresetIdx >= 0 && data.activePresetIdx <= 2 &&
+        isValidClearedNights(data.clearedNights) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'nickSlug', 'skin', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'nickSlug', 'skin', 'createdAt', 'updatedAt']) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        isValidId(data.uid) &&
+        isValidDisplayName(data.displayName) &&
+        isValidSlug(data.nickSlug) &&
+        isValidShortId(data.skin, 24) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNicknameClaim(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'createdAt', 'updatedAt']) &&
+        data.uid == request.auth.uid &&
+        isValidId(data.uid) &&
+        isValidDisplayName(data.displayName) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFriendship(data, pairId) {
+      return data.keys().hasAll(['pairId', 'users', 'requesterUid', 'receiverUid', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['pairId', 'users', 'requesterUid', 'receiverUid', 'status', 'createdAt', 'updatedAt']) &&
+        data.pairId == pairId &&
+        isValidId(data.pairId) &&
+        data.users is list &&
+        data.users.size() == 2 &&
+        isValidId(data.users[0]) &&
+        isValidId(data.users[1]) &&
+        data.users[0] < data.users[1] &&
+        data.pairId == data.users[0] + '__' + data.users[1] &&
+        isValidId(data.requesterUid) &&
+        isValidId(data.receiverUid) &&
+        data.requesterUid != data.receiverUid &&
+        (
+          (data.users[0] == data.requesterUid && data.users[1] == data.receiverUid) ||
+          (data.users[0] == data.receiverUid && data.users[1] == data.requesterUid)
+        ) &&
+        (data.status == 'pending' || data.status == 'accepted') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================
+    // 1. OWNER-ONLY PROFILE (/users/{userId})
+    // =========================================================
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        (
+          (
+            isOwner(userId) &&
+            isValidUserProfile(incoming(), userId) &&
+            incoming().uid == existing().uid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            (
+              // Action: Update cosmetics, liveries, or cleared nights
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'skin', 'hat', 'glasses', 'back', 'aura', 'color',
+                'liveryW1', 'liveryW2', 'liveryUtil', 'liveryItem',
+                'activePresetIdx', 'clearedNights', 'updatedAt'
+              ]) ||
+              // Action: Rename display name (immutable UID stays untouched)
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'nickSlug', 'updatedAt'])
+            )
+          ) ||
+          (
+            isAdmin() &&
+            incoming().uid == existing().uid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            isValidDisplayName(incoming().displayName) &&
+            isValidShortId(incoming().skin, 24) &&
+            isValidClearedNights(incoming().clearedNights)
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // =========================================================
+    // 2. NON-PII PUBLIC PROFILE CARD (/publicProfiles/{userId})
+    // =========================================================
+    match /publicProfiles/{userId} {
+      // Direct get by UID only (friends resolve current displayName after renames); list reserved to verified admin
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidPublicProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        (
+          (
+            isOwner(userId) &&
+            isValidPublicProfile(incoming(), userId) &&
+            incoming().uid == existing().uid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            (
+              // Action: Update display name / nickname slug
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'nickSlug', 'updatedAt']) ||
+              // Action: Update public uniform skin
+              incoming().diff(existing()).affectedKeys().hasOnly(['skin', 'updatedAt'])
+            )
+          ) ||
+          (
+            isAdmin() &&
+            incoming().uid == existing().uid &&
+            incoming().createdAt == existing().createdAt &&
+            incoming().updatedAt == request.time &&
+            isValidDisplayName(incoming().displayName) &&
+            isValidShortId(incoming().skin, 24)
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+    }
+
+    // =========================================================
+    // 3. UNIQUE NICKNAME LOOKUP (/nicknames/{nickSlug})
+    // =========================================================
+    match /nicknames/{nickSlug} {
+      // Direct O(1) get by normalized nickname slug; list reserved to verified admin
+      allow get: if isSignedIn() && isValidSlug(nickSlug);
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidSlug(nickSlug) &&
+        isValidNicknameClaim(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/publicProfiles/$(request.auth.uid));
+
+      allow update: if isVerified() &&
+        isValidSlug(nickSlug) &&
+        isValidNicknameClaim(incoming()) &&
+        existing().uid == request.auth.uid &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
+
+      // Owner or verified admin hard-deletes old nickname doc immediately so storage never bloats
+      allow delete: if isVerified() &&
+        isValidSlug(nickSlug) &&
+        (existing().uid == request.auth.uid || isAdmin());
+    }
+
+    // =========================================================
+    // 4. UID-ANCHORED FRIENDSHIPS (/friendships/{pairId})
+    // =========================================================
+    match /friendships/{pairId} {
+      // Allow checking existence for own pairId, and reading existing docs where user is a participant or verified admin
+      allow get: if isSignedIn() &&
+        isValidId(pairId) &&
+        (
+          isAdmin() ||
+          (resource == null && isPairParticipantId(pairId)) ||
+          (resource != null && request.auth.uid in existing().users)
+        );
+
+      // Query Enforcer: strictly forces client query where('users', 'array-contains', uid), or verified admin
+      allow list: if isSignedIn() &&
+        (isAdmin() || request.auth.uid in resource.data.users);
+
+      allow create: if isVerified() &&
+        isValidId(pairId) &&
+        isValidFriendship(incoming(), pairId) &&
+        incoming().requesterUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/publicProfiles/$(incoming().receiverUid));
+
+      // Terminal State Locking: only receiver may accept 'pending' -> 'accepted'; once 'accepted', immutable
+      allow update: if isVerified() &&
+        isValidId(pairId) &&
+        isValidFriendship(incoming(), pairId) &&
+        existing().status == 'pending' &&
+        existing().receiverUid == request.auth.uid &&
+        incoming().status == 'accepted' &&
+        incoming().pairId == existing().pairId &&
+        incoming().users == existing().users &&
+        incoming().requesterUid == existing().requesterUid &&
+        incoming().receiverUid == existing().receiverUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      // Either participant or verified admin may cancel, decline, or remove friendship
+      allow delete: if isVerified() &&
+        isValidId(pairId) &&
+        (request.auth.uid in existing().users || isAdmin());
+    }
+  }
+}

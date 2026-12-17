@@ -19,6 +19,7 @@ import {
   getSquadColorHex,
   isVentNorthSouth,
 } from './config.js';
+import { createVantaCarMesh } from './racing_engine.js';
 import {
   applyLiveryToViewmodel,
   buildBlenderGuard,
@@ -331,11 +332,17 @@ export class CalvanicoEngine {
     this.scene.add(this.gameGroup);
 
     this.lobbyAvatarsGroup = new THREE.Group();
+    this.lobbyCarGroup = new THREE.Group();
+    this.lobbyCarGroup.visible = false;
+    this.lobbyGroup.add(this.lobbyCarGroup);
+    this.lobbyCarMesh = null;
+    this.showLobbyCar = false;
     this.lobbyDust = null;
     this.lobbyEntities = [];
 
     this.keyMeshes = {};
     this.doorMeshes = {};
+    this.lockerMeshes = [];
     this.fusePanels = {};
     this.batteryMeshes = {};
     this.coffeeMeshes = {};
@@ -357,6 +364,7 @@ export class CalvanicoEngine {
     this.ventFans = [];
     this.securityCams = [];
     this.ceilingVentMeshes = {};
+    this.ambushCinematic = null;
     this.powerSurgeTimer = 0;
     this.animatedMonitors = [];
     this.corridorLightSpots = [];
@@ -438,6 +446,24 @@ export class CalvanicoEngine {
         });
       }
     }
+    if (this.lobbyCarGroup) {
+      this.lobbyCarGroup.visible = !!this.showLobbyCar && this.lobbyViewMode === 'lobby';
+    }
+  }
+
+  setLobbyCarShowcase(visible, carConfig = null) {
+    this.showLobbyCar = !!visible;
+    if (carConfig && this.lobbyCarGroup) {
+      while (this.lobbyCarGroup.children.length > 0) {
+        this.lobbyCarGroup.remove(this.lobbyCarGroup.children[0]);
+      }
+      const car = createVantaCarMesh(carConfig, { scale: 0.72 });
+      car.position.set(0, 0.04, -2.55);
+      car.rotation.y = Math.PI * 0.22;
+      this.lobbyCarGroup.add(car);
+      this.lobbyCarMesh = car;
+    }
+    this._syncLobbyViewVisibility();
   }
 
   rotateLiveryPreview(deltaYaw) {
@@ -524,7 +550,23 @@ export class CalvanicoEngine {
 
   triggerLobbyEmote(memberCode, emoteId) {
     if (!memberCode || !emoteId) return;
-    this.lobbyEmoteStates.set(memberCode, { id: emoteId, startedAt: performance.now(), duration: 3.4 });
+    const durMap = {
+      gaudieri_panic: 3.8,
+      victory: 3.2,
+      floss: 3.6,
+      salute: 2.8,
+      moonwalk: 3.6,
+      dab: 2.8,
+      electro_shock: 3.2,
+      vip_spin: 3.4,
+      backflip: 3.0,
+      guitar_solo: 3.6,
+    };
+    this.lobbyEmoteStates.set(memberCode, {
+      id: emoteId,
+      startedAt: performance.now(),
+      duration: durMap[emoteId] || 3.4,
+    });
   }
 
   stepLobbyEmote(av, now) {
@@ -537,52 +579,180 @@ export class CalvanicoEngine {
     if (elapsed > state.duration) {
       this.lobbyEmoteStates.delete(code);
       u.pelvis.position.y = 0.92;
+      u.pelvis.position.x = 0;
+      u.pelvis.position.z = 0;
+      u.pelvis.rotation.set(0, 0, 0);
       u.torsoGroup.rotation.set(0, 0, 0);
       u.headGroup.rotation.set(0, 0, 0);
       u.armL.shoulderPivot.rotation.set(0, 0, 0);
       u.armL.elbowPivot.rotation.set(0, 0, 0);
       u.armR.shoulderPivot.rotation.set(-0.55, 0, 0);
       u.armR.elbowPivot.rotation.set(-0.5, 0, 0);
-      u.legL.hipPivot.rotation.x = 0;
-      u.legR.hipPivot.rotation.x = 0;
+      u.legL.hipPivot.rotation.set(0, 0, 0);
+      u.legR.hipPivot.rotation.set(0, 0, 0);
+      if (u.legL.kneePivot) u.legL.kneePivot.rotation.set(0, 0, 0);
+      if (u.legR.kneePivot) u.legR.kneePivot.rotation.set(0, 0, 0);
       return false;
     }
     const t = elapsed;
-    if (state.id === 'wave') {
-      u.armL.shoulderPivot.rotation.set(-0.15, 0, -2.55);
-      u.armL.elbowPivot.rotation.set(0, 0, Math.sin(t * 11) * 0.45);
-      u.headGroup.rotation.z = Math.sin(t * 5) * 0.1;
-      u.torsoGroup.rotation.y = Math.sin(t * 3) * 0.08;
+    // Reset base offsets cleanly each frame
+    u.pelvis.position.x = 0;
+    u.pelvis.position.z = 0;
+    u.pelvis.rotation.set(0, 0, 0);
+    if (u.legL.kneePivot) u.legL.kneePivot.rotation.set(0, 0, 0);
+    if (u.legR.kneePivot) u.legR.kneePivot.rotation.set(0, 0, 0);
+
+    if (state.id === 'gaudieri_panic') {
+      // Clean comedic horror-panic reaction ("Appena Vedo Gaudieri"):
+      // 1) Jumps back in shock, 2) clutches head & shivers violently, 3) frantic run-in-place / knees buckle!
+      if (t < 0.65) {
+        const p = t / 0.65;
+        u.pelvis.position.y = 0.92 + Math.sin(p * Math.PI) * 0.42;
+        u.pelvis.position.z = -Math.sin(p * Math.PI) * 0.35;
+        u.torsoGroup.rotation.x = -0.25 * Math.sin(p * Math.PI);
+        u.armL.shoulderPivot.rotation.set(-2.5, 0, -0.8);
+        u.armR.shoulderPivot.rotation.set(-2.5, 0, 0.8);
+        u.headGroup.rotation.x = -0.22;
+      } else if (t < 2.6) {
+        const shake = Math.sin(t * 42) * 0.11;
+        u.pelvis.position.y = 0.84 + Math.abs(Math.sin(t * 14)) * 0.08;
+        u.pelvis.position.x = shake * 0.45;
+        u.torsoGroup.rotation.set(0.14, shake * 1.4, shake * 0.9);
+        u.headGroup.rotation.set(-0.18, Math.sin(t * 28) * 0.32, shake);
+        // Hands clutching head in cartoon terror
+        u.armL.shoulderPivot.rotation.set(-2.25, 0.45, -0.55);
+        u.armL.elbowPivot.rotation.set(-1.55, 0, -0.4);
+        u.armR.shoulderPivot.rotation.set(-2.25, -0.45, 0.55);
+        u.armR.elbowPivot.rotation.set(-1.55, 0, 0.4);
+        u.legL.hipPivot.rotation.x = Math.sin(t * 22) * 0.42;
+        u.legR.hipPivot.rotation.x = -Math.sin(t * 22) * 0.42;
+      } else {
+        // Dramatic faint-to-knees then quick recovery
+        const p = Math.min(1, (t - 2.6) / 1.1);
+        const drop = Math.sin(p * Math.PI);
+        u.pelvis.position.y = 0.92 - drop * 0.36;
+        u.torsoGroup.rotation.set(drop * 0.35, 0, Math.sin(t * 20) * 0.08);
+        u.armL.shoulderPivot.rotation.set(-1.2 - drop * 0.9, 0, -0.7);
+        u.armR.shoulderPivot.rotation.set(-1.2 - drop * 0.9, 0, 0.7);
+        u.legL.hipPivot.rotation.x = -drop * 0.9;
+        u.legR.hipPivot.rotation.x = -drop * 0.9;
+        if (u.legL.kneePivot) u.legL.kneePivot.rotation.x = drop * 1.45;
+        if (u.legR.kneePivot) u.legR.kneePivot.rotation.x = drop * 1.45;
+      }
     } else if (state.id === 'salute') {
       u.armR.shoulderPivot.rotation.set(-2.05, -0.35, 0.35);
       u.armR.elbowPivot.rotation.set(-1.35, 0, 0.45);
-      u.torsoGroup.rotation.x = -0.04;
+      u.armL.shoulderPivot.rotation.set(0.08, 0, 0.08);
+      u.torsoGroup.rotation.x = -0.05;
       u.headGroup.rotation.set(0, 0, 0);
     } else if (state.id === 'victory') {
-      const jump = Math.abs(Math.sin(t * 5.2)) * 0.24;
+      const jump = Math.abs(Math.sin(t * 5.6)) * 0.28;
       u.pelvis.position.y = 0.92 + jump;
-      u.armL.shoulderPivot.rotation.set(-2.75, 0, -0.32);
-      u.armR.shoulderPivot.rotation.set(-2.75, 0, 0.32);
+      u.armL.shoulderPivot.rotation.set(-2.75, 0, -0.35 - Math.sin(t * 8) * 0.2);
+      u.armR.shoulderPivot.rotation.set(-2.75, 0, 0.35 + Math.sin(t * 8) * 0.2);
       u.armL.elbowPivot.rotation.set(0, 0, 0);
       u.armR.elbowPivot.rotation.set(0, 0, 0);
-      u.torsoGroup.rotation.y = Math.sin(t * 6) * 0.16;
-    } else if (state.id === 'dance') {
-      const beat = t * 7.8;
-      u.pelvis.position.y = 0.92 + Math.abs(Math.sin(beat)) * 0.1;
-      u.torsoGroup.rotation.z = Math.sin(beat) * 0.16;
-      u.torsoGroup.rotation.y = Math.cos(beat * 0.5) * 0.25;
-      u.armL.shoulderPivot.rotation.set(-0.9 + Math.sin(beat) * 0.75, 0, -0.6);
-      u.armR.shoulderPivot.rotation.set(-0.9 - Math.sin(beat) * 0.75, 0, 0.6);
-      u.legL.hipPivot.rotation.x = Math.sin(beat) * 0.28;
-      u.legR.hipPivot.rotation.x = -Math.sin(beat) * 0.28;
-    } else if (state.id === 'tactical') {
-      u.pelvis.position.y = 0.84;
-      u.torsoGroup.rotation.y = -0.35;
-      u.armR.shoulderPivot.rotation.set(-1.25, -0.25, 0);
-      u.armR.elbowPivot.rotation.set(-0.55, 0, 0);
-      u.armL.shoulderPivot.rotation.set(-1.1, 0.45, 0.15);
-      u.armL.elbowPivot.rotation.set(-0.75, 0, 0);
-      u.headGroup.rotation.y = 0.32;
+      u.torsoGroup.rotation.y = Math.sin(t * 6) * 0.22;
+    } else if (state.id === 'floss' || state.id === 'dance') {
+      const beat = t * 9.2;
+      const sway = Math.sin(beat);
+      u.pelvis.position.y = 0.92 + Math.abs(Math.cos(beat)) * 0.08;
+      u.pelvis.position.x = sway * 0.14;
+      u.torsoGroup.rotation.z = -sway * 0.18;
+      u.torsoGroup.rotation.y = Math.sin(beat * 0.5) * 0.24;
+      u.armL.shoulderPivot.rotation.set(sway * 0.75, 0, -0.25 + sway * 0.65);
+      u.armR.shoulderPivot.rotation.set(-sway * 0.75, 0, 0.25 + sway * 0.65);
+      u.armL.elbowPivot.rotation.set(-0.25, 0, 0);
+      u.armR.elbowPivot.rotation.set(-0.25, 0, 0);
+      u.legL.hipPivot.rotation.x = Math.sin(beat) * 0.18;
+      u.legR.hipPivot.rotation.x = -Math.sin(beat) * 0.18;
+    } else if (state.id === 'moonwalk') {
+      const glide = t * 5.5;
+      u.pelvis.position.y = 0.92 + Math.abs(Math.sin(glide)) * 0.05;
+      u.pelvis.position.x = Math.sin(t * 1.8) * 0.38;
+      u.torsoGroup.rotation.y = 0.55;
+      u.torsoGroup.rotation.z = -0.08;
+      u.headGroup.rotation.y = -0.42;
+      u.armL.shoulderPivot.rotation.set(-0.55, 0, -0.45);
+      u.armR.shoulderPivot.rotation.set(-1.35, -0.4, 0.35);
+      u.armR.elbowPivot.rotation.set(-0.9, 0, 0);
+      u.legL.hipPivot.rotation.x = Math.sin(glide) * 0.52;
+      u.legR.hipPivot.rotation.x = -Math.sin(glide) * 0.52;
+    } else if (state.id === 'dab') {
+      const hold = Math.min(1, t * 4.5) * (t < 2.2 ? 1 : Math.max(0, (2.8 - t) / 0.6));
+      u.pelvis.position.y = 0.92 - hold * 0.12;
+      u.torsoGroup.rotation.set(hold * 0.18, -hold * 0.35, hold * 0.18);
+      u.headGroup.rotation.set(hold * 0.45, hold * 0.55, hold * 0.25);
+      u.armR.shoulderPivot.rotation.set(-hold * 1.55, hold * 0.75, hold * 0.65);
+      u.armR.elbowPivot.rotation.set(-hold * 1.25, 0, 0);
+      u.armL.shoulderPivot.rotation.set(-hold * 2.2, 0, -hold * 0.95);
+      u.armL.elbowPivot.rotation.set(0, 0, 0);
+    } else if (state.id === 'electro_shock') {
+      const zap = Math.sin(t * 52);
+      u.pelvis.position.y = 0.92 + Math.abs(Math.sin(t * 18)) * 0.14;
+      u.torsoGroup.rotation.set(zap * 0.14, Math.cos(t * 36) * 0.22, zap * 0.16);
+      u.headGroup.rotation.set(zap * 0.2, Math.sin(t * 44) * 0.28, zap * 0.18);
+      u.armL.shoulderPivot.rotation.set(-1.4 + zap * 0.5, 0, -1.05 + zap * 0.35);
+      u.armR.shoulderPivot.rotation.set(-1.4 - zap * 0.5, 0, 1.05 - zap * 0.35);
+      u.armL.elbowPivot.rotation.set(-0.6 + zap * 0.4, 0, 0);
+      u.armR.elbowPivot.rotation.set(-0.6 - zap * 0.4, 0, 0);
+      u.legL.hipPivot.rotation.x = zap * 0.24;
+      u.legR.hipPivot.rotation.x = -zap * 0.24;
+    } else if (state.id === 'vip_spin') {
+      u.pelvis.rotation.y = t * Math.PI * 2.4;
+      u.pelvis.position.y = 0.92 + Math.abs(Math.sin(t * 6.5)) * 0.16;
+      u.armL.shoulderPivot.rotation.set(-1.55, 0, -1.25);
+      u.armR.shoulderPivot.rotation.set(-1.55, 0, 1.25);
+      u.headGroup.rotation.y = Math.sin(t * 8) * 0.2;
+    } else if (state.id === 'backflip') {
+      if (t < 0.45) {
+        // Crouch prep
+        const p = t / 0.45;
+        u.pelvis.position.y = 0.92 - p * 0.26;
+        u.torsoGroup.rotation.x = p * 0.42;
+        u.armL.shoulderPivot.rotation.set(0.8 * p, 0, -0.35);
+        u.armR.shoulderPivot.rotation.set(0.8 * p, 0, 0.35);
+        u.legL.hipPivot.rotation.x = -p * 0.65;
+        u.legR.hipPivot.rotation.x = -p * 0.65;
+        if (u.legL.kneePivot) u.legL.kneePivot.rotation.x = p * 1.1;
+        if (u.legR.kneePivot) u.legR.kneePivot.rotation.x = p * 1.1;
+      } else if (t < 1.65) {
+        // Full 360-degree mid-air tuck backflip!
+        const p = (t - 0.45) / 1.2;
+        u.pelvis.position.y = 0.92 + Math.sin(p * Math.PI) * 1.25;
+        u.pelvis.rotation.x = -p * Math.PI * 2;
+        u.armL.shoulderPivot.rotation.set(-1.8, 0, -0.45);
+        u.armR.shoulderPivot.rotation.set(-1.8, 0, 0.45);
+        u.legL.hipPivot.rotation.x = -1.2;
+        u.legR.hipPivot.rotation.x = -1.2;
+        if (u.legL.kneePivot) u.legL.kneePivot.rotation.x = 1.6;
+        if (u.legR.kneePivot) u.legR.kneePivot.rotation.x = 1.6;
+      } else {
+        // Heroic landing pose!
+        const p = Math.min(1, (t - 1.65) / 0.45);
+        u.pelvis.position.y = 0.92 - (1 - p) * 0.16;
+        u.armL.shoulderPivot.rotation.set(-2.45, 0, -0.75);
+        u.armR.shoulderPivot.rotation.set(-2.45, 0, 0.75);
+        u.torsoGroup.rotation.x = -0.1;
+      }
+    } else if (state.id === 'guitar_solo') {
+      const strum = Math.sin(t * 22);
+      const headbang = Math.sin(t * 10);
+      u.pelvis.position.y = 0.92 - 0.08 + Math.abs(headbang) * 0.05;
+      u.torsoGroup.rotation.set(0.18 + headbang * 0.12, -0.35, -0.14);
+      u.headGroup.rotation.set(headbang * 0.34, 0.22, 0);
+      // Left hand holds invisible guitar neck, right hand shreds furiously!
+      u.armL.shoulderPivot.rotation.set(-1.15, 0.45, -0.55);
+      u.armL.elbowPivot.rotation.set(-0.95, 0, 0);
+      u.armR.shoulderPivot.rotation.set(-0.85 + strum * 0.25, -0.3, 0.25);
+      u.armR.elbowPivot.rotation.set(-1.25 + strum * 0.45, 0, 0);
+      u.legL.hipPivot.rotation.set(-0.22, 0, -0.18);
+      u.legR.hipPivot.rotation.set(0.18, 0, 0.18);
+    } else {
+      // Fallback wave
+      u.armL.shoulderPivot.rotation.set(-0.15, 0, -2.55);
+      u.armL.elbowPivot.rotation.set(0, 0, Math.sin(t * 11) * 0.45);
+      u.headGroup.rotation.z = Math.sin(t * 5) * 0.1;
     }
     return true;
   }
@@ -829,6 +999,7 @@ export class CalvanicoEngine {
     }
     this.keyMeshes = {};
     this.doorMeshes = {};
+    this.lockerMeshes = [];
     this.fusePanels = {};
     this.batteryMeshes = {};
     this.coffeeMeshes = {};
@@ -850,6 +1021,7 @@ export class CalvanicoEngine {
     this.ventFans = [];
     this.securityCams = [];
     this.ceilingVentMeshes = {};
+    this.ambushCinematic = null;
     this.powerSurgeTimer = 0;
     this.animatedMonitors = [];
     this.corridorLightSpots = [];
@@ -874,6 +1046,97 @@ export class CalvanicoEngine {
       vent.userData.openTimer = 5.5;
       this.spawnImpactBurst(vent.position.x, 3.35, vent.position.z, 0x94a3b8, 12);
     }
+  }
+
+  triggerLockerBust(lockerIdx) {
+    const lk = this.lockerMeshes && this.lockerMeshes[lockerIdx];
+    if (!lk || !lk.userData) return;
+    lk.userData.bustTimer = 4.5;
+    if (lk.userData.ledMat) lk.userData.ledMat.color.setHex(0xff2222);
+    this.spawnImpactBurst(lk.position.x, 1.35, lk.position.z, 0xf59e0b, 16);
+    if (this.fxLight) {
+      this.fxLight.color.setHex(0xff3b30);
+      this.fxLight.position.set(lk.position.x, 1.8, lk.position.z);
+      this.fxLight.intensity = 45;
+      this.fxLightUntil = performance.now() + 520;
+    }
+  }
+
+  triggerDoorBreachFx(doorKey, breachCount = 1, broken = false) {
+    const d = this.doorMeshes && this.doorMeshes[doorKey];
+    if (!d) return;
+    d.breachCount = breachCount;
+    d.broken = !!broken;
+    d.hitFlash = 0.85;
+    const p = d.group.position;
+    this.spawnImpactBurst(p.x, 1.65, p.z, broken ? 0xef4444 : 0xfacc15, broken ? 24 : 14);
+    if (this.fxLight) {
+      this.fxLight.color.setHex(broken ? 0xef4444 : 0xf59e0b);
+      this.fxLight.position.set(p.x, 2.0, p.z);
+      this.fxLight.intensity = broken ? 60 : 38;
+      this.fxLightUntil = performance.now() + 520;
+    }
+  }
+
+  triggerCameraSmashFx(camIdx) {
+    const sc = this.securityCams && this.securityCams[camIdx];
+    if (!sc) return;
+    sc.broken = true;
+    sc.punchTimer = 1.4;
+    if (sc.ledMat) sc.ledMat.color.setHex(0x111111);
+    const p = sc.group.position;
+    this.spawnImpactBurst(p.x, p.y - 0.1, p.z, 0xfacc15, 18);
+  }
+
+  triggerAmbushCinematic({ targetPos, lookAtPos, durationMs = 1450 }) {
+    if (!targetPos || !lookAtPos) return;
+    const now = performance.now();
+    this.ambushCinematic = {
+      startedAt: now,
+      durationMs,
+      fromPos: this.camera.position.clone(),
+      fromQuat: this.camera.quaternion.clone(),
+      camPos: new THREE.Vector3(targetPos.x, targetPos.y ?? 1.55, targetPos.z),
+      lookAt: new THREE.Vector3(lookAtPos.x, lookAtPos.y ?? 1.45, lookAtPos.z),
+    };
+    if (this.fxLight) {
+      this.fxLight.color.setHex(0xff2a44);
+      this.fxLight.position.set(lookAtPos.x, 2.1, lookAtPos.z);
+      this.fxLight.intensity = 52;
+      this.fxLightUntil = now + durationMs;
+    }
+  }
+
+  isAmbushCinematicActive() {
+    return !!(this.ambushCinematic && performance.now() - this.ambushCinematic.startedAt < this.ambushCinematic.durationMs);
+  }
+
+  updateAmbushCinematic(now) {
+    const ac = this.ambushCinematic;
+    if (!ac) return false;
+    const elapsed = now - ac.startedAt;
+    if (elapsed >= ac.durationMs) {
+      this.ambushCinematic = null;
+      return false;
+    }
+    const u = elapsed / ac.durationMs;
+    // Fast whip-in (0..0.22), dramatic horror focus with micro-shake (0.22..0.78), smooth return (0.78..1.0)
+    let blend = 1;
+    if (u < 0.22) blend = 1 - Math.pow(1 - u / 0.22, 3);
+    else if (u > 0.78) blend = Math.max(0, 1 - (u - 0.78) / 0.22);
+
+    const shakeAmp = u > 0.18 && u < 0.75 ? 0.055 : 0.01;
+    const sx = (Math.sin(now * 0.065) + Math.cos(now * 0.11)) * shakeAmp;
+    const sy = Math.cos(now * 0.082) * shakeAmp;
+
+    const targetCamPos = ac.camPos.clone().add(new THREE.Vector3(sx, sy, sx * 0.5));
+    this.camera.position.lerpVectors(ac.fromPos, targetCamPos, blend);
+    this.camera.lookAt(ac.lookAt.x + sx * 1.5, ac.lookAt.y + sy * 1.5, ac.lookAt.z);
+    if (this.fpLight) {
+      this.fpLight.position.copy(this.camera.position);
+      this.fpLightTarget.position.copy(ac.lookAt);
+    }
+    return true;
   }
 
   buildGameWorld(gameState, localCode) {
@@ -1228,7 +1491,23 @@ export class CalvanicoEngine {
       }
     }
 
-    LOCKERS.forEach((lk) => this.gameGroup.add(createLockerMesh(lk)));
+    LOCKERS.forEach((lk) => {
+      const lm = createLockerMesh(lk);
+      this.gameGroup.add(lm);
+      this.lockerMeshes.push(lm);
+    });
+
+    // Build any dynamic closable Security Corridor Doors (sec_0, sec_1, ...)
+    if (gameState && gameState.doors) {
+      for (const [dKey, dObj] of Object.entries(gameState.doors)) {
+        if (this.doorMeshes[dKey] || !dObj || dObj.type !== 'security') continue;
+        const door = createBlastDoor(TEX, 'S', dObj.x, dObj.z, !!dObj.vertical);
+        door.unlocked = true;
+        door.open = !!dObj.open;
+        this.gameGroup.add(door.group);
+        this.doorMeshes[dKey] = door;
+      }
+    }
 
     CCTV_CAMERAS.forEach((camCfg) => {
       const prop = createSecurityCameraProp(camCfg);
@@ -1424,31 +1703,45 @@ export class CalvanicoEngine {
   }
 
   setQuality(level) {
-    this.qualityLevel = level;
-    if (level === 'low' || this.isSoftwareGl) {
-      // Keep crisp 1.0 pixel ratio (never blurry 0.82!) while saving GPU via shadows/composer off
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
+    const valid = ['potato', 'low', 'medium', 'high'].includes(level) ? level : 'medium';
+    this.qualityLevel = valid;
+    const isPotato = valid === 'potato';
+    const isLow = valid === 'low' || this.isSoftwareGl;
+
+    if (isPotato) {
+      // Ultra-lightweight mode engineered for very weak / old integrated GPUs ("PC Scrauso")
+      this.renderer.setPixelRatio(0.68);
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
-      this.camera.far = 62;
+      this.camera.far = 260;
       this.camera.updateProjectionMatrix();
       if (this.corridorDust) this.corridorDust.visible = false;
       if (this.flashlight) this.flashlight.castShadow = false;
-    } else if (level === 'medium') {
-      // Full visual crispness with smart GPU savings for older PCs!
+    } else if (isLow) {
+      // High-FPS performance mode: clean 0.85 scale, zero shadow maps, zero post-processing
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.88));
+      this.renderer.shadowMap.enabled = false;
+      this.useComposer = false;
+      this.camera.far = 360;
+      this.camera.updateProjectionMatrix();
+      if (this.corridorDust) this.corridorDust.visible = false;
+      if (this.flashlight) this.flashlight.castShadow = false;
+    } else if (valid === 'medium') {
+      // Balanced crisp 1.0 pixel ratio without expensive shadow/bloom passes
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
-      this.camera.far = 64;
+      this.camera.far = 480;
       this.camera.updateProjectionMatrix();
       if (this.corridorDust) this.corridorDust.visible = true;
       if (this.flashlight) this.flashlight.castShadow = false;
     } else {
+      // High quality — capped at 1.25 DPR & 512px shadow map so it stays smooth even on laptops
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
       this.renderer.shadowMap.enabled = true;
       this.useComposer = !!this.composer;
       if (this.bloomPass) this.bloomPass.enabled = true;
-      this.camera.far = 85;
+      this.camera.far = 620;
       this.camera.updateProjectionMatrix();
       if (this.corridorDust) this.corridorDust.visible = true;
       if (this.flashlight) {
@@ -2066,9 +2359,45 @@ export class CalvanicoEngine {
       }
     }
 
-    for (const door of Object.values(this.doorMeshes)) {
-      const targetY = door.unlocked ? 3.55 : 0;
-      door.panel.position.y += (targetY - door.panel.position.y) * smooth;
+    for (const [dKey, door] of Object.entries(this.doorMeshes)) {
+      const stDoor = doors && doors[dKey];
+      const isOpen = stDoor ? !!(stDoor.broken || (stDoor.unlocked && stDoor.open !== false)) : !!door.unlocked;
+      const bCount = stDoor ? stDoor.breachCount || 0 : door.breachCount || 0;
+      const isBroken = stDoor ? !!stDoor.broken : !!door.broken;
+      door.breachCount = bCount;
+      door.broken = isBroken;
+      if (isBroken) {
+        // Permanently knocked off rails & tilted splintered!
+        door.panel.position.y += (3.25 - door.panel.position.y) * smooth;
+        door.panel.rotation.z += (0.28 - door.panel.rotation.z) * smooth;
+        door.panel.rotation.x += (0.24 - door.panel.rotation.x) * smooth;
+        if (door.lockPadMat) door.lockPadMat.color.setHex(0x1f2937);
+      } else {
+        const targetY = isOpen ? 3.55 : 0;
+        door.panel.position.y += (targetY - door.panel.position.y) * smooth;
+        const targetTilt = bCount >= 2 ? 0.08 : bCount === 1 ? 0.035 : 0;
+        door.panel.rotation.z += (targetTilt - door.panel.rotation.z) * smooth;
+        door.panel.rotation.x += (0 - door.panel.rotation.x) * smooth;
+        if (door.hitFlash > 0) {
+          door.hitFlash = Math.max(0, door.hitFlash - dt * 2.2);
+          if (door.lockPadMat) door.lockPadMat.color.setHex(0xff2222);
+        } else if (door.lockPadMat && bCount > 0) {
+          door.lockPadMat.color.setHex(bCount >= 2 ? 0xef4444 : 0xf59e0b);
+        }
+      }
+    }
+
+    // Animate hinged locker doors (violent kick-open on animatronic ambush)
+    for (const lk of this.lockerMeshes) {
+      const u = lk.userData;
+      if (!u || !u.doorPivot) continue;
+      if (u.bustTimer > 0) {
+        u.bustTimer = Math.max(0, u.bustTimer - dt);
+        u.doorPivot.rotation.y += (-2.25 - u.doorPivot.rotation.y) * Math.min(1, dt * 18);
+      } else {
+        u.doorPivot.rotation.y += (0 - u.doorPivot.rotation.y) * Math.min(1, dt * 2.4);
+        if (u.ledMat) u.ledMat.color.setHex(0x22c55e);
+      }
     }
 
     for (const [id, panel] of Object.entries(this.fusePanels)) {
@@ -2091,7 +2420,14 @@ export class CalvanicoEngine {
       f.rotation.y += 7 * dt;
     });
     this.securityCams.forEach((sc) => {
-      sc.head.rotation.y = Math.sin(now * 0.0009 + sc.phase) * 0.55;
+      if (sc.broken) {
+        if (sc.punchTimer > 0) sc.punchTimer = Math.max(0, sc.punchTimer - dt);
+        sc.head.rotation.x += (1.15 - sc.head.rotation.x) * Math.min(1, dt * 14);
+        sc.head.rotation.z += (0.45 - sc.head.rotation.z) * Math.min(1, dt * 14);
+        if (sc.ledMat) sc.ledMat.color.setHex(0x111111);
+      } else {
+        sc.head.rotation.y = Math.sin(now * 0.0009 + sc.phase) * 0.55;
+      }
     });
 
     if (this.animatedMonitors.length > 0 && this.TEX.poster_fng_dark && this.TEX.poster_fng_smile) {
@@ -2318,6 +2654,9 @@ export class CalvanicoEngine {
       this.liveryPreviewVM.holder.rotation.y = this.liveryPreviewAngle;
       this.liveryPreviewVM.holder.rotation.x = Math.sin(now * 0.0016) * 0.1;
       this.liveryPreviewVM.holder.position.y = Math.sin(now * 0.0024) * 0.04;
+    }
+    if (this.lobbyCarGroup && this.lobbyCarGroup.visible && this.lobbyCarMesh) {
+      this.lobbyCarMesh.rotation.y += dt * 0.24;
     }
   }
 

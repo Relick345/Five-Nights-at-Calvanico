@@ -19,7 +19,7 @@ const ICE_CONFIG = {
   iceCandidatePoolSize: 6,
 };
 
-const HIGH_FREQ_TYPES = new Set(['FAST_TICK', 'PLAYER_MOVE']);
+const HIGH_FREQ_TYPES = new Set(['FAST_TICK', 'PLAYER_MOVE', 'RACE_TICK', 'RACE_STATE']);
 
 const P2P_HOST_BROADCAST = new Set([
   'WORLD_SYNC',
@@ -40,6 +40,13 @@ const P2P_HOST_BROADCAST = new Set([
   'DRAFT_TICK',
   'GROUP_PROGRESS',
   'VENT_DROP_EVENT',
+  'CCTV_CAM_EVENT',
+  'DOOR_BREACH_EVENT',
+  'LOCKER_AMBUSH_EVENT',
+  'RACE_TICK',
+  'RACE_EVENT',
+  'RACE_HAZARD_FX',
+  'RACE_FINISH',
 ]);
 
 const P2P_HOST_TARGETED = new Set([
@@ -51,6 +58,7 @@ const P2P_HOST_TARGETED = new Set([
   'PLAYER_HIT',
   'FRIENDLY_FIRE_HIT',
   'SPECTATE_SYNC',
+  'RACE_HIT',
 ]);
 
 function sendUnreliableFast(conn, payload) {
@@ -94,6 +102,7 @@ export class CalvanicoNetwork {
     this.name = 'Giocatore';
     this.skin = 'guard';
     this.custom = { hat: 'default', glasses: 'none', back: 'none', aura: 'none', color: 'default' };
+    this.carConfig = { paint: 'crimson', wheel: 'aero', interior: 'carbon', power: 'v8_track', aero: 'gt_wing' };
     this.clearedNights = [];
 
     this.isHost = true;
@@ -101,6 +110,11 @@ export class CalvanicoNetwork {
     this.roomState = 'lobby';
     this.members = [];
     this.settings = {
+      mode: 'survival',
+      raceTrack: 'calvanico_school',
+      raceLaps: 3,
+      raceDifficulty: 'normal',
+      raceActiveEntities: ['gaudieri', 'ziobenni'],
       night: 1,
       difficulty: 'normal',
       friendlyFire: true,
@@ -174,13 +188,62 @@ export class CalvanicoNetwork {
     }
   }
 
-  async connect({ code, name, token, skin, custom, clearedNights }) {
+  disconnect() {
+    this.destroyed = true;
+    this.connected = false;
+    this.rttMs = null;
+    this.wsOutQueue = [];
+    if (this.wsReconnectTimer) {
+      clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = null;
+    }
+    if (this.wsPingTimer) {
+      clearInterval(this.wsPingTimer);
+      this.wsPingTimer = null;
+    }
+    if (this.p2pPingTimer) {
+      clearInterval(this.p2pPingTimer);
+      this.p2pPingTimer = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws.onopen = null;
+        this.ws.onmessage = null;
+        this.ws.onclose = null;
+        this.ws.onerror = null;
+        this.ws.close(1000, 'Logout');
+      } catch {}
+      this.ws = null;
+    }
+    if (this.hostConn) {
+      try { this.hostConn.close(); } catch {}
+      this.hostConn = null;
+    }
+    for (const c of this.clientConns.values()) {
+      try { c.close(); } catch {}
+    }
+    this.clientConns.clear();
+    if (this.peer) {
+      try { this.peer.destroy(); } catch {}
+      this.peer = null;
+    }
+    this._notifyConn(false, null, 'Disconnesso');
+  }
+
+  async connect({ code, accountId, sessionToken, firebaseIdToken, getFirebaseIdToken, cloudFriends, name, token, skin, custom, carConfig, clearedNights }) {
     this.destroyed = false;
     this.name = String(name || code || 'Giocatore').trim().slice(0, 16);
-    this.code = String(code || this.name).trim().toUpperCase();
+    this.accountId = accountId ? String(accountId).trim().slice(0, 128) : '';
+    this.sessionToken = sessionToken ? String(sessionToken) : '';
+    this.firebaseIdToken = firebaseIdToken ? String(firebaseIdToken) : '';
+    this.getFirebaseIdToken = typeof getFirebaseIdToken === 'function' ? getFirebaseIdToken : null;
+    this.cloudFriends = Array.isArray(cloudFriends) ? cloudFriends : [];
+    // Preserve exact case-sensitive UID when using an immutable accountId
+    this.code = this.accountId || String(code || this.name).trim().toUpperCase();
     this.token = String(token || this.code);
     this.skin = skin || 'guard';
     if (custom) this.custom = { ...custom };
+    if (carConfig) this.carConfig = { ...carConfig };
     if (Array.isArray(clearedNights)) this.clearedNights = [...clearedNights];
     this.idRetryCount = 0;
     this.wsReconnectAttempt = 0;
@@ -328,20 +391,36 @@ export class CalvanicoNetwork {
       }
     }, 6000);
 
-    ws.onopen = () => {
+    ws.onopen = async () => {
       clearTimeout(connectGuard);
       this.connected = true;
       this.wsEverConnected = true;
       this.wsReconnectAttempt = 0;
+      let freshFbToken = this.firebaseIdToken || '';
+      if (this.getFirebaseIdToken) {
+        try {
+          const tok = await this.getFirebaseIdToken(false);
+          if (tok) {
+            freshFbToken = tok;
+            this.firebaseIdToken = tok;
+          }
+        } catch {}
+      }
+      if (ws.readyState !== WebSocket.OPEN) return;
       const rejoinRoomId = !this.isHost && this.roomId && this.roomId !== this.code ? this.roomId : undefined;
       ws.send(
         JSON.stringify({
           type: 'REGISTER',
           code: this.code,
+          accountId: this.accountId || undefined,
+          sessionToken: this.sessionToken || undefined,
+          firebaseIdToken: freshFbToken || undefined,
+          cloudFriends: this.cloudFriends?.length ? this.cloudFriends : undefined,
           name: this.name,
           token: this.token,
           skin: this.skin,
           custom: this.custom,
+          carConfig: this.carConfig,
           clearedNights: this.clearedNights,
           rejoinRoomId,
         })
@@ -560,6 +639,7 @@ export class CalvanicoNetwork {
         name: this.name,
         skin: this.skin,
         custom: this.custom,
+        carConfig: this.carConfig,
         clearedNights: this.clearedNights,
         ready: true,
         isHost: true,
@@ -741,12 +821,13 @@ export class CalvanicoNetwork {
       const senderCode = conn._playerCode || data.code;
       if (!senderCode) return;
 
-      if (data.type === 'CHANGE_SKIN' || data.type === 'UPDATE_CUSTOM' || data.type === 'UPDATE_PROFILE' || data.type === 'SYNC_PROGRESS') {
+      if (data.type === 'CHANGE_SKIN' || data.type === 'UPDATE_CUSTOM' || data.type === 'UPDATE_PROFILE' || data.type === 'UPDATE_CAR_CONFIG' || data.type === 'SYNC_PROGRESS') {
         const m = this.members.find((x) => x.code === senderCode);
         if (m) {
           if (data.name) m.name = String(data.name).slice(0, 16);
           if (data.skin) m.skin = data.skin;
           if (data.custom) m.custom = data.custom;
+          if (data.carConfig) m.carConfig = data.carConfig;
           if (Array.isArray(data.clearedNights)) m.clearedNights = data.clearedNights;
           this._emitLobbyState();
         }
@@ -1188,15 +1269,17 @@ export class CalvanicoNetwork {
       return true;
     }
 
-    if (t === 'CHANGE_SKIN' || t === 'UPDATE_CUSTOM' || t === 'SYNC_PROGRESS') {
+    if (t === 'CHANGE_SKIN' || t === 'UPDATE_CUSTOM' || t === 'UPDATE_CAR_CONFIG' || t === 'SYNC_PROGRESS') {
       if (payload.skin) this.skin = payload.skin;
       if (payload.custom) this.custom = { ...payload.custom };
+      if (payload.carConfig) this.carConfig = { ...payload.carConfig };
       if (Array.isArray(payload.clearedNights)) this.clearedNights = [...payload.clearedNights];
       if (this.isHost) {
         const m = this.members.find((x) => x.code === this.code);
         if (m) {
           m.skin = this.skin;
           m.custom = this.custom;
+          m.carConfig = this.carConfig;
           m.clearedNights = this.clearedNights;
         }
         this._emitLobbyState();
@@ -1213,6 +1296,11 @@ export class CalvanicoNetwork {
 
     if (t === 'SET_SETTINGS') {
       if (!this.isHost) return false;
+      if (typeof payload.mode === 'string') this.settings.mode = payload.mode === 'racing' ? 'racing' : 'survival';
+      if (typeof payload.raceTrack === 'string') this.settings.raceTrack = payload.raceTrack;
+      if (typeof payload.raceLaps === 'number') this.settings.raceLaps = Math.max(1, Math.min(5, Math.round(payload.raceLaps)));
+      if (typeof payload.raceDifficulty === 'string') this.settings.raceDifficulty = payload.raceDifficulty;
+      if (Array.isArray(payload.raceActiveEntities)) this.settings.raceActiveEntities = payload.raceActiveEntities;
       if (typeof payload.night === 'number') this.settings.night = payload.night;
       if (typeof payload.difficulty === 'string') this.settings.difficulty = payload.difficulty;
       if (typeof payload.friendlyFire === 'boolean') this.settings.friendlyFire = payload.friendlyFire;

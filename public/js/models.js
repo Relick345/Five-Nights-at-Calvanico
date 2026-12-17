@@ -2350,34 +2350,49 @@ export function createNarrowAlleyArch(TEX, col, row, isNS = true) {
   g.position.set(cx, 0, cz);
   if (!isNS) g.rotation.y = Math.PI / 2;
 
-  const concrete = new THREE.MeshStandardMaterial({ map: TEX.wall, roughness: 0.85 });
-  const steel = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.32 });
-  const haz = new THREE.MeshStandardMaterial({ map: TEX.hazard, roughness: 0.5 });
+  const concrete = new THREE.MeshStandardMaterial({ map: TEX.wall, roughness: 0.86, metalness: 0.06 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.78, roughness: 0.34 });
+  const haz = new THREE.MeshStandardMaterial({ map: TEX.hazard, roughness: 0.48 });
 
-  // Thick narrow pillars leaving a ~1.55m center walkway (too narrow for Giant Zio Benni!)
-  const pilL = new THREE.Mesh(new THREE.BoxGeometry(1.22, 3.8, TILE_SIZE * 0.98), concrete);
-  pilL.position.set(-1.39, 1.9, 0);
+  // Clean non-overlapping bounds inside 4x4 tile (inset 0.03m from adjacent '#' walls -> zero Z-fighting!)
+  const archD = TILE_SIZE - 0.08; // 3.92m
+  const pilW = 1.19; // spans [-1.97..-0.78] and [+0.78..+1.97], leaving 1.56m walkway
+  const pilH = 2.54;
+  const pilL = new THREE.Mesh(new THREE.BoxGeometry(pilW, pilH, archD), concrete);
+  pilL.position.set(-1.375, pilH * 0.5, 0);
   const pilR = pilL.clone();
-  pilR.position.x = 1.39;
-  const header = new THREE.Mesh(new THREE.BoxGeometry(TILE_SIZE, 1.25, TILE_SIZE * 0.98), concrete);
-  header.position.set(0, 3.18, 0);
-  const barL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.55, TILE_SIZE * 0.99), steel);
-  barL.position.set(-0.78, 1.275, 0);
+  pilR.position.x = 1.375;
+
+  // Header sits cleanly ON TOP of pillars (y: 2.54..3.78) with zero face intersection
+  const headH = 1.24;
+  const header = new THREE.Mesh(new THREE.BoxGeometry(3.94, headH, archD), concrete);
+  header.position.set(0, pilH + headH * 0.5, 0);
+
+  // Protective steel jambs flush inside the opening (zero overlap with concrete pillars)
+  const barL = new THREE.Mesh(new THREE.BoxGeometry(0.06, pilH - 0.02, archD + 0.02), steel);
+  barL.position.set(-0.75, (pilH - 0.02) * 0.5, 0);
   const barR = barL.clone();
-  barR.position.x = 0.78;
-  const topHaz = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.18, TILE_SIZE * 0.99), haz);
-  topHaz.position.set(0, 2.52, 0);
+  barR.position.x = 0.75;
+
+  // Overhead hazard clearance beam cleanly below header
+  const topHaz = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.14, archD + 0.03), haz);
+  topHaz.position.set(0, pilH - 0.07, 0);
+
+  // Subtle metallic floor threshold plate marking the narrow passage
+  const thresh = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.025, archD), steel);
+  thresh.position.set(0, 0.0125, 0);
 
   if (TEX.alleySign) {
     const signMat = new THREE.MeshBasicMaterial({ map: TEX.alleySign });
-    const s1 = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 0.48), signMat);
-    s1.position.set(0, 2.95, TILE_SIZE * 0.5);
+    const zSign = archD * 0.5 + 0.02;
+    const s1 = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 0.5), signMat);
+    s1.position.set(0, 3.12, zSign);
     const s2 = s1.clone();
-    s2.position.z = -TILE_SIZE * 0.5;
+    s2.position.z = -zSign;
     s2.rotation.y = Math.PI;
     g.add(s1, s2);
   }
-  g.add(pilL, pilR, header, barL, barR, topHaz);
+  g.add(pilL, pilR, header, barL, barR, topHaz, thresh);
   return g;
 }
 
@@ -2748,21 +2763,30 @@ export function createLockerMesh(lk) {
   sideR.position.x = 0.44;
   const top = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 0.68), metal);
   top.position.set(0, 2.31, 0);
+
+  // Hinged door pivot at left front edge so animatronics can kick it wide open!
+  const doorPivot = new THREE.Group();
+  doorPivot.position.set(-0.42, 0, 0.32);
   const door = new THREE.Mesh(new THREE.BoxGeometry(0.84, 2.22, 0.05), metal);
-  door.position.set(0, 1.13, 0.32);
+  door.position.set(0.42, 1.13, 0);
   door.castShadow = true;
+  doorPivot.add(door);
   for (let v = 0; v < 4; v++) {
     const slot = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.04, 0.07), dark);
-    slot.position.set(0, 1.75 - v * 0.11, 0.32);
-    g.add(slot);
+    slot.position.set(0.42, 1.75 - v * 0.11, 0.01);
+    doorPivot.add(slot);
   }
   const handle = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.22, 0.06), dark);
-  handle.position.set(0.32, 1.15, 0.36);
-  const led = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.06), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
-  led.position.set(0, 2.15, 0.35);
-  g.add(back, sideL, sideR, top, door, handle, led);
+  handle.position.set(0.74, 1.15, 0.04);
+  const ledMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+  const led = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.06), ledMat);
+  led.position.set(0.42, 2.15, 0.03);
+  doorPivot.add(handle, led);
+
+  g.add(back, sideL, sideR, top, doorPivot);
   g.position.set(lk.x, 0, lk.z);
   g.rotation.y = lk.ry;
+  g.userData = { doorPivot, ledMat, bustTimer: 0 };
   return g;
 }
 
@@ -2833,7 +2857,7 @@ export function createBlastDoor(TEX, ch, cx, cz, vertical = false) {
   if (vertical) group.rotation.y = Math.PI / 2;
 
   const frameMat = new THREE.MeshStandardMaterial({ color: 0x1d1f26, roughness: 0.4, metalness: 0.7 });
-  const doorColors = { R: 0xc92a2a, B: 0x1c7ed6, G: 0x16a34a, E: 0xe6b800 };
+  const doorColors = { R: 0xc92a2a, B: 0x1c7ed6, G: 0x16a34a, E: 0xe6b800, S: 0x475569 };
   const panelMat = new THREE.MeshStandardMaterial({ color: doorColors[ch] || 0x94a3b8, roughness: 0.45, metalness: 0.5 });
 
   const pillarL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.8, TILE_SIZE * 0.98), frameMat);
@@ -2853,10 +2877,8 @@ export function createBlastDoor(TEX, ch, cx, cz, vertical = false) {
     new THREE.MeshStandardMaterial({ map: TEX.hazard, roughness: 0.5 })
   );
   stripe.position.y = 0.25;
-  const lockPad = new THREE.Mesh(
-    new THREE.BoxGeometry(0.42, 0.52, 0.52),
-    new THREE.MeshBasicMaterial({ color: doorColors[ch] })
-  );
+  const lockPadMat = new THREE.MeshBasicMaterial({ color: doorColors[ch] || 0x38bdf8 });
+  const lockPad = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.52, 0.52), lockPadMat);
   lockPad.position.y = 1.65;
   panel.add(slab, stripe, lockPad);
   group.add(panel);
@@ -2886,7 +2908,7 @@ export function createBlastDoor(TEX, ch, cx, cz, vertical = false) {
     group.add(sign);
   }
 
-  return { group, panel, unlocked: false };
+  return { group, panel, panelMat, lockPadMat, unlocked: false, open: false, breachCount: 0, broken: false, hitFlash: 0 };
 }
 
 export function createSecurityCameraProp(camCfg) {
@@ -2895,17 +2917,15 @@ export function createSecurityCameraProp(camCfg) {
   const mount = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.25), mat);
   const camHead = new THREE.Group();
   const body = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.36), mat);
-  const led = new THREE.Mesh(
-    new THREE.SphereGeometry(0.032, 6, 6),
-    new THREE.MeshBasicMaterial({ color: 0xff1111 })
-  );
+  const ledMat = new THREE.MeshBasicMaterial({ color: 0xff1111 });
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), ledMat);
   led.position.set(0.05, 0.04, 0.19);
   camHead.add(body, led);
   camHead.position.set(0, -0.05, 0.15);
   g.add(mount, camHead);
   g.position.set(camCfg.x, camCfg.y, camCfg.z);
   g.rotation.y = camCfg.yaw + Math.PI;
-  return { group: g, head: camHead, phase: camCfg.id * 1.3 };
+  return { group: g, head: camHead, ledMat, phase: camCfg.id * 1.3, broken: false, punchTimer: 0 };
 }
 
 export function createCoffeePickup(x, z, y = 0.0, ry = 0) {

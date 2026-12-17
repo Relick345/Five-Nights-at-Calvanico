@@ -9,32 +9,41 @@
   <meta property="og:description" content="Five Nights at Calvanico - Co-op 3D Horror Survival" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css?v=20261216d" />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/style.css?v=20261217f" />
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./js/ai.js": "./js/ai.js?v=20261216d",
-        "./js/audio.js": "./js/audio.js?v=20261216d",
-        "./js/cctv.js": "./js/cctv.js?v=20261216d",
-        "./js/config.js": "./js/config.js?v=20261216d",
-        "./js/engine.js": "./js/engine.js?v=20261216d",
-        "./js/game_state.js": "./js/game_state.js?v=20261216d",
-        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261216d",
-        "./js/minimap.js": "./js/minimap.js?v=20261216d",
-        "./js/models.js": "./js/models.js?v=20261216d",
-        "./js/network.js": "./js/network.js?v=20261216d",
-        "./js/props_combat.js": "./js/props_combat.js?v=20261216d",
-        "./js/textures.js": "./js/textures.js?v=20261216d",
-        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261216d"
+        "./js/ai.js": "./js/ai.js?v=20261217f",
+        "./js/audio.js": "./js/audio.js?v=20261217f",
+        "./js/car_configurator.js": "./js/car_configurator.js?v=20261217f",
+        "./js/cctv.js": "./js/cctv.js?v=20261217f",
+        "./js/config.js": "./js/config.js?v=20261217f",
+        "./js/engine.js": "./js/engine.js?v=20261217f",
+        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261217f",
+        "./js/game_state.js": "./js/game_state.js?v=20261217f",
+        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261217f",
+        "./js/minimap.js": "./js/minimap.js?v=20261217f",
+        "./js/models.js": "./js/models.js?v=20261217f",
+        "./js/network.js": "./js/network.js?v=20261217f",
+        "./js/props_combat.js": "./js/props_combat.js?v=20261217f",
+        "./js/racing_engine.js": "./js/racing_engine.js?v=20261217f",
+        "./js/racing_mode.js": "./js/racing_mode.js?v=20261217f",
+        "./js/textures.js": "./js/textures.js?v=20261217f",
+        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261217f"
       }
     }
   </script>
 </head>
 <body>
+  <!-- Global Verified Admin Broadcast Banner (Visible on ALL screens to EVERY online player) -->
+  <div id="admin-broadcast-banner" class="admin-broadcast-banner" style="display:none;" role="alert" aria-live="assertive">
+    <div class="abb-kicker" id="admin-broadcast-sender">📢 ANNUNCIO AMMINISTRATORE</div>
+    <div class="abb-text" id="admin-broadcast-text"></div>
+  </div>
   <!-- 1. Splash Video Screen -->
   <div id="splash-screen" class="video-screen" style="display:flex;">
     <video id="splash-video" src="./assets/videos/loading_vhs.mp4" autoplay muted loop playsinline preload="auto"></video>
@@ -67,30 +76,66 @@
     </div>
   </div>
 
-  <!-- 3. Primo Accesso / Nickname Unico -->
+  <!-- 3. Accesso Account Sicuro (Google Cloud oppure Nome Utente + Password) -->
   <div id="login-screen" style="display:none;">
-    <h1 class="glitch-title" style="font-size:2.4rem;">FIVE NIGHTS AT CALVANICO</h1>
-    <p style="color:#cbd5e1; max-width:480px; margin-bottom:20px; line-height:1.5;">
-      Scegli il tuo <strong>nickname unico</strong>: nessun altro giocatore potrà usare lo stesso nome. I tuoi amici, l'Armadietto 3D, i Preset Arsenale e le Livree restano salvati.
+    <h1 class="glitch-title" style="font-size:2.3rem;">FIVE NIGHTS AT CALVANICO</h1>
+    <p style="color:#cbd5e1; max-width:500px; margin:0 0 18px 0; line-height:1.48; font-size:0.9rem;">
+      Accedi al tuo <strong>account sicuro</strong>: amici, inviti, Armadietto 3D e Livree restano sempre collegati al tuo account anche se cambi nickname!
     </p>
-    <div class="card" style="display:flex; flex-direction:column; gap:10px; min-width:340px;">
-      <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center;">
-        <input type="text" id="login-nick" placeholder="Il tuo nickname unico..." maxlength="16" style="flex:1; min-width:190px;" />
-        <button class="btn-primary" id="login-save-btn">ENTRA NELLA LOBBY</button>
+    <div class="card auth-card">
+      <button type="button" id="login-google-btn" class="btn-google">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+          <path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.67-.22-2.45H12v4.64h6.45c-.28 1.5-1.12 2.77-2.39 3.62v3.01h3.87c2.26-2.08 3.57-5.15 3.57-8.82z"/>
+          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3.01c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1C3.25 21.3 7.31 24 12 24z"/>
+          <path fill="#FBBC05" d="M5.28 14.28A7.22 7.22 0 0 1 4.9 12c0-.79.14-1.56.38-2.28V6.62H1.28A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.28 5.38l4-3.1z"/>
+          <path fill="#EA4335" d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.94 1.19 15.23 0 12 0 7.31 0 3.25 2.7 1.28 6.62l4 3.1c.95-2.84 3.6-4.95 6.72-4.95z"/>
+        </svg>
+        <span>Accedi con Google</span>
+        <span class="google-sub-tag">Cloud Sync</span>
+      </button>
+
+      <div class="auth-divider"><span>oppure Nome Utente e Password</span></div>
+
+      <div class="auth-tabs" role="tablist">
+        <button type="button" id="auth-tab-login" class="auth-tab-btn active" role="tab" aria-selected="true">Accedi</button>
+        <button type="button" id="auth-tab-register" class="auth-tab-btn" role="tab" aria-selected="false">Crea Nuovo Account</button>
       </div>
+
+      <form id="auth-form" class="auth-fields" autocomplete="on">
+        <div class="auth-field">
+          <label for="auth-username" class="auth-field-lbl">Nome Utente</label>
+          <input type="text" id="auth-username" placeholder="es. marco_99" maxlength="20" autocomplete="username" required />
+        </div>
+        <div class="auth-field">
+          <label for="auth-password" class="auth-field-lbl">Password</label>
+          <input type="password" id="auth-password" placeholder="Minimo 6 caratteri" maxlength="72" autocomplete="current-password" required />
+        </div>
+        <div class="auth-field" id="auth-display-wrap" style="display:none;">
+          <label for="auth-display-name" class="auth-field-lbl">Nickname in Gioco (modificabile sempre)</label>
+          <input type="text" id="auth-display-name" placeholder="Il nome visibile agli amici..." maxlength="16" autocomplete="nickname" />
+        </div>
+        <button type="submit" class="btn-primary" id="auth-submit-btn" style="width:100%; padding:11px 16px; font-size:0.96rem;">
+          ACCEDI ALL'ACCOUNT
+        </button>
+      </form>
+
+      <div id="login-status" class="auth-status-note" style="display:none;"></div>
       <div id="login-error" class="inline-error" style="display:none;"></div>
     </div>
   </div>
 
   <!-- Inline Rename Modal -->
   <div id="nick-modal" style="display:none;">
-    <div class="card" style="display:flex; flex-direction:column; gap:10px; min-width:320px;">
-      <strong style="color:#f5c518; font-size:0.98rem; letter-spacing:0.8px;">CAMBIA NICKNAME UNICO</strong>
+    <div class="card" style="display:flex; flex-direction:column; gap:10px; min-width:330px; max-width:400px;">
+      <strong style="color:#f5c518; font-size:0.98rem; letter-spacing:0.8px;">MODIFICA NOME VISUALIZZATO</strong>
+      <div style="font-size:0.78rem; color:#94a3b8; text-align:left; line-height:1.38;">
+        I tuoi amici e gli inviti restano collegati al tuo account e vedranno subito il tuo nuovo nome.
+      </div>
       <input type="text" id="rename-nick-input" placeholder="Nuovo nickname..." maxlength="16" />
       <div id="rename-error" class="inline-error" style="display:none;"></div>
       <div style="display:flex; gap:8px; justify-content:flex-end;">
         <button class="btn-dark" id="rename-cancel-btn">Annulla</button>
-        <button class="btn-primary" id="rename-save-btn">Salva</button>
+        <button class="btn-primary" id="rename-save-btn">Salva Nome</button>
       </div>
     </div>
   </div>
@@ -107,9 +152,13 @@
       <button class="nav-tab" id="nav-tab-locker" data-nav="locker">ARMADIETTO</button>
       <button class="nav-tab" id="nav-tab-arsenal" data-nav="arsenal">ARSENALE</button>
       <button class="nav-tab" id="nav-tab-liveries" data-nav="liveries">LIVREE</button>
+      <button class="nav-tab nav-tab-vanta" id="nav-tab-garage" data-nav="garage">GARAGE</button>
     </nav>
 
     <div class="nav-right">
+      <button id="open-admin-btn" class="nav-admin-btn" style="display:none;" title="Pannello Amministratore Verificato">
+        👑 ADMIN
+      </button>
       <span id="nav-ping-chip" class="nav-ping-chip mono-num">-- ms</span>
       <button id="open-option-drawer-btn" class="nav-option-btn" title="Apri Menu Option &amp; Amici [P]">
         <span>☰ OPTION</span>
@@ -150,7 +199,26 @@
     </div>
 
     <div class="lobby-panel" id="right-panel">
-      <div class="panel-box">
+      <div class="panel-box mode-selector-box">
+        <h3>
+          <span>Modalità Squadra</span>
+          <span id="mode-host-tag" style="font-size:0.65rem; color:#94a3b8;">Scelta Host</span>
+        </h3>
+        <div class="mode-switch-grid">
+          <button type="button" class="mode-card active" id="mode-btn-survival" data-mode="survival">
+            <span class="mode-card-kicker">CO-OP HORROR</span>
+            <strong>Five Nights at Calvanico</strong>
+            <small>Fuggi dai 5 Animatronic · 5 Notti</small>
+          </button>
+          <button type="button" class="mode-card" id="mode-btn-racing" data-mode="racing">
+            <span class="mode-card-kicker">CO-OP KART &amp; GT</span>
+            <strong>Calvanico GP · VANTA R</strong>
+            <small>Gara 3D · Tombini Volanti · Drift</small>
+          </button>
+        </div>
+      </div>
+
+      <div class="panel-box" id="survival-roster-box">
         <h3>
           <span>Roster Calvanico</span>
           <span style="font-size:0.68rem; color:#94a3b8;">Click per attivare</span>
@@ -158,7 +226,35 @@
         <div id="roster-grid" class="roster-grid"></div>
       </div>
 
-      <div class="panel-box compact-loadout-card">
+      <div class="panel-box" id="racing-bot-roster-box" style="display:none;">
+        <h3>
+          <span>Bot Prof GP (<span id="race-bots-count" class="mono-num">2</span>/5)</span>
+          <div style="display:flex; gap:5px;">
+            <button type="button" id="race-bots-all-on" class="btn-dark" style="padding:3px 7px; font-size:0.65rem;">Tutti ON</button>
+            <button type="button" id="race-bots-all-off" class="btn-dark" style="padding:3px 7px; font-size:0.65rem; border-color:#ef4444; color:#fca5a5;">0 Bot</button>
+          </div>
+        </h3>
+        <div style="font-size:0.68rem; color:#94a3b8; margin-bottom:7px;">
+          Attiva i Prof uno per uno oppure spegnili tutti per correre solo tra giocatori!
+        </div>
+        <div id="race-roster-grid" class="roster-grid"></div>
+      </div>
+
+      <div class="panel-box vanta-lobby-card" id="vanta-lobby-card" style="display:none;">
+        <h3>
+          <span>La tua Auto GP</span>
+          <button id="quick-open-garage-btn" class="btn-red" style="padding:4px 10px; font-size:0.7rem;">Garage →</button>
+        </h3>
+        <div id="vanta-lobby-summary" class="vanta-mini-summary">
+          <div class="vanta-mini-head">
+            <span id="vanta-lobby-swatch" class="vanta-mini-swatch"></span>
+            <span id="vanta-lobby-spec" class="vanta-mini-spec"></span>
+          </div>
+          <div id="vanta-lobby-stats" class="vanta-mini-stats-row"></div>
+        </div>
+      </div>
+
+      <div class="panel-box compact-loadout-card" id="survival-preset-box">
         <h3>
           <span>Preset Attivo</span>
           <button id="quick-edit-arsenal-btn" class="btn-dark" style="padding:3px 9px; font-size:0.68rem;">Modifica</button>
@@ -368,11 +464,12 @@
     <div id="drawer-pane-menu" class="drawer-pane" style="display:none;">
       <div class="ig-sec-title">PROFILO OPERATORE</div>
       <div class="profile-nick-row" style="margin-bottom:8px;">
-        <div>
-          <div style="font-size:0.65rem; color:#94a3b8; text-transform:uppercase; letter-spacing:0.8px;">Nickname Unico</div>
+        <div style="min-width:0;">
+          <div style="font-size:0.65rem; color:#94a3b8; text-transform:uppercase; letter-spacing:0.8px;">Nome Visualizzato</div>
           <strong id="my-nick-display" class="nick-hero"></strong>
+          <div id="my-account-meta" class="account-meta-badge">Account Sicuro</div>
         </div>
-        <button class="btn-dark" id="change-nick-btn" style="padding:6px 11px; font-size:0.76rem;">✏️ Cambia</button>
+        <button class="btn-dark" id="change-nick-btn" style="padding:6px 11px; font-size:0.76rem; flex-shrink:0;">✏️ Cambia</button>
       </div>
       <div id="net-status" style="margin-bottom:12px; font-size:0.75rem; color:#f5c518;">● Connessione Server...</div>
 
@@ -384,9 +481,10 @@
       <div class="ig-row">
         <span>Qualità Grafica</span>
         <select id="quality-select" style="padding:6px 8px; font-size:0.8rem; background:#141827; color:#f5c518; border:1px solid #3c4257; border-radius:6px;">
-          <option value="high">Alta (Ombre &amp; Bloom)</option>
+          <option value="high">Alta (Ombre &amp; Dettagli Max)</option>
           <option value="medium">Media (Bilanciata)</option>
           <option value="low">Prestazioni (Max FPS)</option>
+          <option value="potato">PC Scrauso (Prestazioni Estreme)</option>
         </select>
       </div>
       <div class="ig-row">
@@ -405,17 +503,25 @@
         </button>
       </div>
 
-      <button id="drawer-leave-squad-btn" class="btn-red" style="width:100%; padding:10px; font-size:0.86rem; display:none;">
+      <button id="drawer-leave-squad-btn" class="btn-red" style="width:100%; padding:10px; font-size:0.86rem; display:none; margin-bottom:8px;">
         🚪 ESCI DALLA SQUADRA
+      </button>
+
+      <div class="ig-sec-title" style="margin-top:14px;">ACCOUNT</div>
+      <button id="logout-account-btn" class="btn-dark" style="width:100%; padding:9px; font-size:0.82rem; color:#fca5a5; border-color:rgba(248,113,113,0.34);">
+        🔒 Esci / Cambia Account
       </button>
     </div>
   </aside>
 
-  <!-- Bottom Lobby Controls + Compact 3D Emote Bar -->
+  <!-- Bottom Lobby Controls + Fortnite-Style [E] Emote Trigger -->
   <div id="bottom-center-lobby" style="display:none;">
-    <div id="lobby-emote-bar" class="emote-bar"></div>
+    <button type="button" id="emote-wheel-hint" class="ew-hint-pill" title="Premi E in lobby per aprire la Ruota Balletti">
+      <span class="ew-key-cap">E</span>
+      <span>BALLETTI &amp; EMOTE</span>
+    </button>
     <div id="night-lock-hint" style="display:none; font-size:0.76rem; color:#fbbf24; background:rgba(12,10,18,0.92); padding:4px 12px; border-radius:6px; border:1px solid #d97706;"></div>
-    <div class="night-bar">
+    <div class="night-bar" id="survival-settings-bar">
       <label for="night-select" style="font-size:0.74rem; color:#cbd5e1;">Notte:</label>
       <select id="night-select"></select>
       <label for="difficulty-select" style="font-size:0.74rem; color:#cbd5e1;">Difficoltà:</label>
@@ -432,6 +538,35 @@
         <input type="checkbox" id="public-room-chk" checked /> Pubblica
       </label>
     </div>
+    <div class="night-bar" id="racing-settings-bar" style="display:none; flex-wrap:wrap; justify-content:center;">
+      <label for="race-track-select" style="font-size:0.74rem; color:#cbd5e1;">Circuito:</label>
+      <select id="race-track-select">
+        <option value="calvanico_school">Lv.1 · Istituto Calvanico (Facile)</option>
+        <option value="calvanico_night">Lv.2 · Circuito Notturno (Medio)</option>
+        <option value="vanta_autodromo">Lv.3 · Autodromo VANTA Neon (Tecnico)</option>
+        <option value="amalfi_coast">Lv.4 · Costiera Calvanico (Difficile)</option>
+        <option value="calvanico_nightmare_gp">Lv.5 · Incubo Calvanico GP (Estremo)</option>
+      </select>
+      <label for="race-laps-select" style="font-size:0.74rem; color:#cbd5e1;">Giri:</label>
+      <select id="race-laps-select">
+        <option value="2">2 Giri</option>
+        <option value="3" selected>3 Giri</option>
+        <option value="5">5 Giri</option>
+      </select>
+      <label for="race-diff-select" style="font-size:0.74rem; color:#cbd5e1;">Difficoltà:</label>
+      <select id="race-diff-select">
+        <option value="easy">Facile</option>
+        <option value="normal" selected>Normale</option>
+        <option value="hard">Difficile</option>
+        <option value="nightmare">Incubo GP</option>
+      </select>
+      <label style="font-size:0.74rem; color:#fca5a5; display:flex; align-items:center; gap:4px; cursor:pointer;" title="ON = Le auto si spingono e si scontrano! OFF = Passi attraverso le altre auto (Ghost)">
+        <input type="checkbox" id="race-ff-chk" checked /> Scontri Auto (Fuoco Amico)
+      </label>
+      <button type="button" class="btn-dark" id="bottom-open-garage-btn" style="padding:5px 11px; font-size:0.74rem; border-color:#c42a2a; color:#f0ece9;">
+        Apri Garage
+      </button>
+    </div>
     <div id="lobby-match-banner" style="display:none; font-size:0.8rem; color:#fde047; background:rgba(12,14,22,0.94); padding:6px 14px; border-radius:8px; border:1px solid #f59e0b; font-weight:700;">
       ⏳ Partita di squadra ancora in corso — non puoi mettere Pronto, ma puoi osservare i compagni!
     </div>
@@ -440,6 +575,95 @@
       <button class="btn-primary" id="start-btn">AVVIA PARTITA (30s ARSENALE)</button>
       <button class="btn-green" id="ready-btn" style="display:none;">PRONTO</button>
       <button class="btn-primary" id="spectate-match-btn" style="display:none; background:#0ea5e9; color:#06121f;">👁️ OSSERVA PARTITA (SPETTATORE)</button>
+    </div>
+  </div>
+
+  <!-- Fortnite-Style Radial Emote Wheel Overlay ([E] in Lobby) -->
+  <div id="emote-wheel-overlay" class="ew-overlay" style="display:none;" aria-hidden="true">
+    <div class="ew-wheel">
+      <div class="ew-ring-bg"></div>
+      <div id="emote-wheel-slices" class="ew-slices"></div>
+      <div class="ew-center">
+        <div class="ew-center-kicker">RUOTA BALLETTI</div>
+        <div id="ew-center-title" class="ew-center-title">Scegli Emote</div>
+        <div id="ew-center-desc" class="ew-center-desc">Click o premi [1-9 / 0] · [E] Chiudi</div>
+        <button type="button" id="ew-close-btn" class="ew-close-btn">✕ Chiudi [E]</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Verified Exclusive Admin Control Panel (riccardonicchi27@gmail.com ONLY) -->
+  <div id="admin-panel-modal" class="admin-modal-backdrop" style="display:none;">
+    <div class="admin-modal-card">
+      <div class="admin-modal-head">
+        <div>
+          <div class="admin-modal-kicker">ACCESSO VERIFICATO · ESCLUSIVO</div>
+          <h2 style="margin:2px 0 0; font-size:1.22rem; color:#fde047;">👑 PANNELLO ADMIN CALVANICO</h2>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button type="button" id="admin-refresh-btn" class="btn-dark" style="padding:6px 12px; font-size:0.78rem;">↻ Aggiorna</button>
+          <button type="button" id="admin-close-btn" class="btn-red" style="padding:6px 12px; font-size:0.78rem;">✕ Chiudi</button>
+        </div>
+      </div>
+
+      <div class="admin-broadcast-box">
+        <div class="admin-sec-lbl">📢 ANNUNCIO GLOBALE (VISIBILE A TUTTI I GIOCATORI ONLINE)</div>
+        <div style="display:flex; gap:8px;">
+          <input type="text" id="admin-broadcast-input" maxlength="240" placeholder="Scrivi un messaggio globale per tutti gli utenti online..." style="flex:1; min-width:0; padding:8px 11px; font-size:0.86rem;" />
+          <button type="button" id="admin-broadcast-send-btn" class="btn-primary" style="padding:8px 16px; white-space:nowrap;">📢 Invia a Tutti</button>
+        </div>
+      </div>
+
+      <div class="admin-sec-row">
+        <div class="admin-sec-lbl" id="admin-stats-bar">GIOCATORI &amp; ACCOUNT REGISTRATI</div>
+        <input type="text" id="admin-search-input" placeholder="Cerca nome o ID..." style="width:210px; padding:5px 9px; font-size:0.78rem;" />
+      </div>
+
+      <div id="admin-edit-box" class="admin-edit-box" style="display:none;">
+        <div class="admin-sec-lbl" id="admin-edit-title">MODIFICA PROFILO ACCOUNT</div>
+        <div class="admin-edit-grid">
+          <label class="admin-field">
+            <span>Nickname</span>
+            <input type="text" id="admin-edit-name" maxlength="16" />
+          </label>
+          <label class="admin-field">
+            <span>Divisa (Skin)</span>
+            <select id="admin-edit-skin">
+              <option value="guard">Guardia Notturna</option>
+              <option value="swat">SWAT Calvanico</option>
+              <option value="janitor">Bidello Tattico</option>
+              <option value="hazmat">Operatore Hazmat</option>
+              <option value="detective">Detective</option>
+              <option value="student">Studente Ribelle</option>
+            </select>
+          </label>
+          <label class="admin-field">
+            <span>Vernice VANTA R</span>
+            <select id="admin-edit-paint">
+              <option value="crimson">Rosso Cremisi</option>
+              <option value="ember">Arancio Brace</option>
+              <option value="carbon">Carbonio Nero</option>
+              <option value="bone">Bianco Perla</option>
+            </select>
+          </label>
+          <div class="admin-field">
+            <span>Notti Sbloccate / Superate</span>
+            <div class="admin-nights-row">
+              <label><input type="checkbox" class="admin-night-chk" value="1" /> N1</label>
+              <label><input type="checkbox" class="admin-night-chk" value="2" /> N2</label>
+              <label><input type="checkbox" class="admin-night-chk" value="3" /> N3</label>
+              <label><input type="checkbox" class="admin-night-chk" value="4" /> N4</label>
+              <label><input type="checkbox" class="admin-night-chk" value="5" /> N5</label>
+            </div>
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:10px;">
+          <button type="button" id="admin-edit-cancel-btn" class="btn-dark" style="padding:6px 13px; font-size:0.78rem;">Annulla</button>
+          <button type="button" id="admin-edit-save-btn" class="btn-green" style="padding:6px 15px; font-size:0.78rem;">✓ Salva Modifiche</button>
+        </div>
+      </div>
+
+      <div id="admin-accounts-list" class="admin-accounts-list"></div>
     </div>
   </div>
 
@@ -568,6 +792,7 @@
     <div id="pause-banner">Clicca sullo schermo per mirare · [1-4] Armi · [I] Ispeziona · [M] CCTV · [V] Ping · [P] Menu Option</div>
 
     <div id="vent-ambush-banner" style="display:none;"></div>
+    <div id="horror-event-banner" class="hev-banner" style="display:none;"></div>
 
     <div id="held-prop-hud" style="display:none;">
       <span id="held-prop-label">🪑 SEDIA IN MANO</span>
@@ -604,8 +829,10 @@
         <span id="hp-txt" style="color:#ef4444; font-weight:bold;">100 HP</span>
       </div>
       <div class="bar-bg"><div id="hp-fill" class="bar-fill"></div></div>
-      <div class="bar-label"><span>Rumore</span><span id="noise-txt">Silenzio</span></div>
-      <div class="bar-bg"><div id="noise-fill" class="bar-fill"></div></div>
+      <div class="bar-noise-row">
+        <div class="bar-label"><span>Rumore</span><span id="noise-txt">Silenzio</span></div>
+        <div class="bar-bg"><div id="noise-fill" class="bar-fill"></div></div>
+      </div>
       <div class="bar-label"><span>Stamina (Shift)</span><span id="boost-txt"></span></div>
       <div class="bar-bg"><div id="stamina-fill" class="bar-fill"></div></div>
       <div class="bar-label">
@@ -683,6 +910,97 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js?v=20261216d"></script>
+  <!-- VANTA R Full-Screen Interactive Car Configurator -->
+  <div id="vanta-configurator" class="vc-app" style="display:none;"></div>
+
+  <!-- Calvanico GP — VANTA R Motorsport Racing HUD -->
+  <div id="race-hud" class="race-hud" style="display:none;">
+    <div id="race-countdown" class="race-countdown" style="display:none;">3</div>
+    <div id="race-finish-banner" class="race-finish-banner" style="display:none;">🏁 TRAGUARDO!</div>
+
+    <div id="race-wrong-way" class="race-wrong-way" style="display:none;" role="alert">
+      <div id="race-wrong-way-arrow" class="race-wrong-way-arrow" aria-hidden="true">
+        <svg viewBox="0 0 64 64" width="46" height="46" fill="none">
+          <path d="M32 6 L56 34 H41 V58 H23 V34 H8 Z" fill="#ff3b3b" stroke="#ffffff" stroke-width="3" stroke-linejoin="round" />
+        </svg>
+      </div>
+      <div class="race-wrong-way-text">
+        <strong>DIREZIONE SBAGLIATA!</strong>
+        <span>Segui la freccia per rimetterti in pista</span>
+      </div>
+    </div>
+
+    <div class="race-top-left">
+      <div class="race-pos-card">
+        <span id="race-pos-val" class="race-pos-num">1°</span>
+        <span id="race-pos-total" class="race-pos-tot">/ 6</span>
+      </div>
+      <div class="race-meta-card">
+        <div><span class="race-kicker">GIRO</span> <strong id="race-lap-val" class="mono-num">1 / 3</strong></div>
+        <div><span class="race-kicker">TEMPO</span> <strong id="race-time-val" class="mono-num">00:00.0</strong></div>
+      </div>
+    </div>
+
+    <div class="race-top-center">
+      <div class="race-items-wrap">
+        <div id="race-item-slot" class="race-item-slot" title="Premi [SPAZIO], [E] o Click per usare l'oggetto (Max 2)">
+          <span class="race-item-tag">ATTIVO</span>
+          <span id="race-item-icon" class="race-item-icon">—</span>
+          <span id="race-item-name" class="race-item-name">VUOTO</span>
+        </div>
+        <div id="race-item-next" class="race-item-next" style="display:none;" title="Prossimo oggetto in coda">
+          <span class="race-item-next-tag">DOPO</span>
+          <span id="race-item-next-icon" class="race-item-next-icon">—</span>
+          <span id="race-item-next-name" class="race-item-next-name"></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="race-top-right">
+      <canvas id="race-minimap-canvas" width="168" height="168" class="race-minimap"></canvas>
+      <div class="race-top-actions">
+        <button type="button" id="race-cam-btn" class="btn-dark" style="padding:5px 9px; font-size:0.7rem;">[C] Cam</button>
+        <button type="button" id="race-reset-btn" class="btn-dark" style="padding:5px 9px; font-size:0.7rem;">[R] Pista</button>
+        <button type="button" id="race-menu-btn" class="btn-dark" style="padding:5px 9px; font-size:0.7rem;">[P] Menu</button>
+      </div>
+    </div>
+
+    <div id="race-feed" class="race-feed"></div>
+
+    <div class="race-bottom-right">
+      <div class="race-speedo">
+        <div class="race-speed-row">
+          <span id="race-speed-val" class="race-speed-num mono-num">0</span>
+          <span class="race-speed-unit">KM/H</span>
+        </div>
+        <div class="race-bar-label">RPM / MOTORE</div>
+        <div class="race-bar-track"><div id="race-rpm-fill" class="race-bar-fill"></div></div>
+        <div class="race-bar-label" style="margin-top:6px;">NITRO [F / Q]</div>
+        <div class="race-bar-track"><div id="race-nitro-fill" class="race-bar-fill"></div></div>
+        <div class="race-bar-label" style="margin-top:6px;">DRIFT MINI-TURBO [SHIFT]</div>
+        <div class="race-bar-track"><div id="race-drift-fill" class="race-bar-fill"></div></div>
+      </div>
+    </div>
+
+    <div class="race-controls-hint">
+      [W/A/S/D] Guida · [SHIFT] Drift · [F] Nitro · [SPAZIO / E / Click] Oggetto (Max 2) · [C] Visuale · [R] Pista · [P] Menu
+    </div>
+  </div>
+
+  <!-- Calvanico GP Podium Finish Screen -->
+  <div id="race-podium-screen" class="race-podium-screen" style="display:none;">
+    <div class="race-podium-card">
+      <div class="race-podium-kicker">CALVANICO GP · CLASSIFICA FINALE</div>
+      <h2 id="race-podium-title">TRAGUARDO RAGGIUNTO</h2>
+      <div id="race-podium-list" class="race-podium-list"></div>
+      <div class="race-podium-actions">
+        <button type="button" id="race-rematch-btn" class="btn-red" style="padding:12px 26px; font-size:0.94rem;">↻ NUOVA GARA</button>
+        <button type="button" id="race-garage-btn" class="btn-dark" style="padding:12px 22px; font-size:0.9rem; border-color:#c42a2a;">GARAGE</button>
+        <button type="button" id="race-lobby-btn" class="btn-primary" style="padding:12px 26px; font-size:0.94rem;">🏠 TORNA IN LOBBY</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js?v=20261217f"></script>
 </body>
 </html>

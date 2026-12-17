@@ -1,46 +1,167 @@
 let audioCtx = null;
 let masterGain = null;
+let masterCompressor = null;
+let reverbSend = null;
 let droneGain = null;
+let droneFilter = null;
+let droneOsc1 = null;
+let droneOsc2 = null;
+let windGain = null;
+let windFilter = null;
 let noiseBuf = null;
+let longNoiseBuf = null;
 let isMuted = false;
 let musicStep = 0;
 let lastMusicTick = 0;
+let lastSwellTick = 0;
+let lastPulseTick = 0;
+let lastRaceBeatTick = 0;
+let lastDroneUpdate = 0;
+let lastMusicScreen = '';
 let lastHeartbeat = 0;
+let activePadVoices = 0;
+const MAX_PAD_VOICES = 8;
+let unlockListenerBound = false;
 
-const LOBBY_MELODY = [659.25, 493.88, 523.25, 440.0, 659.25, 587.33, 493.88, 392.0];
-const EERIE_NOTES = [293.66, 0, 311.13, 0, 261.63, 0, 0, 246.94];
+// Dark cinematic 3-note chord voicings (Hz) for Lobby noir soundtrack (rich sound, low CPU)
+const LOBBY_CHORDS = [
+  [73.42, 174.61, 220.0],
+  [58.27, 174.61, 293.66],
+  [49.00, 146.83, 233.08],
+  [55.00, 164.81, 277.18],
+];
+
+// Eerie horror bowed intervals (tritones, minor 2nds, hollow 5ths)
+const HORROR_SWELL_CHORDS = [
+  [110.0, 116.54, 155.56],
+  [98.0, 138.59, 207.65],
+  [82.41, 123.47, 130.81],
+  [73.42, 103.83, 155.56],
+];
+
+// Energetic dark-synthwave bassline & lead for Calvanico GP Racing (lightweight, driving!)
+const RACE_BASS_PATTERN = [73.42, 73.42, 110.0, 73.42, 87.31, 87.31, 98.0, 82.41];
+const RACE_LEAD_PATTERN = [293.66, 0, 349.23, 440.0, 392.0, 0, 329.63, 293.66];
+
+function smoothParam(param, value, now, tau = 0.25) {
+  if (!param) return;
+  try {
+    if (typeof param.cancelAndHoldAtTime === 'function') {
+      param.cancelAndHoldAtTime(now);
+    } else {
+      param.cancelScheduledValues(now);
+    }
+    param.setTargetAtTime(value, now, tau);
+  } catch {
+    try {
+      param.value = value;
+    } catch {}
+  }
+}
+
+function bindGlobalAudioUnlock() {
+  if (unlockListenerBound || typeof window === 'undefined') return;
+  unlockListenerBound = true;
+  const resumeIfNeeded = () => {
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+  };
+  window.addEventListener('pointerdown', resumeIfNeeded, { passive: true });
+  window.addEventListener('keydown', resumeIfNeeded, { passive: true });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) resumeIfNeeded();
+  });
+}
 
 export function ensureAudio() {
+  bindGlobalAudioUnlock();
   if (!audioCtx) {
     const AudioCtor = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtor) return;
-    audioCtx = new AudioCtor();
+    audioCtx = new AudioCtor({ latencyHint: 'playback' });
+
+    // Master limiter/compressor prevents clipping & browser audio-thread protection dropouts
+    masterCompressor = audioCtx.createDynamicsCompressor();
+    masterCompressor.threshold.value = -14;
+    masterCompressor.knee.value = 18;
+    masterCompressor.ratio.value = 8;
+    masterCompressor.attack.value = 0.005;
+    masterCompressor.release.value = 0.16;
+    masterCompressor.connect(audioCtx.destination);
+
     masterGain = audioCtx.createGain();
     masterGain.gain.value = isMuted ? 0 : 0.78;
-    masterGain.connect(audioCtx.destination);
+    masterGain.connect(masterCompressor);
 
-    noiseBuf = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.75, audioCtx.sampleRate);
+    // Noise buffers (short SFX + seamless wind loop)
+    noiseBuf = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * 0.7), audioCtx.sampleRate);
     const data = noiseBuf.getChannelData(0);
     for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
 
-    droneGain = audioCtx.createGain();
-    droneGain.gain.value = 0.04;
-    const filter = audioCtx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 135;
-    droneGain.connect(filter);
-    filter.connect(masterGain);
+    longNoiseBuf = audioCtx.createBuffer(1, Math.floor(audioCtx.sampleRate * 2.2), audioCtx.sampleRate);
+    const lData = longNoiseBuf.getChannelData(0);
+    let prev = 0;
+    for (let i = 0; i < lData.length; i++) {
+      prev = prev * 0.96 + (Math.random() * 2 - 1) * 0.04;
+      lData[i] = prev * 4.0;
+    }
 
-    const osc1 = audioCtx.createOscillator();
-    osc1.type = 'sawtooth';
-    osc1.frequency.value = 41.2;
-    const osc2 = audioCtx.createOscillator();
-    osc2.type = 'triangle';
-    osc2.frequency.value = 61.8;
-    osc1.connect(droneGain);
-    osc2.connect(droneGain);
-    osc1.start();
-    osc2.start();
+    // Ultra-lightweight filtered feedback delay bus (<0.5% CPU vs ConvolverNode FFT!)
+    reverbSend = audioCtx.createGain();
+    reverbSend.gain.value = 0.55;
+    const delayA = audioCtx.createDelay(0.6);
+    delayA.delayTime.value = 0.21;
+    const delayLP = audioCtx.createBiquadFilter();
+    delayLP.type = 'lowpass';
+    delayLP.frequency.value = 1250;
+    const delayFb = audioCtx.createGain();
+    delayFb.gain.value = 0.28;
+    const delayWet = audioCtx.createGain();
+    delayWet.gain.value = 0.34;
+
+    reverbSend.connect(delayA);
+    delayA.connect(delayLP);
+    delayLP.connect(delayWet);
+    delayLP.connect(delayFb);
+    delayFb.connect(delayA);
+    delayWet.connect(masterGain);
+
+    // Continuous deep cinematic sub-cello drone (2 lightweight oscillators)
+    droneGain = audioCtx.createGain();
+    droneGain.gain.value = 0.028;
+    droneFilter = audioCtx.createBiquadFilter();
+    droneFilter.type = 'lowpass';
+    droneFilter.frequency.value = 120;
+    droneFilter.Q.value = 1.4;
+    droneGain.connect(droneFilter);
+    droneFilter.connect(masterGain);
+
+    droneOsc1 = audioCtx.createOscillator();
+    droneOsc1.type = 'sawtooth';
+    droneOsc1.frequency.value = 36.71; // D1
+    droneOsc2 = audioCtx.createOscillator();
+    droneOsc2.type = 'triangle';
+    droneOsc2.frequency.value = 55.0; // A1
+    droneOsc1.connect(droneGain);
+    droneOsc2.connect(droneGain);
+    droneOsc1.start();
+    droneOsc2.start();
+
+    // Cold corridor wind / ambient room tone bed
+    const windSrc = audioCtx.createBufferSource();
+    windSrc.buffer = longNoiseBuf;
+    windSrc.loop = true;
+    windFilter = audioCtx.createBiquadFilter();
+    windFilter.type = 'bandpass';
+    windFilter.frequency.value = 250;
+    windFilter.Q.value = 2.0;
+    windGain = audioCtx.createGain();
+    windGain.gain.value = 0.011;
+    windSrc.connect(windFilter);
+    windFilter.connect(windGain);
+    windGain.connect(masterGain);
+    windSrc.start();
   }
   if (audioCtx && audioCtx.state === 'suspended') {
     audioCtx.resume().catch(() => {});
@@ -53,43 +174,59 @@ export function getMuted() {
 
 export function toggleMute() {
   isMuted = !isMuted;
-  if (masterGain) masterGain.gain.value = isMuted ? 0 : 0.78;
+  if (masterGain && audioCtx) {
+    smoothParam(masterGain.gain, isMuted ? 0 : 0.78, audioCtx.currentTime, 0.04);
+  }
   return isMuted;
 }
 
 export function playTone(freq, duration, type = 'sine', vol = 0.2, detune = 0) {
-  if (!audioCtx || isMuted) return;
+  if (!audioCtx || isMuted || audioCtx.state !== 'running') return;
   const now = audioCtx.currentTime;
   const osc = audioCtx.createOscillator();
   const gain = audioCtx.createGain();
   osc.type = type;
   osc.frequency.setValueAtTime(freq, now);
   if (detune) osc.detune.setValueAtTime(detune, now);
-  gain.gain.setValueAtTime(vol, now);
-  gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+  gain.gain.setValueAtTime(Math.max(0.0001, vol), now);
+  gain.gain.exponentialRampToValueAtTime(0.0005, now + Math.max(0.02, duration));
   osc.connect(gain);
   gain.connect(masterGain);
+  osc.onended = () => {
+    try {
+      osc.disconnect();
+      gain.disconnect();
+    } catch {}
+  };
   osc.start(now);
-  osc.stop(now + duration);
+  osc.stop(now + Math.max(0.02, duration) + 0.01);
 }
 
 function playNoiseBurst(duration, cutoffHz, vol = 0.35, filterType = 'lowpass') {
-  if (!audioCtx || !noiseBuf || isMuted) return;
+  if (!audioCtx || !noiseBuf || isMuted || audioCtx.state !== 'running') return;
   const now = audioCtx.currentTime;
+  const dur = Math.max(0.02, duration);
   const src = audioCtx.createBufferSource();
   src.buffer = noiseBuf;
   const filter = audioCtx.createBiquadFilter();
   filter.type = filterType;
   filter.frequency.setValueAtTime(cutoffHz, now);
-  filter.frequency.exponentialRampToValueAtTime(Math.max(80, cutoffHz * 0.2), now + duration);
+  filter.frequency.exponentialRampToValueAtTime(Math.max(80, cutoffHz * 0.2), now + dur);
   const gain = audioCtx.createGain();
-  gain.gain.setValueAtTime(vol, now);
-  gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+  gain.gain.setValueAtTime(Math.max(0.0001, vol), now);
+  gain.gain.exponentialRampToValueAtTime(0.0005, now + dur);
   src.connect(filter);
   filter.connect(gain);
   gain.connect(masterGain);
+  src.onended = () => {
+    try {
+      src.disconnect();
+      filter.disconnect();
+      gain.disconnect();
+    } catch {}
+  };
   src.start(now);
-  src.stop(now + duration);
+  src.stop(now + dur + 0.01);
 }
 
 export function playShotgunBlast() {
@@ -393,39 +530,280 @@ export function playCharacterCue(entityId) {
   }
 }
 
-export function updateHorrorMusic(now, screen, gameStatus, chaseIntensity) {
-  if (!audioCtx || isMuted) return;
-  if (droneGain) {
-    droneGain.gain.value = screen === 'lobby' ? 0.032 : 0.042 + chaseIntensity * 0.085;
-  }
-  const interval = screen === 'lobby' ? 520 : chaseIntensity > 0.3 ? 215 : 740;
-  if (now - lastMusicTick < interval) return;
-  lastMusicTick = now;
+function playCinematicPadNote(freq, attack, hold, release, vol, cutoff = 560, detune = 0, delaySec = 0) {
+  if (!audioCtx || isMuted || audioCtx.state !== 'running') return;
+  if (activePadVoices >= MAX_PAD_VOICES) return;
+  activePadVoices++;
+  const startAt = audioCtx.currentTime + Math.max(0, delaySec);
+  const osc = audioCtx.createOscillator();
+  const filter = audioCtx.createBiquadFilter();
+  const env = audioCtx.createGain();
 
-  if (screen === 'lobby') {
-    const note = LOBBY_MELODY[musicStep % LOBBY_MELODY.length];
-    playTone(note, 0.9, 'sine', 0.055, Math.sin(musicStep) * 14);
-    playTone(note * 0.5, 1.1, 'triangle', 0.025, -8);
-  } else if (screen === 'game' && gameStatus === 'playing') {
-    if (chaseIntensity > 0.3) {
-      playTone(musicStep % 2 === 0 ? 73.4 : 65.4, 0.18, 'sawtooth', 0.14 * chaseIntensity);
-      if (musicStep % 4 === 0) playTone(587.3, 0.2, 'square', 0.042 * chaseIntensity, 28);
-    } else {
-      const n = EERIE_NOTES[musicStep % EERIE_NOTES.length];
-      if (n > 0 && Math.random() < 0.55) {
-        playTone(n * 2, 1.35, 'sine', 0.028, (Math.random() - 0.5) * 28);
+  osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(freq, startAt);
+  if (detune) osc.detune.setValueAtTime(detune, startAt);
+
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(Math.max(110, cutoff * 0.45), startAt);
+  filter.frequency.exponentialRampToValueAtTime(Math.max(120, cutoff), startAt + attack + hold * 0.5);
+  filter.frequency.exponentialRampToValueAtTime(Math.max(95, cutoff * 0.35), startAt + attack + hold + release);
+  filter.Q.value = 1.2;
+
+  env.gain.setValueAtTime(0.0001, startAt);
+  env.gain.linearRampToValueAtTime(Math.max(0.001, vol), startAt + attack);
+  env.gain.setValueAtTime(Math.max(0.001, vol * 0.85), startAt + attack + hold);
+  env.gain.exponentialRampToValueAtTime(0.0001, startAt + attack + hold + release);
+
+  osc.connect(filter);
+  filter.connect(env);
+  env.connect(masterGain);
+  if (reverbSend) env.connect(reverbSend);
+
+  const stopAt = startAt + attack + hold + release + 0.05;
+  osc.onended = () => {
+    activePadVoices = Math.max(0, activePadVoices - 1);
+    try {
+      osc.disconnect();
+      filter.disconnect();
+      env.disconnect();
+    } catch {}
+  };
+  osc.start(startAt);
+  osc.stop(stopAt);
+}
+
+function playWaterphoneSwell(baseFreq, vol = 0.024, delaySec = 0) {
+  if (!audioCtx || isMuted || audioCtx.state !== 'running') return;
+  if (activePadVoices >= MAX_PAD_VOICES) return;
+  activePadVoices++;
+  const startAt = audioCtx.currentTime + Math.max(0, delaySec);
+  const osc = audioCtx.createOscillator();
+  const filter = audioCtx.createBiquadFilter();
+  const env = audioCtx.createGain();
+
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(baseFreq, startAt);
+  osc.frequency.exponentialRampToValueAtTime(baseFreq * (1.07 + Math.random() * 0.1), startAt + 2.0);
+
+  filter.type = 'bandpass';
+  filter.frequency.value = baseFreq * 1.1;
+  filter.Q.value = 3.2;
+
+  env.gain.setValueAtTime(0.0001, startAt);
+  env.gain.linearRampToValueAtTime(Math.max(0.001, vol), startAt + 0.75);
+  env.gain.exponentialRampToValueAtTime(0.0001, startAt + 2.3);
+
+  osc.connect(filter);
+  filter.connect(env);
+  if (reverbSend) env.connect(reverbSend);
+  env.connect(masterGain);
+
+  osc.onended = () => {
+    activePadVoices = Math.max(0, activePadVoices - 1);
+    try {
+      osc.disconnect();
+      filter.disconnect();
+      env.disconnect();
+    } catch {}
+  };
+  osc.start(startAt);
+  osc.stop(startAt + 2.35);
+}
+
+function playChasePulseBass(freq, vol, intensity) {
+  if (!audioCtx || isMuted || audioCtx.state !== 'running') return;
+  const now = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const filter = audioCtx.createBiquadFilter();
+  const env = audioCtx.createGain();
+
+  osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(freq, now);
+
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(160 + intensity * 480, now);
+  filter.frequency.exponentialRampToValueAtTime(95, now + 0.22);
+  filter.Q.value = 2.2;
+
+  env.gain.setValueAtTime(0.001, now);
+  env.gain.linearRampToValueAtTime(Math.max(0.001, vol), now + 0.016);
+  env.gain.exponentialRampToValueAtTime(0.0008, now + 0.23);
+
+  osc.connect(filter);
+  filter.connect(env);
+  env.connect(masterGain);
+
+  osc.onended = () => {
+    try {
+      osc.disconnect();
+      filter.disconnect();
+      env.disconnect();
+    } catch {}
+  };
+  osc.start(now);
+  osc.stop(now + 0.25);
+}
+
+function playRaceSynthNote(freq, dur, vol, type = 'sawtooth', cutoff = 900) {
+  if (!audioCtx || isMuted || audioCtx.state !== 'running') return;
+  const now = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const filter = audioCtx.createBiquadFilter();
+  const env = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, now);
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(cutoff, now);
+  filter.frequency.exponentialRampToValueAtTime(Math.max(140, cutoff * 0.28), now + dur);
+  env.gain.setValueAtTime(0.001, now);
+  env.gain.linearRampToValueAtTime(Math.max(0.001, vol), now + 0.012);
+  env.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+  osc.connect(filter);
+  filter.connect(env);
+  env.connect(masterGain);
+  osc.onended = () => {
+    try {
+      osc.disconnect();
+      filter.disconnect();
+      env.disconnect();
+    } catch {}
+  };
+  osc.start(now);
+  osc.stop(now + dur + 0.02);
+}
+
+export function updateHorrorMusic(now, screen, gameStatus, chaseIntensity = 0, extra = {}) {
+  if (!audioCtx || isMuted || audioCtx.state !== 'running') return;
+  const t = audioCtx.currentTime;
+  const clampedChase = Math.max(0, Math.min(1, chaseIntensity || 0));
+  const blackout = !!extra.blackout;
+  const isRacing = screen === 'racing';
+
+  // Reset timers cleanly on screen change so music transitions immediately without silences
+  if (lastMusicScreen !== screen) {
+    lastMusicScreen = screen;
+    lastMusicTick = 0;
+    lastSwellTick = 0;
+    lastPulseTick = 0;
+    lastRaceBeatTick = 0;
+    lastDroneUpdate = 0;
+  }
+
+  // Throttle continuous drone/wind AudioParam scheduling to ~5.5 Hz (prevents 60Hz param queue glitches!)
+  if (now - lastDroneUpdate >= 180) {
+    lastDroneUpdate = now;
+    if (droneGain && droneFilter) {
+      if (isRacing) {
+        smoothParam(droneGain.gain, 0.008, t, 0.22);
+        smoothParam(droneFilter.frequency, 150, t, 0.22);
+      } else {
+        const breath = 0.5 + 0.5 * Math.sin(now * 0.00055);
+        const targetDroneVol =
+          screen === 'lobby'
+            ? 0.024 + breath * 0.008
+            : 0.028 + clampedChase * 0.062 + (blackout ? 0.02 : 0);
+        const targetCutoff =
+          screen === 'lobby'
+            ? 110 + breath * 50
+            : 95 + clampedChase * 320 + (blackout ? 45 : 0) + breath * 30;
+        smoothParam(droneGain.gain, targetDroneVol, t, 0.28);
+        smoothParam(droneFilter.frequency, targetCutoff, t, 0.28);
+        if (droneOsc2) {
+          const targetFifth = clampedChase > 0.45 || blackout ? 51.91 : 55.0;
+          smoothParam(droneOsc2.frequency, targetFifth, t, 0.6);
+        }
       }
-      if (Math.random() < 0.14) {
-        playTone(85 + Math.random() * 45, 0.5, 'sawtooth', 0.022);
+    }
+
+    if (windGain && windFilter) {
+      if (isRacing) {
+        smoothParam(windGain.gain, 0.002, t, 0.22);
+      } else {
+        const sweep = 210 + Math.sin(now * 0.00042) * 95 + clampedChase * 210;
+        const wVol = screen === 'lobby' ? 0.008 : 0.013 + (blackout ? 0.012 : 0) + clampedChase * 0.012;
+        smoothParam(windFilter.frequency, sweep, t, 0.32);
+        smoothParam(windGain.gain, wVol, t, 0.32);
       }
     }
   }
-  musicStep++;
+
+  // 0) RACING (CALVANICO GP): Driving lightweight dark-synthwave pulse so music never disappears!
+  if (isRacing) {
+    if (now - lastRaceBeatTick < 235) return;
+    lastRaceBeatTick = now;
+    const step = musicStep % RACE_BASS_PATTERN.length;
+    const bassHz = RACE_BASS_PATTERN[step];
+    const leadHz = RACE_LEAD_PATTERN[step];
+    playRaceSynthNote(bassHz, 0.19, step % 4 === 0 ? 0.048 : 0.034, 'sawtooth', 520);
+    if (leadHz > 0) {
+      playRaceSynthNote(leadHz, 0.21, 0.022, 'triangle', 1450);
+    }
+    musicStep++;
+    return;
+  }
+
+  // 1) LOBBY: Smooth dark-noir cinematic synth chord progression (sample-accurate scheduling, no setTimeout!)
+  if (screen === 'lobby') {
+    if (lastMusicTick !== 0 && now - lastMusicTick < 4200) return;
+    lastMusicTick = now;
+    const chord = LOBBY_CHORDS[musicStep % LOBBY_CHORDS.length];
+    chord.forEach((hz, idx) => {
+      const vol = idx === 0 ? 0.024 : 0.016;
+      playCinematicPadNote(hz, 1.15 + idx * 0.12, 1.65, 1.85, vol, 440 + idx * 75, (idx - 1) * 4, 0);
+    });
+    if (musicStep % 2 === 1) {
+      playCinematicPadNote(chord[chord.length - 1] * 1.5, 0.4, 0.45, 2.0, 0.01, 920, 3, 1.45);
+    }
+    musicStep++;
+    return;
+  }
+
+  // 2) IN-GAME HORROR: Dynamic highs & lows
+  if (screen === 'game' && gameStatus === 'playing') {
+    if (clampedChase > 0.26) {
+      const pulseMs = Math.max(210, 360 - clampedChase * 145);
+      if (now - lastPulseTick >= pulseMs) {
+        lastPulseTick = now;
+        const pattern = [73.42, 73.42, 77.78, 73.42, 69.3, 73.42, 82.41, 65.41];
+        const freq = pattern[musicStep % pattern.length];
+        const accent = musicStep % 4 === 0 ? 1.22 : 0.82;
+        playChasePulseBass(freq, 0.064 * clampedChase * accent, clampedChase);
+
+        if (musicStep % 8 === 0 && clampedChase > 0.5) {
+          playCinematicPadNote(233.08, 0.45, 0.4, 1.0, 0.02 * clampedChase, 1350, 12, 0);
+        }
+        musicStep++;
+      }
+      return;
+    }
+
+    const swellInterval = blackout ? 3900 : 5400;
+    if (lastSwellTick === 0 || now - lastSwellTick >= swellInterval) {
+      lastSwellTick = now;
+      const chord = HORROR_SWELL_CHORDS[musicStep % HORROR_SWELL_CHORDS.length];
+      const baseVol = blackout ? 0.018 : 0.013;
+      chord.forEach((hz, idx) => {
+        playCinematicPadNote(
+          hz,
+          1.45 + idx * 0.2,
+          1.25,
+          2.2,
+          baseVol * (idx === 0 ? 1.1 : 0.78),
+          blackout ? 650 : 480,
+          (Math.random() - 0.5) * 14,
+          0
+        );
+      });
+      if (Math.random() < (blackout ? 0.6 : 0.35)) {
+        playWaterphoneSwell(390 + Math.random() * 420, blackout ? 0.018 : 0.012, 1.15 + Math.random() * 1.1);
+      }
+      musicStep++;
+    }
+  }
 }
 
 export function playVentRattle() {
   ensureAudio();
-  // Metallic duct vibration telegraph before ceiling drop ambush
   for (let i = 0; i < 4; i++) {
     setTimeout(() => {
       playNoiseBurst(0.11, 2400 + i * 350, 0.32, 'bandpass');
@@ -436,7 +814,6 @@ export function playVentRattle() {
 
 export function playVentDropScream(entityId = 'neko') {
   ensureAudio();
-  // Loud grating slam + sudden terrifying "AHHH!" shriek
   playNoiseBurst(0.32, 1600, 0.72, 'lowpass');
   playTone(58, 0.36, 'triangle', 0.65);
   const f1 = entityId === 'diva' ? 520 : entityId === 'neko' ? 420 : entityId === 'votozero' ? 680 : 210;
@@ -455,4 +832,189 @@ export function playDamageStun() {
   setTimeout(() => playTone(510, 0.18, 'square', 0.24, 25), 85);
   setTimeout(() => playTone(320, 0.24, 'triangle', 0.22), 180);
 }
+
+export function playCameraSmash() {
+  ensureAudio();
+  // Heavy metallic punch + glass lens shatter + TV static hiss
+  playTone(54, 0.36, 'sawtooth', 0.66);
+  playNoiseBurst(0.28, 1800, 0.72, 'lowpass');
+  playNoiseBurst(0.44, 5800, 0.58, 'highpass');
+  setTimeout(() => {
+    playNoiseBurst(0.52, 4200, 0.4, 'bandpass');
+    playTone(1680, 0.11, 'sine', 0.16, 40);
+    playTone(2340, 0.1, 'sine', 0.14, -30);
+  }, 75);
+  setTimeout(() => {
+    playTone(92, 0.26, 'triangle', 0.38);
+    playNoiseBurst(0.32, 2600, 0.26, 'bandpass');
+  }, 210);
+}
+
+export function playDoorSlide(closing = true) {
+  ensureAudio();
+  playNoiseBurst(0.22, closing ? 1200 : 1700, 0.24, 'bandpass');
+  playTone(closing ? 135 : 185, 0.16, 'triangle', 0.22);
+  setTimeout(() => playTone(closing ? 88 : 225, 0.12, 'sawtooth', 0.16), 90);
+}
+
+export function playDoorBreach(broken = false) {
+  ensureAudio();
+  playTone(broken ? 42 : 58, broken ? 0.55 : 0.32, 'sawtooth', broken ? 0.76 : 0.58);
+  playNoiseBurst(broken ? 0.52 : 0.28, 1600, broken ? 0.78 : 0.6, 'lowpass');
+  playTone(340, 0.24, 'square', 0.32, -50);
+  if (broken) {
+    setTimeout(() => {
+      playNoiseBurst(0.42, 3400, 0.58, 'bandpass');
+      playTone(195, 0.42, 'sawtooth', 0.42, -90);
+      playTone(76, 0.45, 'triangle', 0.54);
+    }, 110);
+  }
+}
+
+export function playLockerBust() {
+  ensureAudio();
+  // Violent steel locker bang + door flying off hinges + eerie metallic screech
+  playTone(62, 0.44, 'sawtooth', 0.68);
+  playNoiseBurst(0.38, 2800, 0.72, 'bandpass');
+  playTone(540, 0.26, 'square', 0.34, 45);
+  setTimeout(() => {
+    playNoiseBurst(0.32, 4600, 0.48, 'highpass');
+    playTone(290, 0.36, 'sawtooth', 0.38, -36);
+  }, 85);
+}
+
+export function playCinematicSting() {
+  ensureAudio();
+  // Dramatic horror movie braam + dissonant string whip into dark reverb
+  playTone(46.25, 0.95, 'sawtooth', 0.52);
+  playCinematicPadNote(146.83, 0.04, 0.45, 1.35, 0.12, 1850, 12);
+  playCinematicPadNote(155.56, 0.05, 0.45, 1.35, 0.11, 2100, -14);
+  playCinematicPadNote(466.16, 0.08, 0.3, 1.1, 0.055, 2800, 22);
+}
+
+export function playEmoteWhoosh() {
+  ensureAudio();
+  playNoiseBurst(0.12, 2600, 0.16, 'bandpass');
+  playTone(440, 0.11, 'sine', 0.14);
+  setTimeout(() => playTone(660, 0.14, 'triangle', 0.14), 60);
+}
+
+// =========================================================
+// CALVANICO GP — VANTA R RACING PROCEDURAL AUDIO
+// =========================================================
+let raceEngineOsc = null;
+let raceEngineSub = null;
+let raceEngineGain = null;
+let lastRaceEngineUpdate = 0;
+
+export function updateRaceEngineAudio(speedRatio = 0, isDrifting = false, isBoosting = false) {
+  if (!audioCtx || isMuted || audioCtx.state !== 'running') {
+    stopRaceEngineAudio();
+    return;
+  }
+  const nowMs = performance.now();
+  if (raceEngineOsc && nowMs - lastRaceEngineUpdate < 75) return;
+  lastRaceEngineUpdate = nowMs;
+  try {
+    if (!raceEngineOsc) {
+      raceEngineOsc = audioCtx.createOscillator();
+      raceEngineSub = audioCtx.createOscillator();
+      const filter = audioCtx.createBiquadFilter();
+      raceEngineGain = audioCtx.createGain();
+      raceEngineOsc.type = 'sawtooth';
+      raceEngineSub.type = 'triangle';
+      filter.type = 'lowpass';
+      filter.frequency.value = 320;
+      raceEngineGain.gain.value = 0.032;
+      raceEngineOsc.connect(filter);
+      raceEngineSub.connect(filter);
+      filter.connect(raceEngineGain);
+      raceEngineGain.connect(masterGain || audioCtx.destination);
+      raceEngineOsc.start();
+      raceEngineSub.start();
+      raceEngineOsc._filter = filter;
+    }
+    const clamped = Math.max(0, Math.min(1.35, speedRatio));
+    const baseHz = 56 + clamped * 162 + (isBoosting ? 40 : 0);
+    const now = audioCtx.currentTime;
+    smoothParam(raceEngineOsc.frequency, baseHz, now, 0.06);
+    smoothParam(raceEngineSub.frequency, baseHz * 0.5, now, 0.06);
+    if (raceEngineOsc._filter) {
+      smoothParam(raceEngineOsc._filter.frequency, 220 + clamped * 640 + (isDrifting ? 300 : 0), now, 0.07);
+    }
+    smoothParam(raceEngineGain.gain, 0.026 + clamped * 0.04 + (isBoosting ? 0.02 : 0), now, 0.07);
+  } catch {}
+}
+
+export function stopRaceEngineAudio() {
+  try {
+    if (raceEngineOsc) {
+      raceEngineOsc.stop();
+      raceEngineOsc.disconnect();
+      raceEngineOsc = null;
+    }
+    if (raceEngineSub) {
+      raceEngineSub.stop();
+      raceEngineSub.disconnect();
+      raceEngineSub = null;
+    }
+    if (raceEngineGain) {
+      raceEngineGain.disconnect();
+      raceEngineGain = null;
+    }
+  } catch {}
+}
+
+export function playRaceCountdown(isGo = false) {
+  if (!audioCtx || isMuted) return;
+  if (isGo) {
+    playTone(880, 0.45, 'sawtooth', 0.22);
+    playTone(1318.5, 0.45, 'triangle', 0.18);
+  } else {
+    playTone(440, 0.16, 'square', 0.16);
+  }
+}
+
+export function playRaceBoost() {
+  if (!audioCtx || isMuted) return;
+  playNoiseBurst(0.32, 1600, 0.26, 'bandpass');
+  playTone(220, 0.28, 'sawtooth', 0.16, 420);
+  playTone(440, 0.34, 'triangle', 0.12, 340);
+}
+
+export function playManholeClang() {
+  if (!audioCtx || isMuted) return;
+  playNoiseBurst(0.18, 2200, 0.34, 'bandpass');
+  playTone(290, 0.32, 'square', 0.22, -90);
+  playTone(620, 0.26, 'triangle', 0.16, -120);
+}
+
+export function playItemPickup() {
+  if (!audioCtx || isMuted) return;
+  playTone(660, 0.09, 'sine', 0.16);
+  setTimeout(() => playTone(880, 0.09, 'sine', 0.16), 70);
+  setTimeout(() => playTone(1174, 0.15, 'triangle', 0.18), 140);
+}
+
+export function playLapFanfare(isFinal = false) {
+  if (!audioCtx || isMuted) return;
+  const notes = isFinal ? [523.25, 659.25, 783.99, 1046.5] : [440, 554.37, 659.25];
+  notes.forEach((n, idx) => {
+    setTimeout(() => playTone(n, 0.24, 'triangle', 0.16), idx * 95);
+  });
+}
+
+export function playAdminBroadcastChime() {
+  ensureAudio();
+  if (!audioCtx || isMuted) return;
+  const notes = [587.33, 880, 1174.66];
+  notes.forEach((freq, idx) => {
+    setTimeout(() => {
+      playTone(freq, 0.28, 'triangle', 0.2);
+      playTone(freq * 0.5, 0.26, 'sine', 0.12);
+    }, idx * 110);
+  });
+}
+
+
 

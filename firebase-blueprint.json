@@ -1,0 +1,283 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Owner-only compact player account profile storing display name, cosmetics, liveries, and cleared nights tied permanently to an immutable Firebase UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Immutable Firebase Auth UID of the account owner."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9 _\\-\\.]{2,16}$",
+          "description": "Mutable in-game display name that can be changed without losing friends."
+        },
+        "nickSlug": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_\\-]+$",
+          "description": "Normalized lowercase slug matching the user's document in /nicknames."
+        },
+        "skin": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Selected base character uniform ID."
+        },
+        "hat": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Selected hat cosmetic ID."
+        },
+        "glasses": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Selected glasses cosmetic ID."
+        },
+        "back": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Selected back accessory cosmetic ID."
+        },
+        "aura": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Selected 3D aura cosmetic ID."
+        },
+        "color": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Selected uniform color ID."
+        },
+        "liveryW1": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Livery ID for weapon slot 1."
+        },
+        "liveryW2": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Livery ID for weapon slot 2."
+        },
+        "liveryUtil": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Livery ID for utility slot."
+        },
+        "liveryItem": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Livery ID for item slot."
+        },
+        "activePresetIdx": {
+          "type": "integer",
+          "description": "Active arsenal preset index (0 to 2)."
+        },
+        "clearedNights": {
+          "type": "array",
+          "description": "Bounded list (max 5 integers 1..5) of completed nights."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "nickSlug",
+        "skin",
+        "hat",
+        "glasses",
+        "back",
+        "aura",
+        "color",
+        "liveryW1",
+        "liveryW2",
+        "liveryUtil",
+        "liveryItem",
+        "activePresetIdx",
+        "clearedNights",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Minimal non-PII public card allowing friends to resolve current display name and skin by immutable UID even after renames.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Immutable Firebase Auth UID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9 _\\-\\.]{2,16}$",
+          "description": "Current display name."
+        },
+        "nickSlug": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_\\-]+$",
+          "description": "Normalized lowercase nickname slug."
+        },
+        "skin": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Public uniform skin ID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-update timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "nickSlug", "skin", "createdAt", "updatedAt"]
+    },
+    "NicknameClaim": {
+      "title": "NicknameClaim",
+      "description": "Direct O(1) lookup document mapping a unique normalized nickname slug to an immutable account UID. Hard-deleted on rename to keep storage lean.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner UID holding this unique nickname."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9 _\\-]{2,16}$",
+          "description": "Original casing display name."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Deterministic UID-pair friendship or pending request (doc ID = minUid__maxUid). Hard-deleted on decline or removal so database never accumulates dead records.",
+      "type": "object",
+      "properties": {
+        "pairId": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Deterministic sorted UID pair key minUid__maxUid."
+        },
+        "users": {
+          "type": "array",
+          "description": "Exact 2-element sorted array [minUid, maxUid] of participant UIDs."
+        },
+        "requesterUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the player who initiated the friend request."
+        },
+        "receiverUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the player who must accept the friend request."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted"],
+          "description": "Friendship lifecycle status."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-update timestamp."
+        }
+      },
+      "required": ["pairId", "users", "requesterUid", "receiverUid", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only compact player profile document keyed by immutable Firebase UID."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Minimal non-PII public profile card keyed by immutable UID (direct get only, no list)."
+    },
+    "/nicknames/{nickSlug}": {
+      "schema": { "$ref": "#/entities/NicknameClaim" },
+      "description": "Unique nickname slug to immutable UID map for O(1) friend search and rename safety."
+    },
+    "/friendships/{pairId}": {
+      "schema": { "$ref": "#/entities/Friendship" },
+      "description": "UID-anchored mutual friendships and pending requests, hard-deleted on decline/remove."
+    }
+  }
+}

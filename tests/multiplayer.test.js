@@ -347,7 +347,9 @@ async function testMapAndAStar() {
       assert.ok(doorKeyIds.has(k.id), `Night ${n} key ${k.id} must unlock a real door`);
     }
     for (const d of Object.values(state.doors)) {
-      assert.ok(state.keys[d.keyId], `Night ${n} door ${d.id} requires missing key ${d.keyId}`);
+      if (d.keyId) {
+        assert.ok(state.keys[d.keyId], `Night ${n} door ${d.id} requires missing key ${d.keyId}`);
+      }
     }
     // Verify coffee [E] interactable works
     if (state.coffees.length > 0) {
@@ -908,6 +910,7 @@ async function testMultiplayerServer() {
     assert.ok(rej9.reason.includes('8'), '9th player must be rejected because max lobby size is 8');
     ninth.close();
     for (const c of extraClients) c.close();
+    await host.waitFor((m) => m.type === 'LOBBY_STATE' && m.members.length === 3);
 
     // 9. Graceful guest disconnect + Host LEAVE_ROOM randomly reassigns Host to remaining squad member
     guest2.close();
@@ -973,10 +976,686 @@ async function testSocialPersistence() {
   }
 }
 
+function httpJson(method, url, body = null, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(url);
+    const data = body ? Buffer.from(JSON.stringify(body), 'utf8') : null;
+    const req = http.request(
+      {
+        hostname: parsed.hostname,
+        port: parsed.port,
+        path: parsed.pathname + parsed.search,
+        method,
+        headers: {
+          ...(data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}),
+          ...headers,
+        },
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let json = null;
+          try {
+            json = JSON.parse(text);
+          } catch {}
+          resolve({ status: res.statusCode, json, text });
+        });
+      }
+    );
+    req.on('error', reject);
+    if (data) req.write(data);
+    req.end();
+  });
+}
+
+async function testAccountAuthAndRenamePersistence() {
+  const os = require('os');
+  const persistFile = path.join(os.tmpdir(), `calvanico_accounts_test_${Date.now()}.json`);
+  try {
+    let accAId = '';
+    let accBId = '';
+
+    const srv1 = createCalvanicoServer({ persistPath: persistFile });
+    await new Promise((res) => srv1.httpServer.listen(0, '127.0.0.1', res));
+    const port1 = srv1.httpServer.address().port;
+    const base1 = `http://127.0.0.1:${port1}`;
+
+    try {
+      // 1. Register two secure Username + Password accounts
+      const regA = await httpJson('POST', `${base1}/api/auth/register`, {
+        username: 'marco_99',
+        password: 'passwordSicura123',
+        displayName: 'MarcoOriginal',
+      });
+      assert.strictEqual(regA.status, 201, `Expected 201 on register, got ${regA.status}: ${regA.text}`);
+      assert.strictEqual(regA.json.ok, true);
+      assert.ok(regA.json.account.accountId.startsWith('ACC_'), 'Account ID must be immutable ACC_...');
+      assert.ok(regA.json.sessionToken, 'Register must return Bearer sessionToken');
+      accAId = regA.json.account.accountId;
+
+      // Duplicate username MUST be rejected with 409
+      const dupA = await httpJson('POST', `${base1}/api/auth/register`, {
+        username: 'MARCO_99',
+        password: 'otherPassword123',
+        displayName: 'Impostore',
+      });
+      assert.strictEqual(dupA.status, 409, 'Duplicate username must fail with 409');
+
+      const regB = await httpJson('POST', `${base1}/api/auth/register`, {
+        username: 'sara_pro',
+        password: 'altraPassword99',
+        displayName: 'SaraPro',
+      });
+      assert.strictEqual(regB.status, 201);
+      accBId = regB.json.account.accountId;
+
+      // Wrong password MUST fail with 401
+      const badLogin = await httpJson('POST', `${base1}/api/auth/login`, {
+        username: 'marco_99',
+        password: 'wrongPassword',
+      });
+      assert.strictEqual(badLogin.status, 401, 'Wrong password must return 401');
+
+      // Valid login returns fresh Bearer token
+      const loginA = await httpJson('POST', `${base1}/api/auth/login`, {
+        username: 'marco_99',
+        password: 'passwordSicura123',
+      });
+      assert.strictEqual(loginA.status, 200);
+      assert.strictEqual(loginA.json.account.accountId, accAId);
+      const tokenA = loginA.json.sessionToken;
+      const tokenB = regB.json.sessionToken;
+
+      // /api/auth/me requires valid Bearer token
+      const unauthMe = await httpJson('GET', `${base1}/api/auth/me`);
+      assert.strictEqual(unauthMe.status, 401, '/api/auth/me without Bearer token must return 401');
+      const authMe = await httpJson('GET', `${base1}/api/auth/me`, null, { Authorization: `Bearer ${tokenA}` });
+      assert.strictEqual(authMe.status, 200);
+      assert.strictEqual(authMe.json.account.name, 'MarcoOriginal');
+
+      // /api/auth/profile saves cosmetics/progress securely
+      const saveProf = await httpJson(
+        'POST',
+        `${base1}/api/auth/profile`,
+        { skin: 'swat', clearedNights: [1, 2] },
+        { Authorization: `Bearer ${tokenA}` }
+      );
+      assert.strictEqual(saveProf.status, 200);
+
+      // 2. Connect both authenticated accounts via WS (forging ACC_ without valid sessionToken MUST be rejected!)
+      const badWs = await connectClient(port1);
+      badWs.sendJson({ type: 'REGISTER', accountId: accAId, sessionToken: 'fake-token', name: 'MarcoOriginal' });
+      const authReqMsg = await badWs.waitFor((m) => m.type === 'AUTH_REQUIRED');
+      assert.ok(authReqMsg.reason, 'WS REGISTER with invalid ACC_ sessionToken must return AUTH_REQUIRED');
+      badWs.close();
+
+      const wsA = await connectClient(port1);
+      const wsB = await connectClient(port1);
+      wsA.sendJson({ type: 'REGISTER', accountId: accAId, sessionToken: tokenA, name: 'MarcoOriginal', skin: 'swat' });
+      const regMsgA = await wsA.waitFor((m) => m.type === 'REGISTERED');
+      assert.strictEqual(regMsgA.code, accAId, 'WS code must remain immutable accountId');
+      await wsA.waitFor((m) => m.type === 'SOCIAL_SYNC');
+
+      wsB.sendJson({ type: 'REGISTER', accountId: accBId, sessionToken: tokenB, name: 'SaraPro', skin: 'tech' });
+      const regMsgB = await wsB.waitFor((m) => m.type === 'REGISTERED');
+      assert.strictEqual(regMsgB.code, accBId);
+      await wsB.waitFor((m) => m.type === 'SOCIAL_SYNC');
+
+      // Become mutual friends by display name
+      wsA.sendJson({ type: 'FRIEND_REQUEST', toName: 'SaraPro' });
+      const reqToB = await wsB.waitFor((m) => m.type === 'FRIEND_REQUEST');
+      assert.strictEqual(reqToB.fromCode, accAId);
+      wsB.sendJson({ type: 'FRIEND_ACCEPT', fromCode: accAId });
+      await wsA.waitFor((m) => m.type === 'SOCIAL_SYNC' && m.friends.some((f) => f.code === accBId));
+      await wsB.waitFor((m) => m.type === 'SOCIAL_SYNC' && m.friends.some((f) => f.code === accAId));
+
+      // 3. Account A changes display name -> immutable code MUST stay unchanged & Account B MUST keep friendship with NEW name!
+      wsA.sendJson({ type: 'RENAME_NICK', name: 'SuperMarco' });
+      const renA = await wsA.waitFor((m) => m.type === 'NICK_RENAMED');
+      assert.strictEqual(renA.code, accAId, 'Rename must NOT change immutable accountId');
+      assert.strictEqual(renA.name, 'SuperMarco');
+      const syncBAfterRename = await wsB.waitFor(
+        (m) => m.type === 'SOCIAL_SYNC' && m.friends.some((f) => f.code === accAId && f.name === 'SuperMarco')
+      );
+      assert.ok(syncBAfterRename, 'Friend must immediately see updated display name without losing friendship!');
+
+      // 4. Live invite & join room after rename works seamlessly
+      wsA.sendJson({ type: 'INVITE', toCode: accBId });
+      const invB = await wsB.waitFor((m) => m.type === 'INVITE');
+      assert.strictEqual(invB.fromName, 'SuperMarco');
+      assert.strictEqual(invB.roomId, accAId);
+      wsB.sendJson({ type: 'JOIN_ROOM', roomId: invB.roomId });
+      const joinedB = await wsB.waitFor((m) => m.type === 'JOINED_ROOM');
+      assert.strictEqual(joinedB.roomId, accAId);
+      assert.strictEqual(joinedB.hostName, 'SuperMarco');
+
+      // 5. Case-sensitive Firebase Cloud UIDs + SYNC_CLOUD_FRIENDS stay case-exact & support invites + rename!
+      const fb1 = await connectClient(port1);
+      const fb2 = await connectClient(port1);
+      const uid1 = 'FbUid_AbC123xYz99';
+      const uid2 = 'FbUid_DeF456uVw88';
+      fb1.sendJson({
+        type: 'REGISTER',
+        accountId: uid1,
+        name: 'CloudOne',
+        cloudFriends: [{ code: uid2, name: 'CloudTwo' }],
+      });
+      const fbReg1 = await fb1.waitFor((m) => m.type === 'REGISTERED');
+      assert.strictEqual(fbReg1.code, uid1, 'Case-sensitive Firebase UID must never be uppercased');
+      fb2.sendJson({
+        type: 'REGISTER',
+        accountId: uid2,
+        name: 'CloudTwo',
+        cloudFriends: [{ code: uid1, name: 'CloudOne' }],
+      });
+      const fbReg2 = await fb2.waitFor((m) => m.type === 'REGISTERED');
+      assert.strictEqual(fbReg2.code, uid2);
+
+      // Cloud friend can immediately invite over WS without extra friend request
+      fb1.sendJson({ type: 'INVITE', toCode: uid2 });
+      const fbInv = await fb2.waitFor((m) => m.type === 'INVITE');
+      assert.strictEqual(fbInv.fromCode, uid1);
+      assert.strictEqual(fbInv.roomId, uid1);
+
+      wsA.close();
+      wsB.close();
+      fb1.close();
+      fb2.close();
+    } finally {
+      await srv1.close();
+    }
+
+    // 6. Restart server -> login with password still works, renamed name & friends STILL exist!
+    const srv2 = createCalvanicoServer({ persistPath: persistFile });
+    await new Promise((res) => srv2.httpServer.listen(0, '127.0.0.1', res));
+    const port2 = srv2.httpServer.address().port;
+    const base2 = `http://127.0.0.1:${port2}`;
+    try {
+      const loginAgain = await httpJson('POST', `${base2}/api/auth/login`, {
+        username: 'marco_99',
+        password: 'passwordSicura123',
+      });
+      assert.strictEqual(loginAgain.status, 200);
+      assert.strictEqual(loginAgain.json.account.accountId, accAId);
+      assert.strictEqual(loginAgain.json.account.name, 'SuperMarco', 'Renamed display name must persist across restarts');
+      assert.strictEqual(loginAgain.json.account.profileData.skin, 'swat', 'Saved skin must persist across restarts');
+
+      const wsA2 = await connectClient(port2);
+      wsA2.sendJson({
+        type: 'REGISTER',
+        accountId: accAId,
+        sessionToken: loginAgain.json.sessionToken,
+        name: 'SuperMarco',
+      });
+      await wsA2.waitFor((m) => m.type === 'REGISTERED');
+      const syncAfterRestart = await wsA2.waitFor((m) => m.type === 'SOCIAL_SYNC');
+      assert.ok(
+        syncAfterRestart.friends.some((f) => f.code === accBId && f.name === 'SaraPro'),
+        'Account friendship must survive rename AND server restart'
+      );
+      wsA2.close();
+    } finally {
+      await srv2.close();
+    }
+    console.log('✓ Secure Username/Password auth, immutable-account rename persistence & case-sensitive Firebase UID sync tests passed');
+  } finally {
+    try { fs.unlinkSync(persistFile); } catch {}
+  }
+}
+
+async function testPerAccountFoldersAndNewGameplay() {
+  const os = require('os');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'calvanico_folders_test_'));
+  const persistFile = path.join(tmpDir, 'social_store.json');
+  const accountsRoot = path.join(tmpDir, 'accounts');
+
+  const cfgUrl = pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'config.js')).href;
+  const aiUrl = pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'ai.js')).href;
+  const gsUrl = pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'game_state.js')).href;
+  const cfg = await import(cfgUrl);
+  const ai = await import(aiUrl);
+  const gs = await import(gsUrl);
+
+  // 1. Verify Security Corridor Doors, starting selfRevives=0, CCTV state array & 8 Lobby Emotes
+  cfg.setActiveNightMap(3);
+  const st = gs.createInitialGameState(
+    [{ code: 'SOLO1', name: 'SoloPlayer', skin: 'guard' }],
+    { night: 3, difficulty: 'normal', friendlyFire: true, activeEntities: ['gaudieri', 'votozero'] }
+  );
+  assert.strictEqual(st.players.SOLO1.selfRevives, 0, 'Players must start with 0 self-revives unless collecting a medkit/adrenaline');
+  assert.ok(Array.isArray(st.cctv) && st.cctv.length === cfg.CCTV_CAMERAS.length, 'Initial state must include CCTV camera state array');
+  assert.ok(st.doors.sec_0 && st.doors.sec_0.closable, 'Map must spawn closable security corridor doors');
+  assert.ok(cfg.LOBBY_EMOTES.length >= 8 && cfg.LOBBY_EMOTES.some((e) => e.id === 'gaudieri_panic'), 'Must define >=8 lobby emotes including Appena Vedo Gaudieri');
+
+  // Verify CCTV 2nd lure forces ALL animatronics to rush camera & destroy it on arrival
+  const e1 = ai.createEntityState('gaudieri');
+  const e2 = ai.createEntityState('votozero');
+  const cam0 = cfg.CCTV_CAMERAS[0];
+  const rushRes = ai.applySoundLure([e1, e2], cam0.x, cam0.z, 120, 18.0, st.doors, null, { forceAll: true, destroyCamIdx: 0 });
+  assert.strictEqual(rushRes.luredIds.length, 2, '2nd CCTV lure with forceAll must summon ALL animatronics');
+  assert.strictEqual(e1.lureTarget.destroyCamIdx, 0, 'Entity lureTarget must be flagged to smash target camera 0');
+  e1.x = e1.lureTarget.x;
+  e1.z = e1.lureTarget.z;
+  let smashedCam = -1;
+  ai.stepEntitiesAI({
+    entities: [e1],
+    players: {},
+    doors: st.doors,
+    dt: 0.05,
+    onCameraSmash: ({ camIdx }) => { smashedCam = camIdx; },
+  });
+  assert.strictEqual(smashedCam, 0, 'First animatronic arriving at 2nd-lure camera must punch and destroy it');
+
+  // Verify closed security door blocks walking & breaks permanently on 3rd breach
+  const secDoor = st.doors.sec_0;
+  secDoor.open = false;
+  secDoor.breachCount = 0;
+  secDoor.broken = false;
+  const walkFlags = gs.buildDoorWalkFlags(st.doors);
+  assert.strictEqual(cfg.isWalkableTile(secDoor.col, secDoor.row, walkFlags, false), false, 'Closed security door must block walkability');
+
+  const breacher = ai.createEntityState('gaudieri');
+  let lastBreach = null;
+  for (let b = 1; b <= 3; b++) {
+    secDoor.open = false;
+    breacher.x = secDoor.x;
+    breacher.z = secDoor.z;
+    breacher.doorBreachCd = 0;
+    for (let tick = 0; tick < 20 && !secDoor.open; tick++) {
+      ai.stepEntitiesAI({
+        entities: [breacher],
+        players: {},
+        doors: st.doors,
+        dt: 0.08,
+        onDoorBreach: (info) => { lastBreach = info; },
+      });
+    }
+    assert.strictEqual(secDoor.breachCount, b, `Door breachCount must be ${b} after breach #${b}`);
+  }
+  assert.strictEqual(secDoor.broken, true, 'Door must break permanently after 3rd breach');
+  assert.strictEqual(lastBreach?.broken, true, 'onDoorBreach must emit broken=true on 3rd breach');
+
+  // 2. Verify Per-Account Isolated Server Folders + Full Profile Persistence + Racing & Horror Event Relays
+  try {
+    let accAId = '';
+    let accBId = '';
+    const srv1 = createCalvanicoServer({ persistPath: persistFile });
+    await new Promise((res) => srv1.httpServer.listen(0, '127.0.0.1', res));
+    const port1 = srv1.httpServer.address().port;
+    const base1 = `http://127.0.0.1:${port1}`;
+
+    try {
+      const regA = await httpJson('POST', `${base1}/api/auth/register`, {
+        username: 'pilota_alfa',
+        password: 'passwordAlfa123',
+        displayName: 'PilotaAlfa',
+      });
+      const regB = await httpJson('POST', `${base1}/api/auth/register`, {
+        username: 'pilota_beta',
+        password: 'passwordBeta123',
+        displayName: 'PilotaBeta',
+      });
+      assert.strictEqual(regA.status, 201);
+      assert.strictEqual(regB.status, 201);
+      accAId = regA.json.account.accountId;
+      accBId = regB.json.account.accountId;
+
+      const wsA = await connectClient(port1);
+      const wsB = await connectClient(port1);
+      wsA.sendJson({ type: 'REGISTER', accountId: accAId, sessionToken: regA.json.sessionToken, name: 'PilotaAlfa' });
+      await wsA.waitFor((m) => m.type === 'REGISTERED');
+      wsB.sendJson({ type: 'REGISTER', accountId: accBId, sessionToken: regB.json.sessionToken, name: 'PilotaBeta' });
+      await wsB.waitFor((m) => m.type === 'REGISTERED');
+
+      // Save full profile data for Account A & distinct data for Account B via SAVE_ACCOUNT_PROFILE
+      wsA.sendJson({
+        type: 'SAVE_ACCOUNT_PROFILE',
+        profileData: {
+          skin: 'swat',
+          custom: { hat: 'crown', glasses: 'visor', back: 'cape', aura: 'fire', color: 'gold' },
+          liveries: { weapon1: 'gold_luxury', weapon2: 'neon_cyber', utility: 'crimson_fury', item: 'default' },
+          activePresetIdx: 2,
+          arsenalPresets: [
+            { name: 'Assalto', loadout: { weapons: ['shotgun', 'smg'], utility: 'flashbang', item: 'adrenaline' } },
+            { name: 'Stealth', loadout: { weapons: ['bow', 'dagger'], utility: 'decoy', item: 'energy_drink' } },
+            { name: 'BossKiller', loadout: { weapons: ['rpg', 'auto_shotgun'], utility: 'emp', item: 'medkit_bag' } },
+          ],
+          clearedNights: [1, 2, 3],
+          groupCleared: { 'ACC_TEAM': [1, 2] },
+          carConfig: { paint: 'ember', wheel: 'turbine', interior: 'alcantara', power: 'hyper_hybrid', aero: 'time_attack' },
+        },
+      });
+      await wsA.waitFor((m) => m.type === 'ACCOUNT_PROFILE_SAVED');
+
+      wsB.sendJson({
+        type: 'SAVE_ACCOUNT_PROFILE',
+        profileData: {
+          skin: 'medic',
+          clearedNights: [1],
+          carConfig: { paint: 'bone', wheel: 'mesh', interior: 'leather', power: 'v8_track', aero: 'gt_wing' },
+        },
+      });
+      await wsB.waitFor((m) => m.type === 'ACCOUNT_PROFILE_SAVED');
+
+      // Verify separate isolated folders exist on disk under accounts/<accountId>/profile.json
+      const folderA = path.join(accountsRoot, accAId, 'profile.json');
+      const folderB = path.join(accountsRoot, accBId, 'profile.json');
+      assert.ok(fs.existsSync(folderA), 'Account A must have its own isolated server folder profile.json');
+      assert.ok(fs.existsSync(folderB), 'Account B must have its own isolated server folder profile.json');
+      const savedA = JSON.parse(fs.readFileSync(folderA, 'utf8'));
+      const savedB = JSON.parse(fs.readFileSync(folderB, 'utf8'));
+      assert.strictEqual(savedA.profileData.activePresetIdx, 2);
+      assert.strictEqual(savedA.profileData.carConfig.paint, 'ember');
+      assert.strictEqual(savedB.profileData.carConfig.paint, 'bone');
+
+      // Verify Calvanico GP mode settings, UPDATE_CAR_CONFIG, and racing/horror relays
+      wsB.sendJson({ type: 'JOIN_ROOM', roomId: accAId });
+      await wsB.waitFor((m) => m.type === 'JOINED_ROOM');
+      wsA.sendJson({ type: 'SET_SETTINGS', mode: 'racing', raceTrack: 'vanta_autodromo', raceLaps: 4 });
+      const raceLobby = await wsB.waitFor((m) => m.type === 'LOBBY_STATE' && m.settings.mode === 'racing');
+      assert.strictEqual(raceLobby.settings.raceTrack, 'vanta_autodromo');
+      assert.strictEqual(raceLobby.settings.raceLaps, 4);
+
+      wsB.sendJson({ type: 'TOGGLE_READY', ready: true });
+      await wsA.waitFor((m) => m.type === 'LOBBY_STATE' && m.members.find((x) => x.code === accBId)?.ready);
+      wsA.sendJson({ type: 'START_GAME', initState: { mode: 'racing', trackId: 'vanta_autodromo', laps: 4, racers: [] } });
+      await wsB.waitFor((m) => m.type === 'START_GAME');
+
+      wsA.sendJson({ type: 'RACE_TICK', racers: [{ id: accAId, x: 10, z: 20 }] });
+      const rt = await wsB.waitFor((m) => m.type === 'RACE_TICK');
+      assert.strictEqual(rt.racers[0].id, accAId);
+
+      wsA.sendJson({ type: 'CCTV_CAM_EVENT', phase: 'smashed', camIdx: 0, entityName: 'Prof. Gaudieri' });
+      const camEv = await wsB.waitFor((m) => m.type === 'CCTV_CAM_EVENT');
+      assert.strictEqual(camEv.phase, 'smashed');
+
+      wsA.sendJson({ type: 'DOOR_BREACH_EVENT', doorId: 'sec_0', breachCount: 3, broken: true });
+      const dbEv = await wsB.waitFor((m) => m.type === 'DOOR_BREACH_EVENT');
+      assert.strictEqual(dbEv.broken, true);
+
+      wsA.close();
+      wsB.close();
+    } finally {
+      await srv1.close();
+    }
+
+    // 3. Restart server -> verify Account A's isolated folder restores presets, liveries, nights & VANTA R config!
+    const srv2 = createCalvanicoServer({ persistPath: persistFile });
+    await new Promise((res) => srv2.httpServer.listen(0, '127.0.0.1', res));
+    const port2 = srv2.httpServer.address().port;
+    const base2 = `http://127.0.0.1:${port2}`;
+    try {
+      const loginA2 = await httpJson('POST', `${base2}/api/auth/login`, {
+        username: 'pilota_alfa',
+        password: 'passwordAlfa123',
+      });
+      assert.strictEqual(loginA2.status, 200);
+      const pd = loginA2.json.account.profileData;
+      assert.strictEqual(pd.skin, 'swat');
+      assert.strictEqual(pd.activePresetIdx, 2);
+      assert.strictEqual(pd.arsenalPresets[2].name, 'BossKiller');
+      assert.strictEqual(pd.liveries.weapon1, 'gold_luxury');
+      assert.deepStrictEqual(pd.clearedNights, [1, 2, 3]);
+      assert.strictEqual(pd.carConfig.paint, 'ember');
+
+      const wsA2 = await connectClient(port2);
+      wsA2.sendJson({ type: 'REGISTER', accountId: accAId, sessionToken: loginA2.json.sessionToken, name: 'PilotaAlfa' });
+      const reg2 = await wsA2.waitFor((m) => m.type === 'REGISTERED');
+      assert.strictEqual(reg2.profileData.carConfig.paint, 'ember', 'REGISTERED must hydrate carConfig from isolated account folder');
+      assert.strictEqual(reg2.profileData.liveries.weapon1, 'gold_luxury', 'REGISTERED must hydrate liveries from isolated account folder');
+      wsA2.close();
+    } finally {
+      await srv2.close();
+    }
+
+    console.log('✓ Per-account isolated server folders, full persistence across restart, CCTV smash, 3-breach doors & Calvanico GP relay tests passed');
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
+async function testRacingUpgradeAndVerifiedAdmin() {
+  const os = require('os');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'calv_admin_gp_'));
+  const persistFile = path.join(tmpDir, 'social_db.json');
+  const accountsRoot = path.join(tmpDir, 'accounts');
+
+  // Verify config exports: 10 emotes, 5 progressive tracks with branches, 4 racing difficulties
+  const cfgMod = await import(pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'config.js')).href);
+  assert.strictEqual(cfgMod.LOBBY_EMOTES.length, 10, 'Must have 10 clean lobby emotes');
+  assert.ok(cfgMod.LOBBY_EMOTES.every((e) => e.name && e.short && e.desc), 'All lobby emotes must have name, short, and desc');
+  assert.strictEqual(cfgMod.RACE_TRACKS.length, 5, 'Must have 5 progressive Calvanico GP tracks');
+  assert.ok(cfgMod.RACE_TRACKS.every((t) => Array.isArray(t.branches) && t.branches.length >= 1), 'Each GP track must include split alternate road branches');
+  assert.ok(cfgMod.RACE_DIFFICULTIES.easy && cfgMod.RACE_DIFFICULTIES.nightmare, 'Must export racing difficulty presets');
+
+  // Verify 6 balanced engines & 6 balanced wheels with real trade-offs (no single maxed-out option) and zero prices
+  assert.strictEqual(cfgMod.VANTA_POWER_TIERS.length, 6, 'Must have 6 balanced engines');
+  assert.strictEqual(cfgMod.VANTA_WHEELS.length, 6, 'Must have 6 balanced wheel types');
+  const v12Stats = cfgMod.computeCarStats({ paint: 'crimson', wheel: 'split_y', interior: 'carbon', power: 'v12_topspeed', aero: 'street' });
+  const evStats = cfgMod.computeCarStats({ paint: 'crimson', wheel: 'turbine', interior: 'carbon', power: 'electric_torque', aero: 'gt_wing' });
+  const meshStats = cfgMod.computeCarStats({ paint: 'crimson', wheel: 'mesh', interior: 'carbon', power: 'v8_track', aero: 'time_attack' });
+  assert.strictEqual(v12Stats.totalPrice, 0, 'Garage prices must be removed (totalPrice === 0)');
+  assert.strictEqual(evStats.totalPrice, 0, 'Garage prices must be removed for all builds');
+  assert.ok(v12Stats.speedMult > evStats.speedMult, 'V12 must beat EV on top speed');
+  assert.ok(evStats.accelMult > v12Stats.accelMult, 'EV must beat V12 on acceleration (real trade-off)');
+  assert.ok(meshStats.gripMult > evStats.gripMult, 'Mesh slick + Time Attack must beat Turbine on grip');
+  assert.ok(evStats.accelMult > meshStats.accelMult, 'Turbine + EV must beat heavy grip setup on acceleration');
+
+  // Verify buildRaceInitState supports 0 bots and friendlyFire toggle
+  const zeroBotInit = cfgMod.buildRaceInitState({
+    members: [{ code: 'P1', name: 'Pilota1', carConfig: { paint: 'crimson', wheel: 'rally_deep', interior: 'carbon', power: 'rotary_drift', aero: 'gt_wing' } }],
+    settings: {
+      raceTrack: 'amalfi_coast',
+      raceLaps: 3,
+      raceDifficulty: 'hard',
+      raceActiveEntities: [],
+      friendlyFire: false,
+    },
+  });
+  assert.strictEqual(zeroBotInit.trackId, 'amalfi_coast');
+  assert.strictEqual(zeroBotInit.racers.length, 1, '0-bot race must spawn ONLY human racers');
+  assert.strictEqual(zeroBotInit.racers[0].carConfig.power, 'rotary_drift');
+  assert.strictEqual(zeroBotInit.racers[0].carConfig.wheel, 'rally_deep');
+  assert.strictEqual(zeroBotInit.activeRaceEntities.length, 0, '0-bot race must have 0 active animatronics');
+  assert.strictEqual(zeroBotInit.friendlyFire, false, 'Ghost mode friendlyFire=false must propagate to race init');
+
+  // Deterministic verifier simulating cryptographic Firebase ID token validation
+  const mockVerifyFirebaseIdToken = async (tok) => {
+    if (tok === 'VALID_ADMIN_TOKEN_RICCARDO_1234567890') {
+      return { uid: 'FB_RICCARDO_ADMIN', email: 'riccardonicchi27@gmail.com', email_verified: true };
+    }
+    if (tok === 'UNVERIFIED_ADMIN_TOKEN_1234567890') {
+      return { uid: 'FB_UNVERIFIED', email: 'riccardonicchi27@gmail.com', email_verified: false };
+    }
+    if (tok === 'OTHER_USER_TOKEN_1234567890') {
+      return { uid: 'FB_OTHER_USER', email: 'someoneelse@gmail.com', email_verified: true };
+    }
+    return null;
+  };
+
+  try {
+    const srv = createCalvanicoServer({
+      persistPath: persistFile,
+      verifyFirebaseIdToken: mockVerifyFirebaseIdToken,
+    });
+    await new Promise((res) => srv.httpServer.listen(0, '127.0.0.1', res));
+    const port = srv.httpServer.address().port;
+    const base = `http://127.0.0.1:${port}`;
+
+    try {
+      // 1. Register a regular local account (victim to be inspected, edited, then deleted by verified admin)
+      const regTarget = await httpJson('POST', `${base}/api/auth/register`, {
+        username: 'utente_normale',
+        password: 'passwordTest123',
+        displayName: 'UtenteNormale',
+      });
+      assert.strictEqual(regTarget.status, 201);
+      const targetUid = regTarget.json.account.accountId;
+
+      const wsNormal = await connectClient(port);
+      wsNormal.sendJson({
+        type: 'REGISTER',
+        accountId: targetUid,
+        sessionToken: regTarget.json.sessionToken,
+        name: 'UtenteNormale',
+        isAdmin: true, // Spoofed client flag — MUST be ignored!
+      });
+      const regNormal = await wsNormal.waitFor((m) => m.type === 'REGISTERED');
+      assert.strictEqual(regNormal.isAdmin, false, 'Regular user must NEVER get admin even if spoofing isAdmin=true');
+
+      // 2. Test Racing GP settings with all 5 tracks, raceDifficulty, 0 bots, and friendlyFire=false
+      wsNormal.sendJson({
+        type: 'SET_SETTINGS',
+        mode: 'racing',
+        raceTrack: 'calvanico_nightmare_gp',
+        raceDifficulty: 'nightmare',
+        raceActiveEntities: [],
+        friendlyFire: false,
+      });
+      const gpLobby = await wsNormal.waitFor(
+        (m) => m.type === 'LOBBY_STATE' && m.settings.raceTrack === 'calvanico_nightmare_gp'
+      );
+      assert.strictEqual(gpLobby.settings.raceDifficulty, 'nightmare');
+      assert.deepStrictEqual(gpLobby.settings.raceActiveEntities, [], 'Server must accept 0 racing bots ([])');
+      assert.strictEqual(gpLobby.settings.friendlyFire, false);
+
+      // 2b. Verify ALL 5 real bots (including votozero & neko) are accepted by server SET_SETTINGS
+      const all5Bots = ['gaudieri', 'votozero', 'ziobenni', 'neko', 'diva'];
+      wsNormal.sendJson({
+        type: 'SET_SETTINGS',
+        raceActiveEntities: all5Bots,
+      });
+      const gpLobbyAll5 = await wsNormal.waitFor(
+        (m) => m.type === 'LOBBY_STATE' && m.settings.raceActiveEntities.length === 5
+      );
+      assert.deepStrictEqual(gpLobbyAll5.settings.raceActiveEntities, all5Bots, 'Server must accept all 5 GP bots including votozero & neko');
+
+      // 2c. Verify enlarged tracks, new racing items (max-2 pool), and nerfed infinite melee weapons
+      const cfgUrl2 = pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'config.js')).href;
+      const cfg2 = await import(cfgUrl2);
+      assert.strictEqual(cfg2.RACE_TRACKS.length, 5, 'Must define 5 GP tracks');
+      for (const tr of cfg2.RACE_TRACKS) {
+        assert.ok(tr.roadWidth >= 24, `Track ${tr.id} roadWidth must be >= 24m, got ${tr.roadWidth}`);
+      }
+      assert.ok(cfg2.RACE_ITEMS.oil_slick && cfg2.RACE_ITEMS.shock_wave && cfg2.RACE_ITEMS.nitro_refill, 'New GP items must exist');
+      assert.strictEqual(cfg2.RACE_ITEMS.triple_manhole, undefined, 'triple_manhole must be removed for 2-slot balance');
+      assert.ok(cfg2.WEAPONS.bat.damage <= 40 && cfg2.WEAPONS.dagger.damage <= 28, 'Infinite melee weapons must be rebalanced');
+
+      // 3. Regular user attempting admin commands MUST get ADMIN_ERROR
+      wsNormal.sendJson({ type: 'ADMIN_LIST_ACCOUNTS' });
+      const errList = await wsNormal.waitFor((m) => m.type === 'ADMIN_ERROR');
+      assert.ok(errList.reason.toLowerCase().includes('negato'));
+
+      wsNormal.sendJson({ type: 'ADMIN_BROADCAST', text: 'Hack attempt' });
+      await wsNormal.waitFor((m) => m.type === 'ADMIN_ERROR');
+
+      // 4. Unverified admin email & other Google email MUST NOT get admin
+      const wsUnverified = await connectClient(port);
+      wsUnverified.sendJson({
+        type: 'REGISTER',
+        accountId: 'FB_UNVERIFIED',
+        firebaseIdToken: 'UNVERIFIED_ADMIN_TOKEN_1234567890',
+        name: 'FakeAdmin',
+      });
+      const regUnv = await wsUnverified.waitFor((m) => m.type === 'REGISTERED');
+      assert.strictEqual(regUnv.isAdmin, false, 'Unverified email token must NEVER receive admin privileges');
+
+      const wsOther = await connectClient(port);
+      wsOther.sendJson({
+        type: 'REGISTER',
+        accountId: 'FB_OTHER_USER',
+        firebaseIdToken: 'OTHER_USER_TOKEN_1234567890',
+        name: 'OtherGoogle',
+      });
+      const regOther = await wsOther.waitFor((m) => m.type === 'REGISTERED');
+      assert.strictEqual(regOther.isAdmin, false, 'Different Google email must NEVER receive admin privileges');
+
+      // 5. Verified Admin (riccardonicchi27@gmail.com) connects with valid signed token
+      const wsAdmin = await connectClient(port);
+      wsAdmin.sendJson({
+        type: 'REGISTER',
+        accountId: 'FB_RICCARDO_ADMIN',
+        firebaseIdToken: 'VALID_ADMIN_TOKEN_RICCARDO_1234567890',
+        name: 'RiccardoAdmin',
+      });
+      const regAdmin = await wsAdmin.waitFor((m) => m.type === 'REGISTERED');
+      assert.strictEqual(regAdmin.isAdmin, true, 'Verified riccardonicchi27@gmail.com must receive isAdmin=true');
+
+      // Admin automatically sees ALL online/registered players in SOCIAL_SYNC friends!
+      const adminSocial = await wsAdmin.waitFor((m) => m.type === 'SOCIAL_SYNC');
+      assert.ok(
+        adminSocial.friends.some((f) => f.code === targetUid && f.online === true),
+        'Admin must automatically be friends with and see every online player'
+      );
+
+      // Admin can invite anyone without prior friend request
+      wsAdmin.sendJson({ type: 'INVITE', toCode: targetUid });
+      const invReceived = await wsNormal.waitFor((m) => m.type === 'INVITE');
+      assert.strictEqual(invReceived.fromCode, 'FB_RICCARDO_ADMIN');
+
+      // Admin global broadcast reaches EVERY online socket!
+      wsAdmin.sendJson({ type: 'ADMIN_BROADCAST', text: 'Torneo Calvanico GP tra 2 minuti!' });
+      const bAdmin = await wsAdmin.waitFor((m) => m.type === 'ADMIN_BROADCAST');
+      const bNormal = await wsNormal.waitFor((m) => m.type === 'ADMIN_BROADCAST');
+      const bOther = await wsOther.waitFor((m) => m.type === 'ADMIN_BROADCAST');
+      assert.strictEqual(bAdmin.text, 'Torneo Calvanico GP tra 2 minuti!');
+      assert.strictEqual(bNormal.text, 'Torneo Calvanico GP tra 2 minuti!');
+      assert.strictEqual(bOther.text, 'Torneo Calvanico GP tra 2 minuti!');
+
+      // Admin lists & edits target account profile live
+      wsAdmin.sendJson({ type: 'ADMIN_LIST_ACCOUNTS' });
+      const accList = await wsAdmin.waitFor((m) => m.type === 'ADMIN_ACCOUNTS_LIST');
+      assert.ok(accList.accounts.some((a) => a.code === targetUid), 'Admin list must include registered accounts');
+
+      wsAdmin.sendJson({
+        type: 'ADMIN_UPDATE_ACCOUNT',
+        targetCode: targetUid,
+        name: 'UtenteModificato',
+        skin: 'swat',
+        clearedNights: [1, 2, 3, 4],
+      });
+      const updAck = await wsAdmin.waitFor((m) => m.type === 'ADMIN_ACCOUNT_UPDATED');
+      assert.strictEqual(updAck.name, 'UtenteModificato');
+      const liveMod = await wsNormal.waitFor((m) => m.type === 'ADMIN_PROFILE_MODIFIED');
+      assert.strictEqual(liveMod.name, 'UtenteModificato');
+      assert.deepStrictEqual(liveMod.profileData.clearedNights, [1, 2, 3, 4]);
+
+      // Admin cannot delete own admin account
+      wsAdmin.sendJson({ type: 'ADMIN_DELETE_ACCOUNT', targetCode: 'FB_RICCARDO_ADMIN' });
+      await wsAdmin.waitFor((m) => m.type === 'ADMIN_ERROR');
+
+      // Admin deletes target account -> isolated folder deleted & online client disconnected!
+      const targetFolder = path.join(accountsRoot, targetUid);
+      assert.ok(fs.existsSync(targetFolder), 'Target account folder must exist before admin delete');
+      wsAdmin.sendJson({ type: 'ADMIN_DELETE_ACCOUNT', targetCode: targetUid });
+      const delNotice = await wsNormal.waitFor((m) => m.type === 'ACCOUNT_DELETED_BY_ADMIN');
+      assert.ok(delNotice.reason);
+      const delAck = await wsAdmin.waitFor((m) => m.type === 'ADMIN_ACCOUNT_DELETED');
+      assert.strictEqual(delAck.code, targetUid);
+      assert.strictEqual(fs.existsSync(targetFolder), false, 'Admin delete must remove target isolated account folder');
+
+      wsAdmin.close();
+      wsOther.close();
+      wsUnverified.close();
+      wsNormal.close();
+    } finally {
+      await srv.close();
+    }
+    console.log('✓ Calvanico GP 5 tracks / 0-bot / friendly-fire & Verified Admin (auth, auto-friends, CRUD, broadcast, rejection) tests passed');
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
 (async () => {
   await testMapAndAStar();
   await testMultiplayerServer();
   await testSocialPersistence();
+  await testAccountAuthAndRenamePersistence();
+  await testPerAccountFoldersAndNewGameplay();
+  await testRacingUpgradeAndVerifiedAdmin();
   console.log('\nALL AUTOMATED TESTS PASSED!');
   process.exit(0);
 })().catch((err) => {

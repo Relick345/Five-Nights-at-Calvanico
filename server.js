@@ -1,10 +1,211 @@
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const FIREBASE_CONFIG_PATH = path.join(__dirname, 'firebase-applet-config.json');
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const ADMIN_EMAIL = 'riccardonicchi27@gmail.com';
+const VALID_RACE_TRACKS = new Set([
+  'calvanico_school',
+  'calvanico_night',
+  'vanta_autodromo',
+  'amalfi_coast',
+  'calvanico_nightmare_gp',
+]);
+const VALID_ENTITY_IDS = new Set(['gaudieri', 'votozero', 'ziobenni', 'neko', 'diva']);
+
+const FIREBASE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+let cachedFirebaseProjectId = null;
+let cachedGoogleCerts = null;
+let cachedGoogleCertsExpiresAt = 0;
+
+function getFirebaseProjectId() {
+  if (cachedFirebaseProjectId) return cachedFirebaseProjectId;
+  try {
+    if (fs.existsSync(FIREBASE_CONFIG_PATH)) {
+      const cfg = JSON.parse(fs.readFileSync(FIREBASE_CONFIG_PATH, 'utf8'));
+      if (cfg && typeof cfg.projectId === 'string' && cfg.projectId.trim()) {
+        cachedFirebaseProjectId = cfg.projectId.trim();
+        return cachedFirebaseProjectId;
+      }
+    }
+  } catch {}
+  return process.env.FIREBASE_PROJECT_ID || '';
+}
+
+function fetchGoogleFirebaseCerts(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && cachedGoogleCerts && now < cachedGoogleCertsExpiresAt) {
+    return Promise.resolve(cachedGoogleCerts);
+  }
+  return new Promise((resolve, reject) => {
+    const req = https.get(FIREBASE_CERTS_URL, { timeout: 4500 }, (res) => {
+      if (res.statusCode !== 200) {
+        res.resume();
+        reject(new Error(`Cert fetch status ${res.statusCode}`));
+        return;
+      }
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        try {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const cc = String(res.headers['cache-control'] || '');
+          const maxAgeMatch = /max-age=(\d+)/i.exec(cc);
+          const ttlSec = maxAgeMatch ? Math.max(60, Math.min(21600, parseInt(maxAgeMatch[1], 10))) : 3600;
+          cachedGoogleCerts = parsed;
+          cachedGoogleCertsExpiresAt = Date.now() + ttlSec * 1000;
+          resolve(parsed);
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+    req.on('error', reject);
+    req.on('timeout', () => {
+      req.destroy(new Error('Cert fetch timeout'));
+    });
+  });
+}
+
+async function defaultVerifyFirebaseIdToken(idToken) {
+  if (!idToken || typeof idToken !== 'string') return null;
+  const parts = idToken.split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sigB64] = parts;
+  let header;
+  let payload;
+  try {
+    header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
+    payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (!header || header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) return null;
+  const projectId = getFirebaseProjectId();
+  if (!projectId) return null;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (payload.aud !== projectId) return null;
+  if (payload.iss !== `https://securetoken.google.com/${projectId}`) return null;
+  if (typeof payload.sub !== 'string' || !payload.sub || payload.sub.length > 128) return null;
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) return null;
+  if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) return null;
+
+  let certs;
+  try {
+    certs = await fetchGoogleFirebaseCerts(false);
+    if (!certs[header.kid]) {
+      certs = await fetchGoogleFirebaseCerts(true);
+    }
+  } catch {
+    return null;
+  }
+  const certPem = certs && certs[header.kid];
+  if (!certPem) return null;
+
+  try {
+    const verifier = crypto.createVerify('RSA-SHA256');
+    verifier.update(`${headerB64}.${payloadB64}`);
+    verifier.end();
+    const sigBuf = Buffer.from(sigB64, 'base64url');
+    if (!verifier.verify(certPem, sigBuf)) return null;
+  } catch {
+    return null;
+  }
+
+  return {
+    uid: payload.sub,
+    email: typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '',
+    email_verified: payload.email_verified === true,
+  };
+}
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+function verifyPassword(password, stored) {
+  if (!stored || typeof stored !== 'string' || !stored.includes(':')) return false;
+  const [salt, keyHex] = stored.split(':');
+  if (!salt || !keyHex) return false;
+  try {
+    const derived = crypto.scryptSync(String(password), salt, 64);
+    const keyBuf = Buffer.from(keyHex, 'hex');
+    if (derived.length !== keyBuf.length) return false;
+    return crypto.timingSafeEqual(derived, keyBuf);
+  } catch {
+    return false;
+  }
+}
+
+function signSessionToken(uid, username) {
+  const payload = Buffer.from(
+    JSON.stringify({ uid, username, exp: Date.now() + SESSION_TTL_MS }),
+    'utf8'
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifySessionToken(token) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  try {
+    const expected = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+    const a = Buffer.from(sig, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (!data || !data.uid || typeof data.exp !== 'number' || data.exp < Date.now()) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+function readJsonBody(req, maxBytes = 8192) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('Payload troppo grande'));
+        try { req.destroy(); } catch {}
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8').trim();
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(new Error('JSON non valido'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendHttpJson(res, status, obj) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(JSON.stringify(obj));
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -42,6 +243,13 @@ const HOST_BROADCAST_TYPES = new Set([
   'SIM_HOST_CHANGED',
   'PING_BROADCAST',
   'VENT_DROP_EVENT',
+  'CCTV_CAM_EVENT',
+  'DOOR_BREACH_EVENT',
+  'LOCKER_AMBUSH_EVENT',
+  'RACE_TICK',
+  'RACE_EVENT',
+  'RACE_HAZARD_FX',
+  'RACE_FINISH',
 ]);
 
 const HOST_TARGETED_TYPES = new Set([
@@ -54,6 +262,7 @@ const HOST_TARGETED_TYPES = new Set([
   'FRIENDLY_FIRE_HIT',
   'SPECTATE_SYNC',
   'SIM_HANDOFF',
+  'RACE_HIT',
 ]);
 
 const CLIENT_TO_HOST_TYPES = new Set([
@@ -67,6 +276,7 @@ const CLIENT_TO_HOST_TYPES = new Set([
   'PING_MARKER',
   'TRANSFER_BATTERY',
   'CCTV_LURE',
+  'DOOR_TOGGLE',
   'WEAPON_FIRE',
   'MELEE_BASH',
   'PLACE_TRAP',
@@ -77,9 +287,12 @@ const CLIENT_TO_HOST_TYPES = new Set([
   'THROW_PROP',
   'USE_ITEM',
   'USE_EMP',
+  'RACE_STATE',
+  'RACE_USE_ITEM',
+  'RACE_ITEM_PICKUP',
 ]);
 
-const DROPPABLE_HIGH_FREQ = new Set(['FAST_TICK', 'PLAYER_MOVE']);
+const DROPPABLE_HIGH_FREQ = new Set(['FAST_TICK', 'PLAYER_MOVE', 'RACE_TICK', 'RACE_STATE']);
 
 function sanitizeCustom(c) {
   if (!c || typeof c !== 'object') return { hat: 'default', glasses: 'none', back: 'none', aura: 'none', color: 'default' };
@@ -92,6 +305,22 @@ function sanitizeCustom(c) {
   };
 }
 
+function sanitizeCarConfig(cfg) {
+  const src = cfg && typeof cfg === 'object' ? cfg : {};
+  const paints = new Set(['crimson', 'ember', 'carbon', 'bone']);
+  const wheels = new Set(['split_y', 'aero', 'mesh', 'turbine', 'carbon_blade', 'rally_deep']);
+  const interiors = new Set(['carbon', 'leather', 'alcantara', 'nappa', 'mix']);
+  const powers = new Set(['v8_track', 'twin_turbo', 'v12_topspeed', 'electric_torque', 'hyper_hybrid', 'rotary_drift']);
+  const aeros = new Set(['street', 'gt_wing', 'time_attack']);
+  return {
+    paint: paints.has(src.paint) ? src.paint : 'crimson',
+    wheel: wheels.has(src.wheel) ? src.wheel : 'split_y',
+    interior: interiors.has(src.interior) ? src.interior : 'carbon',
+    power: powers.has(src.power) ? src.power : 'v8_track',
+    aero: aeros.has(src.aero) ? src.aero : 'gt_wing',
+  };
+}
+
 function sanitizeClearedNights(arr) {
   if (!Array.isArray(arr)) return [];
   const set = new Set();
@@ -100,6 +329,74 @@ function sanitizeClearedNights(arr) {
     if (v >= 1 && v <= 5) set.add(v);
   }
   return Array.from(set).sort((a, b) => a - b);
+}
+
+function sanitizeLiveries(liv) {
+  const src = liv && typeof liv === 'object' ? liv : {};
+  const clean = (v) => String(v || 'default').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 32) || 'default';
+  return {
+    weapon1: clean(src.weapon1),
+    weapon2: clean(src.weapon2),
+    utility: clean(src.utility),
+    item: clean(src.item),
+  };
+}
+
+function sanitizePresets(arr) {
+  if (!Array.isArray(arr)) return undefined;
+  const cleanId = (v, fb) => String(v || fb).replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 28) || fb;
+  return arr.slice(0, 3).map((p, idx) => {
+    const src = p && typeof p === 'object' ? p : {};
+    const weapons = Array.isArray(src.weapons) ? src.weapons.slice(0, 2) : ['shotgun', 'bat'];
+    return {
+      name: String(src.name || `Preset ${idx + 1}`).trim().slice(0, 18) || `Preset ${idx + 1}`,
+      weapons: [cleanId(weapons[0], 'shotgun'), cleanId(weapons[1], 'bat')],
+      utility: cleanId(src.utility, 'taser'),
+      item: cleanId(src.item, 'energy_drink'),
+    };
+  });
+}
+
+function sanitizeGroupCleared(gc) {
+  if (!gc || typeof gc !== 'object') return undefined;
+  const out = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(gc)) {
+    if (count >= 30) break;
+    const cleanKey = String(k || '').replace(/[^a-zA-Z0-9_\-|]/g, '').slice(0, 120);
+    if (!cleanKey) continue;
+    out[cleanKey] = sanitizeClearedNights(v);
+    count++;
+  }
+  return out;
+}
+
+function sanitizeFullProfileData(body = {}, prev = {}) {
+  const base = prev && typeof prev === 'object' ? prev : {};
+  const src = body && typeof body === 'object' ? body : {};
+  const merged = {
+    skin: typeof src.skin === 'string' ? src.skin.replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 24) || 'guard' : base.skin || 'guard',
+    custom: src.custom ? sanitizeCustom(src.custom) : base.custom ? sanitizeCustom(base.custom) : sanitizeCustom(null),
+    liveries: src.liveries ? sanitizeLiveries(src.liveries) : base.liveries ? sanitizeLiveries(base.liveries) : sanitizeLiveries(null),
+    arsenalPresets: Array.isArray(src.arsenalPresets)
+      ? sanitizePresets(src.arsenalPresets)
+      : Array.isArray(base.arsenalPresets)
+      ? sanitizePresets(base.arsenalPresets)
+      : undefined,
+    activePresetIdx:
+      typeof src.activePresetIdx === 'number'
+        ? Math.max(0, Math.min(2, Math.floor(src.activePresetIdx)))
+        : typeof base.activePresetIdx === 'number'
+        ? Math.max(0, Math.min(2, Math.floor(base.activePresetIdx)))
+        : 0,
+    clearedNights: Array.isArray(src.clearedNights)
+      ? sanitizeClearedNights(src.clearedNights)
+      : sanitizeClearedNights(base.clearedNights),
+    groupCleared: src.groupCleared ? sanitizeGroupCleared(src.groupCleared) : base.groupCleared || undefined,
+    carConfig: src.carConfig ? sanitizeCarConfig(src.carConfig) : sanitizeCarConfig(base.carConfig),
+    updatedAt: Date.now(),
+  };
+  return merged;
 }
 
 function getLanUrls(port) {
@@ -129,13 +426,101 @@ function nickKey(str) {
   return normNick(str).toUpperCase();
 }
 
+function normAccountId(str) {
+  const s = String(str || '').trim().slice(0, 128);
+  return /^[a-zA-Z0-9_\-]+$/.test(s) ? s : '';
+}
+
+function normUsername(str) {
+  const s = String(str || '').trim().slice(0, 20);
+  return /^[a-zA-Z0-9_.\-]{3,20}$/.test(s) ? s : '';
+}
+
 function createCalvanicoServer(options = {}) {
   const clientsByCode = new Map();
   const rooms = new Map();
-  // Unique nickname accounts + mutual social graph
+  // Accounts keyed by immutable accountId (Firebase UID or ACC_...) OR legacy uppercase nickKey
   const accounts = new Map();
+  const displayNameIndex = new Map(); // nickKey(displayName) -> account.key
+  const usernameIndex = new Map(); // usernameLower -> account.key
   const persistPath = options.persistPath || null;
+  const accountsDir = persistPath ? path.resolve(path.dirname(persistPath), 'accounts') : null;
+  const verifyFirebaseTokenFn =
+    typeof options.verifyFirebaseIdToken === 'function'
+      ? options.verifyFirebaseIdToken
+      : defaultVerifyFirebaseIdToken;
   let saveTimer = null;
+
+  function getSafeAccountPaths(accountKey) {
+    if (!accountsDir) return null;
+    const safeFolder = String(accountKey || '').replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 96);
+    if (!safeFolder || safeFolder === '.' || safeFolder === '..') return null;
+    const dirPath = path.resolve(accountsDir, safeFolder);
+    // Strict path confinement: MUST remain strictly inside accountsDir
+    if (!dirPath.startsWith(accountsDir + path.sep)) return null;
+    return { dirPath, profilePath: path.join(dirPath, 'profile.json') };
+  }
+
+  function writeAccountFolder(acc) {
+    if (!accountsDir || !acc || !acc.key) return;
+    const paths = getSafeAccountPaths(acc.key);
+    if (!paths) return;
+    try {
+      if (!fs.existsSync(paths.dirPath)) fs.mkdirSync(paths.dirPath, { recursive: true });
+      const payload = {
+        accountId: acc.key,
+        username: acc.username || undefined,
+        name: acc.name,
+        authType: acc.authType || 'legacy',
+        profileData: sanitizeFullProfileData(acc.profileData || {}),
+        updatedAt: Date.now(),
+      };
+      const tmp = `${paths.profilePath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8');
+      fs.renameSync(tmp, paths.profilePath);
+    } catch {}
+  }
+
+  function readAccountFolderProfile(accountKey) {
+    if (!accountsDir || !accountKey) return null;
+    const paths = getSafeAccountPaths(accountKey);
+    if (!paths) return null;
+    try {
+      if (!fs.existsSync(paths.profilePath)) return null;
+      const parsed = JSON.parse(fs.readFileSync(paths.profilePath, 'utf8'));
+      if (parsed && parsed.profileData && typeof parsed.profileData === 'object') {
+        return sanitizeFullProfileData(parsed.profileData);
+      }
+    } catch {}
+    return null;
+  }
+
+  function indexAccount(acc) {
+    if (!acc || !acc.key) return;
+    const nk = nickKey(acc.name || acc.key);
+    if (nk) displayNameIndex.set(nk, acc.key);
+    if (acc.usernameLower) usernameIndex.set(acc.usernameLower, acc.key);
+  }
+
+  function resolveAccountKey(rawInput) {
+    if (rawInput == null) return '';
+    const trimmed = String(rawInput).trim();
+    if (!trimmed) return '';
+    if (accounts.has(trimmed)) return trimmed;
+    if (clientsByCode.has(trimmed)) return trimmed;
+    const nk = nickKey(trimmed);
+    if (accounts.has(nk)) return nk;
+    if (clientsByCode.has(nk)) return nk;
+    if (displayNameIndex.has(nk)) return displayNameIndex.get(nk);
+    const ul = trimmed.toLowerCase();
+    if (usernameIndex.has(ul)) return usernameIndex.get(ul);
+    return nk;
+  }
+
+  function isImmutableAccount(accOrKey) {
+    const acc = typeof accOrKey === 'string' ? accounts.get(accOrKey) : accOrKey;
+    return Boolean(acc && acc.immutableId);
+  }
 
   function loadPersistedAccounts() {
     if (!persistPath) return;
@@ -148,24 +533,34 @@ function createCalvanicoServer(options = {}) {
         const incoming = new Map();
         if (Array.isArray(item.incomingRequests)) {
           for (const r of item.incomingRequests) {
-            if (r && r.fromCode) incoming.set(String(r.fromCode).toUpperCase(), r);
+            if (r && r.fromCode) incoming.set(String(r.fromCode), r);
           }
         }
         const outgoing = new Map();
         if (Array.isArray(item.outgoingRequests)) {
           for (const r of item.outgoingRequests) {
-            if (r && r.toCode) outgoing.set(String(r.toCode).toUpperCase(), r);
+            if (r && r.toCode) outgoing.set(String(r.toCode), r);
           }
         }
-        accounts.set(key, {
+        const folderProf = readAccountFolderProfile(key);
+        const mergedProf = folderProf || (item.profileData && typeof item.profileData === 'object' ? sanitizeFullProfileData(item.profileData) : null);
+        const acc = {
           key,
+          immutableId: Boolean(item.immutableId),
+          authType: item.authType || (item.passHash ? 'local' : item.immutableId ? 'firebase' : 'legacy'),
+          username: item.username || null,
+          usernameLower: item.username ? String(item.username).toLowerCase() : null,
+          passHash: item.passHash || null,
           name: normNick(item.name || key) || key,
           token: String(item.token || key),
-          friends: new Set(Array.isArray(item.friends) ? item.friends.map((f) => nickKey(f)).filter(Boolean) : []),
+          profileData: mergedProf,
+          friends: new Set(Array.isArray(item.friends) ? item.friends.map((f) => String(f).trim()).filter(Boolean) : []),
           incomingRequests: incoming,
           outgoingRequests: outgoing,
           invites: new Map(),
-        });
+        };
+        accounts.set(key, acc);
+        indexAccount(acc);
       }
     } catch {}
   }
@@ -181,9 +576,15 @@ function createCalvanicoServer(options = {}) {
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       const dump = {};
       for (const [key, acc] of accounts.entries()) {
+        if (acc.profileData) writeAccountFolder(acc);
         dump[key] = {
+          immutableId: Boolean(acc.immutableId),
+          authType: acc.authType || 'legacy',
+          username: acc.username || undefined,
+          passHash: acc.passHash || undefined,
           name: acc.name,
           token: acc.token,
+          profileData: acc.profileData || undefined,
           friends: Array.from(acc.friends),
           incomingRequests: Array.from(acc.incomingRequests.values()),
           outgoingRequests: Array.from(acc.outgoingRequests.values()),
@@ -207,23 +608,45 @@ function createCalvanicoServer(options = {}) {
 
   loadPersistedAccounts();
 
-  function getOrCreateAccount(key, name, token) {
+  function getOrCreateAccount(key, name, token, opts = {}) {
     let acc = accounts.get(key);
     if (!acc) {
       acc = {
         key,
+        immutableId: Boolean(opts.immutableId),
+        authType: opts.authType || (opts.immutableId ? 'firebase' : 'legacy'),
+        username: opts.username || null,
+        usernameLower: opts.username ? String(opts.username).toLowerCase() : null,
+        passHash: opts.passHash || null,
         name: name || key,
         token: token || key,
+        profileData: opts.profileData || null,
         friends: new Set(),
         incomingRequests: new Map(), // fromKey -> { fromCode, fromName, ts }
         outgoingRequests: new Map(), // toKey -> { toCode, toName, ts }
         invites: new Map(), // roomId -> { roomId, fromCode, fromName, hostName, night, count, max, ts }
       };
       accounts.set(key, acc);
+      indexAccount(acc);
       schedulePersist();
-    } else if (name && acc.name !== name) {
-      acc.name = name;
-      schedulePersist();
+    } else {
+      let dirty = false;
+      if (opts.immutableId && !acc.immutableId) {
+        acc.immutableId = true;
+        dirty = true;
+      }
+      if (opts.authType && acc.authType !== opts.authType && !acc.passHash) {
+        acc.authType = opts.authType;
+        dirty = true;
+      }
+      if (name && acc.name !== name) {
+        const oldNk = nickKey(acc.name);
+        if (oldNk && displayNameIndex.get(oldNk) === acc.key) displayNameIndex.delete(oldNk);
+        acc.name = name;
+        indexAccount(acc);
+        dirty = true;
+      }
+      if (dirty) schedulePersist();
     }
     return acc;
   }
@@ -233,8 +656,21 @@ function createCalvanicoServer(options = {}) {
     if (!acc) {
       return { type: 'SOCIAL_SYNC', friends: [], incomingRequests: [], outgoingRequests: [], pendingInvites: [] };
     }
+    const selfWs = clientsByCode.get(key);
+    const isAdminViewer = Boolean(selfWs && selfWs._meta && selfWs._meta.isAdmin);
+    const friendKeys = new Set(acc.friends);
+    if (isAdminViewer) {
+      // Verified Admin automatically sees & is friends with EVERY registered & online player
+      for (const aKey of accounts.keys()) {
+        if (aKey !== key) friendKeys.add(aKey);
+      }
+      for (const cKey of clientsByCode.keys()) {
+        if (cKey !== key) friendKeys.add(cKey);
+      }
+    }
     const friends = [];
-    for (const fKey of acc.friends) {
+    for (const fKey of friendKeys) {
+      if (fKey === key) continue;
       const fAcc = accounts.get(fKey);
       const targetWs = clientsByCode.get(fKey);
       const online = !!(targetWs && targetWs.readyState === WebSocket.OPEN);
@@ -258,8 +694,10 @@ function createCalvanicoServer(options = {}) {
         continue;
       }
       const hostM = r.members.find((m) => m.code === r.hostCode);
+      const senderAcc = accounts.get(inv.fromCode);
       pendingInvites.push({
         ...inv,
+        fromName: senderAcc?.name || inv.fromName,
         hostName: hostM ? hostM.name : r.hostCode,
         night: r.settings.night,
         count: r.members.length,
@@ -267,11 +705,26 @@ function createCalvanicoServer(options = {}) {
       });
     }
 
+    // Dynamically refresh request display names in case a player renamed!
+    const incomingRequests = Array.from(acc.incomingRequests.values())
+      .map((r) => {
+        const other = accounts.get(r.fromCode);
+        return { ...r, fromName: other?.name || r.fromName };
+      })
+      .sort((a, b) => b.ts - a.ts);
+
+    const outgoingRequests = Array.from(acc.outgoingRequests.values())
+      .map((r) => {
+        const other = accounts.get(r.toCode);
+        return { ...r, toName: other?.name || r.toName };
+      })
+      .sort((a, b) => b.ts - a.ts);
+
     return {
       type: 'SOCIAL_SYNC',
       friends,
-      incomingRequests: Array.from(acc.incomingRequests.values()).sort((a, b) => b.ts - a.ts),
-      outgoingRequests: Array.from(acc.outgoingRequests.values()).sort((a, b) => b.ts - a.ts),
+      incomingRequests,
+      outgoingRequests,
       pendingInvites: pendingInvites.sort((a, b) => b.ts - a.ts),
     };
   }
@@ -288,6 +741,35 @@ function createCalvanicoServer(options = {}) {
     if (!acc) return;
     for (const fKey of acc.friends) {
       pushSocialSync(fKey);
+    }
+  }
+
+  function mergeCloudFriends(myKey, cloudFriendsList) {
+    if (!Array.isArray(cloudFriendsList) || cloudFriendsList.length === 0) return;
+    const myAcc = accounts.get(myKey);
+    if (!myAcc) return;
+    let changed = false;
+    for (const item of cloudFriendsList.slice(0, 100)) {
+      const fCode = normAccountId(item?.code || item?.uid);
+      if (!fCode || fCode === myKey) continue;
+      const fName = normNick(item?.name || fCode.slice(0, 12)) || fCode.slice(0, 12);
+      if (!myAcc.friends.has(fCode)) {
+        myAcc.friends.add(fCode);
+        changed = true;
+      }
+      let fAcc = accounts.get(fCode);
+      if (!fAcc) {
+        fAcc = getOrCreateAccount(fCode, fName, fCode, { immutableId: true, authType: 'firebase' });
+      }
+      if (!fAcc.friends.has(myKey)) {
+        fAcc.friends.add(myKey);
+        changed = true;
+      }
+    }
+    if (changed) {
+      schedulePersist();
+      pushSocialSync(myKey);
+      notifyFriendsPresence(myKey);
     }
   }
 
@@ -323,27 +805,227 @@ function createCalvanicoServer(options = {}) {
         roomId: clientWs._meta.roomId,
       });
     }
-    return out.slice(0, 60);
+    return out.slice(0, 120);
   }
 
-  const httpServer = http.createServer((req, res) => {
+  function buildAdminAccountsPayload() {
+    const list = [];
+    const seen = new Set();
+    for (const [key, acc] of accounts.entries()) {
+      seen.add(key);
+      const cws = clientsByCode.get(key);
+      const online = !!(cws && cws.readyState === WebSocket.OPEN);
+      const tr = online ? rooms.get(cws._meta.roomId) : null;
+      list.push({
+        code: key,
+        name: online ? cws._meta.name : acc.name || key,
+        username: acc.username || '',
+        authType: acc.authType || 'legacy',
+        online,
+        inGame: tr ? tr.state === 'playing' : false,
+        roomId: online ? cws._meta.roomId : null,
+        skin: online ? cws._meta.skin : acc.profileData?.skin || 'guard',
+        clearedNights: sanitizeClearedNights(
+          online ? cws._meta.clearedNights : acc.profileData?.clearedNights || []
+        ),
+        carConfig: sanitizeCarConfig(online ? cws._meta.carConfig : acc.profileData?.carConfig),
+        friendsCount: acc.friends ? acc.friends.size : 0,
+        isAdmin: Boolean(online && cws._meta.isAdmin),
+      });
+    }
+    for (const [code, cws] of clientsByCode.entries()) {
+      if (seen.has(code) || cws.readyState !== WebSocket.OPEN) continue;
+      const tr = rooms.get(cws._meta.roomId);
+      list.push({
+        code,
+        name: cws._meta.name,
+        username: '',
+        authType: 'online',
+        online: true,
+        inGame: tr ? tr.state === 'playing' : false,
+        roomId: cws._meta.roomId,
+        skin: cws._meta.skin || 'guard',
+        clearedNights: sanitizeClearedNights(cws._meta.clearedNights || []),
+        carConfig: sanitizeCarConfig(cws._meta.carConfig),
+        friendsCount: 0,
+        isAdmin: Boolean(cws._meta.isAdmin),
+      });
+    }
+    list.sort((a, b) => Number(b.online) - Number(a.online) || String(a.name).localeCompare(String(b.name)));
+    return {
+      type: 'ADMIN_ACCOUNTS_LIST',
+      onlineCount: clientsByCode.size,
+      totalCount: list.length,
+      accounts: list,
+    };
+  }
+
+  function deleteAccountFolderSafe(accountKey) {
+    if (!accountsDir || !accountKey) return false;
+    const paths = getSafeAccountPaths(accountKey);
+    if (!paths) return false;
+    try {
+      if (fs.existsSync(paths.dirPath)) {
+        fs.rmSync(paths.dirPath, { recursive: true, force: true });
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  const httpServer = http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
 
     if (reqUrl.pathname === '/api/status' || reqUrl.pathname === '/api/health') {
       const address = httpServer.address();
       const port = typeof address === 'object' && address ? address.port : 3000;
-      const body = JSON.stringify({
+      sendHttpJson(res, 200, {
         ok: true,
         serverName: 'Five Nights at Calvanico',
         onlineCount: clientsByCode.size,
         publicRooms: getPublicRoomsSummary(),
         lanUrls: getLanUrls(port),
       });
-      res.writeHead(200, {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'no-store',
+      return;
+    }
+
+    // Serve public Firebase web config JSON cleanly (whitelisted fixed path only)
+    if (reqUrl.pathname === '/firebase-applet-config.json' && req.method === 'GET') {
+      fs.readFile(FIREBASE_CONFIG_PATH, 'utf8', (err, raw) => {
+        if (err || !raw) {
+          sendHttpJson(res, 404, { configured: false });
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(raw);
       });
-      res.end(body);
+      return;
+    }
+
+    // Secure Username + Password Account Registration (scrypt + immutable accountId)
+    if (reqUrl.pathname === '/api/auth/register' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const username = normUsername(body.username);
+        const password = String(body.password || '');
+        const displayName = normNick(body.displayName || username);
+        if (!username) {
+          sendHttpJson(res, 400, {
+            ok: false,
+            error: 'Nome utente non valido (3-20 caratteri: lettere, numeri, _, -, .).',
+          });
+          return;
+        }
+        if (password.length < 6 || password.length > 64) {
+          sendHttpJson(res, 400, { ok: false, error: 'La password deve avere tra 6 e 64 caratteri.' });
+          return;
+        }
+        if (!displayName || displayName.length < 2) {
+          sendHttpJson(res, 400, { ok: false, error: 'Inserisci un nome visualizzato di almeno 2 caratteri.' });
+          return;
+        }
+        const uLower = username.toLowerCase();
+        if (usernameIndex.has(uLower)) {
+          sendHttpJson(res, 409, { ok: false, error: `Il nome utente "${username}" è già registrato.` });
+          return;
+        }
+        const dKey = nickKey(displayName);
+        if (displayNameIndex.has(dKey) || accounts.has(dKey)) {
+          sendHttpJson(res, 409, { ok: false, error: `Il nickname "${displayName}" è già in uso da un altro account.` });
+          return;
+        }
+
+        const accountId = `ACC_${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+        const acc = getOrCreateAccount(accountId, displayName, accountId, {
+          immutableId: true,
+          authType: 'local',
+          username,
+          passHash: hashPassword(password),
+          profileData: sanitizeFullProfileData(body),
+        });
+        writeAccountFolder(acc);
+        const sessionToken = signSessionToken(acc.key, acc.username);
+        sendHttpJson(res, 201, {
+          ok: true,
+          sessionToken,
+          account: {
+            accountId: acc.key,
+            username: acc.username,
+            name: acc.name,
+            profileData: acc.profileData,
+          },
+        });
+      } catch (err) {
+        sendHttpJson(res, 400, { ok: false, error: err?.message || 'Errore nella registrazione.' });
+      }
+      return;
+    }
+
+    // Secure Username + Password Login
+    if (reqUrl.pathname === '/api/auth/login' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const rawUser = String(body.username || '').trim();
+        const password = String(body.password || '');
+        const uLower = rawUser.toLowerCase();
+        const accKey = usernameIndex.get(uLower);
+        const acc = accKey ? accounts.get(accKey) : null;
+        if (!acc || !acc.passHash || !verifyPassword(password, acc.passHash)) {
+          sendHttpJson(res, 401, { ok: false, error: 'Nome utente o password non validi.' });
+          return;
+        }
+        const sessionToken = signSessionToken(acc.key, acc.username);
+        sendHttpJson(res, 200, {
+          ok: true,
+          sessionToken,
+          account: {
+            accountId: acc.key,
+            username: acc.username,
+            name: acc.name,
+            profileData: acc.profileData || {},
+          },
+        });
+      } catch (err) {
+        sendHttpJson(res, 400, { ok: false, error: err?.message || 'Errore nel login.' });
+      }
+      return;
+    }
+
+    // Authenticated Profile Fetch / Save (Authorization: Bearer <token>)
+    if ((reqUrl.pathname === '/api/auth/me' || reqUrl.pathname === '/api/auth/profile') && (req.method === 'GET' || req.method === 'POST')) {
+      const authHeader = String(req.headers.authorization || '');
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      const claims = verifySessionToken(token);
+      if (!claims || !accounts.has(claims.uid)) {
+        sendHttpJson(res, 401, { ok: false, error: 'Sessione non valida o scaduta.' });
+        return;
+      }
+      const acc = accounts.get(claims.uid);
+      if (req.method === 'GET') {
+        sendHttpJson(res, 200, {
+          ok: true,
+          account: {
+            accountId: acc.key,
+            username: acc.username,
+            name: acc.name,
+            profileData: acc.profileData || {},
+          },
+        });
+        return;
+      }
+      try {
+        const body = await readJsonBody(req, 24576);
+        acc.profileData = sanitizeFullProfileData(body, acc.profileData);
+        writeAccountFolder(acc);
+        schedulePersist();
+        sendHttpJson(res, 200, { ok: true, profileData: acc.profileData });
+      } catch (err) {
+        sendHttpJson(res, 400, { ok: false, error: err?.message || 'Errore salvataggio profilo.' });
+      }
       return;
     }
 
@@ -351,9 +1033,9 @@ function createCalvanicoServer(options = {}) {
     if (relPath === '/public' || relPath === '/public/') relPath = '/index.html';
     else if (relPath.startsWith('/public/')) relPath = relPath.slice('/public'.length);
     if (relPath === '/') relPath = '/index.html';
-    const filePath = path.normalize(path.join(PUBLIC_DIR, relPath));
+    const filePath = path.resolve(PUBLIC_DIR, `.${relPath}`);
 
-    if (!filePath.startsWith(PUBLIC_DIR)) {
+    if (!filePath.startsWith(PUBLIC_DIR + path.sep) && filePath !== PUBLIC_DIR) {
       res.writeHead(403);
       res.end('Forbidden');
       return;
@@ -494,6 +1176,7 @@ function createCalvanicoServer(options = {}) {
           name: meta.name,
           skin: meta.skin || 'guard',
           custom: sanitizeCustom(meta.custom),
+          carConfig: sanitizeCarConfig(meta.carConfig),
           clearedNights: sanitizeClearedNights(meta.clearedNights),
           ready: true,
           isHost: true,
@@ -502,6 +1185,11 @@ function createCalvanicoServer(options = {}) {
         },
       ],
       settings: {
+        mode: 'survival',
+        raceTrack: 'calvanico_school',
+        raceLaps: 3,
+        raceDifficulty: 'normal',
+        raceActiveEntities: ['gaudieri', 'ziobenni'],
         night: 1,
         difficulty: 'normal',
         friendlyFire: true,
@@ -599,9 +1287,12 @@ function createCalvanicoServer(options = {}) {
       code: null,
       name: 'Giocatore',
       skin: 'guard',
-      custom: { hat: 'default', glasses: 'none', color: 'default' },
+      custom: { hat: 'default', glasses: 'none', back: 'none', aura: 'none', color: 'default' },
+      carConfig: sanitizeCarConfig(null),
       clearedNights: [],
       roomId: null,
+      isAdmin: false,
+      verifiedEmail: '',
       lastSeen: Date.now(),
     };
 
@@ -611,7 +1302,7 @@ function createCalvanicoServer(options = {}) {
       ws._meta.lastSeen = Date.now();
     });
 
-    ws.on('message', (rawBuf) => {
+    ws.on('message', async (rawBuf) => {
       ws.isAlive = true;
       ws._meta.lastSeen = Date.now();
       let msg;
@@ -631,29 +1322,99 @@ function createCalvanicoServer(options = {}) {
 
       if (msg.type === 'REGISTER') {
         const rawName = normNick(msg.name || msg.code);
-        const key = nickKey(rawName || msg.code);
-        if (!key || key.length < 2) {
+        const requestedAccountId = normAccountId(msg.accountId);
+        const nameKey = nickKey(rawName || msg.code);
+        if (!nameKey || nameKey.length < 2) {
           sendJson(ws, { type: 'NICK_TAKEN', reason: 'Inserisci un nickname di almeno 2 caratteri.' });
           return;
         }
-        const name = rawName || key;
-        const clientToken = String(msg.token || msg.code || key).slice(0, 64);
+
+        const name = rawName || nameKey;
         const skin = String(msg.skin || 'guard');
         const custom = sanitizeCustom(msg.custom);
         const clearedNights = sanitizeClearedNights(msg.clearedNights);
 
-        const existingAcc = accounts.get(key);
-        const prevWs = clientsByCode.get(key);
-        if (existingAcc && existingAcc.token !== clientToken) {
-          // Nickname is owned by another player!
-          sendJson(ws, {
-            type: 'NICK_TAKEN',
-            name,
-            reason: `Il nickname "${name}" è già in uso da un altro giocatore! Scegline un altro.`,
-          });
-          return;
+        let key;
+        let clientToken;
+        let immutable = false;
+        let authType = 'legacy';
+        let verifiedAdmin = false;
+        let verifiedEmail = '';
+
+        if (requestedAccountId) {
+          // Immutable Account Mode (Firebase Google UID or Server ACC_... Username/Password account)
+          if (requestedAccountId.startsWith('ACC_')) {
+            const claims = verifySessionToken(msg.sessionToken);
+            if (!claims || claims.uid !== requestedAccountId) {
+              sendJson(ws, { type: 'AUTH_REQUIRED', reason: 'Sessione account scaduta. Effettua di nuovo l\'accesso.' });
+              return;
+            }
+            authType = 'local';
+          } else {
+            authType = 'firebase';
+            // Cryptographically verify Firebase ID token before ever granting Admin privileges!
+            if (typeof msg.firebaseIdToken === 'string' && msg.firebaseIdToken.length > 20) {
+              try {
+                const fbClaims = await verifyFirebaseTokenFn(msg.firebaseIdToken);
+                if (ws.readyState !== WebSocket.OPEN) return;
+                if (
+                  fbClaims &&
+                  fbClaims.uid === requestedAccountId &&
+                  fbClaims.email_verified === true &&
+                  typeof fbClaims.email === 'string' &&
+                  fbClaims.email.toLowerCase() === ADMIN_EMAIL
+                ) {
+                  verifiedAdmin = true;
+                  verifiedEmail = fbClaims.email.toLowerCase();
+                }
+              } catch {
+                verifiedAdmin = false;
+              }
+            }
+          }
+          key = requestedAccountId;
+          clientToken = String(msg.token || requestedAccountId).slice(0, 128);
+          immutable = true;
+
+          // Ensure display name isn't actively claimed by another distinct account
+          const ownerOfNick = displayNameIndex.get(nameKey);
+          if (ownerOfNick && ownerOfNick !== key && accounts.has(ownerOfNick)) {
+            const ownerAcc = accounts.get(ownerOfNick);
+            // If legacy account has same token, migrate cleanly; otherwise reject duplicate display name
+            if (!ownerAcc || ownerAcc.token !== clientToken) {
+              sendJson(ws, {
+                type: 'NICK_TAKEN',
+                name,
+                reason: `Il nickname "${name}" è già in uso da un altro account! Scegline un altro.`,
+              });
+              return;
+            }
+          }
+        } else {
+          // Legacy Nickname-Keyed Mode (backward-compatible with existing tests & P2P fallback)
+          key = nameKey;
+          clientToken = String(msg.token || msg.code || key).slice(0, 64);
+          const existingAcc = accounts.get(key);
+          const ownerOfNick = displayNameIndex.get(key);
+          if (existingAcc && existingAcc.token !== clientToken) {
+            sendJson(ws, {
+              type: 'NICK_TAKEN',
+              name,
+              reason: `Il nickname "${name}" è già in uso da un altro giocatore! Scegline un altro.`,
+            });
+            return;
+          }
+          if (ownerOfNick && ownerOfNick !== key && accounts.has(ownerOfNick)) {
+            sendJson(ws, {
+              type: 'NICK_TAKEN',
+              name,
+              reason: `Il nickname "${name}" è già in uso da un altro giocatore! Scegline un altro.`,
+            });
+            return;
+          }
         }
 
+        const prevWs = clientsByCode.get(key);
         if (prevWs && prevWs !== ws) {
           removeClientFromCurrentRoom(prevWs._meta, 'replaced');
           try {
@@ -661,29 +1422,46 @@ function createCalvanicoServer(options = {}) {
           } catch {}
         }
 
-        getOrCreateAccount(key, name, clientToken);
+        const acc = getOrCreateAccount(key, name, clientToken, { immutableId: immutable, authType });
+        const folderProf = readAccountFolderProfile(key);
+        if (folderProf && !acc.profileData) acc.profileData = folderProf;
+        const carConfig = sanitizeCarConfig(msg.carConfig || acc.profileData?.carConfig);
         meta.code = key;
-        meta.name = name;
+        meta.name = acc.name || name;
         meta.token = clientToken;
-        meta.skin = skin;
-        meta.custom = custom;
-        meta.clearedNights = clearedNights;
+        meta.immutableId = immutable;
+        meta.isAdmin = verifiedAdmin;
+        meta.verifiedEmail = verifiedEmail;
+        meta.skin = acc.profileData?.skin || skin;
+        meta.custom = acc.profileData?.custom ? sanitizeCustom(acc.profileData.custom) : custom;
+        meta.carConfig = carConfig;
+        meta.clearedNights =
+          Array.isArray(acc.profileData?.clearedNights) && acc.profileData.clearedNights.length > 0
+            ? sanitizeClearedNights([...acc.profileData.clearedNights, ...clearedNights])
+            : clearedNights;
         clientsByCode.set(key, ws);
+
+        if (Array.isArray(msg.cloudFriends) && msg.cloudFriends.length > 0) {
+          mergeCloudFriends(key, msg.cloudFriends);
+        }
 
         let joinedRoom = null;
         if (msg.rejoinRoomId) {
-          const tgt = rooms.get(String(msg.rejoinRoomId).trim().toUpperCase());
+          const rKey = resolveAccountKey(msg.rejoinRoomId);
+          const tgt = rooms.get(String(msg.rejoinRoomId).trim()) || rooms.get(rKey);
           if (tgt && tgt.state === 'lobby' && tgt.members.length < MAX_ROOM_PLAYERS && tgt.id !== key) {
             tgt.members = tgt.members.filter((m) => m.code !== key);
             tgt.members.push({
               code: key,
-              name,
-              skin,
-              custom,
-              clearedNights,
+              name: meta.name,
+              skin: meta.skin,
+              custom: meta.custom,
+              carConfig: meta.carConfig,
+              clearedNights: meta.clearedNights,
               ready: false,
               isHost: false,
               inMatch: false,
+              colorIdx: pickFreeColorIdx(tgt),
             });
             meta.roomId = tgt.id;
             joinedRoom = tgt;
@@ -696,8 +1474,11 @@ function createCalvanicoServer(options = {}) {
         sendJson(ws, {
           type: 'REGISTERED',
           code: key,
-          name,
+          name: meta.name,
+          immutableId: immutable,
+          isAdmin: verifiedAdmin,
           roomId: room.id,
+          profileData: acc.profileData || null,
           lanUrls: getLanUrls(port),
         });
         if (joinedRoom) {
@@ -707,23 +1488,75 @@ function createCalvanicoServer(options = {}) {
         }
         pushSocialSync(key);
         notifyFriendsPresence(key);
+        // Also refresh any currently connected verified admin's friend/online view
+        for (const [cCode, cws] of clientsByCode.entries()) {
+          if (cCode !== key && cws.readyState === WebSocket.OPEN && cws._meta?.isAdmin) {
+            pushSocialSync(cCode);
+          }
+        }
         broadcastDirectoryUpdate();
         return;
       }
 
       if (!meta.code) return;
 
+      if (msg.type === 'SYNC_CLOUD_FRIENDS') {
+        if (Array.isArray(msg.friends)) {
+          mergeCloudFriends(meta.code, msg.friends);
+        }
+        pushSocialSync(meta.code);
+        return;
+      }
+
       if (msg.type === 'RENAME_NICK') {
         const newName = normNick(msg.name);
-        const newKey = nickKey(newName);
-        if (!newKey || newKey.length < 2) {
+        const newNickKey = nickKey(newName);
+        if (!newNickKey || newNickKey.length < 2) {
           sendJson(ws, { type: 'NICK_TAKEN', reason: 'Inserisci un nickname di almeno 2 caratteri.' });
           return;
         }
         const oldKey = meta.code;
-        if (newKey !== oldKey) {
-          const taken = accounts.get(newKey);
-          if (taken && taken.token !== meta.token) {
+        const acc = accounts.get(oldKey);
+
+        // IMMUTABLE ACCOUNT PATH: accountId (meta.code) NEVER changes!
+        // Friends, pending requests, room membership, and invites stay 100% linked forever!
+        if (isImmutableAccount(acc)) {
+          const ownerOfNewNick = displayNameIndex.get(newNickKey);
+          if (ownerOfNewNick && ownerOfNewNick !== oldKey && accounts.has(ownerOfNewNick)) {
+            sendJson(ws, {
+              type: 'NICK_TAKEN',
+              name: newName,
+              reason: `Il nickname "${newName}" è già in uso da un altro giocatore!`,
+            });
+            return;
+          }
+          const oldNickKey = nickKey(acc.name);
+          if (oldNickKey && displayNameIndex.get(oldNickKey) === oldKey) {
+            displayNameIndex.delete(oldNickKey);
+          }
+          acc.name = newName;
+          meta.name = newName;
+          displayNameIndex.set(newNickKey, oldKey);
+
+          const curRoom = rooms.get(meta.roomId);
+          if (curRoom) {
+            const m = curRoom.members.find((x) => x.code === oldKey);
+            if (m) m.name = newName;
+            broadcastRoom(curRoom, buildLobbyStatePayload(curRoom));
+          }
+          sendJson(ws, { type: 'NICK_RENAMED', code: meta.code, name: meta.name });
+          schedulePersist();
+          pushSocialSync(meta.code);
+          notifyFriendsPresence(meta.code);
+          broadcastDirectoryUpdate();
+          return;
+        }
+
+        // LEGACY NICKNAME-KEYED PATH (backward-compatible)
+        if (newNickKey !== oldKey) {
+          const taken = accounts.get(newNickKey);
+          const takenIdx = displayNameIndex.get(newNickKey);
+          if ((taken && taken.token !== meta.token) || (takenIdx && takenIdx !== oldKey && accounts.has(takenIdx))) {
             sendJson(ws, {
               type: 'NICK_TAKEN',
               name: newName,
@@ -733,55 +1566,55 @@ function createCalvanicoServer(options = {}) {
           }
           const oldAcc = accounts.get(oldKey);
           if (oldAcc) {
+            displayNameIndex.delete(nickKey(oldAcc.name));
             accounts.delete(oldKey);
-            oldAcc.key = newKey;
+            oldAcc.key = newNickKey;
             oldAcc.name = newName;
-            accounts.set(newKey, oldAcc);
-            // Update references in friends and requests
+            accounts.set(newNickKey, oldAcc);
+            indexAccount(oldAcc);
             for (const other of accounts.values()) {
               if (other.friends.has(oldKey)) {
                 other.friends.delete(oldKey);
-                other.friends.add(newKey);
+                other.friends.add(newNickKey);
               }
               if (other.incomingRequests.has(oldKey)) {
                 const req = other.incomingRequests.get(oldKey);
                 other.incomingRequests.delete(oldKey);
-                other.incomingRequests.set(newKey, { ...req, fromCode: newKey, fromName: newName });
+                other.incomingRequests.set(newNickKey, { ...req, fromCode: newNickKey, fromName: newName });
               }
               if (other.outgoingRequests.has(oldKey)) {
                 const req = other.outgoingRequests.get(oldKey);
                 other.outgoingRequests.delete(oldKey);
-                other.outgoingRequests.set(newKey, { ...req, toCode: newKey, toName: newName });
+                other.outgoingRequests.set(newNickKey, { ...req, toCode: newNickKey, toName: newName });
               }
             }
           }
           clientsByCode.delete(oldKey);
-          clientsByCode.set(newKey, ws);
-          meta.code = newKey;
+          clientsByCode.set(newNickKey, ws);
+          meta.code = newNickKey;
           meta.name = newName;
 
           const curRoom = rooms.get(meta.roomId);
           if (curRoom) {
-            if (curRoom.hostCode === oldKey) curRoom.hostCode = newKey;
+            if (curRoom.hostCode === oldKey) curRoom.hostCode = newNickKey;
             const m = curRoom.members.find((x) => x.code === oldKey);
             if (m) {
-              m.code = newKey;
+              m.code = newNickKey;
               m.name = newName;
             }
             if (curRoom.id === oldKey) {
               rooms.delete(oldKey);
-              curRoom.id = newKey;
-              rooms.set(newKey, curRoom);
+              curRoom.id = newNickKey;
+              rooms.set(newNickKey, curRoom);
               for (const rm of curRoom.members) {
                 const rws = clientsByCode.get(rm.code);
-                if (rws && rws._meta) rws._meta.roomId = newKey;
+                if (rws && rws._meta) rws._meta.roomId = newNickKey;
               }
             }
             broadcastRoom(curRoom, buildLobbyStatePayload(curRoom));
           }
         } else {
           meta.name = newName;
-          const acc = accounts.get(oldKey);
           if (acc) acc.name = newName;
           const curRoom = rooms.get(meta.roomId);
           if (curRoom) {
@@ -798,10 +1631,72 @@ function createCalvanicoServer(options = {}) {
         return;
       }
 
+      if (msg.type === 'SAVE_ACCOUNT_PROFILE') {
+        const acc = accounts.get(meta.code);
+        if (acc) {
+          acc.profileData = sanitizeFullProfileData(msg.profileData || msg, acc.profileData);
+          meta.skin = acc.profileData.skin;
+          meta.custom = acc.profileData.custom;
+          meta.carConfig = acc.profileData.carConfig;
+          meta.clearedNights = acc.profileData.clearedNights;
+          writeAccountFolder(acc);
+          schedulePersist();
+          const room = rooms.get(meta.roomId);
+          if (room) {
+            const m = room.members.find((x) => x.code === meta.code);
+            if (m) {
+              m.skin = meta.skin;
+              m.custom = meta.custom;
+              m.carConfig = meta.carConfig;
+              m.clearedNights = meta.clearedNights;
+            }
+            broadcastRoom(room, buildLobbyStatePayload(room));
+          }
+          sendJson(ws, { type: 'ACCOUNT_PROFILE_SAVED', ok: true, updatedAt: acc.profileData.updatedAt });
+        }
+        return;
+      }
+
+      if (msg.type === 'UPDATE_CAR_CONFIG') {
+        meta.carConfig = sanitizeCarConfig(msg.carConfig);
+        const acc = accounts.get(meta.code);
+        if (acc) {
+          acc.profileData = sanitizeFullProfileData({ carConfig: meta.carConfig }, acc.profileData);
+          writeAccountFolder(acc);
+          schedulePersist();
+        }
+        const room = rooms.get(meta.roomId);
+        if (room) {
+          const m = room.members.find((x) => x.code === meta.code);
+          if (m) m.carConfig = meta.carConfig;
+          broadcastRoom(room, buildLobbyStatePayload(room));
+        }
+        return;
+      }
+
       if (msg.type === 'UPDATE_PROFILE' || msg.type === 'UPDATE_CUSTOM' || msg.type === 'SYNC_PROGRESS') {
         if (msg.skin) meta.skin = String(msg.skin);
         if (msg.custom) meta.custom = sanitizeCustom(msg.custom);
+        if (msg.carConfig) meta.carConfig = sanitizeCarConfig(msg.carConfig);
         if (msg.clearedNights) meta.clearedNights = sanitizeClearedNights(msg.clearedNights);
+        const acc = accounts.get(meta.code);
+        if (acc) {
+          acc.profileData = sanitizeFullProfileData(
+            {
+              skin: meta.skin,
+              custom: meta.custom,
+              carConfig: meta.carConfig,
+              clearedNights: meta.clearedNights,
+              liveries: msg.liveries,
+              arsenalPresets: msg.arsenalPresets,
+              activePresetIdx: msg.activePresetIdx,
+              groupCleared: msg.groupCleared,
+            },
+            acc.profileData
+          );
+          writeAccountFolder(acc);
+          schedulePersist();
+        }
         const room = rooms.get(meta.roomId);
         if (room) {
           const m = room.members.find((x) => x.code === meta.code);
@@ -809,6 +1704,7 @@ function createCalvanicoServer(options = {}) {
             m.name = meta.name;
             m.skin = meta.skin;
             m.custom = meta.custom;
+            m.carConfig = meta.carConfig;
             m.clearedNights = meta.clearedNights;
           }
           broadcastRoom(room, buildLobbyStatePayload(room));
@@ -825,18 +1721,18 @@ function createCalvanicoServer(options = {}) {
         const codes = Array.isArray(msg.codes) ? msg.codes : [];
         const statuses = {};
         for (const c of codes) {
-          const uc = nickKey(c);
-          const target = clientsByCode.get(uc);
+          const resolved = resolveAccountKey(c);
+          const target = clientsByCode.get(resolved);
           if (target && target.readyState === WebSocket.OPEN) {
             const tr = rooms.get(target._meta.roomId);
-            statuses[uc] = {
+            statuses[c] = {
               online: true,
               inGame: tr ? tr.state === 'playing' : false,
               roomId: target._meta.roomId,
               name: target._meta.name,
             };
           } else {
-            statuses[uc] = { online: false, inGame: false };
+            statuses[c] = { online: false, inGame: false };
           }
         }
         sendJson(ws, { type: 'ONLINE_STATUS', statuses });
@@ -853,10 +1749,175 @@ function createCalvanicoServer(options = {}) {
         return;
       }
 
-      // Server-Authoritative Mutual Friend Requests (by unique Nickname!)
+      // =========================================================
+      // STRICTLY VERIFIED ADMIN COMMANDS (riccardonicchi27@gmail.com ONLY)
+      // =========================================================
+      if (
+        msg.type === 'ADMIN_LIST_ACCOUNTS' ||
+        msg.type === 'ADMIN_UPDATE_ACCOUNT' ||
+        msg.type === 'ADMIN_DELETE_ACCOUNT' ||
+        msg.type === 'ADMIN_BROADCAST'
+      ) {
+        if (!meta.isAdmin) {
+          sendJson(ws, {
+            type: 'ADMIN_ERROR',
+            reason: 'Accesso negato: privilegi Admin riservati esclusivamente all\'amministratore verificato.',
+          });
+          return;
+        }
+
+        if (msg.type === 'ADMIN_LIST_ACCOUNTS') {
+          sendJson(ws, buildAdminAccountsPayload());
+          return;
+        }
+
+        if (msg.type === 'ADMIN_BROADCAST') {
+          const text = String(msg.text || '').trim().replace(/\s+/g, ' ').slice(0, 240);
+          if (!text) {
+            sendJson(ws, { type: 'ADMIN_ERROR', reason: 'Scrivi un messaggio da inviare a tutti i giocatori!' });
+            return;
+          }
+          const payload = {
+            type: 'ADMIN_BROADCAST',
+            text,
+            fromName: meta.name || 'Admin',
+            ts: Date.now(),
+          };
+          let deliveredCount = 0;
+          for (const clientWs of wss.clients) {
+            if (clientWs.readyState === WebSocket.OPEN) {
+              sendJson(clientWs, payload);
+              deliveredCount++;
+            }
+          }
+          sendJson(ws, { type: 'ADMIN_BROADCAST_SENT', deliveredCount, text });
+          return;
+        }
+
+        if (msg.type === 'ADMIN_UPDATE_ACCOUNT') {
+          const targetKey = resolveAccountKey(msg.targetCode || msg.code);
+          const targetAcc = accounts.get(targetKey);
+          if (!targetAcc) {
+            sendJson(ws, { type: 'ADMIN_ERROR', reason: 'Account non trovato.' });
+            return;
+          }
+
+          if (typeof msg.name === 'string' && msg.name.trim()) {
+            const nextName = normNick(msg.name);
+            const nextNk = nickKey(nextName);
+            if (!nextNk || nextNk.length < 2) {
+              sendJson(ws, { type: 'ADMIN_ERROR', reason: 'Nome non valido (minimo 2 caratteri).' });
+              return;
+            }
+            const existingOwner = displayNameIndex.get(nextNk);
+            if (existingOwner && existingOwner !== targetKey && accounts.has(existingOwner)) {
+              sendJson(ws, { type: 'ADMIN_ERROR', reason: `Il nome "${nextName}" è già in uso da un altro account.` });
+              return;
+            }
+            const prevNk = nickKey(targetAcc.name);
+            if (prevNk && displayNameIndex.get(prevNk) === targetKey) {
+              displayNameIndex.delete(prevNk);
+            }
+            targetAcc.name = nextName;
+            displayNameIndex.set(nextNk, targetKey);
+          }
+
+          const patch = {};
+          if (typeof msg.skin === 'string' && msg.skin.trim()) patch.skin = msg.skin.trim();
+          if (Array.isArray(msg.clearedNights)) patch.clearedNights = sanitizeClearedNights(msg.clearedNights);
+          if (msg.carConfig && typeof msg.carConfig === 'object') patch.carConfig = sanitizeCarConfig(msg.carConfig);
+          targetAcc.profileData = sanitizeFullProfileData(patch, targetAcc.profileData);
+          writeAccountFolder(targetAcc);
+          schedulePersist();
+
+          const targetWs = clientsByCode.get(targetKey);
+          if (targetWs && targetWs.readyState === WebSocket.OPEN) {
+            targetWs._meta.name = targetAcc.name;
+            targetWs._meta.skin = targetAcc.profileData.skin;
+            targetWs._meta.clearedNights = targetAcc.profileData.clearedNights;
+            targetWs._meta.carConfig = targetAcc.profileData.carConfig;
+            const tr = rooms.get(targetWs._meta.roomId);
+            if (tr) {
+              const tm = tr.members.find((x) => x.code === targetKey);
+              if (tm) {
+                tm.name = targetAcc.name;
+                tm.skin = targetAcc.profileData.skin;
+                tm.clearedNights = targetAcc.profileData.clearedNights;
+                tm.carConfig = targetAcc.profileData.carConfig;
+              }
+              broadcastRoom(tr, buildLobbyStatePayload(tr));
+            }
+            sendJson(targetWs, {
+              type: 'ADMIN_PROFILE_MODIFIED',
+              name: targetAcc.name,
+              profileData: targetAcc.profileData,
+            });
+          }
+          broadcastDirectoryUpdate();
+          sendJson(ws, { type: 'ADMIN_ACCOUNT_UPDATED', code: targetKey, name: targetAcc.name });
+          sendJson(ws, buildAdminAccountsPayload());
+          return;
+        }
+
+        if (msg.type === 'ADMIN_DELETE_ACCOUNT') {
+          const targetKey = resolveAccountKey(msg.targetCode || msg.code);
+          if (!targetKey || targetKey === meta.code) {
+            sendJson(ws, { type: 'ADMIN_ERROR', reason: 'Non puoi eliminare il tuo stesso account Admin!' });
+            return;
+          }
+          const targetAcc = accounts.get(targetKey);
+          const targetWs = clientsByCode.get(targetKey);
+          if (!targetAcc && !targetWs) {
+            sendJson(ws, { type: 'ADMIN_ERROR', reason: 'Account non trovato.' });
+            return;
+          }
+          const deletedName = targetAcc?.name || targetWs?._meta?.name || targetKey;
+
+          if (targetAcc) {
+            const prevNk = nickKey(targetAcc.name);
+            if (prevNk && displayNameIndex.get(prevNk) === targetKey) displayNameIndex.delete(prevNk);
+            if (targetAcc.usernameLower && usernameIndex.get(targetAcc.usernameLower) === targetKey) {
+              usernameIndex.delete(targetAcc.usernameLower);
+            }
+            accounts.delete(targetKey);
+          }
+
+          // Clean all friend/request references to deleted account
+          for (const other of accounts.values()) {
+            other.friends.delete(targetKey);
+            other.incomingRequests.delete(targetKey);
+            other.outgoingRequests.delete(targetKey);
+          }
+
+          deleteAccountFolderSafe(targetKey);
+          schedulePersist();
+
+          if (targetWs) {
+            clientsByCode.delete(targetKey);
+            removeClientFromCurrentRoom(targetWs._meta, 'deleted_by_admin');
+            if (targetWs.readyState === WebSocket.OPEN) {
+              sendJson(targetWs, {
+                type: 'ACCOUNT_DELETED_BY_ADMIN',
+                reason: 'Il tuo account è stato rimosso dall\'amministratore.',
+              });
+              try {
+                targetWs.close(4003, 'Account deleted by admin');
+              } catch {}
+            }
+          }
+
+          pushSocialSync(meta.code);
+          broadcastDirectoryUpdate();
+          sendJson(ws, { type: 'ADMIN_ACCOUNT_DELETED', code: targetKey, name: deletedName });
+          sendJson(ws, buildAdminAccountsPayload());
+          return;
+        }
+      }
+
+      // Server-Authoritative Mutual Friend Requests (works with Display Name, Username, OR immutable Account ID!)
       if (msg.type === 'FRIEND_REQUEST') {
-        const rawTarget = normNick(msg.toName || msg.toCode);
-        const toKey = nickKey(rawTarget);
+        const rawTarget = String(msg.toCode || msg.toName || '').trim();
+        const toKey = resolveAccountKey(msg.toCode || msg.toName);
         if (!toKey) return;
         if (toKey === meta.code) {
           sendJson(ws, { type: 'FRIEND_ERROR', reason: 'Non puoi mandare la richiesta di amicizia a te stesso!' });
@@ -868,7 +1929,7 @@ function createCalvanicoServer(options = {}) {
           sendJson(ws, {
             type: 'FRIEND_ERROR',
             code: toKey,
-            reason: `Nessun giocatore trovato con nickname "${rawTarget}". Controlla che abbia effettuato l'accesso!`,
+            reason: `Nessun giocatore trovato con nome "${rawTarget}". Controlla che abbia effettuato l'accesso!`,
           });
           return;
         }
@@ -921,7 +1982,7 @@ function createCalvanicoServer(options = {}) {
       }
 
       if (msg.type === 'FRIEND_ACCEPT') {
-        const fromKey = nickKey(msg.fromCode || msg.toCode);
+        const fromKey = resolveAccountKey(msg.fromCode || msg.toCode);
         const myAcc = getOrCreateAccount(meta.code, meta.name, meta.token);
         const otherAcc = accounts.get(fromKey);
         if (!otherAcc || !myAcc.incomingRequests.has(fromKey)) {
@@ -949,7 +2010,7 @@ function createCalvanicoServer(options = {}) {
       }
 
       if (msg.type === 'FRIEND_DECLINE') {
-        const fromKey = nickKey(msg.fromCode || msg.toCode);
+        const fromKey = resolveAccountKey(msg.fromCode || msg.toCode);
         const myAcc = getOrCreateAccount(meta.code, meta.name, meta.token);
         const otherAcc = accounts.get(fromKey);
         myAcc.incomingRequests.delete(fromKey);
@@ -969,7 +2030,7 @@ function createCalvanicoServer(options = {}) {
       }
 
       if (msg.type === 'FRIEND_REMOVE') {
-        const otherKey = nickKey(msg.code || msg.toCode);
+        const otherKey = resolveAccountKey(msg.code || msg.toCode);
         const myAcc = accounts.get(meta.code);
         const otherAcc = accounts.get(otherKey);
         if (myAcc) myAcc.friends.delete(otherKey);
@@ -980,11 +2041,11 @@ function createCalvanicoServer(options = {}) {
         return;
       }
 
-      // Friends-only Invites — ANY member in the lobby (Host OR Guest) can invite their friends!
+      // Friends-only Invites — ANY member in the lobby (Host OR Guest) can invite their friends (Admin can invite anyone!)
       if (msg.type === 'INVITE') {
-        const toKey = nickKey(msg.toName || msg.toCode);
+        const toKey = resolveAccountKey(msg.toCode || msg.toName);
         const myAcc = getOrCreateAccount(meta.code, meta.name, meta.token);
-        if (!myAcc.friends.has(toKey)) {
+        if (!meta.isAdmin && !myAcc.friends.has(toKey)) {
           sendJson(ws, {
             type: 'INVITE_ERROR',
             reason: 'Puoi invitare solo chi è già tuo amico! Invia prima una richiesta di amicizia.',
@@ -1032,8 +2093,13 @@ function createCalvanicoServer(options = {}) {
 
       if (msg.type === 'INVITE_DECLINED') {
         const myAcc = accounts.get(meta.code);
-        if (myAcc && msg.roomId) myAcc.invites.delete(String(msg.roomId).toUpperCase());
-        const target = clientsByCode.get(nickKey(msg.toCode));
+        if (myAcc && msg.roomId) {
+          const rid = String(msg.roomId).trim();
+          myAcc.invites.delete(rid);
+          myAcc.invites.delete(rid.toUpperCase());
+        }
+        const targetKey = resolveAccountKey(msg.toCode);
+        const target = clientsByCode.get(targetKey);
         if (target) {
           sendJson(target, {
             type: 'INVITE_DECLINED',
@@ -1064,16 +2130,16 @@ function createCalvanicoServer(options = {}) {
             rawRoom = joinMatch[1];
           }
         }
-        const targetId = nickKey(rawRoom);
-        let targetRoom = rooms.get(targetId);
+        const resolvedId = resolveAccountKey(rawRoom);
+        let targetRoom = rooms.get(rawRoom) || rooms.get(resolvedId) || rooms.get(nickKey(rawRoom));
         if (!targetRoom) {
-          const hostClient = clientsByCode.get(targetId);
+          const hostClient = clientsByCode.get(rawRoom) || clientsByCode.get(resolvedId);
           if (hostClient && hostClient._meta.roomId) {
             targetRoom = rooms.get(hostClient._meta.roomId);
           }
         }
         if (!targetRoom) {
-          sendJson(ws, { type: 'JOIN_REJECTED', reason: `Stanza "${rawRoom || targetId}" non trovata o chiusa.` });
+          sendJson(ws, { type: 'JOIN_REJECTED', reason: `Stanza "${rawRoom || resolvedId}" non trovata o chiusa.` });
           return;
         }
         if (targetRoom.id === meta.roomId) {
@@ -1099,6 +2165,7 @@ function createCalvanicoServer(options = {}) {
           name: meta.name,
           skin: meta.skin,
           custom: meta.custom,
+          carConfig: sanitizeCarConfig(meta.carConfig),
           clearedNights: meta.clearedNights,
           ready: false,
           isHost: false,
@@ -1124,7 +2191,7 @@ function createCalvanicoServer(options = {}) {
 
       if (msg.type === 'TRANSFER_HOST') {
         if (room.hostCode !== meta.code || room.state !== 'lobby') return;
-        const toKey = nickKey(msg.toCode || msg.targetCode);
+        const toKey = resolveAccountKey(msg.toCode || msg.targetCode);
         const targetM = room.members.find((x) => x.code === toKey);
         if (!targetM || targetM.code === meta.code) return;
         const oldHostM = room.members.find((x) => x.code === meta.code);
@@ -1175,6 +2242,29 @@ function createCalvanicoServer(options = {}) {
 
       if (msg.type === 'SET_SETTINGS') {
         if (room.hostCode !== meta.code) return;
+        if (typeof msg.mode === 'string' && ['survival', 'racing'].includes(msg.mode)) {
+          room.settings.mode = msg.mode;
+        }
+        if (typeof msg.raceTrack === 'string' && VALID_RACE_TRACKS.has(msg.raceTrack)) {
+          room.settings.raceTrack = msg.raceTrack;
+        }
+        if (typeof msg.raceLaps === 'number') {
+          room.settings.raceLaps = Math.max(1, Math.min(5, Math.round(msg.raceLaps)));
+        }
+        if (typeof msg.raceDifficulty === 'string' && ['easy', 'normal', 'hard', 'nightmare'].includes(msg.raceDifficulty)) {
+          room.settings.raceDifficulty = msg.raceDifficulty;
+        }
+        if (Array.isArray(msg.raceActiveEntities)) {
+          const cleanBots = [];
+          const seenBots = new Set();
+          for (const id of msg.raceActiveEntities) {
+            if (typeof id === 'string' && VALID_ENTITY_IDS.has(id) && !seenBots.has(id)) {
+              seenBots.add(id);
+              cleanBots.push(id);
+            }
+          }
+          room.settings.raceActiveEntities = cleanBots.slice(0, 5);
+        }
         if (typeof msg.night === 'number') room.settings.night = Math.max(1, Math.min(5, msg.night));
         if (typeof msg.difficulty === 'string' && ['easy', 'normal', 'hard', 'nightmare'].includes(msg.difficulty)) {
           room.settings.difficulty = msg.difficulty;
@@ -1354,7 +2444,7 @@ function createCalvanicoServer(options = {}) {
 
       if (HOST_TARGETED_TYPES.has(msg.type)) {
         if (activeSimCode !== meta.code && room.hostCode !== meta.code) return;
-        const targetCode = String(msg.targetCode || '').toUpperCase();
+        const targetCode = resolveAccountKey(msg.targetCode);
         const target = clientsByCode.get(targetCode);
         if (target && target._meta.roomId === room.id) {
           if (msg.type === 'SPECTATE_SYNC') {
