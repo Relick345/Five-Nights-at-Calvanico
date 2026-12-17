@@ -1248,34 +1248,51 @@ async function testPerAccountFoldersAndNewGameplay() {
   });
   assert.strictEqual(smashedCam, 0, 'First animatronic arriving at 2nd-lure camera must punch and destroy it');
 
-  // Verify closed security door blocks walking & breaks permanently on 3rd breach
+  // Verify closed security door blocks walking & breaks permanently on 2nd timed breach (3-7s random)
   const secDoor = st.doors.sec_0;
   secDoor.open = false;
   secDoor.breachCount = 0;
+  secDoor.maxBreaches = 2;
+  secDoor.breachHp = 1;
+  secDoor.breachDuration = 0;
   secDoor.broken = false;
   const walkFlags = gs.buildDoorWalkFlags(st.doors);
   assert.strictEqual(cfg.isWalkableTile(secDoor.col, secDoor.row, walkFlags, false), false, 'Closed security door must block walkability');
 
   const breacher = ai.createEntityState('gaudieri');
   let lastBreach = null;
-  for (let b = 1; b <= 3; b++) {
+  let bangCount = 0;
+  for (let b = 1; b <= 2; b++) {
     secDoor.open = false;
+    secDoor.breachHp = 1;
+    secDoor.breachDuration = 0;
     breacher.x = secDoor.x;
     breacher.z = secDoor.z;
     breacher.doorBreachCd = 0;
-    for (let tick = 0; tick < 20 && !secDoor.open; tick++) {
+    let sawMidHp = false;
+    for (let tick = 0; tick < 120 && !secDoor.open; tick++) {
       ai.stepEntitiesAI({
         entities: [breacher],
         players: {},
         doors: st.doors,
         dt: 0.08,
+        onDoorBang: () => { bangCount++; },
         onDoorBreach: (info) => { lastBreach = info; },
       });
+      if (!secDoor.open && secDoor.breachHp > 0 && secDoor.breachHp < 1) {
+        sawMidHp = true;
+        assert.ok(
+          secDoor.breachDuration >= 3 && secDoor.breachDuration <= 7,
+          `Door breachDuration must be between 3 and 7s, got ${secDoor.breachDuration}`
+        );
+      }
     }
+    assert.ok(sawMidHp, `Door breach #${b} must visibly drain breachHp over 3-7 seconds`);
     assert.strictEqual(secDoor.breachCount, b, `Door breachCount must be ${b} after breach #${b}`);
   }
-  assert.strictEqual(secDoor.broken, true, 'Door must break permanently after 3rd breach');
-  assert.strictEqual(lastBreach?.broken, true, 'onDoorBreach must emit broken=true on 3rd breach');
+  assert.ok(bangCount >= 2, 'Animatronic must emit periodic door bangs while breaching');
+  assert.strictEqual(secDoor.broken, true, 'Door must break permanently after 2nd breach');
+  assert.strictEqual(lastBreach?.broken, true, 'onDoorBreach must emit broken=true on 2nd breach');
 
   // 2. Verify Per-Account Isolated Server Folders + Full Profile Persistence + Racing & Horror Event Relays
   try {
@@ -1729,24 +1746,27 @@ async function testPermanentSessionAndGoogleEmailLinking() {
         assert.deepStrictEqual(me.json.account.profileData.clearedNights, [1, 2]);
         assert.ok(me.json.sessionToken && me.json.sessionToken.startsWith('sess_'));
 
-        // Unverified Google token with same email MUST NOT link to Emanuele's account!
+        // Unverified Google token with same email MUST NOT link to Emanuele's account and must require password setup!
         const spoofRes = await httpJson('POST', `${base}/api/auth/google`, {
           firebaseIdToken: 'EMANUELE_UNVERIFIED_GOOGLE_TOKEN_1234567890',
           mode: 'login',
         });
-        assert.strictEqual(spoofRes.status, 201);
+        assert.strictEqual(spoofRes.status, 200);
+        assert.strictEqual(spoofRes.json.needsPasswordSetup, true, 'First-time Google login must require mandatory password setup');
+        assert.strictEqual(spoofRes.json.sessionToken, undefined, 'No session token may be issued before mandatory password is set');
         assert.notStrictEqual(
-          spoofRes.json.account.accountId,
+          spoofRes.json.accountId,
           emanueleAccountId,
           'Unverified Google email must NEVER auto-link into an existing Email+Password account'
         );
 
-        // Verified Google login with SAME email MUST automatically link into Emanuele's EXACT existing account!
+        // Verified Google login with SAME email MUST automatically link into Emanuele's EXACT existing account (already has password -> NO password prompt)!
         const googleLinkRes = await httpJson('POST', `${base}/api/auth/google`, {
           firebaseIdToken: 'EMANUELE_VERIFIED_GOOGLE_TOKEN_1234567890',
           mode: 'login',
         });
         assert.strictEqual(googleLinkRes.status, 200);
+        assert.strictEqual(googleLinkRes.json.needsPasswordSetup, undefined, 'Existing account with password must NOT be asked for password on Google login');
         assert.strictEqual(googleLinkRes.json.linkedExisting, true, 'Must flag linkedExisting=true');
         assert.strictEqual(googleLinkRes.json.account.accountId, emanueleAccountId, 'Must enter the exact existing accountId');
         assert.strictEqual(googleLinkRes.json.account.name, 'EmanueleO', 'Must preserve original nickname');
@@ -1767,16 +1787,18 @@ async function testPermanentSessionAndGoogleEmailLinking() {
           mode: 'login',
         });
         assert.strictEqual(googleAgain.status, 200);
+        assert.strictEqual(googleAgain.json.needsPasswordSetup, undefined);
         assert.strictEqual(googleAgain.json.account.accountId, emanueleAccountId);
 
-        // PHASE 3: Brand-new user clicks "Iscriviti con Google" -> needsPasswordSetup -> completes with password!
-        const gSignupStep1 = await httpJson('POST', `${base}/api/auth/google`, {
+        // PHASE 3: Brand-new user clicks "Continua con Google" (even on LOGIN tab!) -> MANDATORY password setup!
+        const gLoginFirst = await httpJson('POST', `${base}/api/auth/google`, {
           firebaseIdToken: 'NUOVO_GOOGLE_USER_TOKEN_1234567890',
-          mode: 'register',
+          mode: 'login',
         });
-        assert.strictEqual(gSignupStep1.status, 200);
-        assert.strictEqual(gSignupStep1.json.needsPasswordSetup, true, 'Google signup must prompt password setup');
-        assert.strictEqual(gSignupStep1.json.email, 'giulia.rossi@gmail.com');
+        assert.strictEqual(gLoginFirst.status, 200);
+        assert.strictEqual(gLoginFirst.json.needsPasswordSetup, true, 'First Google login without password MUST require password setup');
+        assert.strictEqual(gLoginFirst.json.sessionToken, undefined, 'Must not issue session before password setup');
+        assert.strictEqual(gLoginFirst.json.email, 'giulia.rossi@gmail.com');
 
         const gSignupStep2 = await httpJson('POST', `${base}/api/auth/google/complete`, {
           firebaseIdToken: 'NUOVO_GOOGLE_USER_TOKEN_1234567890',
@@ -1789,7 +1811,7 @@ async function testPermanentSessionAndGoogleEmailLinking() {
         assert.strictEqual(gSignupStep2.json.account.email, 'giulia.rossi@gmail.com');
         giuliaAccountId = gSignupStep2.json.account.accountId;
 
-        // Giulia can now sign in with Email + Password OR with Google!
+        // Giulia can now sign in with Email + Password OR with Google (without being asked for password again)!
         const giuliaPassLogin = await httpJson('POST', `${base}/api/auth/login`, {
           identifier: 'giulia.rossi@gmail.com',
           password: 'GiuliaPass2026!',
@@ -1802,7 +1824,35 @@ async function testPermanentSessionAndGoogleEmailLinking() {
           mode: 'login',
         });
         assert.strictEqual(giuliaGoogleLogin.status, 200);
+        assert.strictEqual(giuliaGoogleLogin.json.needsPasswordSetup, undefined, 'Returning Google user with saved password must NOT be asked again');
         assert.strictEqual(giuliaGoogleLogin.json.account.accountId, giuliaAccountId);
+
+        // PHASE 3b: Automated Firebase Password Reset Sync (/api/auth/sync-firebase-password)
+        const badSync = await httpJson('POST', `${base}/api/auth/sync-firebase-password`, {
+          firebaseIdToken: 'INVALID_FAKE_TOKEN',
+          password: 'ResetPassword99!',
+        });
+        assert.strictEqual(badSync.status, 401, 'Invalid Firebase token must be rejected on password sync');
+
+        const goodSync = await httpJson('POST', `${base}/api/auth/sync-firebase-password`, {
+          firebaseIdToken: 'NUOVO_GOOGLE_USER_TOKEN_1234567890',
+          password: 'GiuliaReset2027!',
+        });
+        assert.strictEqual(goodSync.status, 200, 'Verified Firebase token must sync reset password cleanly');
+        assert.strictEqual(goodSync.json.account.accountId, giuliaAccountId);
+
+        const oldPassBlocked = await httpJson('POST', `${base}/api/auth/login`, {
+          identifier: 'giulia.rossi@gmail.com',
+          password: 'GiuliaPass2026!',
+        });
+        assert.strictEqual(oldPassBlocked.status, 401, 'Old password must stop working after Firebase reset sync');
+
+        const newPassWorks = await httpJson('POST', `${base}/api/auth/login`, {
+          identifier: 'giulia.rossi@gmail.com',
+          password: 'GiuliaReset2027!',
+        });
+        assert.strictEqual(newPassWorks.status, 200, 'New password from Firebase reset must work immediately');
+        assert.strictEqual(newPassWorks.json.account.accountId, giuliaAccountId);
 
         // PHASE 4: CSRF check on cookie-authenticated POST + explicit Logout revocation
         const csrfBlocked = await httpJson(
@@ -1860,6 +1910,126 @@ async function testPermanentSessionAndGoogleEmailLinking() {
   }
 }
 
+async function testPlaytestBugfixesSuite() {
+  const os = require('os');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'calvanico-bugfixes-'));
+  const persistFile = path.join(tmpDir, 'social.json');
+
+  try {
+    // 1. Verify Locker Pants & Shoes (Air Gaudieri 4, Air Gaudieri 2) & sanitizeCustom
+    const cfgUrl = pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'config.js')).href;
+    const lobbyUiUrl = pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'lobby_ui.js')).href;
+    const gsUrl = pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'game_state.js')).href;
+    const cfg = await import(cfgUrl);
+    const lobbyUi = await import(lobbyUiUrl);
+    const gs = await import(gsUrl);
+
+    assert.ok(Array.isArray(cfg.COSMETIC_PANTS) && cfg.COSMETIC_PANTS.length >= 6, 'COSMETIC_PANTS must have multiple options');
+    assert.ok(Array.isArray(cfg.COSMETIC_SHOES) && cfg.COSMETIC_SHOES.length >= 8, 'COSMETIC_SHOES must have multiple options');
+    const ag4 = cfg.COSMETIC_SHOES.find((s) => s.id === 'air_gaudieri_4');
+    const ag2 = cfg.COSMETIC_SHOES.find((s) => s.id === 'air_gaudieri_2');
+    assert.ok(ag4 && ag4.name === 'Air Gaudieri 4', 'Air Gaudieri 4 must exist in COSMETIC_SHOES');
+    assert.ok(ag2 && ag2.name === 'Air Gaudieri 2', 'Air Gaudieri 2 must exist in COSMETIC_SHOES');
+    const san = lobbyUi.sanitizeCustom({ pants: 'tuta_calvanico', shoes: 'air_gaudieri_4', hat: 'crown' });
+    assert.strictEqual(san.pants, 'tuta_calvanico');
+    assert.strictEqual(san.shoes, 'air_gaudieri_4');
+    const sanBad = lobbyUi.sanitizeCustom({ pants: 'invalid_x', shoes: 'invalid_y' });
+    assert.strictEqual(sanBad.pants, 'default');
+    assert.strictEqual(sanBad.shoes, 'default');
+
+    // 2. Verify Adrenaline self-revive strictly requires adrenaline (inventory or selfRevives) and blocks at 0
+    const st = gs.createInitialGameState(
+      [{ code: 'GUEST01', name: 'Amico', skin: 'guard' }],
+      { night: 1, difficulty: 'normal' }
+    );
+    const guest = st.players.GUEST01;
+    guest.downed = true;
+    guest.selfRevives = 0;
+    const noAdrPrompt = gs.findNearestInteractable({
+      localPlayer: guest,
+      localCode: 'guest01',
+      players: st.players,
+      inLocker: false,
+      localAmmo: { adrenaline: 0 },
+    });
+    assert.strictEqual(noAdrPrompt, null, 'Downed player with 0 selfRevives and 0 inventory adrenaline must NOT get self-revive prompt');
+    const withInvAdrPrompt = gs.findNearestInteractable({
+      localPlayer: guest,
+      localCode: 'guest01',
+      players: st.players,
+      inLocker: false,
+      localAmmo: { adrenaline: 2 },
+    });
+    assert.ok(withInvAdrPrompt && withInvAdrPrompt.type === 'self_revive', 'Downed guest with 2 inventory adrenaline MUST get self-revive prompt');
+
+    // 3. Verify Key doors start non-closable and become 2-breach closable doors after unlock
+    const keyDoor = st.doors.R;
+    assert.strictEqual(keyDoor.closable, false, 'Locked key door must not be closable before unlocking');
+    assert.strictEqual(keyDoor.maxBreaches, 2, 'Key door must have maxBreaches=2 once unlocked');
+
+    // 4. Verify mid-match Host LEAVE_ROOM keeps teammates in-match, transfers Host, delivers SIM_HANDOFF & preserves pants/shoes
+    const srv = createCalvanicoServer({ persistPath: persistFile });
+    await new Promise((res) => srv.httpServer.listen(0, '127.0.0.1', res));
+    const port = srv.httpServer.address().port;
+    try {
+      const wsHost = await connectClient(port);
+      const wsGuest = await connectClient(port);
+
+      wsHost.sendJson({ type: 'REGISTER', accountId: 'HOST01', name: 'HostPlayer' });
+      const regHost = await wsHost.waitFor((m) => m.type === 'REGISTERED');
+      const hostLobby = await wsHost.waitFor((m) => m.type === 'LOBBY_STATE');
+      const hostCode = regHost.code;
+
+      wsGuest.sendJson({ type: 'REGISTER', accountId: 'GUEST02', name: 'GuestPlayer' });
+      const regGuest = await wsGuest.waitFor((m) => m.type === 'REGISTERED');
+      const guestCode = regGuest.code;
+
+      // Test pants & shoes sanitization over WebSocket CHANGE_SKIN
+      wsGuest.sendJson({
+        type: 'CHANGE_SKIN',
+        skin: 'guard',
+        custom: { hat: 'default', glasses: 'none', back: 'none', color: 'default', aura: 'none', pants: 'tuta_calvanico', shoes: 'air_gaudieri_4' },
+      });
+      const skinLobby = await wsGuest.waitFor(
+        (m) => m.type === 'LOBBY_STATE' && m.members.some((x) => x.code === guestCode && x.custom?.shoes === 'air_gaudieri_4')
+      );
+      assert.strictEqual(skinLobby.members.find((x) => x.code === guestCode).custom.pants, 'tuta_calvanico');
+
+      // Guest joins Host room and starts match
+      wsGuest.sendJson({ type: 'JOIN_ROOM', roomId: hostLobby.roomId });
+      await wsGuest.waitFor((m) => m.type === 'LOBBY_STATE' && m.members.length === 2);
+      wsGuest.sendJson({ type: 'TOGGLE_READY', ready: true });
+      await wsHost.waitFor((m) => m.type === 'LOBBY_STATE' && m.members.length === 2 && m.members.every((x) => x.code === hostCode || x.ready));
+
+      wsHost.sendJson({ type: 'START_GAME', initState: { keys: {}, doors: {}, players: {} } });
+      await wsGuest.waitFor((m) => m.type === 'START_GAME');
+
+      // Host leaves squad MID-MATCH with simSnapshot -> Guest must STAY IN-MATCH, become new Host, and receive SIM_HANDOFF!
+      wsHost.sendJson({
+        type: 'LEAVE_ROOM',
+        simSnapshot: { simTime: 42.5, genDone: 2 },
+      });
+      const handoff = await wsGuest.waitFor((m) => m.type === 'SIM_HANDOFF');
+      assert.strictEqual(handoff.snapshot?.genDone, 2, 'New Host must receive simSnapshot in SIM_HANDOFF');
+      const leftMsg = await wsGuest.waitFor((m) => m.type === 'PLAYER_LEFT' && m.code === hostCode);
+      assert.strictEqual(leftMsg.wasHost, true, 'PLAYER_LEFT must flag wasHost=true');
+      assert.strictEqual(leftMsg.newHostCode, guestCode, 'PLAYER_LEFT must report newHostCode');
+      const xferMsg = await wsGuest.waitFor((m) => m.type === 'HOST_TRANSFERRED' && m.newHostCode === guestCode);
+      assert.strictEqual(xferMsg.oldHostName, 'HostPlayer');
+      assert.strictEqual(xferMsg.dueToLeave, true);
+
+      wsHost.close();
+      wsGuest.close();
+    } finally {
+      await srv.close();
+    }
+
+    console.log('✓ Playtest bugfixes suite (Air Gaudieri 4/2 & pants, adrenaline revive, 2-breach key doors, mid-match Host leave handoff) passed');
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
 (async () => {
   await testMapAndAStar();
   await testMultiplayerServer();
@@ -1868,6 +2038,7 @@ async function testPermanentSessionAndGoogleEmailLinking() {
   await testPerAccountFoldersAndNewGameplay();
   await testRacingUpgradeAndVerifiedAdmin();
   await testPermanentSessionAndGoogleEmailLinking();
+  await testPlaytestBugfixesSuite();
   console.log('\nALL AUTOMATED TESTS PASSED!');
   process.exit(0);
 })().catch((err) => {

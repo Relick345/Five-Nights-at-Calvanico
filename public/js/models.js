@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COSMETIC_COLORS, ENTITIES, SKINS, TILE_SIZE, WEAPON_LIVERIES, isVentNorthSouth } from './config.js';
+import { COSMETIC_COLORS, COSMETIC_PANTS, COSMETIC_SHOES, ENTITIES, SKINS, TILE_SIZE, WEAPON_LIVERIES, isVentNorthSouth } from './config.js';
 
 export function makeTextSprite(text, color = '#ffffff') {
   const canvas = document.createElement('canvas');
@@ -65,7 +65,41 @@ export function buildBlenderGuard(
     roughness: isCyborg ? 0.22 : isSci ? 0.48 : 0.52,
     metalness: isCyborg ? 0.78 : 0.1,
   });
-  const pantsMat = new THREE.MeshStandardMaterial({ color: sk.pants, roughness: 0.68, metalness: 0.06 });
+  const pantsEntry = COSMETIC_PANTS.find((p) => p.id === cust.pants) || COSMETIC_PANTS[0];
+  const shoesEntry = COSMETIC_SHOES.find((s) => s.id === cust.shoes) || COSMETIC_SHOES[0];
+  const pantsHex = pantsEntry && pantsEntry.hex != null ? pantsEntry.hex : sk.pants;
+  const pantsMat = new THREE.MeshStandardMaterial({
+    color: pantsHex,
+    roughness: pantsEntry.style === 'gold' ? 0.25 : pantsEntry.style === 'neon' ? 0.35 : 0.68,
+    metalness: pantsEntry.style === 'gold' ? 0.72 : pantsEntry.style === 'neon' ? 0.25 : 0.06,
+  });
+  const pantsAccentMat =
+    pantsEntry.accent != null
+      ? new THREE.MeshStandardMaterial({
+          color: pantsEntry.accent,
+          emissive: pantsEntry.style === 'neon' ? pantsEntry.accent : 0x000000,
+          emissiveIntensity: pantsEntry.style === 'neon' ? 0.48 : 0,
+          roughness: pantsEntry.style === 'gold' ? 0.2 : 0.42,
+          metalness: pantsEntry.style === 'gold' ? 0.8 : 0.15,
+        })
+      : null;
+  const shoeMainMat = new THREE.MeshStandardMaterial({
+    color: shoesEntry.main,
+    roughness: shoesEntry.style === 'loafer' || shoesEntry.style === 'heels' ? 0.24 : 0.44,
+    metalness: shoesEntry.style === 'loafer' ? 0.25 : shoesEntry.style === 'heels' ? 0.35 : 0.1,
+  });
+  const shoeSoleMat = new THREE.MeshStandardMaterial({
+    color: shoesEntry.sole,
+    roughness: 0.72,
+    metalness: 0.08,
+  });
+  const shoeAccentMat = new THREE.MeshStandardMaterial({
+    color: shoesEntry.accent,
+    emissive: shoesEntry.style === 'heels' || shoesEntry.style === 'runner' ? shoesEntry.accent : 0x000000,
+    emissiveIntensity: shoesEntry.style === 'heels' || shoesEntry.style === 'runner' ? 0.42 : 0,
+    roughness: 0.3,
+    metalness: 0.3,
+  });
   const skinMat = new THREE.MeshStandardMaterial({
     color: isCyborg ? 0x94a3b8 : 0xe5b794,
     roughness: isCyborg ? 0.24 : 0.52,
@@ -100,28 +134,141 @@ export function buildBlenderGuard(
   function makeLeg(sideX) {
     const hipPivot = new THREE.Group();
     hipPivot.position.set(sideX, -0.04, 0);
+    const outDir = sideX < 0 ? -1 : 1;
     const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.116, 0.094, 0.44, 14), pantsMat);
     thigh.position.y = -0.22;
     const thighStrap = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.106, 0.055, 12), darkMat);
     thighStrap.position.y = -0.18;
-    const knee = new THREE.Mesh(new THREE.SphereGeometry(0.098, 12, 10), darkMat);
+    const knee = new THREE.Mesh(new THREE.SphereGeometry(0.098, 12, 10), pantsEntry.id === 'default' ? darkMat : pantsMat);
     knee.position.y = -0.44;
-    const kneePad = new THREE.Mesh(new THREE.BoxGeometry(0.112, 0.116, 0.05), darkMat);
+    const kneePad = new THREE.Mesh(
+      new THREE.BoxGeometry(0.112, 0.116, 0.05),
+      pantsEntry.style === 'jeans' ? skinMat : pantsEntry.id === 'default' ? darkMat : pantsAccentMat || pantsMat
+    );
     kneePad.position.set(0, -0.44, 0.094);
     const shinPivot = new THREE.Group();
     shinPivot.position.y = -0.44;
     const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.094, 0.078, 0.38, 14), pantsMat);
     shin.position.y = -0.19;
-    const shinGuard = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.22, 0.036), darkMat);
-    shinGuard.position.set(0, -0.18, 0.084);
-    const bootShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.098, 0.13, 12), darkMat);
-    bootShaft.position.y = -0.36;
-    const bootToe = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), darkMat);
-    bootToe.scale.set(0.96, 0.72, 1.56);
-    bootToe.position.set(0, -0.405, 0.072);
-    const bootSole = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.036, 0.3), new THREE.MeshStandardMaterial({ color: 0x090b10, roughness: 0.9 }));
-    bootSole.position.set(0, -0.455, 0.055);
-    shinPivot.add(shin, shinGuard, bootShaft, bootToe, bootSole);
+    shinPivot.add(shin);
+
+    // Pants style details (side stripes, cargo pockets, pajama bands, neon piping)
+    if (pantsAccentMat && (pantsEntry.style === 'tracksuit' || pantsEntry.style === 'stripe' || pantsEntry.style === 'neon')) {
+      const stripeThigh = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.42, 0.036), pantsAccentMat);
+      stripeThigh.position.set(outDir * 0.106, -0.22, 0);
+      hipPivot.add(stripeThigh);
+      const stripeShin = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.35, 0.032), pantsAccentMat);
+      stripeShin.position.set(outDir * 0.088, -0.18, 0);
+      shinPivot.add(stripeShin);
+    } else if (pantsEntry.style === 'cargo') {
+      const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.14, 0.11), pantsAccentMat || darkMat);
+      pocket.position.set(outDir * 0.105, -0.24, 0.015);
+      hipPivot.add(pocket);
+    } else if (pantsEntry.style === 'pajama' && pantsAccentMat) {
+      for (const py of [-0.14, -0.32]) {
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.105, 0.036, 12), pantsAccentMat);
+        band.position.y = py;
+        hipPivot.add(band);
+      }
+      const shinBand = new THREE.Mesh(new THREE.CylinderGeometry(0.091, 0.086, 0.036, 12), pantsAccentMat);
+      shinBand.position.y = -0.16;
+      shinPivot.add(shinBand);
+    } else if (pantsEntry.id === 'default') {
+      const shinGuard = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.22, 0.036), darkMat);
+      shinGuard.position.set(0, -0.18, 0.084);
+      shinPivot.add(shinGuard);
+    }
+
+    // 3D Footwear Geometry tailored to selected shoe style
+    const st = shoesEntry.style || 'boot';
+    if (st === 'air4' || st === 'air2' || st === 'runner') {
+      // High-top / Mid-top iconic sneakers (Air Gaudieri 4, Air Gaudieri 2, Voto Zero Jordan, Runner)
+      const collarH = st === 'air4' ? 0.13 : st === 'air2' ? 0.1 : 0.075;
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.098, collarH, 12), shoeMainMat);
+      collar.position.y = -0.365 + (collarH - 0.1) * 0.5;
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(0.165, 0.082, 0.285), shoeMainMat);
+      upper.position.set(0, -0.405, 0.058);
+      const toeCap = new THREE.Mesh(new THREE.SphereGeometry(0.084, 12, 10), shoeMainMat);
+      toeCap.scale.set(0.98, 0.62, 1.25);
+      toeCap.position.set(0, -0.415, 0.165);
+      const midsole = new THREE.Mesh(new THREE.BoxGeometry(0.178, 0.044, 0.315), shoeSoleMat);
+      midsole.position.set(0, -0.452, 0.06);
+      // Iconic Air Gaudieri bubble window & lace wings / side swoosh
+      const airBubble = new THREE.Mesh(new THREE.BoxGeometry(0.184, 0.022, 0.085), shoeAccentMat);
+      airBubble.position.set(0, -0.448, -0.025);
+      const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.056, 0.13), shoeAccentMat);
+      wingL.position.set(outDir * 0.086, -0.388, 0.055);
+      const tongue = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.078, 0.028), shoeAccentMat);
+      tongue.position.set(0, -0.345, 0.096);
+      const heelTab = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.065, 0.026), shoeAccentMat);
+      heelTab.position.set(0, -0.352, -0.094);
+      shinPivot.add(collar, upper, toeCap, midsole, airBubble, wingL, tongue, heelTab);
+    } else if (st === 'crocs') {
+      // Zio Benni Crocs: rounded chunky clogs with heel strap & ventilation dots
+      const clog = new THREE.Mesh(new THREE.SphereGeometry(0.105, 14, 10), shoeMainMat);
+      clog.scale.set(1.02, 0.64, 1.56);
+      clog.position.set(0, -0.415, 0.065);
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.036, 0.3), shoeSoleMat);
+      sole.position.set(0, -0.456, 0.058);
+      const strap = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.016, 8, 14, Math.PI), shoeAccentMat);
+      strap.rotation.y = Math.PI / 2;
+      strap.rotation.z = -0.35;
+      strap.position.set(0, -0.39, -0.06);
+      shinPivot.add(clog, sole, strap);
+    } else if (st === 'slide') {
+      // Neko Slide / Ciabatte da Corridoio: flat footbed + broad band + white athletic sock
+      const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.076, 0.12, 10), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.8 }));
+      sock.position.y = -0.37;
+      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.055, 0.25), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.8 }));
+      foot.position.set(0, -0.422, 0.055);
+      const band = new THREE.Mesh(new THREE.BoxGeometry(0.175, 0.052, 0.11), shoeMainMat);
+      band.position.set(0, -0.41, 0.085);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.018, 0.04), shoeAccentMat);
+      stripe.position.set(0, -0.392, 0.085);
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.028, 0.295), shoeSoleMat);
+      sole.position.set(0, -0.458, 0.058);
+      shinPivot.add(sock, foot, band, stripe, sole);
+    } else if (st === 'heels') {
+      // Diva Tacchi Neon: sleek pointed upper + stiletto heel
+      const heel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.011, 0.11, 8), shoeAccentMat);
+      heel.position.set(0, -0.415, -0.058);
+      const vamp = new THREE.Mesh(new THREE.ConeGeometry(0.078, 0.22, 10), shoeMainMat);
+      vamp.rotation.x = Math.PI / 2 + 0.18;
+      vamp.position.set(0, -0.425, 0.095);
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.022, 0.21), shoeSoleMat);
+      sole.position.set(0, -0.46, 0.09);
+      const ankleStrap = new THREE.Mesh(new THREE.TorusGeometry(0.078, 0.012, 8, 14), shoeAccentMat);
+      ankleStrap.rotation.x = Math.PI / 2;
+      ankleStrap.position.y = -0.365;
+      shinPivot.add(heel, vamp, sole, ankleStrap);
+    } else if (st === 'loafer') {
+      // Mocassini del Preside: glossy dress shoe + golden buckle bar
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.092, 12, 10), shoeMainMat);
+      body.scale.set(0.94, 0.62, 1.62);
+      body.position.set(0, -0.418, 0.068);
+      const bit = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, 0.032), shoeAccentMat);
+      bit.position.set(0, -0.382, 0.11);
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.168, 0.03, 0.3), shoeSoleMat);
+      sole.position.set(0, -0.456, 0.056);
+      shinPivot.add(body, bit, sole);
+    } else {
+      // Default Anfibi / Stivali Bidello
+      const shaftH = st === 'heavy_boot' ? 0.19 : 0.13;
+      const bootShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.102, shaftH, 12), shoeMainMat);
+      bootShaft.position.y = -0.36 + (shaftH - 0.13) * 0.4;
+      const bootToe = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), shoeMainMat);
+      bootToe.scale.set(0.98, 0.72, 1.56);
+      bootToe.position.set(0, -0.405, 0.072);
+      const bootSole = new THREE.Mesh(new THREE.BoxGeometry(0.184, 0.04, 0.308), shoeSoleMat);
+      bootSole.position.set(0, -0.455, 0.055);
+      shinPivot.add(bootShaft, bootToe, bootSole);
+      if (st === 'heavy_boot') {
+        const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.106, 0.102, 0.04, 12), shoeAccentMat);
+        cuff.position.y = -0.265;
+        shinPivot.add(cuff);
+      }
+    }
+
     hipPivot.add(thigh, thighStrap, knee, kneePad, shinPivot);
     return { hipPivot, shinPivot };
   }

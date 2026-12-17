@@ -892,18 +892,41 @@ export class CalvanicoEngine {
     const total = Math.max(1, members.length);
     const frontCount = total <= 4 ? total : Math.ceil(total / 2);
     const backCount = total - frontCount;
+    const localLower = localCode ? String(localCode).trim().toLowerCase() : '';
 
     members.forEach((m, i) => {
+      const displayName = m.inMatch ? `${m.name} [IN PARTITA]` : m.name;
       const av = buildBlenderGuard(
         this.TEX,
-        m.name,
-        m.ready,
+        displayName,
+        m.inMatch ? false : m.ready,
         m.isHost,
         m.skin || 'guard',
         true,
         m.custom || null,
-        getSquadColorHex(m)
+        m.inMatch ? '#64748b' : getSquadColorHex(m)
       );
+      if (m.inMatch) {
+        // Visually grey out teammates who are still playing in-match while we are back in lobby
+        av.traverse((ch) => {
+          if (!ch.isMesh || !ch.material || ch.isSprite) return;
+          const mats = Array.isArray(ch.material) ? ch.material : [ch.material];
+          const cloned = mats.map((mat) => {
+            const cMat = mat.clone();
+            if (cMat.color) {
+              const lum = cMat.color.r * 0.299 + cMat.color.g * 0.587 + cMat.color.b * 0.114;
+              const g = Math.max(0.18, Math.min(0.62, lum * 0.72 + 0.14));
+              cMat.color.setRGB(g, g, g);
+            }
+            if (cMat.emissive) cMat.emissive.setRGB(0.04, 0.04, 0.05);
+            cMat.transparent = true;
+            cMat.opacity = 0.76;
+            return cMat;
+          });
+          ch.material = Array.isArray(ch.material) ? cloned : cloned[0];
+        });
+        if (av.userData.auraGroup) av.userData.auraGroup.visible = false;
+      }
       const isBackRow = i >= frontCount;
       const rowIdx = isBackRow ? i - frontCount : i;
       const rowTotal = isBackRow ? backCount : frontCount;
@@ -918,11 +941,14 @@ export class CalvanicoEngine {
       av.userData.baseRotY = av.rotation.y;
       av.userData.memberCode = m.code;
       av.userData.memberName = m.name;
+      av.userData.inMatch = !!m.inMatch;
       av.traverse((ch) => {
         ch.userData.lobbyMemberCode = m.code;
         ch.userData.lobbyMemberName = m.name;
       });
-      if (localCode && m.code === localCode) this.localLobbyAvatar = av;
+      if (localLower && String(m.code || '').trim().toLowerCase() === localLower) {
+        this.localLobbyAvatar = av;
+      }
       this.lobbyAvatarsGroup.add(av);
     });
     this.lobbyMemberCount = total;
@@ -1062,19 +1088,77 @@ export class CalvanicoEngine {
     }
   }
 
+  triggerDoorBangFx(doorKey) {
+    const d = this.doorMeshes && this.doorMeshes[doorKey];
+    if (!d) return;
+    d.rattleTimer = 0.42;
+    d.hitFlash = 0.55;
+    const p = d.group.position;
+    this.spawnImpactBurst(p.x, 1.55, p.z, 0xf59e0b, 7);
+    if (this.fxLight) {
+      this.fxLight.color.setHex(0xf97316);
+      this.fxLight.position.set(p.x, 1.9, p.z);
+      this.fxLight.intensity = 26;
+      this.fxLightUntil = performance.now() + 260;
+    }
+  }
+
   triggerDoorBreachFx(doorKey, breachCount = 1, broken = false) {
     const d = this.doorMeshes && this.doorMeshes[doorKey];
     if (!d) return;
     d.breachCount = breachCount;
     d.broken = !!broken;
-    d.hitFlash = 0.85;
+    d.hitFlash = 0.95;
+    d.rattleTimer = 0.6;
     const p = d.group.position;
-    this.spawnImpactBurst(p.x, 1.65, p.z, broken ? 0xef4444 : 0xfacc15, broken ? 24 : 14);
+    this.spawnImpactBurst(p.x, 1.65, p.z, broken ? 0xef4444 : 0xfacc15, broken ? 28 : 16);
+    if (broken && !d.shatteredDone) {
+      d.shatteredDone = true;
+      this._spawnDoorDestructionDebris(d);
+    }
     if (this.fxLight) {
       this.fxLight.color.setHex(broken ? 0xef4444 : 0xf59e0b);
       this.fxLight.position.set(p.x, 2.0, p.z);
-      this.fxLight.intensity = broken ? 60 : 38;
-      this.fxLightUntil = performance.now() + 520;
+      this.fxLight.intensity = broken ? 68 : 40;
+      this.fxLightUntil = performance.now() + (broken ? 700 : 520);
+    }
+  }
+
+  _spawnDoorDestructionDebris(door) {
+    if (!door || !door.group) return;
+    const p = door.group.position;
+    const isVert = Math.abs(door.group.rotation.y) > 0.5;
+    const colors = [0x334155, 0x475569, 0x1e293b, 0xb91c1c, 0xf59e0b];
+    const count = this.qualityLevel === 'potato' || this.qualityLevel === 'low' ? 10 : 16;
+    for (let i = 0; i < count; i++) {
+      const w = 0.22 + Math.random() * 0.45;
+      const h = 0.18 + Math.random() * 0.55;
+      const dep = 0.06 + Math.random() * 0.08;
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(w, h, dep),
+        new THREE.MeshStandardMaterial({
+          color: colors[i % colors.length],
+          roughness: 0.72,
+          metalness: 0.35,
+        })
+      );
+      const along = (Math.random() - 0.5) * 2.4;
+      mesh.position.set(
+        p.x + (isVert ? (Math.random() - 0.5) * 0.3 : along),
+        0.55 + Math.random() * 2.2,
+        p.z + (isVert ? along : (Math.random() - 0.5) * 0.3)
+      );
+      mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+      this.gameGroup.add(mesh);
+      const sideSign = i % 2 === 0 ? 1 : -1;
+      const blast = 3.2 + Math.random() * 4.8;
+      this.impactParticles.push({
+        mesh,
+        vx: isVert ? sideSign * blast : (Math.random() - 0.5) * 5.2,
+        vy: 1.8 + Math.random() * 4.2,
+        vz: isVert ? (Math.random() - 0.5) * 5.2 : sideSign * blast,
+        life: 2.2 + Math.random() * 1.4,
+      });
     }
   }
 
@@ -1583,8 +1667,8 @@ export class CalvanicoEngine {
       this.syncThrowableProps(gameState.props);
     }
 
-    // Calvanico Entities (skip per-entity PointLight in low/performance mode for huge FPS boost!)
-    const useEntLights = !this.isSoftwareGl && this.qualityLevel !== 'low';
+    // Calvanico Entities (skip per-entity PointLight in low/potato mode for huge FPS boost!)
+    const useEntLights = !this.isSoftwareGl && this.qualityLevel !== 'low' && this.qualityLevel !== 'potato';
     (gameState.entities || []).forEach((ent) => {
       const mesh = buildCalvanicoEntity(ent.id, TEX, useEntLights);
       mesh.position.set(ent.x, 0, ent.z);
@@ -1592,9 +1676,10 @@ export class CalvanicoEngine {
       this.entityMeshes[ent.id] = mesh;
     });
 
-    // Remote Players
+    // Remote Players (case-insensitive guard so local player NEVER spawns a self-mesh!)
+    const localLower = String(localCode || '').trim().toLowerCase();
     Object.values(gameState.players).forEach((p) => {
-      if (p.code !== localCode) this.ensureRemotePlayer(p);
+      if (String(p.code || '').trim().toLowerCase() !== localLower) this.ensureRemotePlayer(p);
     });
   }
 
@@ -1710,19 +1795,19 @@ export class CalvanicoEngine {
 
     if (isPotato) {
       // Ultra-lightweight mode engineered for very weak / old integrated GPUs ("PC Scrauso")
-      this.renderer.setPixelRatio(0.68);
+      this.renderer.setPixelRatio(0.65);
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
-      this.camera.far = 260;
+      this.camera.far = 180;
       this.camera.updateProjectionMatrix();
       if (this.corridorDust) this.corridorDust.visible = false;
       if (this.flashlight) this.flashlight.castShadow = false;
     } else if (isLow) {
-      // High-FPS performance mode: clean 0.85 scale, zero shadow maps, zero post-processing
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.88));
+      // High-FPS performance mode: crisp 0.80 scale, zero shadow maps, zero post-processing, trimmed far plane
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.82));
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
-      this.camera.far = 360;
+      this.camera.far = 240;
       this.camera.updateProjectionMatrix();
       if (this.corridorDust) this.corridorDust.visible = false;
       if (this.flashlight) this.flashlight.castShadow = false;
@@ -2364,25 +2449,41 @@ export class CalvanicoEngine {
       const isOpen = stDoor ? !!(stDoor.broken || (stDoor.unlocked && stDoor.open !== false)) : !!door.unlocked;
       const bCount = stDoor ? stDoor.breachCount || 0 : door.breachCount || 0;
       const isBroken = stDoor ? !!stDoor.broken : !!door.broken;
+      const breachHp = stDoor && typeof stDoor.breachHp === 'number' ? stDoor.breachHp : 1;
+      const isUnderAttack = !isBroken && !isOpen && stDoor && (stDoor.breachingBy || breachHp < 0.99);
       door.breachCount = bCount;
       door.broken = isBroken;
       if (isBroken) {
-        // Permanently knocked off rails & tilted splintered!
-        door.panel.position.y += (3.25 - door.panel.position.y) * smooth;
-        door.panel.rotation.z += (0.28 - door.panel.rotation.z) * smooth;
-        door.panel.rotation.x += (0.24 - door.panel.rotation.x) * smooth;
+        if (!door.shatteredDone) {
+          door.shatteredDone = true;
+          this._spawnDoorDestructionDebris(door);
+        }
+        // Shattered door panel completely destroyed — leave empty broken frame!
+        door.panel.visible = false;
         if (door.lockPadMat) door.lockPadMat.color.setHex(0x1f2937);
       } else {
+        door.panel.visible = true;
         const targetY = isOpen ? 3.55 : 0;
         door.panel.position.y += (targetY - door.panel.position.y) * smooth;
-        const targetTilt = bCount >= 2 ? 0.08 : bCount === 1 ? 0.035 : 0;
-        door.panel.rotation.z += (targetTilt - door.panel.rotation.z) * smooth;
-        door.panel.rotation.x += (0 - door.panel.rotation.x) * smooth;
-        if (door.hitFlash > 0) {
+        if (door.rattleTimer > 0) door.rattleTimer = Math.max(0, door.rattleTimer - dt);
+        const shakeAmt = isUnderAttack ? 0.07 + (1 - breachHp) * 0.08 : door.rattleTimer > 0 ? 0.06 : 0;
+        if (shakeAmt > 0 && !isOpen) {
+          door.panel.position.x = Math.sin(now * 0.075) * shakeAmt;
+          door.panel.rotation.z = (bCount >= 1 ? 0.06 : 0) + Math.cos(now * 0.09) * shakeAmt * 0.9;
+          door.panel.rotation.x = Math.sin(now * 0.085) * shakeAmt * 0.7;
+        } else {
+          door.panel.position.x += (0 - door.panel.position.x) * smooth;
+          const targetTilt = bCount >= 1 ? 0.06 : 0;
+          door.panel.rotation.z += (targetTilt - door.panel.rotation.z) * smooth;
+          door.panel.rotation.x += (0 - door.panel.rotation.x) * smooth;
+        }
+        if (isUnderAttack) {
+          if (door.lockPadMat) door.lockPadMat.color.setHex(Math.floor(now / 120) % 2 === 0 ? 0xff2222 : 0xf97316);
+        } else if (door.hitFlash > 0) {
           door.hitFlash = Math.max(0, door.hitFlash - dt * 2.2);
           if (door.lockPadMat) door.lockPadMat.color.setHex(0xff2222);
         } else if (door.lockPadMat && bCount > 0) {
-          door.lockPadMat.color.setHex(bCount >= 2 ? 0xef4444 : 0xf59e0b);
+          door.lockPadMat.color.setHex(0xef4444);
         }
       }
     }

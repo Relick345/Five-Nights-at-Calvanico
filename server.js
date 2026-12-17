@@ -126,6 +126,7 @@ async function defaultVerifyFirebaseIdToken(idToken) {
     uid: payload.sub,
     email: typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '',
     email_verified: payload.email_verified === true,
+    sign_in_provider: typeof payload?.firebase?.sign_in_provider === 'string' ? payload.firebase.sign_in_provider : '',
   };
 }
 
@@ -361,6 +362,7 @@ const HOST_BROADCAST_TYPES = new Set([
   'PING_BROADCAST',
   'VENT_DROP_EVENT',
   'CCTV_CAM_EVENT',
+  'DOOR_BANG_EVENT',
   'DOOR_BREACH_EVENT',
   'LOCKER_AMBUSH_EVENT',
   'RACE_TICK',
@@ -412,13 +414,17 @@ const CLIENT_TO_HOST_TYPES = new Set([
 const DROPPABLE_HIGH_FREQ = new Set(['FAST_TICK', 'PLAYER_MOVE', 'RACE_TICK', 'RACE_STATE']);
 
 function sanitizeCustom(c) {
-  if (!c || typeof c !== 'object') return { hat: 'default', glasses: 'none', back: 'none', aura: 'none', color: 'default' };
+  if (!c || typeof c !== 'object') {
+    return { hat: 'default', glasses: 'none', back: 'none', aura: 'none', color: 'default', pants: 'default', shoes: 'default' };
+  }
   return {
     hat: String(c.hat || 'default').slice(0, 20),
     glasses: String(c.glasses || 'none').slice(0, 20),
     back: String(c.back || 'none').slice(0, 20),
     aura: String(c.aura || 'none').slice(0, 24),
     color: String(c.color || 'default').slice(0, 20),
+    pants: String(c.pants || 'default').slice(0, 24),
+    shoes: String(c.shoes || 'default').slice(0, 28),
   };
 }
 
@@ -1350,12 +1356,14 @@ function createCalvanicoServer(options = {}) {
             schedulePersist();
           }
 
-          // If signing up via Google and account has no password yet, prompt password setup step!
-          if (mode === 'register' && !acc.passHash) {
+          // MANDATORY PASSWORD POLICY: If account has NO password yet, ALWAYS require setting one first (both Login & Register tabs)!
+          // Once saved, future Google sign-ins skip this step completely and log straight in.
+          if (!acc.passHash) {
             sendHttpJson(res, 200, {
               ok: true,
               needsPasswordSetup: true,
               isNewAccount: false,
+              linkedExisting,
               email: fbEmail || acc.email || '',
               suggestedName: acc.name || (fbEmail ? fbEmail.split('@')[0] : 'Operatore'),
               accountId: acc.key,
@@ -1379,46 +1387,20 @@ function createCalvanicoServer(options = {}) {
           return;
         }
 
-        // Brand-new Google user!
+        // Brand-new Google user: ALWAYS require setting a password on first Google sign-in
+        // so both Google (1-click next time) and Email+Password login work seamlessly!
         const preferredName = normNick(
           body.displayName || (fbEmail ? fbEmail.split('@')[0] : '') || 'Operatore'
         );
         const suggestedName = pickUniqueDisplayName(preferredName);
 
-        if (mode === 'register') {
-          // On "Iscriviti con Google", ask user to set their password right away so both Google & Email+Password work!
-          sendHttpJson(res, 200, {
-            ok: true,
-            needsPasswordSetup: true,
-            isNewAccount: true,
-            email: fbEmail,
-            suggestedName,
-          });
-          return;
-        }
-
-        // On "Continua con Google" (login tab) for a brand-new user: create unified account immediately
-        const newAcc = getOrCreateAccount(fbUid, suggestedName, fbUid, {
-          immutableId: true,
-          authType: 'firebase',
-          email: fbEmail || null,
-          googleUid: fbUid,
-          profileData: sanitizeFullProfileData(body),
+        sendHttpJson(res, 200, {
+          ok: true,
+          needsPasswordSetup: true,
+          isNewAccount: true,
+          email: fbEmail,
+          suggestedName,
         });
-        writeAccountFolder(newAcc);
-        const sessionToken = issuePersistentSession(newAcc);
-        sendHttpJson(
-          res,
-          201,
-          {
-            ok: true,
-            linkedExisting: false,
-            isNewAccount: true,
-            sessionToken,
-            account: serializeAccountForClient(newAcc),
-          },
-          { 'Set-Cookie': buildSessionCookieHeader(req, sessionToken, false) }
-        );
       } catch (err) {
         sendHttpJson(res, 400, { ok: false, error: err?.message || 'Errore accesso con Google.' });
       }
@@ -1567,6 +1549,84 @@ function createCalvanicoServer(options = {}) {
         sendHttpJson(res, 200, { ok: true, account: serializeAccountForClient(acc) });
       } catch (err) {
         sendHttpJson(res, 400, { ok: false, error: err?.message || 'Errore aggiornamento password.' });
+      }
+      return;
+    }
+
+    // Sync password after Firebase Auth automated Password Reset Email (cryptographically verifies live Firebase ID token)
+    if (reqUrl.pathname === '/api/auth/sync-firebase-password' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const firebaseIdToken = String(body.firebaseIdToken || '').trim();
+        const password = String(body.password || '');
+        if (password.length < 6 || password.length > 64) {
+          sendHttpJson(res, 400, { ok: false, error: 'La password deve avere tra 6 e 64 caratteri.' });
+          return;
+        }
+        const fbClaims = await verifyFirebaseTokenFn(firebaseIdToken);
+        if (!fbClaims || !fbClaims.uid) {
+          sendHttpJson(res, 401, { ok: false, error: 'Token Firebase non valido.' });
+          return;
+        }
+        const fbUid = normAccountId(fbClaims.uid);
+        const fbEmail = normEmail(fbClaims.email);
+        const canMatchByEmail = Boolean(fbEmail && (fbClaims.email_verified || fbClaims.sign_in_provider === 'password'));
+
+        let acc = null;
+        const byGoogleKey = googleUidIndex.get(fbUid) || (accounts.has(fbUid) ? fbUid : '');
+        if (byGoogleKey && accounts.has(byGoogleKey)) {
+          acc = accounts.get(byGoogleKey);
+        } else if (canMatchByEmail) {
+          const byEmailKey = emailIndex.get(fbEmail) || usernameIndex.get(fbEmail);
+          if (byEmailKey && accounts.has(byEmailKey)) {
+            acc = accounts.get(byEmailKey);
+          }
+        }
+
+        if (!acc) {
+          // If Firebase accepted the email+password login (e.g., user reset password on another device), create unified account seamlessly!
+          if (!canMatchByEmail) {
+            sendHttpJson(res, 401, { ok: false, error: 'Account non trovato o email non verificata.' });
+            return;
+          }
+          const preferredName = normNick(body.displayName || (fbEmail ? fbEmail.split('@')[0] : '') || 'Operatore');
+          const suggestedName = pickUniqueDisplayName(preferredName);
+          acc = getOrCreateAccount(fbUid, suggestedName, fbUid, {
+            immutableId: true,
+            authType: 'firebase',
+            email: fbEmail,
+            googleUid: fbUid,
+            passHash: hashPassword(password),
+            profileData: sanitizeFullProfileData(body),
+          });
+          writeAccountFolder(acc);
+        } else {
+          if (!acc.googleUid) acc.googleUid = fbUid;
+          if (fbEmail && !acc.emailLower && canMatchByEmail) {
+            acc.email = fbEmail;
+            acc.emailLower = fbEmail;
+          }
+          acc.passHash = hashPassword(password);
+          acc.immutableId = true;
+          indexAccount(acc);
+          writeAccountFolder(acc);
+          schedulePersist();
+        }
+
+        const sessionToken = issuePersistentSession(acc);
+        sendHttpJson(
+          res,
+          200,
+          {
+            ok: true,
+            passwordSynced: true,
+            sessionToken,
+            account: serializeAccountForClient(acc),
+          },
+          { 'Set-Cookie': buildSessionCookieHeader(req, sessionToken, false) }
+        );
+      } catch (err) {
+        sendHttpJson(res, 400, { ok: false, error: err?.message || 'Errore sincronizzazione password.' });
       }
       return;
     }
@@ -1842,7 +1902,7 @@ function createCalvanicoServer(options = {}) {
     return room;
   }
 
-  function removeClientFromCurrentRoom(meta, reason = 'left') {
+  function removeClientFromCurrentRoom(meta, reason = 'left', simSnapshot = null) {
     if (!meta || !meta.roomId) return;
     const room = rooms.get(meta.roomId);
     meta.roomId = null;
@@ -1888,8 +1948,9 @@ function createCalvanicoServer(options = {}) {
             type: 'SIM_HANDOFF',
             simHostCode: nextSim.code,
             simHostName: nextSim.name,
-            fromClientState: true,
-            reason: `${oldHostName} è uscito dalla squadra`,
+            snapshot: simSnapshot || null,
+            fromClientState: !simSnapshot,
+            reason: `${oldHostName} ha abbandonato la squadra`,
           });
         }
         broadcastRoom(room, {
@@ -1929,7 +1990,7 @@ function createCalvanicoServer(options = {}) {
       code: null,
       name: 'Giocatore',
       skin: 'guard',
-      custom: { hat: 'default', glasses: 'none', back: 'none', aura: 'none', color: 'default' },
+      custom: { hat: 'default', glasses: 'none', back: 'none', aura: 'none', color: 'default', pants: 'default', shoes: 'default' },
       carConfig: sanitizeCarConfig(null),
       clearedNights: [],
       roomId: null,
@@ -2785,7 +2846,7 @@ function createCalvanicoServer(options = {}) {
       }
 
       if (msg.type === 'CREATE_ROOM' || msg.type === 'LEAVE_ROOM') {
-        removeClientFromCurrentRoom(meta, 'left');
+        removeClientFromCurrentRoom(meta, 'left', msg.simSnapshot || null);
         const room = createSoloRoomForClient(meta);
         sendJson(ws, buildLobbyStatePayload(room));
         notifyFriendsPresence(meta.code);

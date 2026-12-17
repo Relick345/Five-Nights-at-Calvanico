@@ -111,6 +111,7 @@ export function createInitialGameState(lobbyMembers, roomSettings) {
   const sp = tileCenter(spawnTile.col, spawnTile.row);
 
   // Dynamic doors FIRST so every single key strictly corresponds to an actual locked door on this Night!
+  // Key doors (R, B, G) become closable/breakable ONLY AFTER being unlocked with their key (2 breaches = destroyed!)
   const doors = {};
   for (const [ch, keyId, label] of [
     ['R', 'red', 'Porta Rossa'],
@@ -121,6 +122,9 @@ export function createInitialGameState(lobbyMembers, roomSettings) {
     const t = findTileOrNull(ch);
     if (t) {
       const c = tileCenter(t.col, t.row);
+      const nWall = t.row > 0 && RAW_MAP[t.row - 1][t.col] === '#';
+      const sWall = t.row < MAP_ROWS - 1 && RAW_MAP[t.row + 1][t.col] === '#';
+      const vertical = !!(nWall && sWall);
       doors[ch] = {
         id: ch,
         keyId,
@@ -129,17 +133,23 @@ export function createInitialGameState(lobbyMembers, roomSettings) {
         row: t.row,
         x: c.x,
         z: c.z,
+        vertical,
         unlocked: false,
         open: false,
-        closable: ch !== 'E',
+        closable: false,
         breachCount: 0,
+        maxBreaches: 2,
+        breachHp: 1,
+        breachDuration: 0,
+        breachingBy: null,
+        breachingByName: null,
         broken: false,
       };
     }
   }
 
   // Add closable & breakable Security Corridor Doors on natural 1-tile doorway chokepoints!
-  // Players can slam these shut behind them; animatronics can smash them open (3 breaches = broken forever!)
+  // Players can slam these shut behind them; animatronics take 3-7s to smash them open (2 breaches = destroyed forever!)
   const existingDoorTiles = new Set(Object.values(doors).map((d) => `${d.col},${d.row}`));
   const secCandidates = [];
   for (let r = 2; r < MAP_ROWS - 2; r++) {
@@ -181,6 +191,11 @@ export function createInitialGameState(lobbyMembers, roomSettings) {
       open: true,
       closable: true,
       breachCount: 0,
+      maxBreaches: 2,
+      breachHp: 1,
+      breachDuration: 0,
+      breachingBy: null,
+      breachingByName: null,
       broken: false,
     };
   });
@@ -345,6 +360,7 @@ export function createInitialGameState(lobbyMembers, roomSettings) {
       bleedout: 28,
       hp: 100,
       selfRevives: 0,
+      adrenalineStock: 0,
       caughtBy: null,
       crouching: false,
       hiding: false,
@@ -518,18 +534,21 @@ export function findNearestInteractable({
   gameMedkits,
   players,
   inLocker,
+  localAmmo = null,
 }) {
   if (inLocker) return { type: 'locker_exit', label: '[E] Esci dall’armadietto' };
   if (localPlayer.downed) {
-    if ((localPlayer.selfRevives || 0) > 0) {
-      return { type: 'self_revive', label: `[Tieni E] Auto-Rianimati (💉 x${localPlayer.selfRevives})` };
+    const totalAdr = (localPlayer.selfRevives || 0) + (localAmmo?.adrenaline || 0);
+    if (totalAdr > 0) {
+      return { type: 'self_revive', label: `[Tieni E] Auto-Rianimati (💉 Adrenalina x${totalAdr})` };
     }
     return null;
   }
 
   // 1. Revive downed teammate (highest priority!)
+  const localLower = String(localCode || '').toLowerCase();
   for (const mate of Object.values(players || {})) {
-    if (mate.code !== localCode && mate.alive && mate.downed) {
+    if (String(mate.code || '').toLowerCase() !== localLower && mate.alive && mate.downed) {
       if (Math.hypot(mate.x - localPlayer.x, mate.z - localPlayer.z) < 2.4) {
         return { type: 'revive', target: mate, label: `[Tieni E] Rianima ${mate.name}` };
       }
@@ -547,11 +566,12 @@ export function findNearestInteractable({
   for (const d of Object.values(gameDoors || {})) {
     const distD = Math.hypot(d.x - localPlayer.x, d.z - localPlayer.z);
     if (distD >= 2.95) continue;
+    const maxB = d.maxBreaches || 2;
     if (d.broken) {
       return {
         type: 'door_broken',
         target: d,
-        label: `💥 ${d.label} distrutta definitivamente (3/3) — Non richiudibile!`,
+        label: `💥 ${d.label} distrutta definitivamente (${maxB}/${maxB}) — Non richiudibile!`,
       };
     }
     if (!d.unlocked) {
@@ -570,14 +590,18 @@ export function findNearestInteractable({
       };
     }
     if (d.closable) {
-      const rem = Math.max(0, 3 - (d.breachCount || 0));
+      const rem = Math.max(0, maxB - (d.breachCount || 0));
       const isOpen = d.open !== false;
+      const underAttack = !isOpen && (d.breachingBy || (typeof d.breachHp === 'number' && d.breachHp < 0.99));
+      const hpPct = Math.round((typeof d.breachHp === 'number' ? d.breachHp : 1) * 100);
       return {
         type: 'door_toggle',
         target: d,
         label: isOpen
-          ? `[E] Chiudi ${d.label} (Integrità ${rem}/3)`
-          : `[E] Apri ${d.label} (Integrità ${rem}/3)`,
+          ? `[E] Chiudi ${d.label} (Resistenza ${rem}/${maxB})`
+          : underAttack
+            ? `[E] Apri ${d.label} — ⚠️ SFONDAMENTO ${hpPct}% (${rem}/${maxB})`
+            : `[E] Apri ${d.label} (Resistenza ${rem}/${maxB})`,
       };
     }
   }
@@ -607,7 +631,7 @@ export function findNearestInteractable({
   }
   for (const m of gameMedkits || []) {
     if (!m.taken && Math.hypot(m.x - localPlayer.x, m.z - localPlayer.z) < 2.55) {
-      return { type: 'medkit', target: m, label: '[E] Usa 🩹 Medikit (+55 HP & +1 Auto-Rianima)' };
+      return { type: 'medkit', target: m, label: '[E] Usa 🩹 Medikit (+60 HP)' };
     }
   }
 

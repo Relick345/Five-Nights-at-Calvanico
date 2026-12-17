@@ -138,7 +138,7 @@ export function hostProcessWeaponAction({
       return { hitCount: 0, koName: null };
     }
     if (weaponId === 'adrenaline') {
-      p.selfRevives = Math.min(3, (p.selfRevives ?? 1) + 1);
+      p.selfRevives = Math.min(3, (p.selfRevives ?? 0) + 1);
       p.hp = Math.min(100, (p.hp ?? 100) + 40);
       broadcastConsumableFx(p.code, weaponId, p.x, p.z);
       emitEvent(`💉 ${p.name} ha usato Adrenalina (+40 HP, Auto-Rianima x${p.selfRevives})!`, '#4ade80');

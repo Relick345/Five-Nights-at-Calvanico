@@ -128,6 +128,9 @@
               <div class="pass-strength-track"><i id="auth-pass-strength-fill"></i></div>
               <span id="auth-pass-strength-lbl"></span>
             </div>
+            <div id="auth-forgot-pass-row" class="auth-forgot-row">
+              <button type="button" id="auth-forgot-pass-btn" class="auth-forgot-link">Password dimenticata?</button>
+            </div>
           </div>
           <div class="auth-field" id="auth-display-wrap" style="display:none;">
             <label for="auth-display-name" class="auth-field-lbl">Nickname in Gioco (modificabile sempre)</label>
@@ -158,17 +161,17 @@
         </div>
       </div>
 
-      <!-- Step 2 for "Iscriviti con Google": Set Account Password so BOTH Google and Email+Password login work! -->
+      <!-- Mandatory Step 2 for First-Time Google Login/Sign-Up without password: Set Account Password once! -->
       <form id="google-pass-setup-panel" class="auth-fields" style="display:none;" autocomplete="on">
         <div class="gsetup-banner">
           <span class="gsetup-check">✓</span>
           <div style="min-width:0;">
-            <div class="gsetup-title">Google verificato · Completa Iscrizione</div>
+            <div class="gsetup-title">Google verificato · Imposta Password Obbligatoria</div>
             <div id="google-setup-email" class="gsetup-email"></div>
           </div>
         </div>
         <div style="font-size:0.78rem; color:#cbd5e1; line-height:1.42;">
-          Imposta una <strong>password</strong> per questo account: così su <strong>Accedi</strong> potrai entrare sia con <em>Continua con Google</em> sia con <em>Email e Password</em>!
+          Imposta la <strong>password</strong> per questo account una sola volta: dalla prossima volta con <em>Continua con Google</em> entrerai subito senza doverla reinserire, oppure potrai accedere con <em>Email e Password</em>!
         </div>
         <div class="auth-field">
           <label for="google-setup-nick" class="auth-field-lbl">Nickname in Gioco</label>
@@ -195,6 +198,28 @@
         <div style="display:flex; gap:8px; margin-top:4px;">
           <button type="button" id="google-setup-back-btn" class="btn-dark" style="padding:10px 14px;">← Indietro</button>
           <button type="submit" id="google-setup-submit-btn" class="btn-primary" style="flex:1; padding:10px 14px;">SALVA PASSWORD E ENTRA</button>
+        </div>
+      </form>
+
+      <!-- Automated Firebase Password Reset Panel ("Password dimenticata?") -->
+      <form id="forgot-pass-panel" class="auth-fields" style="display:none;" autocomplete="on">
+        <div class="freset-banner">
+          <span class="freset-icon">✉️</span>
+          <div style="min-width:0;">
+            <div class="freset-title">Recupero Password Automatico</div>
+            <div class="freset-sub">Ricevi via email il link sicuro per reimpostarla</div>
+          </div>
+        </div>
+        <div style="font-size:0.78rem; color:#cbd5e1; line-height:1.42;">
+          Inserisci l'indirizzo email del tuo account: riceverai subito un'email automatica per scegliere una nuova password, poi potrai tornare qui ad accedere.
+        </div>
+        <div class="auth-field">
+          <label for="forgot-pass-email" class="auth-field-lbl">Email dell'Account</label>
+          <input type="email" id="forgot-pass-email" placeholder="es. nome@gmail.com" maxlength="120" autocomplete="email" required />
+        </div>
+        <div style="display:flex; gap:8px; margin-top:4px;">
+          <button type="button" id="forgot-pass-back-btn" class="btn-dark" style="padding:10px 14px;">← Indietro</button>
+          <button type="submit" id="forgot-pass-submit-btn" class="btn-primary" style="flex:1; padding:10px 14px;">INVIA EMAIL DI RIPRISTINO</button>
         </div>
       </form>
 
@@ -248,6 +273,9 @@
         </div>
       </div>
       <div id="pw-modal-error" class="inline-error" style="display:none;"></div>
+      <div id="pw-modal-forgot-wrap" style="display:none; text-align:right; margin-top:-2px;">
+        <button type="button" id="pw-modal-forgot-btn" class="auth-forgot-link">Password dimenticata? Invia email di ripristino</button>
+      </div>
       <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:4px;">
         <button type="button" class="btn-dark" id="pw-cancel-btn">Annulla</button>
         <button type="button" class="btn-primary" id="pw-save-btn">Salva Password</button>
@@ -413,6 +441,14 @@
         <div class="locker-section">
           <div class="locker-lbl">Aura &amp; Effetto 3D</div>
           <div id="locker-aura-grid" class="cosmetic-grid"></div>
+        </div>
+        <div class="locker-section">
+          <div class="locker-lbl">Pantaloni</div>
+          <div id="locker-pants" class="cosmetic-grid"></div>
+        </div>
+        <div class="locker-section">
+          <div class="locker-lbl">Scarpe (Air Gaudieri &amp; Calvanico)</div>
+          <div id="locker-shoes" class="cosmetic-grid"></div>
         </div>
         <div class="locker-section">
           <div class="locker-lbl">Colore Divisa</div>
@@ -1001,6 +1037,14 @@
       </div>
     </div>
 
+    <div id="door-hp-hud" style="display:none;">
+      <div class="door-hp-head">
+        <span id="door-hp-title">🚪 PORTA</span>
+        <span id="door-hp-meta">Resistenza 2/2</span>
+      </div>
+      <div class="door-hp-track"><div id="door-hp-fill"></div></div>
+    </div>
+
     <div id="controls-hint">
       Click SX: Usa Arma / Utility / Lancia · [1-4]: Arsenale · [I] Ispeziona Livrea · [F] Torcia<br>
       [E] Interagisci / Afferra · [R] Lancia · [C] Condotti · [M] Telecamere CCTV · [V] Ping · [P] Option
@@ -1076,10 +1120,10 @@
           <span id="race-item-icon" class="race-item-icon">—</span>
           <span id="race-item-name" class="race-item-name">VUOTO</span>
         </div>
-        <div id="race-item-next" class="race-item-next" style="display:none;" title="Prossimo oggetto in coda">
-          <span class="race-item-next-tag">DOPO</span>
+        <div id="race-item-next" class="race-item-next" title="Secondo oggetto in riserva">
+          <span class="race-item-next-tag">2° SLOT</span>
           <span id="race-item-next-icon" class="race-item-next-icon">—</span>
-          <span id="race-item-next-name" class="race-item-next-name"></span>
+          <span id="race-item-next-name" class="race-item-next-name">VUOTO</span>
         </div>
       </div>
     </div>
@@ -1095,6 +1139,28 @@
 
     <div id="race-feed" class="race-feed"></div>
 
+    <!-- Post-Finish Live Provisional Standings & Teammate Spectator Bar -->
+    <div id="race-live-standings" class="race-live-standings" style="display:none;">
+      <div class="rls-header">
+        <span>🏁 CLASSIFICA PROVVISORIA</span>
+        <span class="rls-sub">Gara in corso...</span>
+      </div>
+      <div id="race-live-standings-list" class="rls-list"></div>
+      <button type="button" id="race-skip-bots-btn" class="btn-primary rls-skip-btn" style="display:none;">
+        ⏭️ Vai al Podio Finale
+      </button>
+    </div>
+
+    <div id="race-spectate-bar" class="race-spectate-bar" style="display:none;">
+      <button type="button" id="race-spec-prev" class="btn-dark rsb-btn" title="Pilota precedente">◀</button>
+      <div class="rsb-info">
+        <span class="rsb-tag">👁️ VISUALE SPETTATORE</span>
+        <strong id="race-spectate-name">—</strong>
+        <span class="rsb-hint">[SPAZIO / ← → / Click] Cambia pilota</span>
+      </div>
+      <button type="button" id="race-spec-next" class="btn-dark rsb-btn" title="Pilota successivo">▶</button>
+    </div>
+
     <div class="race-bottom-right">
       <div class="race-speedo">
         <div class="race-speed-row">
@@ -1103,15 +1169,18 @@
         </div>
         <div class="race-bar-label">RPM / MOTORE</div>
         <div class="race-bar-track"><div id="race-rpm-fill" class="race-bar-fill"></div></div>
-        <div class="race-bar-label" style="margin-top:6px;">NITRO [F / Q]</div>
-        <div class="race-bar-track"><div id="race-nitro-fill" class="race-bar-fill"></div></div>
+        <div class="race-bar-label" style="margin-top:6px;">NITRO [F / Q] (1 CLICK DAL 50%)</div>
+        <div class="race-bar-track race-nitro-track">
+          <div id="race-nitro-fill" class="race-bar-fill"></div>
+          <div class="race-nitro-50-mark" title="Soglia minima 50%"></div>
+        </div>
         <div class="race-bar-label" style="margin-top:6px;">DRIFT MINI-TURBO [SHIFT]</div>
         <div class="race-bar-track"><div id="race-drift-fill" class="race-bar-fill"></div></div>
       </div>
     </div>
 
     <div class="race-controls-hint">
-      [W/A/S/D] Guida · [SHIFT] Drift · [F] Nitro · [SPAZIO / E / Click] Oggetto (Max 2) · [C] Visuale · [R] Pista · [P] Menu
+      [W/A/S/D] Guida · [SHIFT] Drift · [F] Nitro (1 click ≥50%) · [SPAZIO / E / Click] Oggetto · [C] Visuale · [R] Pista · [P] Menu
     </div>
   </div>
 

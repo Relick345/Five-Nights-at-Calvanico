@@ -4,6 +4,8 @@ import {
   COSMETIC_COLORS,
   COSMETIC_GLASSES,
   COSMETIC_HATS,
+  COSMETIC_PANTS,
+  COSMETIC_SHOES,
   DEFAULT_ARSENAL_PRESETS,
   DEFAULT_CUSTOM,
   DEFAULT_LIVERIES,
@@ -38,7 +40,9 @@ export function sanitizeCustom(c) {
   const back = COSMETIC_BACKS.some((b) => b.id === c.back) ? c.back : 'none';
   const color = COSMETIC_COLORS.some((k) => k.id === c.color) ? c.color : 'default';
   const aura = COSMETIC_AURAS.some((a) => a.id === c.aura) ? c.aura : 'none';
-  return { hat, glasses, back, color, aura };
+  const pants = COSMETIC_PANTS.some((p) => p.id === c.pants) ? c.pants : 'default';
+  const shoes = COSMETIC_SHOES.some((s) => s.id === c.shoes) ? c.shoes : 'default';
+  return { hat, glasses, back, color, aura, pants, shoes };
 }
 
 export function sanitizeLoadoutConfig(cfg) {
@@ -99,6 +103,8 @@ export function renderLockerUI({
   hatsEl,
   glassesEl,
   backsEl,
+  pantsEl,
+  shoesEl,
   colorsEl,
   aurasEl,
   profile,
@@ -154,6 +160,26 @@ export function renderLockerUI({
       b.title = c.name;
       b.onclick = () => onSelectCustom({ ...profile.custom, color: c.id });
       colorsEl.appendChild(b);
+    });
+  }
+  if (pantsEl) {
+    pantsEl.innerHTML = '';
+    COSMETIC_PANTS.forEach((pt) => {
+      const b = document.createElement('button');
+      b.className = 'cosmetic-btn' + ((profile.custom.pants || 'default') === pt.id ? ' active' : '');
+      b.innerHTML = `<span class="cos-ic">${pt.icon}</span><span>${escapeHtml(pt.name)}</span>`;
+      b.onclick = () => onSelectCustom({ ...profile.custom, pants: pt.id });
+      pantsEl.appendChild(b);
+    });
+  }
+  if (shoesEl) {
+    shoesEl.innerHTML = '';
+    COSMETIC_SHOES.forEach((sh) => {
+      const b = document.createElement('button');
+      b.className = 'cosmetic-btn' + ((profile.custom.shoes || 'default') === sh.id ? ' active' : '');
+      b.innerHTML = `<span class="cos-ic">${sh.icon}</span><span>${escapeHtml(sh.name)}</span>`;
+      b.onclick = () => onSelectCustom({ ...profile.custom, shoes: sh.id });
+      shoesEl.appendChild(b);
     });
   }
   if (aurasEl) {

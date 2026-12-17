@@ -61,9 +61,18 @@ export function hasLineOfSight(x1, z1, x2, z2, doors) {
   return true;
 }
 
+function isClosableClosedDoorAt(col, row, doors) {
+  if (!doors) return false;
+  for (const d of Object.values(doors)) {
+    if (!d || d.broken || !d.closable || !d.unlocked || d.open !== false) continue;
+    if (d.col === col && d.row === row) return true;
+  }
+  return false;
+}
+
 export function findNextStepAStar(sc, sr, gc, gr, doors, isGiant = false) {
   if (sc === gc && sr === gr) return null;
-  if (!isTileWalkableForEntity(gc, gr, doors, isGiant)) return null;
+  if (!isTileWalkableForEntity(gc, gr, doors, isGiant) && !isClosableClosedDoorAt(gc, gr, doors)) return null;
 
   const startKey = `${sc},${sr}`;
   const goalKey = `${gc},${gr}`;
@@ -101,8 +110,12 @@ export function findNextStepAStar(sc, sr, gc, gr, doors, isGiant = false) {
       const nc = cur.col + dc;
       const nr = cur.row + dr;
       const nk = `${nc},${nr}`;
-      if (closed.has(nk) || !isTileWalkableForEntity(nc, nr, doors, isGiant)) continue;
-      const tentativeG = cur.g + 1;
+      if (closed.has(nk)) continue;
+      const walkable = isTileWalkableForEntity(nc, nr, doors, isGiant);
+      const breakableDoor = !walkable && isClosableClosedDoorAt(nc, nr, doors);
+      if (!walkable && !breakableDoor) continue;
+      // Allow routing through closed closable doors with moderate extra cost so animatronics walk up and bash them!
+      const tentativeG = cur.g + (breakableDoor ? 3.2 : 1);
       if (tentativeG < (gScore.get(nk) ?? Infinity)) {
         cameFrom.set(nk, curKey);
         gScore.set(nk, tentativeG);
@@ -506,6 +519,7 @@ export function stepEntitiesAI({
   onVentDrop = null,
   onAmbushBurst = null,
   onDoorBreach = null,
+  onDoorBang = null,
   onLockerAmbush = null,
   onCameraSmash = null,
 }) {
@@ -753,24 +767,73 @@ export function stepEntitiesAI({
       }
     }
 
-    // 4.7 Breakable Door Breach! If a closed closable door blocks the animatronic, smash it open (3 breaches = broken forever!)
-    if (doors && (ent.doorBreachCd || 0) <= 0 && (ent.mode === 'CHASE' || ent.mode === 'LURED' || ent.mode === 'INVESTIGATE' || ent.mode === 'PATROL')) {
+    // 4.7 Breakable Door Breach! Timed 3..7s random breach with live HP bar; 2 breaches = permanently destroyed!
+    if (doors) {
+      let activeDoor = null;
+      let activeDist = Infinity;
+      const reach = isGiant ? 4.4 : 3.9;
       for (const d of Object.values(doors)) {
-        if (!d || !d.closable || !d.unlocked || d.broken || d.open !== false) continue;
+        if (!d || !d.closable || !d.unlocked || d.broken || d.open !== false) {
+          if (d && d.breachingBy === ent.id) {
+            d.breachingBy = null;
+            d.breachingByName = null;
+          }
+          continue;
+        }
         const dd = Math.hypot(ent.x - d.x, ent.z - d.z);
-        if (dd < (isGiant ? 3.2 : 2.8)) {
+        if (dd < reach && dd < activeDist) {
+          activeDist = dd;
+          activeDoor = d;
+        } else if (d.breachingBy === ent.id) {
+          d.breachingBy = null;
+          d.breachingByName = null;
+        }
+      }
+
+      if (activeDoor && (ent.doorBreachCd || 0) <= 0) {
+        const d = activeDoor;
+        // Initialize random 3..7s breach duration when starting fresh on this door
+        if (!d.breachDuration || d.breachDuration < 2.9 || d.breachDuration > 7.1 || (typeof d.breachHp === 'number' && d.breachHp >= 0.999)) {
+          d.breachDuration = 3 + Math.random() * 4;
+          if (typeof d.breachHp !== 'number' || d.breachHp <= 0 || d.breachHp > 1) {
+            d.breachHp = 1;
+          }
+        }
+        d.breachingBy = ent.id;
+        d.breachingByName = ent.name;
+        ent.yaw = Math.atan2(d.x - ent.x, d.z - ent.z);
+        ent.mode = 'CHASE';
+        ent.eyesOpen = true;
+
+        // Drain door HP smoothly over its random 3..7s breach duration
+        d.breachHp = Math.max(0, (typeof d.breachHp === 'number' ? d.breachHp : 1) - dt / d.breachDuration);
+
+        // Periodic bang pulse for sound + rattle FX
+        ent.doorBangCd = (ent.doorBangCd || 0) - dt;
+        if (ent.doorBangCd <= 0) {
+          ent.doorBangCd = 0.62 + Math.random() * 0.25;
+          if (onDoorBang) {
+            onDoorBang({ entity: ent, door: d, breachHp: d.breachHp });
+          }
+        }
+
+        if (d.breachHp <= 0) {
+          const maxB = d.maxBreaches || 2;
           d.open = true;
           d.breachCount = (d.breachCount || 0) + 1;
-          if (d.breachCount >= 3) {
+          d.breachHp = 1;
+          d.breachDuration = 0;
+          d.breachingBy = null;
+          d.breachingByName = null;
+          if (d.breachCount >= maxB) {
             d.broken = true;
           }
-          ent.doorBreachCd = 1.65;
-          ent.yaw = Math.atan2(d.x - ent.x, d.z - ent.z);
+          ent.doorBreachCd = 1.4;
           if (onDoorBreach) {
-            onDoorBreach({ entity: ent, door: d, breachCount: d.breachCount, broken: d.broken });
+            onDoorBreach({ entity: ent, door: d, breachCount: d.breachCount, broken: d.broken, maxBreaches: maxB });
           }
-          break;
         }
+        continue;
       }
     }
 

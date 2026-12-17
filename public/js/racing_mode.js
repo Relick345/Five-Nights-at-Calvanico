@@ -106,9 +106,55 @@ export class CalvanicoRacingMode {
     this._mmBounds = null;
     this._hudCache = {};
 
+    // Post-finish live spectator & provisional standings state
+    this.spectateTargetId = null;
+    this.allHumansDoneAt = 0;
+
     // Reusable vectors (zero per-frame allocations)
     this._camTarget = new THREE.Vector3();
     this._camLook = new THREE.Vector3();
+  }
+
+  _findRacer(id) {
+    if (!id) return null;
+    const direct = this.racers.get(id);
+    if (direct) return direct;
+    const lower = String(id).trim().toLowerCase();
+    for (const r of this.racers.values()) {
+      if (String(r.id || '').trim().toLowerCase() === lower) return r;
+    }
+    return null;
+  }
+
+  _getLocalRacer() {
+    return this._findRacer(this.localCode);
+  }
+
+  stopRace() {
+    this.stop();
+  }
+
+  promoteToSimHost() {
+    if (!this.active) return;
+    this.isSimHost = true;
+    this.onFeed('👑 Sei diventato il nuovo Host della gara! La corsa continua!', '#f5c518');
+  }
+
+  cycleSpectator(dir = 1) {
+    if (!this.active) return;
+    const activeRacers = Array.from(this.racers.values()).filter((r) => !r.finished);
+    const pool = activeRacers.length > 0 ? activeRacers : Array.from(this.racers.values());
+    if (pool.length === 0) return;
+    // Prefer human teammates first in cycling order
+    pool.sort((a, b) => (a.isAI === b.isAI ? a.place - b.place : a.isAI ? 1 : -1));
+    const idx = pool.findIndex((r) => r.id === this.spectateTargetId);
+    const nextIdx = idx < 0 ? 0 : (idx + dir + pool.length) % pool.length;
+    this.spectateTargetId = pool[nextIdx].id;
+  }
+
+  forceFinishWait() {
+    if (!this.active || !this.isSimHost || this.finishedBroadcasted) return;
+    this._finalizeRaceNow(performance.now());
   }
 
   start({ initState, localCode, isSimHost }) {
@@ -119,6 +165,8 @@ export class CalvanicoRacingMode {
     this.finishedBroadcasted = false;
     this.finishPendingAt = 0;
     this.pendingFinishStandings = null;
+    this.spectateTargetId = null;
+    this.allHumansDoneAt = 0;
     this.wrongWayActive = false;
     this.wrongWayArrowDeg = 180;
     this._hudCache = {};
@@ -163,6 +211,7 @@ export class CalvanicoRacingMode {
     // Build grid racers (human squad + selected animatronic bots)
     const roster = Array.isArray(initState?.racers) ? initState.racers : [];
     const totalGrid = roster.length;
+    const localLower = String(localCode || '').trim().toLowerCase();
     roster.forEach((entry, idx) => {
       const row = Math.floor(idx / 2);
       const col = idx % 2 === 0 ? -4.5 : 4.5;
@@ -172,12 +221,17 @@ export class CalvanicoRacingMode {
       const z = s.z + s.rz * col;
       const carCfg = sanitizeCarConfig(entry.carConfig);
       const stats = computeCarStats(carCfg);
-      const isLocal = entry.id === this.localCode;
+      const isLocal = !entry.isAI && String(entry.id || '').trim().toLowerCase() === localLower;
+      if (isLocal) {
+        this.localCode = entry.id;
+      }
 
       const racer = {
         id: entry.id,
         name: entry.name,
         isAI: !!entry.isAI,
+        stuckTimer: 0,
+        lastProgressSnap: -1,
         entityId: entry.entityId || null,
         carConfig: carCfg,
         stats,
@@ -278,6 +332,10 @@ export class CalvanicoRacingMode {
     if (ww) ww.style.display = 'none';
     const fb = document.getElementById('race-finish-banner');
     if (fb) fb.style.display = 'none';
+    const ls = document.getElementById('race-live-standings');
+    if (ls) ls.style.display = 'none';
+    const sb = document.getElementById('race-spectate-bar');
+    if (sb) sb.style.display = 'none';
   }
 
   toggleCamera() {
@@ -285,7 +343,7 @@ export class CalvanicoRacingMode {
   }
 
   resetLocalToTrack() {
-    const me = this.racers.get(this.localCode);
+    const me = this._getLocalRacer();
     if (!me || !this.world || this.phase !== 'racing') return;
     const closest = this.world.findClosestSample(me.x, me.z, me.lastSampleIdx);
     me.x = closest.sample.x;
@@ -299,23 +357,34 @@ export class CalvanicoRacingMode {
     this.onFeed('🔄 Auto riposizionata sulla carreggiata!', '#38bdf8');
   }
 
-  // Triggered on [F] / [Q] keydown (continuous burn also handled in _stepLocalCarPhysics while held)
+  // Single-press Nitro toggle on [F] / [Q] — requires >= 50% gauge, burns until empty or pressed again!
   triggerNitro() {
     if (!this.active || this.phase !== 'racing') return;
-    const me = this.racers.get(this.localCode);
+    const me = this._getLocalRacer();
     if (!me || me.finished) return;
-    if (me.nitro >= 14 && !me.nitroActive) {
+    if (me.nitroActive) {
+      me.nitroActive = false;
+      return;
+    }
+    if (me.nitro >= 50) {
+      me.nitroActive = true;
       playRaceBoost();
-    } else if (me.nitro < 8) {
-      this.onFeed('⛽ Nitro scarico! Fai Drift con [SHIFT] per ricaricare.', '#f59e0b');
+      this.onFeed('🔥 NITRO ATTIVATO!', '#38bdf8');
+    } else {
+      this.onFeed(`⛽ Nitro al ${Math.round(me.nitro)}% — serve almeno il 50% per attivarlo!`, '#f59e0b');
     }
   }
 
-  // Triggered on [SPAZIO], [E], or Left Click — consumes Slot 1, shifts Slot 2 forward!
+  // Triggered on [SPAZIO], [E], or Left Click — consumes Slot 1, or cycles spectator after finish!
   triggerUseItem() {
     if (!this.active || this.phase !== 'racing') return;
-    const me = this.racers.get(this.localCode);
-    if (!me || me.finished || !me.items || me.items.length === 0) return;
+    const me = this._getLocalRacer();
+    if (!me) return;
+    if (me.finished) {
+      this.cycleSpectator(1);
+      return;
+    }
+    if (!me.items || me.items.length === 0) return;
 
     const now = performance.now();
     // Wait briefly if roulette animation just started (<180ms)
@@ -425,7 +494,7 @@ export class CalvanicoRacingMode {
     if (!this.isSimHost) return false;
 
     if (msg.type === 'RACE_STATE' && msg.code) {
-      const r = this.racers.get(msg.code);
+      const r = this._findRacer(msg.code);
       if (r && !r.isAI) {
         r.targetX = msg.x;
         r.targetZ = msg.z;
@@ -442,14 +511,14 @@ export class CalvanicoRacingMode {
         if (msg.finished && !r.finished) {
           r.finished = true;
           r.finishTime = msg.finishTime || (now - this.raceStartedAt) / 1000;
-          this._checkAllHumansFinished(now);
+          this._checkRaceCompletion(now);
         }
       }
       return true;
     }
 
     if (msg.type === 'RACE_USE_ITEM' && msg.code) {
-      const r = this.racers.get(msg.code);
+      const r = this._findRacer(msg.code);
       if (r && msg.itemId) {
         if (typeof msg.x === 'number') r.x = msg.x;
         if (typeof msg.z === 'number') r.z = msg.z;
@@ -911,7 +980,7 @@ export class CalvanicoRacingMode {
     }
 
     // 2. Local Player Physics
-    const me = this.racers.get(this.localCode);
+    const me = this._getLocalRacer();
     if (me) {
       if (this.phase === 'racing' && !me.finished) {
         this._stepLocalCarPhysics(me, clampedDt, now, keysPressed || {});
@@ -929,6 +998,7 @@ export class CalvanicoRacingMode {
       this._resolveCarCollisions(clampedDt, now);
       this._stepHazardsHost(clampedDt, now);
       this._updateStandings();
+      this._checkRaceCompletion(now);
 
       if (now - this.lastHostBroadcastAt >= 55) {
         this.lastHostBroadcastAt = now;
@@ -1000,9 +1070,23 @@ export class CalvanicoRacingMode {
       }
     }
 
-    // 5. Smooth Motorsport Chase / Hood / Finish-Orbit Camera
+    // 5. Smooth Motorsport Chase / Hood / Post-Finish Teammate Spectator / Finish-Orbit Camera
     if (me) {
-      const isBoost = now < me.boostUntil || me.nitroActive;
+      let camSubject = me;
+      if (me.finished && this.phase === 'racing') {
+        const unfinished = Array.from(this.racers.values()).filter((r) => !r.finished);
+        if (unfinished.length > 0) {
+          unfinished.sort((a, b) => (a.isAI === b.isAI ? a.place - b.place : a.isAI ? 1 : -1));
+          let chosen = unfinished.find((r) => r.id === this.spectateTargetId);
+          if (!chosen) {
+            chosen = unfinished[0];
+            this.spectateTargetId = chosen.id;
+          }
+          camSubject = chosen;
+        }
+      }
+
+      const isBoost = now < camSubject.boostUntil || camSubject.nitroActive;
       if (this.phase === 'finished') {
         const orbitA = now * 0.0014;
         this._camTarget.set(me.x + Math.cos(orbitA) * 11, 4.6, me.z + Math.sin(orbitA) * 11);
@@ -1010,31 +1094,32 @@ export class CalvanicoRacingMode {
         this.engine.camera.position.lerp(this._camTarget, Math.min(1, clampedDt * 6));
         this.engine.camera.lookAt(this._camLook);
       } else {
+        const isSpec = camSubject.id !== me.id;
         const targetFov =
-          this.camMode === 'hood'
+          !isSpec && this.camMode === 'hood'
             ? isBoost ? 85 : 74
-            : isBoost ? 83 : 68 + Math.min(9, Math.abs(me.speed) * 0.14);
+            : isBoost ? 83 : 68 + Math.min(9, Math.abs(camSubject.speed) * 0.14);
         if (Math.abs(targetFov - this.engine.camera.fov) > 0.15) {
           this.engine.camera.fov += (targetFov - this.engine.camera.fov) * Math.min(1, clampedDt * 6);
           this.engine.camera.updateProjectionMatrix();
         }
 
-        const fx = -Math.sin(me.yaw);
-        const fz = -Math.cos(me.yaw);
-        if (this.camMode === 'hood') {
-          this._camTarget.set(me.x + fx * 0.4, 1.48, me.z + fz * 0.4);
-          this._camLook.set(me.x + fx * 26, 1.15, me.z + fz * 26);
+        const fx = -Math.sin(camSubject.yaw);
+        const fz = -Math.cos(camSubject.yaw);
+        if (!isSpec && this.camMode === 'hood') {
+          this._camTarget.set(camSubject.x + fx * 0.4, 1.48, camSubject.z + fz * 0.4);
+          this._camLook.set(camSubject.x + fx * 26, 1.15, camSubject.z + fz * 26);
           this.engine.camera.position.lerp(this._camTarget, Math.min(1, clampedDt * 22));
         } else {
-          const camDist = isBoost ? 11.8 : 10.2;
-          const camH = isBoost ? 3.9 : 4.35;
-          this._camTarget.set(me.x - fx * camDist, camH, me.z - fz * camDist);
-          this._camLook.set(me.x + fx * 11.5, 1.35, me.z + fz * 11.5);
+          const camDist = isBoost ? 11.8 : 10.6;
+          const camH = isBoost ? 4.0 : 4.55;
+          this._camTarget.set(camSubject.x - fx * camDist, camH, camSubject.z - fz * camDist);
+          this._camLook.set(camSubject.x + fx * 11.5, 1.35, camSubject.z + fz * 11.5);
           this.engine.camera.position.lerp(this._camTarget, Math.min(1, clampedDt * 11));
         }
         this.engine.camera.lookAt(this._camLook);
 
-        updateRaceEngineAudio(Math.abs(me.speed) / 56, me.drifting, isBoost);
+        updateRaceEngineAudio(Math.abs(camSubject.speed) / 56, camSubject.drifting, isBoost);
       }
     }
 
@@ -1068,9 +1153,8 @@ export class CalvanicoRacingMode {
   _stepLocalCarPhysics(me, dt, now, keys) {
     const accelIn = (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0);
     const steerIn = (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0) - (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0);
-    // Strict control separation: [SHIFT] = Drift ONLY, [F/Q] = Nitro ONLY, [SPAZIO/E/Click] = Item!
+    // Strict control separation: [SHIFT] = Drift, [F/Q] = Single-press Nitro toggle (>=50%), [SPAZIO/E/Click] = Item!
     const driftKey = !!(keys['ShiftLeft'] || keys['ShiftRight']);
-    const nitroKey = !!(keys['KeyF'] || keys['KeyQ']);
     const isSpin = now < me.spinUntil;
 
     const speedMult = me.stats?.speedMult || 1.0;
@@ -1078,16 +1162,18 @@ export class CalvanicoRacingMode {
     const grip = me.stats?.gripMult || 1.0;
     const boostMult = me.stats?.boostMult || 1.0;
 
-    // Manage continuous Nitro burn with [F] / [Q]
-    const wantsNitro = nitroKey && !isSpin && me.speed > 6;
-    if (wantsNitro && (me.nitro >= 10 || (me.nitroActive && me.nitro > 0.5))) {
-      me.nitroActive = true;
-      me.nitro = Math.max(0, me.nitro - 29 * dt);
+    // Single-press Nitro burn: once activated at >=50%, keeps burning automatically until empty or toggled off!
+    if (me.nitroActive && !isSpin && me.nitro > 0.2) {
+      me.nitro = Math.max(0, me.nitro - 27 * dt);
+      if (me.nitro <= 0.2) {
+        me.nitro = 0;
+        me.nitroActive = false;
+      }
     } else {
-      me.nitroActive = false;
+      if (isSpin) me.nitroActive = false;
       // Gentle passive Nitro regen while driving fast
       if (!isSpin && me.speed > 18) {
-        me.nitro = Math.min(100, me.nitro + 2.8 * dt);
+        me.nitro = Math.min(100, me.nitro + 3.4 * dt);
       }
     }
 
@@ -1295,40 +1381,76 @@ export class CalvanicoRacingMode {
       }
 
       const closest = this.world.findClosestSample(ai.x, ai.z, ai.lastSampleIdx);
-      const lookAheadSteps = Math.max(8, Math.min(18, Math.round(ai.speed * 0.28)));
-      const lookIdx = (closest.idx + lookAheadSteps) % this.world.sampleCount;
+      const N = this.world.sampleCount;
+      // Two-point curvature lookahead: detect sharp corners ahead and brake cleanly BEFORE entering!
+      const nearIdx = (closest.idx + 7) % N;
+      const farIdx = (closest.idx + 20) % N;
+      const nearS = this.world.samples[nearIdx];
+      const farS = this.world.samples[farIdx];
+      const upcomingTurn = Math.abs(wrapAngle(farS.yaw - nearS.yaw));
+
+      const lookAheadSteps = Math.max(6, Math.min(15, Math.round(ai.speed * 0.24)));
+      const lookIdx = (closest.idx + lookAheadSteps) % N;
       const tgtS = this.world.samples[lookIdx];
 
-      const clampedLane = Math.max(-halfSafeLane, Math.min(halfSafeLane, ai.laneTarget));
-      const tx = targetBoxX !== null ? targetBoxX : tgtS.x + tgtS.rx * clampedLane;
-      const tz = targetBoxZ !== null ? targetBoxZ : tgtS.z + tgtS.rz * clampedLane;
+      // Pull racing line cleanly toward road center on sharp corners so AI NEVER scrapes or jams into corner walls!
+      const curveCentering = Math.max(0.15, 1 - upcomingTurn * 1.45);
+      const clampedLane = Math.max(-halfSafeLane, Math.min(halfSafeLane, ai.laneTarget)) * curveCentering;
+      const tx = targetBoxX !== null && upcomingTurn < 0.35 ? targetBoxX : tgtS.x + tgtS.rx * clampedLane;
+      const tz = targetBoxZ !== null && upcomingTurn < 0.35 ? targetBoxZ : tgtS.z + tgtS.rz * clampedLane;
 
       const desiredYaw = Math.atan2(-(tx - ai.x), -(tz - ai.z));
       const yawErr = wrapAngle(desiredYaw - ai.yaw);
-      ai.steer = Math.max(-1, Math.min(1, yawErr * 2.6));
-      ai.drifting = Math.abs(yawErr) > 0.36 && ai.speed > 26;
+      ai.steer = Math.max(-1, Math.min(1, yawErr * 3.1));
+      ai.drifting = (Math.abs(yawErr) > 0.34 || upcomingTurn > 0.45) && ai.speed > 24;
       if (ai.drifting) ai.nitro = Math.min(100, ai.nitro + dt * 18);
 
-      // Slow slightly for sharp hairpins so AI stays smoothly ON the road!
-      const cornerFactor = Math.max(0.68, 1 - Math.abs(yawErr) * 0.34);
+      // Predictive corner braking so AI hugs corners smoothly at high speed without slamming barriers
+      const turnSeverity = Math.max(Math.abs(yawErr), upcomingTurn * 0.85);
+      const cornerFactor = Math.max(0.46, 1 - turnSeverity * 0.52);
 
       // Fair difficulty-scaled pace & gentle rubber-banding
       const progGap = leaderProg - ai.progress;
       const rubber = Math.max(0.86, Math.min(this.diffSpec.rubberBandMax || 1.08, 1.0 + progGap * 0.28));
-      const baseCruise = 44.5 * (this.diffSpec.aiSpeedMult || 0.96) * ai.skill * rubber * cornerFactor;
-      const targetSpeed = isSpin ? 9 : baseCruise * (isBoost ? 1.22 : 1.0);
+      const baseCruise = 45.0 * (this.diffSpec.aiSpeedMult || 0.96) * ai.skill * rubber * cornerFactor;
+      const targetSpeed = isSpin ? 10 : baseCruise * (isBoost ? 1.22 : 1.0);
 
-      // Progressive AI acceleration (not instant max!)
-      const accelRate = targetSpeed > ai.speed ? 14.5 : 22.0;
+      // Progressive AI acceleration & responsive corner steering
+      const accelRate = targetSpeed > ai.speed ? 16.0 : 28.0;
       ai.speed += Math.sign(targetSpeed - ai.speed) * Math.min(Math.abs(targetSpeed - ai.speed), accelRate * dt);
-      ai.yaw = wrapAngle(ai.yaw + ai.steer * 2.65 * dt);
+      ai.yaw = wrapAngle(ai.yaw + ai.steer * 3.35 * dt);
 
       ai.x += -Math.sin(ai.yaw) * ai.speed * dt;
       ai.z += -Math.cos(ai.yaw) * ai.speed * dt;
 
-      // STRICT road containment so AI NEVER drives off-track!
+      // STRICT road containment + smart anti-stuck recovery so AI NEVER gets trapped in any corner!
       const road = this.world.findClosestRoad(ai.x, ai.z, closest.idx);
-      this._applyHardWallContainment(ai, road, dt, now, false);
+      const hitWall = this._applyHardWallContainment(ai, road, dt, now, false);
+      const progDelta = Math.abs(ai.progress - (ai.lastProgressSnap ?? ai.progress));
+      ai.lastProgressSnap = ai.progress;
+      const isSlowOrStuck = !isSpin && (Math.abs(ai.speed) < 7.5 || (hitWall && progDelta < 0.00018));
+      if (isSlowOrStuck) {
+        ai.stuckTimer = (ai.stuckTimer || 0) + dt;
+        // Gently pull back toward track centerline and align heading
+        const pull = Math.min(1, dt * 4.5);
+        ai.x += (road.sample.x - ai.x) * pull;
+        ai.z += (road.sample.z - ai.z) * pull;
+        ai.yaw = wrapAngle(ai.yaw + wrapAngle(road.sample.yaw - ai.yaw) * Math.min(1, dt * 7));
+        ai.speed = Math.max(ai.speed, 14);
+        if (ai.stuckTimer > 1.65) {
+          // Clean instant unstuck onto centerline spline!
+          const recS = this.world.samples[(closest.idx + 3) % N];
+          ai.x = recS.x;
+          ai.z = recS.z;
+          ai.yaw = recS.yaw;
+          ai.speed = 22;
+          ai.vxBump = 0;
+          ai.vzBump = 0;
+          ai.stuckTimer = 0;
+        }
+      } else {
+        ai.stuckTimer = Math.max(0, (ai.stuckTimer || 0) - dt * 2);
+      }
 
       // AI Boost Pads
       for (const pad of this.world.boostPads) {
@@ -1544,13 +1666,13 @@ export class CalvanicoRacingMode {
         r.finished = true;
         r.finishTime = Math.max(1, (now - this.raceStartedAt) / 1000);
         if (r.id === this.localCode) {
-          this.onFeed(`🏆 TRAGUARDO! Tempo finale: ${formatRaceTime(r.finishTime)}`, '#4ade80');
+          this.onFeed(`🏆 TRAGUARDO! Tempo finale: ${formatRaceTime(r.finishTime)} — Classifica provvisoria attiva!`, '#4ade80');
           if (!this.isSimHost) {
             this._sendLocalRaceState(r, now);
           }
         }
         if (this.isSimHost) {
-          this._checkAllHumansFinished(now);
+          this._checkRaceCompletion(now);
         }
       }
     }
@@ -1599,26 +1721,48 @@ export class CalvanicoRacingMode {
     if (fb) fb.style.display = 'flex';
     const ww = document.getElementById('race-wrong-way');
     if (ww) ww.style.display = 'none';
+    const ls = document.getElementById('race-live-standings');
+    if (ls) ls.style.display = 'none';
+    const sb = document.getElementById('race-spectate-bar');
+    if (sb) sb.style.display = 'none';
     this.pendingFinishStandings = standings;
     this.finishPendingAt = now + (fromNetwork ? 950 : 1300);
   }
 
-  _checkAllHumansFinished(now) {
+  _finalizeRaceNow(now) {
     if (this.finishedBroadcasted) return;
-    const humans = Array.from(this.racers.values()).filter((r) => !r.isAI);
-    const allDone = humans.length > 0 && humans.every((h) => h.finished);
-    if (allDone) {
-      this.finishedBroadcasted = true;
-      const elapsed = (now - this.raceStartedAt) / 1000;
-      for (const r of this.racers.values()) {
-        if (!r.finished) {
-          const remFrac = Math.max(0.05, this.totalLaps - r.progress);
-          r.finishTime = elapsed + remFrac * 24;
-        }
+    this.finishedBroadcasted = true;
+    const elapsed = (now - this.raceStartedAt) / 1000;
+    for (const r of this.racers.values()) {
+      if (!r.finished) {
+        const remFrac = Math.max(0.05, this.totalLaps - r.progress);
+        r.finishTime = elapsed + remFrac * 24;
       }
-      const standings = this._buildStandings();
-      this.net?.send({ type: 'RACE_FINISH', standings });
-      this._enterFinishCelebration(now, standings, false);
+    }
+    const standings = this._buildStandings();
+    this.net?.send({ type: 'RACE_FINISH', standings });
+    this._enterFinishCelebration(now, standings, false);
+  }
+
+  _checkRaceCompletion(now) {
+    if (this.finishedBroadcasted) return;
+    const allRacers = Array.from(this.racers.values());
+    const humans = allRacers.filter((r) => !r.isAI);
+    const allHumansDone = humans.length > 0 && humans.every((h) => h.finished);
+    const everyoneDone = allRacers.length > 0 && allRacers.every((r) => r.finished);
+
+    // Let AI drivers continue racing until they cross the finish line!
+    // Safety cap: once ALL humans have finished, give remaining AI up to 30s to finish so nobody waits forever.
+    if (everyoneDone) {
+      this._finalizeRaceNow(now);
+      return;
+    }
+    if (allHumansDone) {
+      if (!this.allHumansDoneAt) {
+        this.allHumansDoneAt = now;
+      } else if (now - this.allHumansDoneAt >= 30000) {
+        this._finalizeRaceNow(now);
+      }
     }
   }
 
@@ -1664,7 +1808,7 @@ export class CalvanicoRacingMode {
   }
 
   _renderHUD(now) {
-    const me = this.racers.get(this.localCode);
+    const me = this._getLocalRacer();
     if (!me) return;
 
     this._setTextCached('race-pos-val', `${me.place}°`);
@@ -1688,7 +1832,7 @@ export class CalvanicoRacingMode {
     if (nitroFill) {
       const npct = Math.max(0, Math.min(100, Math.round(me.nitro)));
       nitroFill.style.width = `${npct}%`;
-      nitroFill.style.background = me.nitroActive ? '#fb7185' : npct >= 20 ? '#38bdf8' : '#64748b';
+      nitroFill.style.background = me.nitroActive ? '#fb7185' : npct >= 50 ? '#22d3ee' : '#64748b';
     }
 
     const driftFill = document.getElementById('race-drift-fill');
@@ -1697,6 +1841,60 @@ export class CalvanicoRacingMode {
       driftFill.style.width = `${dpct}%`;
       driftFill.style.background =
         me.driftCharge >= 1.7 ? '#c42a2a' : me.driftCharge >= 0.85 ? '#f97316' : '#facc15';
+    }
+
+    // Post-Finish Live Provisional Standings + Spectator Bar while waiting for teammates / AI to finish!
+    const liveWrap = document.getElementById('race-live-standings');
+    const specBar = document.getElementById('race-spectate-bar');
+    const showWaiting = me.finished && this.phase === 'racing';
+    if (liveWrap) {
+      if (this._hudCache.showWaiting !== showWaiting) {
+        this._hudCache.showWaiting = showWaiting;
+        liveWrap.style.display = showWaiting ? 'flex' : 'none';
+      }
+      if (showWaiting) {
+        const ordered = this._updateStandings();
+        const rowsHtml = ordered
+          .map((r) => {
+            const isMe = r.id === this.localCode;
+            const statusTxt = r.finished
+              ? `<span class="rls-time">✓ ${formatRaceTime(r.finishTime)}</span>`
+              : `<span class="rls-lap">Giro ${Math.min(this.totalLaps, r.lap)}/${this.totalLaps}</span>`;
+            const badge = r.isAI ? 'BOT' : isMe ? 'TU' : 'AMICO';
+            return `<div class="rls-row${isMe ? ' me' : ''}${r.finished ? ' done' : ''}">
+              <span class="rls-pos">${r.place}°</span>
+              <span class="rls-name">${r.name} <small>${badge}</small></span>
+              ${statusTxt}
+            </div>`;
+          })
+          .join('');
+        const listEl = document.getElementById('race-live-standings-list');
+        if (listEl && this._hudCache.liveStandingsHtml !== rowsHtml) {
+          this._hudCache.liveStandingsHtml = rowsHtml;
+          listEl.innerHTML = rowsHtml;
+        }
+        const skipBtn = document.getElementById('race-skip-bots-btn');
+        if (skipBtn) {
+          const allHumansDone = Array.from(this.racers.values())
+            .filter((r) => !r.isAI)
+            .every((h) => h.finished);
+          skipBtn.style.display = this.isSimHost && allHumansDone ? 'block' : 'none';
+        }
+      }
+    }
+    if (specBar) {
+      const specTgt = showWaiting ? this._findRacer(this.spectateTargetId) : null;
+      const showSpec = !!(showWaiting && specTgt && specTgt.id !== me.id);
+      if (this._hudCache.showSpec !== showSpec) {
+        this._hudCache.showSpec = showSpec;
+        specBar.style.display = showSpec ? 'flex' : 'none';
+      }
+      if (showSpec && specTgt) {
+        this._setTextCached(
+          'race-spectate-name',
+          `${specTgt.name} (${specTgt.isAI ? 'BOT' : 'COMPAGNO'} · Giro ${Math.min(this.totalLaps, specTgt.lap)}/${this.totalLaps})`
+        );
+      }
     }
 
     // Wrong-Way live rotating directional arrow
@@ -1713,7 +1911,7 @@ export class CalvanicoRacingMode {
       }
     }
 
-    // Strict 2-Slot Item Queue HUD (Active Slot 1 + Next Preview Slot 2 + Pickup Roulette Animation!)
+    // Strict 2-Slot Item Queue HUD (Active Big Slot 1 + Always-Visible Smaller Slot 2 right beside it!)
     const rolling = now < me.itemRollUntil;
     const activeId = me.items[0] || null;
     const nextId = me.items[1] || null;
@@ -1749,6 +1947,7 @@ export class CalvanicoRacingMode {
       }
 
       if (nextBox && nextIcon && nextName) {
+        nextBox.style.display = 'flex';
         if (nextId && RACE_ITEMS[nextId]) {
           const ndef = RACE_ITEMS[nextId];
           nextBox.style.opacity = '1';
@@ -1756,10 +1955,10 @@ export class CalvanicoRacingMode {
           nextIcon.textContent = ndef.icon;
           nextName.textContent = ndef.short;
         } else {
-          nextBox.style.opacity = '0.45';
-          nextBox.style.borderColor = 'rgba(255,255,255,0.14)';
+          nextBox.style.opacity = '0.52';
+          nextBox.style.borderColor = 'rgba(255,255,255,0.16)';
           nextIcon.textContent = '·';
-          nextName.textContent = 'DOPO';
+          nextName.textContent = '2° SLOT';
         }
       }
     }

@@ -99,12 +99,41 @@ export const COSMETIC_AURAS = [
   { id: 'golden_halo', name: 'Polvere Oro', icon: '✨', color: 0xfacc15 },
 ];
 
+export const COSMETIC_PANTS = [
+  { id: 'default', name: 'Classici Divisa', icon: '👖', hex: null, accent: null, style: 'classic' },
+  { id: 'tuta_calvanico', name: 'Tuta Calvanico', icon: '🏃', hex: 0x111827, accent: 0xf5c518, style: 'tracksuit' },
+  { id: 'jeans_strappati', name: 'Jeans Strappati', icon: '🧵', hex: 0x2563eb, accent: 0x93c5fd, style: 'jeans' },
+  { id: 'cargo_tattici', name: 'Cargo Tattici', icon: '🪖', hex: 0x3f4f2f, accent: 0x1c2216, style: 'cargo' },
+  { id: 'votozero_slacks', name: 'Pantaloni Voto Zero', icon: '📉', hex: 0x3b0a0a, accent: 0xef4444, style: 'stripe' },
+  { id: 'pigiama_benni', name: 'Pigiama Zio Benni', icon: '🌙', hex: 0x1e3a5f, accent: 0x38bdf8, style: 'pajama' },
+  { id: 'diva_sparkle', name: 'Leggings Diva', icon: '💃', hex: 0x9d174d, accent: 0xf472b6, style: 'neon' },
+  { id: 'cyber_neon', name: 'Cyber Neon', icon: '⚡', hex: 0x0f172a, accent: 0x22d3ee, style: 'neon' },
+  { id: 'oro_preside', name: 'Oro del Preside', icon: '👑', hex: 0xca8a04, accent: 0xfef08a, style: 'gold' },
+  { id: 'mimetica', name: 'Mimetica Scuola', icon: '🌿', hex: 0x365314, accent: 0x65a30d, style: 'cargo' },
+];
+
+export const COSMETIC_SHOES = [
+  { id: 'default', name: 'Anfibi Base', icon: '🥾', main: 0x101218, sole: 0x090b10, accent: 0x334155, style: 'boot' },
+  { id: 'air_gaudieri_4', name: 'Air Gaudieri 4', icon: '👟', main: 0xf8fafc, sole: 0xdc2626, accent: 0xf5c518, style: 'air4' },
+  { id: 'air_gaudieri_2', name: 'Air Gaudieri 2', icon: '🏀', main: 0x111827, sole: 0xf8fafc, accent: 0x38bdf8, style: 'air2' },
+  { id: 'votozero_jordan', name: 'Voto Zero Jordan', icon: '🔥', main: 0x991b1b, sole: 0xf8fafc, accent: 0x111827, style: 'air4' },
+  { id: 'benni_crocs', name: 'Zio Benni Crocs', icon: '🐊', main: 0x84cc16, sole: 0xecfccb, accent: 0x15803d, style: 'crocs' },
+  { id: 'neko_slide', name: 'Neko Slide + Calze', icon: '🐱', main: 0xf472b6, sole: 0xfef2f2, accent: 0xffffff, style: 'slide' },
+  { id: 'diva_heels', name: 'Diva Tacchi Neon', icon: '👠', main: 0xec4899, sole: 0x18181b, accent: 0xfde047, style: 'heels' },
+  { id: 'stivali_bidello', name: 'Stivali Bidello', icon: '🧹', main: 0x78350f, sole: 0x1c1917, accent: 0xd97706, style: 'heavy_boot' },
+  { id: 'ciabatte_corridoio', name: 'Ciabatte Corridoio', icon: '🩴', main: 0x2563eb, sole: 0xe2e8f0, accent: 0xfacc15, style: 'slide' },
+  { id: 'mocassini_preside', name: 'Mocassini Preside', icon: '👞', main: 0x451a03, sole: 0x1c1917, accent: 0xf5c518, style: 'loafer' },
+  { id: 'calvanico_runner', name: 'Calvanico Runner', icon: '⚡', main: 0x0ea5e9, sole: 0x22d3ee, accent: 0xfacc15, style: 'runner' },
+];
+
 export const DEFAULT_CUSTOM = {
   hat: 'default',
   glasses: 'none',
   back: 'none',
   color: 'default',
   aura: 'none',
+  pants: 'default',
+  shoes: 'default',
 };
 
 // =========================================================

@@ -10,12 +10,18 @@
 import { initializeApp, getApps, getApp } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js';
 import {
   browserLocalPersistence,
+  createUserWithEmailAndPassword,
+  EmailAuthProvider,
   getAuth,
   GoogleAuthProvider,
+  linkWithCredential,
   onAuthStateChanged,
+  sendPasswordResetEmail,
   setPersistence,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updatePassword,
 } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
 import {
   collection,
@@ -242,6 +248,125 @@ export async function signOutGoogleAccount() {
   publicProfileCache.clear();
   if (auth) {
     await signOut(auth);
+  }
+}
+
+export function currentFirebaseUserHasPasswordProvider() {
+  const u = auth?.currentUser;
+  if (!u || !Array.isArray(u.providerData)) return false;
+  return u.providerData.some((p) => p && p.providerId === 'password');
+}
+
+/**
+ * Links an Email+Password credential onto the currently signed-in Firebase Google user
+ * (or updates their Firebase password if already linked) so Firebase Password Reset emails work seamlessly!
+ */
+export async function linkFirebasePasswordToCurrentUser(email, password) {
+  try {
+    if (!isFirebaseReady()) await initFirebaseCloud();
+    const user = auth?.currentUser;
+    const cleanEmail = String(email || user?.email || '').trim().toLowerCase();
+    if (!auth || !user || !cleanEmail || !password || password.length < 6) {
+      return { ok: false, skipped: true };
+    }
+    const alreadyLinked = Array.isArray(user.providerData) && user.providerData.some((p) => p?.providerId === 'password');
+    if (alreadyLinked) {
+      await updatePassword(user, password);
+      return { ok: true, updated: true };
+    }
+    const cred = EmailAuthProvider.credential(cleanEmail, password);
+    await linkWithCredential(user, cred);
+    return { ok: true, linked: true };
+  } catch (err) {
+    const code = String(err?.code || '');
+    if (code === 'auth/provider-already-linked' || code === 'auth/email-already-in-use') {
+      try {
+        if (auth?.currentUser) {
+          await updatePassword(auth.currentUser, password);
+          return { ok: true, updated: true };
+        }
+      } catch {}
+    }
+    return { ok: false, code, reason: err?.message || '' };
+  }
+}
+
+/**
+ * Mirrors an Email+Password registration into Firebase Auth (non-blocking) so
+ * Firebase's automated "Password dimenticata?" email works for email accounts too.
+ */
+export async function ensureFirebaseEmailPasswordAccount(email, password) {
+  try {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@') || !password || password.length < 6) {
+      return { ok: false, skipped: true };
+    }
+    if (!isFirebaseReady()) await initFirebaseCloud();
+    if (!auth) return { ok: false, skipped: true };
+    if (auth.currentUser && String(auth.currentUser.email || '').toLowerCase() === cleanEmail) {
+      return await linkFirebasePasswordToCurrentUser(cleanEmail, password);
+    }
+    const res = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+    return { ok: true, user: res.user };
+  } catch (err) {
+    const code = String(err?.code || '');
+    return { ok: false, code, reason: err?.message || '' };
+  }
+}
+
+/**
+ * Signs in with Email+Password via Firebase Auth (used after a Firebase password reset email
+ * to verify the user's new password and sync it cleanly with the server).
+ */
+export async function signInFirebaseEmailPassword(email, password) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@') || !password) {
+    return { ok: false, code: 'invalid-args' };
+  }
+  if (!isFirebaseReady()) await initFirebaseCloud();
+  if (!auth) return { ok: false, code: 'firebase-unavailable' };
+  try {
+    const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+    const idToken = await cred.user.getIdToken(true);
+    return { ok: true, user: cred.user, idToken };
+  } catch (err) {
+    return { ok: false, code: String(err?.code || ''), reason: err?.message || '' };
+  }
+}
+
+/**
+ * Sends Firebase Auth's built-in automated Password Reset Email directly to the user's inbox!
+ */
+export async function sendFirebasePasswordReset(rawEmail) {
+  const cleanEmail = String(rawEmail || '').trim().toLowerCase();
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+    throw new Error('Inserisci un indirizzo email valido (es. nome@gmail.com).');
+  }
+  if (!isFirebaseReady()) {
+    await initFirebaseCloud();
+  }
+  if (!auth) {
+    throw new Error('Servizio Firebase non disponibile su questo host.');
+  }
+  try {
+    auth.languageCode = 'it';
+    await sendPasswordResetEmail(auth, cleanEmail);
+    return { ok: true, email: cleanEmail };
+  } catch (err) {
+    const code = String(err?.code || '');
+    if (code === 'auth/invalid-email') {
+      throw new Error('Indirizzo email non valido. Controlla di averla scritta bene.');
+    }
+    if (code === 'auth/too-many-requests') {
+      throw new Error('Troppe richieste ravvicinate. Attendi qualche minuto prima di riprovare.');
+    }
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error('Il provider Email/Password va abilitato in Firebase Console → Authentication → Sign-in method per inviare le email di ripristino.');
+    }
+    if (code === 'auth/user-not-found') {
+      throw new Error('Nessun account Firebase trovato con questa email. Controlla l\'indirizzo o accedi con Google.');
+    }
+    throw new Error(err?.message || 'Impossibile inviare l\'email di ripristino password.');
   }
 }
 

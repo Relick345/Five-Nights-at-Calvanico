@@ -146,16 +146,21 @@ import { CalvanicoRacingMode, buildRaceInitState } from './racing_mode.js';
 import { createAllTextures } from './textures.js';
 import {
   acceptCloudFriendRequest,
+  currentFirebaseUserHasPasswordProvider,
   deleteCloudFriendship,
   ensureCloudProfile,
+  ensureFirebaseEmailPasswordAccount,
   getCurrentFirebaseIdToken,
   initFirebaseCloud,
   invalidateCloudSocialCache,
   isFirebaseReady,
+  linkFirebasePasswordToCurrentUser,
   loadCloudSocialGraph,
   renameCloudDisplayName,
   scheduleCloudProfileSave,
   sendCloudFriendRequest,
+  sendFirebasePasswordReset,
+  signInFirebaseEmailPassword,
   signInWithGoogleAccount,
   signOutGoogleAccount,
 } from './firebase_cloud.js';
@@ -995,7 +1000,6 @@ function isSolidAt(x, z, crouching = false) {
     [x - r, z + r],
     [x + r, z + r],
   ];
-  const doorFlags = buildDoorWalkFlags(gameDoors);
   for (const [px, pz] of pts) {
     const ch = getTileAt(px, pz);
     const col = Math.floor(px / TILE_SIZE);
@@ -1015,21 +1019,48 @@ function isSolidAt(x, z, crouching = false) {
       // Narrow alley side masonry pillars sit at ±0.78m..±2.0m off-axis
       if (isNS ? Math.abs(lx) > 0.72 : Math.abs(lz) > 0.72) return true;
     }
-    if ((ch === 'R' || ch === 'B' || ch === 'G' || ch === 'E') && gameDoors[ch]) {
-      const d = gameDoors[ch];
-      if (!d.unlocked || (!d.open && !d.broken)) return true;
-    }
-    const closedKey = `${col},${row}`;
-    if (
-      doorFlags.closedTiles &&
-      (typeof doorFlags.closedTiles.has === 'function'
-        ? doorFlags.closedTiles.has(closedKey)
-        : Boolean(doorFlags.closedTiles[closedKey]))
-    ) {
-      return true;
+    // Physical door slab collision (±0.44m along doorway normal instead of trapping inside whole 4m tile!)
+    if (gameDoors) {
+      for (const d of Object.values(gameDoors)) {
+        if (!d || d.broken) continue;
+        const isClosed = !d.unlocked || d.open === false;
+        if (!isClosed) continue;
+        if (d.col !== col || d.row !== row) continue;
+        if (d.vertical) {
+          if (Math.abs(px - d.x) < 0.44 && Math.abs(pz - d.z) < TILE_SIZE * 0.5) return true;
+        } else {
+          if (Math.abs(pz - d.z) < 0.44 && Math.abs(px - d.x) < TILE_SIZE * 0.5) return true;
+        }
+      }
     }
   }
   return false;
+}
+
+function isSameCode(a, b) {
+  if (!a || !b) return false;
+  return String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+}
+
+function nudgeLocalOutOfClosedDoor(d) {
+  if (!d || d.broken || (d.unlocked && d.open !== false)) return;
+  const dx = localPlayer.x - d.x;
+  const dz = localPlayer.z - d.z;
+  if (Math.abs(dx) > 2.2 || Math.abs(dz) > 2.2) return;
+  const clearDist = 0.88;
+  if (d.vertical) {
+    if (Math.abs(dx) < clearDist) {
+      const sign = dx >= 0 ? 1 : -1;
+      const nx = d.x + sign * clearDist;
+      if (!isSolidAt(nx, localPlayer.z, localPlayer.crouching || localPlayer.downed)) localPlayer.x = nx;
+      else if (!isSolidAt(d.x - sign * clearDist, localPlayer.z, localPlayer.crouching || localPlayer.downed)) localPlayer.x = d.x - sign * clearDist;
+    }
+  } else if (Math.abs(dz) < clearDist) {
+    const sign = dz >= 0 ? 1 : -1;
+    const nz = d.z + sign * clearDist;
+    if (!isSolidAt(localPlayer.x, nz, localPlayer.crouching || localPlayer.downed)) localPlayer.z = nz;
+    else if (!isSolidAt(localPlayer.x, d.z - sign * clearDist, localPlayer.crouching || localPlayer.downed)) localPlayer.z = d.z - sign * clearDist;
+  }
 }
 
 function isInsideVentBounds(x, z) {
@@ -1141,6 +1172,8 @@ function refreshSkinAndLockerUI() {
     hatsEl: $('locker-hats'),
     glassesEl: $('locker-glasses'),
     backsEl: $('locker-backs'),
+    pantsEl: $('locker-pants'),
+    shoesEl: $('locker-shoes'),
     aurasEl: $('locker-aura-grid'),
     colorsEl: $('locker-colors'),
     profile,
@@ -1608,6 +1641,8 @@ function setOptionDrawerOpen(open, preferredMode = null) {
   const backdrop = $('option-drawer-backdrop');
   if (drawer) drawer.classList.toggle('open', optionDrawerOpen);
   if (backdrop) backdrop.style.display = optionDrawerOpen ? 'block' : 'none';
+  const raceHud = $('race-hud');
+  if (raceHud) raceHud.classList.toggle('race-menu-open', optionDrawerOpen && screen === 'race');
 
   if (preferredMode) setOptionDrawerMode(preferredMode);
   else if (optionDrawerOpen && screen === 'race') setOptionDrawerMode('menu');
@@ -2659,31 +2694,37 @@ function handleCctvCamEventLocal(msg) {
   }
 }
 
+function handleDoorBangEventLocal(msg) {
+  if (!msg) return;
+  engine?.triggerDoorBangFx(msg.doorId);
+  const dist = Math.hypot((localPlayer.x || 0) - (msg.x || 0), (localPlayer.z || 0) - (msg.z || 0));
+  if (dist < 18) {
+    playDoorBreach(false);
+    screenShake = Math.max(screenShake, dist < 8 ? 0.32 : 0.14);
+  }
+}
+
 function handleDoorBreachEventLocal(msg) {
   if (!msg) return;
   const doorLabel = msg.doorLabel || 'Porta';
   const count = msg.breachCount || 1;
+  const maxB = msg.maxBreaches || 2;
   const broken = !!msg.broken;
   engine?.triggerDoorBreachFx(msg.doorId, count, broken);
   playDoorBreach(broken);
   const dist = Math.hypot((localPlayer.x || 0) - (msg.x || 0), (localPlayer.z || 0) - (msg.z || 0));
-  if (dist < 14) {
+  if (dist < 16) {
     screenShake = Math.max(screenShake, broken ? 0.85 : 0.45);
   }
   if (broken) {
-    showHorrorEventBanner(`💥 ${(msg.entityName || 'ANIMATRONIC').toUpperCase()} HA SFONDATO DEFINITIVAMENTE ${doorLabel.toUpperCase()} (3/3)!`, 'broken', 3600);
-    addFeed(`💥 ${msg.entityName || 'Animatronic'} ha distrutto ${doorLabel} definitivamente (3/3)!`, '#ef4444');
+    showHorrorEventBanner(`💥 ${(msg.entityName || 'ANIMATRONIC').toUpperCase()} HA DISTRUTTO ${doorLabel.toUpperCase()} (${maxB}/${maxB})!`, 'broken', 3600);
+    addFeed(`💥 ${msg.entityName || 'Animatronic'} ha distrutto ${doorLabel} definitivamente (${maxB}/${maxB})!`, '#ef4444');
     if (dist < 10 && localPlayer.alive && !localPlayer.downed && !inLocker && !tabletOpen) {
       playCinematicSting();
-      engine?.triggerAmbushCinematic({
-        targetPos: new THREE.Vector3(localPlayer.x, 1.66, localPlayer.z),
-        lookAtPos: new THREE.Vector3(msg.x || localPlayer.x, 1.6, msg.z || localPlayer.z),
-        durationMs: 1150,
-      });
     }
   } else {
-    showHorrorEventBanner(`🚪 ${(msg.entityName || 'ANIMATRONIC').toUpperCase()} STA SFONDANDO ${doorLabel.toUpperCase()} (${count}/3)!`, 'warn', 2800);
-    addFeed(`🚪 ${msg.entityName || 'Animatronic'} ha sfondato ${doorLabel} (${count}/3)!`, '#f59e0b');
+    showHorrorEventBanner(`🚪 ${(msg.entityName || 'ANIMATRONIC').toUpperCase()} HA SFONDATO ${doorLabel.toUpperCase()} (${count}/${maxB})!`, 'warn', 2800);
+    addFeed(`🚪 ${msg.entityName || 'Animatronic'} ha sfondato ${doorLabel} (${count}/${maxB})!`, '#f59e0b');
   }
 }
 
@@ -2698,13 +2739,8 @@ function handleLockerAmbushEventLocal(msg) {
   addFeed(`😱 AGGUATO DALL'ARMADIETTO! ${msg.entityName || 'Un animatronic'} ha sfondato lo sportello!`, '#ef4444');
   const dist = Math.hypot((localPlayer.x || 0) - (msg.x || 0), (localPlayer.z || 0) - (msg.z || 0));
   if (dist < 12 && localPlayer.alive && !localPlayer.downed && !inLocker && !tabletOpen) {
-    screenShake = Math.max(screenShake, 0.82);
+    screenShake = Math.max(screenShake, 0.72);
     playCinematicSting();
-    engine?.triggerAmbushCinematic({
-      targetPos: new THREE.Vector3(localPlayer.x, 1.66, localPlayer.z),
-      lookAtPos: new THREE.Vector3(msg.x || localPlayer.x, 1.6, msg.z || localPlayer.z),
-      durationMs: 1450,
-    });
   }
 }
 
@@ -2824,6 +2860,7 @@ function startHostSimulationLoops() {
       me.flashlight = localPlayer.flashOn && localPlayer.battery > 0;
       me.noise = localPlayer.noise;
       me.stamina = localPlayer.stamina;
+      me.adrenalineStock = Math.max(0, localAmmo.adrenaline || 0);
     }
 
     const nightDef = DIFFICULTIES.find((d) => d.night === hostState.night) || DIFFICULTIES[0];
@@ -2869,8 +2906,8 @@ function startHostSimulationLoops() {
         hostBroadcastBlood(p.x, 1.25, p.z, false, 1.4);
 
         if (p.hp <= 0) {
-          const otherAlive = Object.values(hostState.players).some((o) => o.code !== p.code && o.alive);
-          const hasReviveKit = (p.selfRevives || 0) > 0;
+          const otherAlive = Object.values(hostState.players).some((o) => !isSameCode(o.code, p.code) && o.alive);
+          const hasReviveKit = (p.selfRevives || 0) > 0 || (p.adrenalineStock || 0) > 0;
           p.caughtBy = ent.id;
 
           if (!otherAlive && !hasReviveKit) {
@@ -2950,7 +2987,21 @@ function startHostSimulationLoops() {
           hostEmitEvent(`😱 ${entity.name} è piombato dal condotto in ${vent.zone || 'corridoio'}! SCAPPA!`, '#ef4444');
         }
       },
-      onDoorBreach: ({ entity, door, breachCount, broken }) => {
+      onDoorBang: ({ entity, door, breachHp }) => {
+        if (!door || !entity) return;
+        const payload = {
+          type: 'DOOR_BANG_EVENT',
+          doorId: door.id,
+          x: door.x,
+          z: door.z,
+          breachHp: Math.round((breachHp ?? 1) * 100) / 100,
+          entityId: entity.id,
+          entityName: entity.name,
+        };
+        net.send(payload);
+        handleDoorBangEventLocal(payload);
+      },
+      onDoorBreach: ({ entity, door, breachCount, broken, maxBreaches }) => {
         if (!door || !entity) return;
         const payload = {
           type: 'DOOR_BREACH_EVENT',
@@ -2959,6 +3010,7 @@ function startHostSimulationLoops() {
           x: door.x,
           z: door.z,
           breachCount,
+          maxBreaches: maxBreaches || door.maxBreaches || 2,
           broken: !!broken,
           entityId: entity.id,
           entityName: entity.name,
@@ -3111,15 +3163,13 @@ function startHostSimulationLoops() {
         if (!m.taken && Math.hypot(p.x - m.x, p.z - m.z) < 2.15) {
           m.taken = true;
           worldDirty = true;
-          p.hp = Math.min(100, (p.hp ?? 100) + 55);
-          p.selfRevives = Math.min(3, (p.selfRevives ?? 1) + 1);
-          if (p.code === profile.code) {
+          p.hp = Math.min(100, (p.hp ?? 100) + 60);
+          if (isSameCode(p.code, profile.code)) {
             localPlayer.hp = p.hp;
-            localPlayer.selfRevives = p.selfRevives;
             playMedkitUse();
-            addFeed(`🩹 Medikit raccolto! (+55 HP, Auto-Rianima x${p.selfRevives})`, '#4ade80');
+            addFeed('🩹 Medikit raccolto! (+60 HP)', '#4ade80');
           } else {
-            net.send({ type: 'GIVE_MEDKIT', targetCode: p.code, hp: p.hp, selfRevives: p.selfRevives });
+            net.send({ type: 'GIVE_MEDKIT', targetCode: p.code, hp: p.hp, selfRevives: p.selfRevives ?? 0 });
           }
         }
       }
@@ -3154,6 +3204,17 @@ function startHostSimulationLoops() {
     syncCounter++;
     const playerList = Object.values(hostState.players);
     const shouldRelayNet = playerList.length <= 4 || syncCounter % 2 === 0;
+    const doorBreachList = Object.values(hostState.doors || {})
+      .filter((d) => d && (d.closable || d.broken))
+      .map((d) => ({
+        id: d.id,
+        o: d.open !== false ? 1 : 0,
+        bc: d.breachCount || 0,
+        br: d.broken ? 1 : 0,
+        hp: Math.round((typeof d.breachHp === 'number' ? d.breachHp : 1) * 100) / 100,
+        by: d.breachingBy || null,
+        byn: d.breachingByName || null,
+      }));
     const fastTick = {
       type: 'FAST_TICK',
       ts: Date.now(),
@@ -3167,7 +3228,7 @@ function startHostSimulationLoops() {
         d: p.downed ? 1 : 0,
         bl: Math.ceil(p.bleedout || 0),
         hp: Math.round(p.hp ?? 100),
-        sr: p.selfRevives ?? 1,
+        sr: p.selfRevives ?? 0,
         cr: p.crouching ? 1 : 0,
         hi: p.hiding ? 1 : 0,
         fl: p.flashOn ? 1 : 0,
@@ -3189,6 +3250,7 @@ function startHostSimulationLoops() {
         hf: Math.round((e.hitFlash || 0) * 10) / 10,
         dy: Math.round((e.dropAnimY || 0) * 100) / 100,
       })),
+      dr: doorBreachList,
     };
     if (shouldRelayNet) net.send(fastTick);
     applyFastTickLocal(fastTick);
@@ -3241,13 +3303,16 @@ function hostFinishMatch(won, killerId) {
 // =========================================================
 // LOCAL CLIENT SYNC HANDLERS
 // =========================================================
+let lastTeamHudSig = '';
+
 function applyFastTickLocal(msg) {
   if (!msg || screen !== 'game') return;
   if (Array.isArray(msg.p)) {
     const activeCodes = new Set();
     for (const item of msg.p) {
-      activeCodes.add(item.c);
-      const mem = lobbyMembers.find((m) => m.code === item.c);
+      const isMe = isSameCode(item.c, profile.code);
+      if (!isMe) activeCodes.add(item.c);
+      const mem = lobbyMembers.find((m) => isSameCode(m.code, item.c));
       const prev = clientPlayers[item.c] || {
         code: item.c,
         name: mem?.name || item.c,
@@ -3266,7 +3331,7 @@ function applyFastTickLocal(msg) {
       prev.downed = !!item.d;
       prev.bleedout = item.bl;
       prev.hp = item.hp;
-      prev.selfRevives = item.sr;
+      prev.selfRevives = item.sr ?? 0;
       prev.crouching = !!item.cr;
       prev.hiding = !!item.hi;
       prev.flashOn = !!item.fl;
@@ -3274,7 +3339,12 @@ function applyFastTickLocal(msg) {
       prev.heldPropType = item.hpTp || null;
       clientPlayers[item.c] = prev;
 
-      if (item.c === profile.code) {
+      if (isMe) {
+        // Ensure our own character NEVER has a lagging remote 3D mesh!
+        if (engine && engine.remoteMeshes[item.c]) {
+          engine.gameGroup.remove(engine.remoteMeshes[item.c]);
+          delete engine.remoteMeshes[item.c];
+        }
         const wasDowned = localPlayer.downed;
         localPlayer.alive = prev.alive;
         localPlayer.downed = prev.downed;
@@ -3299,8 +3369,9 @@ function applyFastTickLocal(msg) {
         rm.userData.crouching = prev.crouching;
         rm.userData.downed = prev.downed;
         rm.userData.flashOn = !!prev.flashOn;
-        rm.visible = prev.alive && !prev.hiding;
-        if (rm.userData.cone) rm.userData.cone.visible = prev.flashOn && !prev.downed && prev.alive;
+        const isBeingSpectated = !localPlayer.alive && isSameCode(spectatorTargetCode, prev.code);
+        rm.visible = prev.alive && !prev.hiding && !isBeingSpectated;
+        if (rm.userData.cone) rm.userData.cone.visible = prev.flashOn && !prev.downed && prev.alive && !isBeingSpectated;
       }
     }
     engine?.removeStaleRemotePlayers(activeCodes);
@@ -3324,12 +3395,45 @@ function applyFastTickLocal(msg) {
     }));
   }
 
-  renderTeamHUD($('team-status'), clientPlayers, profile.code);
+  if (Array.isArray(msg.dr) && gameDoors) {
+    for (const item of msg.dr) {
+      const d = gameDoors[item.id];
+      if (!d) continue;
+      const wasOpen = d.open !== false;
+      d.open = !!item.o;
+      d.breachCount = item.bc || 0;
+      d.broken = !!item.br;
+      d.breachHp = typeof item.hp === 'number' ? item.hp : 1;
+      d.breachingBy = item.by || null;
+      d.breachingByName = item.byn || null;
+      if (wasOpen && !d.open && !d.broken) {
+        nudgeLocalOutOfClosedDoor(d);
+      }
+    }
+  }
+
+  // Dirty-check team HUD to avoid 20Hz DOM rebuilds causing frame stutters!
+  const sig = Object.values(clientPlayers)
+    .map((p) => `${p.code}:${p.alive ? 1 : 0}:${p.downed ? 1 : 0}:${Math.round(p.hp ?? 0)}:${Math.ceil(p.bleedout || 0)}:${p.heldPropType || ''}`)
+    .join('|');
+  if (sig !== lastTeamHudSig) {
+    lastTeamHudSig = sig;
+    renderTeamHUD($('team-status'), clientPlayers, profile.code);
+  }
 }
 
 function applyWorldSyncLocal(msg) {
   if (msg.keys) gameKeys = msg.keys;
-  if (msg.doors) gameDoors = msg.doors;
+  if (msg.doors) {
+    const prevDoors = gameDoors || {};
+    gameDoors = msg.doors;
+    for (const [dk, d] of Object.entries(gameDoors)) {
+      const prev = prevDoors[dk];
+      if (d && !d.broken && d.unlocked && d.open === false && (!prev || prev.open !== false)) {
+        nudgeLocalOutOfClosedDoor(d);
+      }
+    }
+  }
   if (msg.fuses) {
     const newFixed = Object.values(msg.fuses).filter((f) => f.fixed).length;
     if (newFixed > lastFixedFusesCount) {
@@ -3511,11 +3615,6 @@ function handleVentDropEventLocal({ phase, ventId, x, z, entityId, entityName })
       }
       if (dist < 9.5 && localPlayer.alive && !localPlayer.downed && !inLocker && !tabletOpen) {
         playCinematicSting();
-        engine?.triggerAmbushCinematic({
-          targetPos: new THREE.Vector3(localPlayer.x, 1.66, localPlayer.z),
-          lookAtPos: new THREE.Vector3(x || localPlayer.x, 2.2, z || localPlayer.z),
-          durationMs: 1350,
-        });
       }
     }
   }
@@ -4085,6 +4184,7 @@ function handleInstantInteract() {
     gameMedkits,
     players: clientPlayers,
     inLocker,
+    localAmmo,
   });
   if (!inter) return;
 
@@ -4191,20 +4291,45 @@ function hostHandleInteract(playerCode, kind, id) {
     }
     d.unlocked = true;
     d.open = true;
+    // Key doors (R, B, G) become closable & breakable (2 breaches) ONLY AFTER unlocking with their key!
+    if (d.id !== 'E') {
+      d.closable = true;
+      d.breachCount = 0;
+      d.maxBreaches = 2;
+      d.breachHp = 1;
+      d.breachDuration = 0;
+      d.breachingBy = null;
+      d.breachingByName = null;
+    }
     playDoorSlide(false);
-    hostEmitEvent(`🚪 ${p.name} ha sbloccato ${d.label}!`, '#4ade80');
+    hostEmitEvent(
+      d.id !== 'E'
+        ? `🚪 ${p.name} ha sbloccato ${d.label}! Ora è richiudibile (resiste a 2 sfondamenti).`
+        : `🚪 ${p.name} ha sbloccato ${d.label}!`,
+      '#4ade80'
+    );
     hostSyncWorld();
     return;
   }
   if (kind === 'door_toggle' && hostState.doors[id]) {
     const d = hostState.doors[id];
-    if (!d.unlocked || d.broken) return;
+    if (!d.unlocked || !d.closable || d.broken) return;
     d.open = !d.open;
+    if (d.open) {
+      d.breachHp = 1;
+      d.breachDuration = 0;
+      d.breachingBy = null;
+      d.breachingByName = null;
+    } else {
+      nudgeLocalOutOfClosedDoor(d);
+    }
+    const maxB = d.maxBreaches || 2;
+    const rem = Math.max(0, maxB - (d.breachCount || 0));
     playDoorSlide(!d.open);
     hostEmitEvent(
       d.open
         ? `🚪 ${p.name} ha riaperto ${d.label || 'la porta'}.`
-        : `🔒 ${p.name} ha chiuso ${d.label || 'la porta'} (sfondabile 3 volte)!`,
+        : `🔒 ${p.name} ha chiuso ${d.label || 'la porta'} (Resistenza ${rem}/${maxB})!`,
       d.open ? '#94a3b8' : '#38bdf8'
     );
     hostSyncWorld();
@@ -4257,15 +4382,13 @@ function hostHandleInteract(playerCode, kind, id) {
     const m = (hostState.medkits || []).find((x) => x.id === id && !x.taken);
     if (!m) return;
     m.taken = true;
-    p.hp = Math.min(100, (p.hp ?? 100) + 55);
-    p.selfRevives = Math.min(3, (p.selfRevives ?? 1) + 1);
-    if (p.code === profile.code) {
+    p.hp = Math.min(100, (p.hp ?? 100) + 60);
+    if (isSameCode(p.code, profile.code)) {
       localPlayer.hp = p.hp;
-      localPlayer.selfRevives = p.selfRevives;
       playMedkitUse();
-      addFeed(`🩹 Medikit raccolto! (+55 HP, Auto-Rianima x${p.selfRevives})`, '#4ade80');
+      addFeed('🩹 Medikit usato! (+60 HP)', '#4ade80');
     } else {
-      net.send({ type: 'GIVE_MEDKIT', targetCode: p.code, hp: p.hp, selfRevives: p.selfRevives });
+      net.send({ type: 'GIVE_MEDKIT', targetCode: p.code, hp: p.hp, selfRevives: p.selfRevives ?? 0 });
     }
     hostSyncWorld();
   }
@@ -4301,17 +4424,25 @@ function hostHandleRevive(reviverCode, targetCode) {
   hostEmitEvent(`💉 ${r ? r.name : 'Compagno'} ha rianimato ${t.name}!`, '#4ade80');
 }
 
-function hostHandleSelfRevive(playerCode) {
+function hostHandleSelfRevive(playerCode, useInventoryAdrenaline = false) {
   if (!hostState) return;
-  const p = hostState.players[playerCode];
-  if (!p || !p.alive || !p.downed || (p.selfRevives || 0) <= 0) return;
-  p.selfRevives--;
+  const p =
+    hostState.players[playerCode] ||
+    Object.values(hostState.players).find((x) => isSameCode(x.code, playerCode));
+  if (!p || !p.alive || !p.downed) return;
+  if ((p.selfRevives || 0) > 0) {
+    p.selfRevives--;
+  } else if (useInventoryAdrenaline && (p.adrenalineStock || 0) > 0) {
+    p.adrenalineStock = Math.max(0, (p.adrenalineStock || 0) - 1);
+  } else {
+    return;
+  }
   p.downed = false;
   p.hp = 55;
   p.bleedout = 28;
   if (isInsideVentBounds(p.x, p.z)) {
     p.crouching = true;
-    if (p.code === profile.code) localPlayer.crouching = true;
+    if (isSameCode(p.code, profile.code)) localPlayer.crouching = true;
   }
   if (hostState.stats) hostState.stats.revives++;
   playSelfReviveComplete();
@@ -4481,14 +4612,22 @@ function handleNetworkMessage(msg) {
   }
 
   if (msg.type === 'HOST_TRANSFERRED') {
-    if (msg.newHostCode) isHost = msg.newHostCode === profile.code;
-    const text = msg.dueToLeave
-      ? `👑 ${msg.oldHostName} è uscito dalla squadra — il nuovo Host è ${msg.newHostName}!`
+    if (msg.newHostCode) isHost = isSameCode(msg.newHostCode, profile.code);
+    const text = msg.dueToLeave || msg.leftName
+      ? `👑 ${msg.oldHostName || msg.leftName} ha abbandonato la squadra — il nuovo Host è ${msg.newHostName}!`
       : `👑 ${msg.oldHostName} ha ceduto il ruolo di Host a ${msg.newHostName}!`;
     showToast(text, '#f5c518');
     addChatLine('Sistema', text, true);
-    if (screen === 'game') addFeed(text, '#f5c518');
-    if (screen === 'lobby') renderLobbyState();
+    if (screen === 'game') {
+      addFeed(text, '#f5c518');
+      showHorrorEventBanner(text, 'warn', 3500);
+    } else if (screen === 'race') {
+      if (isHost && racingMode && typeof racingMode.promoteToSimHost === 'function') {
+        racingMode.promoteToSimHost();
+      }
+    } else if (screen === 'lobby') {
+      renderLobbyState();
+    }
     return;
   }
 
@@ -4496,28 +4635,40 @@ function handleNetworkMessage(msg) {
     const leaveName = msg.name || msg.code || 'Un giocatore';
     const text =
       msg.wasHost && msg.newHostName
-        ? `🚪 ${leaveName} è uscito dalla squadra — il nuovo Host è ${msg.newHostName} 👑`
-        : `🚪 ${leaveName} è uscito dalla squadra.`;
+        ? `🚪 ${leaveName} ha abbandonato la squadra — il nuovo Host è ${msg.newHostName} 👑`
+        : `🚪 ${leaveName} ha abbandonato la squadra.`;
     if (!msg.wasHost) {
       showToast(text, '#f59e0b');
       addChatLine('Sistema', text, true);
       if (screen === 'game') addFeed(text, '#f59e0b');
     }
-    if (msg.code && clientPlayers[msg.code]) {
-      clientPlayers[msg.code].alive = false;
-      clientPlayers[msg.code].downed = false;
-      clientPlayers[msg.code].hiding = false;
+    if (msg.code) {
+      const targetKey = Object.keys(clientPlayers).find((k) => isSameCode(k, msg.code));
+      if (targetKey && clientPlayers[targetKey]) {
+        clientPlayers[targetKey].alive = false;
+        clientPlayers[targetKey].downed = false;
+        clientPlayers[targetKey].hiding = false;
+      }
+      if (isSimHost && hostState) {
+        const hk = Object.keys(hostState.players).find((k) => isSameCode(k, msg.code));
+        if (hk && hostState.players[hk]) {
+          hostState.players[hk].alive = false;
+          hostState.players[hk].downed = false;
+          hostState.players[hk].hiding = false;
+        }
+      }
+      if (engine) {
+        const rk = Object.keys(engine.remoteMeshes).find((k) => isSameCode(k, msg.code));
+        if (rk && engine.remoteMeshes[rk]) {
+          engine.gameGroup.remove(engine.remoteMeshes[rk]);
+          delete engine.remoteMeshes[rk];
+        }
+      }
     }
-    if (isSimHost && hostState && msg.code && hostState.players[msg.code]) {
-      hostState.players[msg.code].alive = false;
-      hostState.players[msg.code].downed = false;
-      hostState.players[msg.code].hiding = false;
+    if (screen === 'game') {
+      lastTeamHudSig = '';
+      renderTeamHUD($('team-status'), clientPlayers, profile.code);
     }
-    if (engine && msg.code && engine.remoteMeshes[msg.code]) {
-      engine.gameGroup.remove(engine.remoteMeshes[msg.code]);
-      delete engine.remoteMeshes[msg.code];
-    }
-    if (screen === 'game') renderTeamHUD($('team-status'), clientPlayers, profile.code);
     return;
   }
 
@@ -4679,8 +4830,19 @@ function handleNetworkMessage(msg) {
     return;
   }
   if (msg.type === 'INVITE_ERROR' || msg.type === 'JOIN_REJECTED' || msg.type === 'HOST_LEFT') {
+    if (msg.type === 'HOST_LEFT' && (screen === 'game' || screen === 'race')) {
+      // NEVER kick remaining teammates back to lobby! Take over as Host and keep the match alive!
+      isHost = true;
+      showToast(`👑 L'Host ha abbandonato la squadra — ora sei il nuovo Host (${profile.name})! La partita continua!`, '#f5c518');
+      if (screen === 'game') {
+        addFeed(`👑 L'Host ha abbandonato la squadra — ora sei il nuovo Host!`, '#f5c518');
+        if (!isSimHost) hydrateHostStateFromHandoff({});
+      } else if (screen === 'race' && racingMode && typeof racingMode.promoteToSimHost === 'function') {
+        racingMode.promoteToSimHost();
+      }
+      return;
+    }
     showToast(msg.reason || 'Connessione interrotta.', '#ef4444');
-    if (msg.type === 'HOST_LEFT' && screen !== 'lobby') returnToLobbyUI();
     return;
   }
   if (msg.type === 'LOBBY_CHAT') {
@@ -4793,6 +4955,10 @@ function handleNetworkMessage(msg) {
     handleCctvCamEventLocal(msg);
     return;
   }
+  if (msg.type === 'DOOR_BANG_EVENT') {
+    handleDoorBangEventLocal(msg);
+    return;
+  }
   if (msg.type === 'DOOR_BREACH_EVENT') {
     handleDoorBreachEventLocal(msg);
     return;
@@ -4882,7 +5048,9 @@ function handleNetworkMessage(msg) {
     return;
   }
 
-  const sender = hostState.players[msg.code];
+  const sender =
+    hostState.players[msg.code] ||
+    Object.values(hostState.players).find((x) => isSameCode(x.code, msg.code));
   if (!sender) return;
 
   if (msg.type === 'PLAYER_MOVE') {
@@ -4895,14 +5063,15 @@ function handleNetworkMessage(msg) {
     sender.flashOn = !!msg.flashOn;
     sender.flashlight = !!msg.flashOn;
     sender.noise = msg.noise || 0;
+    if (typeof msg.ad === 'number') sender.adrenalineStock = Math.max(0, msg.ad);
   } else if (msg.type === 'INTERACT') {
-    hostHandleInteract(msg.code, msg.kind, msg.id);
+    hostHandleInteract(sender.code, msg.kind, msg.id);
   } else if (msg.type === 'FUSE_PROGRESS') {
-    hostHandleFuseProgress(msg.code, msg.fuseId, msg.amount || 0.08);
+    hostHandleFuseProgress(sender.code, msg.fuseId, msg.amount || 0.08);
   } else if (msg.type === 'REVIVE_PLAYER') {
-    hostHandleRevive(msg.code, msg.targetCode);
+    hostHandleRevive(sender.code, msg.targetCode);
   } else if (msg.type === 'SELF_REVIVE') {
-    hostHandleSelfRevive(msg.code);
+    hostHandleSelfRevive(sender.code, !!msg.useInventoryAdrenaline);
   } else if (msg.type === 'PICKUP_PROP') {
     hostPickupOrDropProp(sender, hostState, msg.propId, hostSyncWorld);
   } else if (msg.type === 'THROW_PROP') {
@@ -5150,13 +5319,14 @@ function animate(now) {
     gameMedkits,
     players: clientPlayers,
     inLocker,
+    localAmmo,
   });
   const promptEl = $('prompt');
   if (promptEl) {
     if (inter && localPlayer.alive && !tabletOpen) {
-      promptEl.style.display = 'block';
-      promptEl.textContent = inter.label;
-    } else {
+      if (promptEl.style.display !== 'block') promptEl.style.display = 'block';
+      if (promptEl.textContent !== inter.label) promptEl.textContent = inter.label;
+    } else if (promptEl.style.display !== 'none') {
       promptEl.style.display = 'none';
     }
   }
@@ -5168,7 +5338,7 @@ function animate(now) {
     holdProgress = Math.min(1, holdProgress + rate * dt);
     $('hold-bar-label').textContent =
       inter.type === 'self_revive'
-        ? '💉 Auto-Rianimazione in corso...'
+        ? '💉 Auto-Rianimazione con Adrenalina...'
         : inter.type === 'revive'
           ? `💉 Rianimando ${inter.target.name}...`
           : `⚡ Riparando ${inter.target.name}...`;
@@ -5181,8 +5351,13 @@ function animate(now) {
       holdProgress = 0;
       isHoldingE = false;
       if (inter.type === 'self_revive') {
-        if (isSimHost) hostHandleSelfRevive(profile.code);
-        else net.send({ type: 'SELF_REVIVE' });
+        const useInvAdr = (localPlayer.selfRevives || 0) <= 0 && (localAmmo.adrenaline || 0) > 0;
+        if (useInvAdr) {
+          localAmmo.adrenaline = Math.max(0, (localAmmo.adrenaline || 0) - 1);
+          refreshHotbar(now);
+        }
+        if (isSimHost) hostHandleSelfRevive(profile.code, useInvAdr);
+        else net.send({ type: 'SELF_REVIVE', useInventoryAdrenaline: useInvAdr });
       } else if (inter.type === 'revive') {
         if (isSimHost) hostHandleRevive(profile.code, inter.target.code);
         else net.send({ type: 'REVIVE_PLAYER', targetCode: inter.target.code });
@@ -5287,35 +5462,67 @@ function animate(now) {
       engine.camera.updateProjectionMatrix();
     }
 
+    let spectatorFlashOn = false;
     if (!localPlayer.alive) {
-      // Spectator Mode
+      // True First-Person Spectator POV (shows exactly what the spectated teammate sees!)
       if (specHud) specHud.style.display = 'block';
       if (downedBanner) downedBanner.style.display = 'none';
-      const aliveMates = Object.values(clientPlayers).filter((p) => p.alive);
+      const aliveMates = Object.values(clientPlayers).filter((p) => p.alive && !isSameCode(p.code, profile.code));
       if (aliveMates.length > 0) {
-        let tgt = aliveMates.find((m) => m.code === spectatorTargetCode) || aliveMates[0];
+        let tgt = aliveMates.find((m) => isSameCode(m.code, spectatorTargetCode)) || aliveMates[0];
         spectatorTargetCode = tgt.code;
-        $('spectator-target-name').textContent = tgt.name;
-        engine.camera.position.set(tgt.x, 2.25, tgt.z);
+        if ($('spectator-target-name').textContent !== tgt.name) {
+          $('spectator-target-name').textContent = tgt.name;
+        }
+        // Hide spectated teammate's own 3D mesh so camera never clips inside their head!
+        for (const [rmCode, rmObj] of Object.entries(engine.remoteMeshes)) {
+          const isTgt = isSameCode(rmCode, tgt.code);
+          if (isTgt) {
+            rmObj.visible = false;
+            if (rmObj.userData.cone) rmObj.userData.cone.visible = false;
+          }
+        }
+        const rmTgt = engine.remoteMeshes[tgt.code];
+        const tx = rmTgt ? rmTgt.position.x : tgt.x;
+        const tz = rmTgt ? rmTgt.position.z : tgt.z;
+        const eyeY = tgt.downed ? 0.58 : tgt.crouching ? 1.02 : 1.66;
+        const camSmooth = 1 - Math.exp(-16 * dt);
+        if (!animate._specInit || !isSameCode(animate._specLastCode, tgt.code)) {
+          animate._specInit = true;
+          animate._specLastCode = tgt.code;
+          animate._specYaw = tgt.yaw || 0;
+          animate._specPitch = tgt.pitch || 0;
+          engine.camera.position.set(tx, eyeY, tz);
+        } else {
+          engine.camera.position.x += (tx - engine.camera.position.x) * camSmooth;
+          engine.camera.position.y += (eyeY - engine.camera.position.y) * camSmooth;
+          engine.camera.position.z += (tz - engine.camera.position.z) * camSmooth;
+          let dyaw = (tgt.yaw || 0) - animate._specYaw;
+          while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+          while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+          animate._specYaw += dyaw * camSmooth;
+          animate._specPitch += ((tgt.pitch || 0) - animate._specPitch) * camSmooth;
+        }
         engine.camera.rotation.order = 'YXZ';
-        engine.camera.rotation.set(-0.22, tgt.yaw || 0, 0);
+        engine.camera.rotation.set(animate._specPitch, animate._specYaw, tgt.downed ? 0.22 : 0);
+        spectatorFlashOn = !!tgt.flashOn;
       }
     } else {
+      animate._specInit = false;
       if (specHud) specHud.style.display = 'none';
+      const totalAdrCount = (localPlayer.selfRevives || 0) + (localAmmo.adrenaline || 0);
       if (downedBanner) {
         downedBanner.style.display = localPlayer.downed ? 'block' : 'none';
         if (localPlayer.downed) {
           $('bleedout-sec').textContent = String(Math.ceil(localPlayer.bleedout || 0));
           $('self-revive-prompt').textContent =
-            localPlayer.selfRevives > 0
-              ? `💉 TIENI PREMUTO [E] PER AUTO-RIANIMARTI (Adrenalina x${localPlayer.selfRevives})`
-              : '⚠️ Nessun Kit Adrenalina — striscia verso un compagno!';
+            totalAdrCount > 0
+              ? `💉 TIENI PREMUTO [E] PER AUTO-RIANIMARTI (Adrenalina x${totalAdrCount})`
+              : '⚠️ Nessuna Adrenalina — striscia verso un compagno!';
         }
       }
 
-      if (inAmbushCinematic && engine.updateAmbushCinematic(now)) {
-        // Smooth horror cinematic camera whip to bursting locker / vent / door
-      } else if (inLocker && lockerRef) {
+      if (inLocker && lockerRef) {
         const camX = lockerRef.x + Math.sin(lockerRef.ry) * 0.38;
         const camZ = lockerRef.z + Math.cos(lockerRef.ry) * 0.38;
         engine.camera.position.set(camX, 1.54, camZ);
@@ -5335,10 +5542,16 @@ function animate(now) {
     }
   }
 
-  // Local Flashlight & Viewmodels
-  const flOn = localPlayer.flashOn && localPlayer.battery > 0 && localPlayer.alive && !inLocker;
+  // Local Flashlight & Viewmodels (also mirror spectated teammate's flashlight!)
+  const flOn = localPlayer.alive
+    ? localPlayer.flashOn && localPlayer.battery > 0 && !inLocker
+    : spectatorFlashOn;
   if (engine.flashlight) {
-    engine.flashlight.intensity = flOn ? (localPlayer.battery < 15 && Math.sin(now * 0.06) > 0.3 ? 16 : 95) : 0;
+    engine.flashlight.intensity = flOn
+      ? localPlayer.alive && localPlayer.battery < 15 && Math.sin(now * 0.06) > 0.3
+        ? 16
+        : 95
+      : 0;
   }
   const activeWId = activeLoadout[activeSlot];
   engine.setActiveWeapon(activeWId);
@@ -5352,26 +5565,105 @@ function animate(now) {
     visible: localPlayer.alive && !localPlayer.downed && !inLocker && !tabletOpen && now > jumpscareEndAt,
   });
 
-  // Update HUD bars
+  // Door Integrity / Breach HP Bar HUD (shown when near a closed closable door or a door under animatronic attack)
+  const doorHud = $('door-hp-hud');
+  if (doorHud && gameDoors) {
+    let focusDoor = null;
+    let focusDist = Infinity;
+    for (const d of Object.values(gameDoors)) {
+      if (!d || d.broken || !d.closable || !d.unlocked || d.open !== false) continue;
+      const distD = Math.hypot(d.x - localPlayer.x, d.z - localPlayer.z);
+      const isUnder = !!(d.breachingBy || (typeof d.breachHp === 'number' && d.breachHp < 0.99));
+      const rangeLimit = isUnder ? 15.0 : 5.2;
+      if (distD < rangeLimit && distD < focusDist) {
+        focusDist = distD;
+        focusDoor = d;
+      }
+    }
+    if (focusDoor && !tabletOpen) {
+      const hpPct = Math.max(0, Math.min(100, Math.round((typeof focusDoor.breachHp === 'number' ? focusDoor.breachHp : 1) * 100)));
+      const maxB = focusDoor.maxBreaches || 2;
+      const rem = Math.max(0, maxB - (focusDoor.breachCount || 0));
+      const isUnder = !!(focusDoor.breachingBy || hpPct < 100);
+      if (doorHud.style.display !== 'block') doorHud.style.display = 'block';
+      doorHud.classList.toggle('under-attack', isUnder);
+      const titleText = isUnder
+        ? `⚠️ ${focusDoor.breachingByName || 'ANIMATRONIC'} STA SFONDANDO ${focusDoor.label.toUpperCase()}!`
+        : `🔒 ${focusDoor.label.toUpperCase()} — CHIUSA`;
+      const metaText = `${hpPct}% · Resistenza ${rem}/${maxB}`;
+      const dTitle = $('door-hp-title');
+      const dMeta = $('door-hp-meta');
+      const dFill = $('door-hp-fill');
+      if (dTitle && dTitle.textContent !== titleText) dTitle.textContent = titleText;
+      if (dMeta && dMeta.textContent !== metaText) dMeta.textContent = metaText;
+      if (dFill) {
+        const wStr = `${hpPct}%`;
+        if (dFill.style.width !== wStr) dFill.style.width = wStr;
+      }
+    } else if (doorHud.style.display !== 'none') {
+      doorHud.style.display = 'none';
+    }
+  }
+
+  // Update HUD bars (with dirty-checking cache to eliminate unnecessary 60fps DOM writes!)
   const danger = closestDist < 15 ? Math.max(0, Math.min(1, 1 - closestDist / 15)) : 0;
   bloodFlash = Math.max(0, bloodFlash - dt * 1.4);
   const lowHpBlood = localPlayer.alive ? Math.max(0, (45 - localPlayer.hp) / 45) * 0.55 : 0;
-  $('blood-overlay').style.opacity = String(Math.min(0.88, Math.max(bloodFlash * 0.72, lowHpBlood)));
-  $('danger-vignette').style.opacity = String((danger * 0.75).toFixed(2));
-  $('hp-fill').style.width = `${Math.max(0, Math.min(100, localPlayer.hp))}%`;
-  $('hp-txt').textContent = `${Math.round(localPlayer.hp)} HP`;
-  $('self-revive-badge').textContent = `💉x${localPlayer.selfRevives}`;
-  $('noise-fill').style.width = `${Math.min(100, Math.round(localPlayer.noise))}%`;
-  $('noise-txt').textContent = localPlayer.noise > 65 ? 'FORTE!' : localPlayer.noise > 25 ? 'Passi' : 'Silenzio';
-  $('stamina-fill').style.width = `${Math.round(localPlayer.stamina)}%`;
-  $('boost-txt').textContent = now < localPlayer.speedBoostUntil ? '⚡ TURBO!' : '';
-  $('battery-fill').style.width = `${Math.round(localPlayer.battery)}%`;
-  const flBadge = $('flash-stealth-badge');
-  if (flBadge) {
-    flBadge.textContent = flOn ? 'ACCESA · VISIBILE' : 'SPENTA · NASCOSTO';
-    flBadge.style.color = flOn ? '#f59e0b' : '#4ade80';
+  const hc = (animate._hudCache = animate._hudCache || {});
+  const bloodOp = String(Math.min(0.88, Math.max(bloodFlash * 0.72, lowHpBlood)).toFixed(2));
+  if (hc.bloodOp !== bloodOp) {
+    hc.bloodOp = bloodOp;
+    $('blood-overlay').style.opacity = bloodOp;
   }
-  $('crouch-status').textContent = localPlayer.crouching ? 'Accovacciato' : 'In piedi';
+  const dangerOp = String((danger * 0.75).toFixed(2));
+  if (hc.dangerOp !== dangerOp) {
+    hc.dangerOp = dangerOp;
+    $('danger-vignette').style.opacity = dangerOp;
+  }
+  const hpRound = Math.max(0, Math.min(100, Math.round(localPlayer.hp)));
+  if (hc.hp !== hpRound) {
+    hc.hp = hpRound;
+    $('hp-fill').style.width = `${hpRound}%`;
+    $('hp-txt').textContent = `${hpRound} HP`;
+  }
+  const totalAdrHud = (localPlayer.selfRevives || 0) + (localAmmo.adrenaline || 0);
+  if (hc.adr !== totalAdrHud) {
+    hc.adr = totalAdrHud;
+    $('self-revive-badge').textContent = `💉x${totalAdrHud}`;
+  }
+  const noiseRound = Math.min(100, Math.round(localPlayer.noise));
+  if (hc.noise !== noiseRound) {
+    hc.noise = noiseRound;
+    $('noise-fill').style.width = `${noiseRound}%`;
+    $('noise-txt').textContent = noiseRound > 65 ? 'FORTE!' : noiseRound > 25 ? 'Passi' : 'Silenzio';
+  }
+  const stamRound = Math.round(localPlayer.stamina);
+  if (hc.stam !== stamRound) {
+    hc.stam = stamRound;
+    $('stamina-fill').style.width = `${stamRound}%`;
+  }
+  const boostOn = now < localPlayer.speedBoostUntil;
+  if (hc.boost !== boostOn) {
+    hc.boost = boostOn;
+    $('boost-txt').textContent = boostOn ? '⚡ TURBO!' : '';
+  }
+  const batRound = Math.round(localPlayer.battery);
+  if (hc.bat !== batRound) {
+    hc.bat = batRound;
+    $('battery-fill').style.width = `${batRound}%`;
+  }
+  if (hc.flOn !== flOn) {
+    hc.flOn = flOn;
+    const flBadge = $('flash-stealth-badge');
+    if (flBadge) {
+      flBadge.textContent = flOn ? 'ACCESA · VISIBILE' : 'SPENTA · NASCOSTO';
+      flBadge.style.color = flOn ? '#f59e0b' : '#4ade80';
+    }
+  }
+  if (hc.crouch !== localPlayer.crouching) {
+    hc.crouch = localPlayer.crouching;
+    $('crouch-status').textContent = localPlayer.crouching ? 'Accovacciato' : 'In piedi';
+  }
 
   // Heartbeat & Dynamic Cinematic Horror Soundtrack
   const allFusesFixed = Object.values(gameFuses).length > 0 && Object.values(gameFuses).every((f) => f.fixed);
@@ -5498,6 +5790,7 @@ function initInputsAndUI() {
   const showGooglePassSetupView = (setupData) => {
     authSession.pendingGoogleSetup = setupData;
     if ($('auth-main-panel')) $('auth-main-panel').style.display = 'none';
+    if ($('forgot-pass-panel')) $('forgot-pass-panel').style.display = 'none';
     if ($('google-pass-setup-panel')) $('google-pass-setup-panel').style.display = 'flex';
     if ($('google-setup-email')) $('google-setup-email').textContent = setupData.email || 'Account Google verificato';
     if ($('google-setup-nick')) $('google-setup-nick').value = setupData.suggestedName || '';
@@ -5508,9 +5801,22 @@ function initInputsAndUI() {
     $('google-setup-pass')?.focus();
   };
 
+  const showForgotPassView = (prefillEmail = '') => {
+    if ($('auth-main-panel')) $('auth-main-panel').style.display = 'none';
+    if ($('google-pass-setup-panel')) $('google-pass-setup-panel').style.display = 'none';
+    if ($('forgot-pass-panel')) $('forgot-pass-panel').style.display = 'flex';
+    const raw = String(prefillEmail || $('auth-username')?.value || '').trim();
+    if ($('forgot-pass-email')) {
+      $('forgot-pass-email').value = raw.includes('@') ? raw : '';
+    }
+    setAuthFeedback('', '');
+    $('forgot-pass-email')?.focus();
+  };
+
   const showMainAuthView = () => {
     authSession.pendingGoogleSetup = null;
     if ($('google-pass-setup-panel')) $('google-pass-setup-panel').style.display = 'none';
+    if ($('forgot-pass-panel')) $('forgot-pass-panel').style.display = 'none';
     if ($('auth-main-panel')) $('auth-main-panel').style.display = 'block';
     setAuthFeedback('', '');
   };
@@ -5531,8 +5837,8 @@ function initInputsAndUI() {
     if ($('google-link-tip')) {
       $('google-link-tip').textContent =
         authFormMode === 'register'
-          ? 'Dopo Google imposterai una password, così su Accedi potrai entrare sia con Google sia con Email e Password.'
-          : 'Hai già un account con email e password? Con la stessa email Google entri subito nello stesso profilo!';
+          ? 'Dopo Google imposterai una password obbligatoria: dalla prossima volta con Google entrerai in un clic, oppure con Email e Password.'
+          : 'Se hai già impostato una password entri subito in un clic con Google; al primo accesso Google te la faremo impostare una volta sola.';
     }
     if ($('auth-username-lbl')) {
       $('auth-username-lbl').textContent = authFormMode === 'register' ? 'Email (o Nome Utente)' : 'Email o Nome Utente';
@@ -5544,6 +5850,9 @@ function initInputsAndUI() {
     if ($('auth-display-wrap')) $('auth-display-wrap').style.display = authFormMode === 'register' ? 'flex' : 'none';
     if ($('auth-pass-strength')) {
       $('auth-pass-strength').style.display = authFormMode === 'register' ? 'flex' : 'none';
+    }
+    if ($('auth-forgot-pass-row')) {
+      $('auth-forgot-pass-row').style.display = authFormMode === 'login' ? 'flex' : 'none';
     }
     if ($('auth-password')) {
       $('auth-password').setAttribute('autocomplete', authFormMode === 'register' ? 'new-password' : 'current-password');
@@ -5585,7 +5894,11 @@ function initInputsAndUI() {
     const sv = $('splash-video');
     if (sv) sv.pause();
     $('splash-screen').style.display = 'none';
-    if (authSession.accountId && profile.name) {
+    if (authSession.pendingGoogleSetup) {
+      screen = 'login';
+      $('login-screen').style.display = 'flex';
+      showGooglePassSetupView(authSession.pendingGoogleSetup);
+    } else if (authSession.accountId && profile.name) {
       enterLobby();
     } else {
       screen = 'login';
@@ -5617,6 +5930,39 @@ function initInputsAndUI() {
   if ($('auth-tab-login')) $('auth-tab-login').onclick = () => setAuthTabMode('login');
   if ($('auth-tab-register')) $('auth-tab-register').onclick = () => setAuthTabMode('register');
   if ($('google-setup-back-btn')) $('google-setup-back-btn').onclick = () => showMainAuthView();
+  if ($('auth-forgot-pass-btn')) $('auth-forgot-pass-btn').onclick = () => showForgotPassView();
+  if ($('forgot-pass-back-btn')) $('forgot-pass-back-btn').onclick = () => showMainAuthView();
+
+  // Automated Firebase Password Reset Email form
+  const forgotPassForm = $('forgot-pass-panel');
+  if (forgotPassForm) {
+    forgotPassForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (authBusy) return;
+      const email = String($('forgot-pass-email')?.value || '').trim();
+      if (!email || !email.includes('@')) {
+        setAuthFeedback('Inserisci un indirizzo email valido (es. nome@gmail.com).', '');
+        return;
+      }
+      authBusy = true;
+      const btn = $('forgot-pass-submit-btn');
+      if (btn) btn.disabled = true;
+      setAuthFeedback('', 'Invio email di ripristino tramite Firebase...');
+      try {
+        const res = await sendFirebasePasswordReset(email);
+        setAuthFeedback(
+          '',
+          `✓ Email inviata a ${res.email}! Apri il link nell'email (controlla anche Spam) per impostare la nuova password, poi torna su Accedi.`
+        );
+        showToast('✉️ Email di ripristino password inviata!', '#38bdf8');
+      } catch (err) {
+        setAuthFeedback(err?.message || 'Impossibile inviare l\'email di ripristino.', '');
+      } finally {
+        authBusy = false;
+        if (btn) btn.disabled = false;
+      }
+    });
+  }
 
   // Optional Online Server URL configurator (useful when hosting frontend on GitHub Pages)
   const serverToggleBtn = $('auth-server-toggle-btn');
@@ -5714,10 +6060,12 @@ function initInputsAndUI() {
           }
         } else {
           // Static hosting (e.g., GitHub Pages): Firebase Auth + Firestore + Static Vault Email↔Google link!
+          // Mandatory Password Policy: if account has no password yet (neither in local vault nor linked in Firebase), ALWAYS require setting one!
           const verifiedEmail = user.emailVerified ? normEmailClient(user.email) : '';
           const existingStatic = findStaticAccountByGoogleOrEmail(user.uid, verifiedEmail);
+          const hasPasswordAlready = Boolean(existingStatic?.passHash || currentFirebaseUserHasPasswordProvider());
 
-          if (authFormMode === 'register' && (!existingStatic || !existingStatic.passHash)) {
+          if (!hasPasswordAlready) {
             showGooglePassSetupView({
               user,
               firebaseIdToken: fbToken,
@@ -5791,6 +6139,12 @@ function initInputsAndUI() {
               }),
             });
 
+        // Link Email+Password credential onto Firebase Google user too so "Password dimenticata?" emails work seamlessly!
+        const targetEmail = pending.email || pending.user?.email || '';
+        if (targetEmail) {
+          await linkFirebasePasswordToCurrentUser(targetEmail, pass).catch(() => {});
+        }
+
         if (apiRes.available) {
           const data = apiRes.data || {};
           if (!apiRes.ok || !data.ok || !data.account?.accountId) {
@@ -5801,7 +6155,7 @@ function initInputsAndUI() {
           if ($('google-setup-pass2')) $('google-setup-pass2').value = '';
           authSession.pendingGoogleSetup = null;
           await applyUnifiedServerAccount(data.account, data.sessionToken, pending.user, false);
-          showToast('✓ Account pronto! Ora puoi accedere sia con Google sia con Email e Password.', '#4ade80');
+          showToast('✓ Password salvata! Dalla prossima volta con Google entri subito in un clic.', '#4ade80');
         } else {
           // Static hosting (GitHub Pages): store PBKDF2-SHA256 hash linked to Firebase UID & verified email
           const verifiedEmail = pending.user?.emailVerified
@@ -5839,7 +6193,7 @@ function initInputsAndUI() {
               false
             );
           }
-          showToast('✓ Account pronto! Ora puoi accedere sia con Google sia con Email e Password.', '#4ade80');
+          showToast('✓ Password salvata! Dalla prossima volta con Google entri subito in un clic.', '#4ade80');
         }
       } catch {
         setAuthFeedback('Errore nel salvataggio dell\'account. Riprova tra un attimo.', '');
@@ -5895,8 +6249,33 @@ function initInputsAndUI() {
         if (apiRes.available) {
           const data = apiRes.data || {};
           if (!apiRes.ok || !data.ok || !data.account?.accountId) {
+            // If login failed on server with an email, check Firebase Auth (covers password just changed via Firebase reset email!)
+            if (authFormMode === 'login' && isEmail) {
+              const fbSign = await signInFirebaseEmailPassword(ident, password);
+              if (fbSign.ok && fbSign.idToken) {
+                const syncRes = await fetchAuthApi('/api/auth/sync-firebase-password', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    firebaseIdToken: fbSign.idToken,
+                    password,
+                    displayName: fbSign.user?.displayName || '',
+                  }),
+                });
+                if (syncRes.available && syncRes.ok && syncRes.data?.ok && syncRes.data?.account?.accountId) {
+                  if ($('auth-password')) $('auth-password').value = '';
+                  await applyUnifiedServerAccount(syncRes.data.account, syncRes.data.sessionToken, fbSign.user, false);
+                  showToast(`✓ Nuova password sincronizzata! Bentornato ${profile.name}!`, '#4ade80');
+                  return;
+                }
+              }
+            }
             setAuthFeedback(data.error || data.reason || 'Credenziali non valide o account già registrato.', '');
             return;
+          }
+          // Mirror email registrations into Firebase Auth (non-blocking) so Firebase password reset emails work for email accounts too!
+          if (authFormMode === 'register' && isEmail) {
+            ensureFirebaseEmailPasswordAccount(ident, password).catch(() => {});
           }
           if ($('auth-password')) $('auth-password').value = '';
           await applyUnifiedServerAccount(data.account, data.sessionToken, null, false);
@@ -5907,7 +6286,7 @@ function initInputsAndUI() {
             '#4ade80'
           );
         } else {
-          // Static hosting (GitHub Pages) PBKDF2-SHA256 vault fallback — never breaks on HTTP 405!
+          // Static hosting (GitHub Pages) PBKDF2-SHA256 vault + Firebase Email/Password fallback!
           const emailVal = isEmail ? normEmailClient(ident) : '';
           if (isEmail && !emailVal) {
             setAuthFeedback('Inserisci un indirizzo email valido (es. nome@gmail.com).', '');
@@ -5922,6 +6301,9 @@ function initInputsAndUI() {
                 ''
               );
               return;
+            }
+            if (isEmail) {
+              ensureFirebaseEmailPasswordAccount(emailVal, password).catch(() => {});
             }
             const accId = `ACC_${createClientToken().replace(/[^a-zA-Z0-9]/g, '').slice(0, 16).toUpperCase()}`;
             const passHash = await staticVaultHashPassword(password);
@@ -5953,7 +6335,29 @@ function initInputsAndUI() {
             );
             showToast(`✓ Account creato! Benvenuto ${profile.name}!`, '#4ade80');
           } else {
-            const existing = findStaticAccountByIdentifier(ident);
+            let existing = findStaticAccountByIdentifier(ident);
+            let okPass = existing?.passHash ? await staticVaultVerifyPassword(password, existing.passHash) : false;
+            let fbUserFromEmail = null;
+
+            // If local vault has no match or old password (e.g. after Firebase password reset email), verify directly via Firebase Auth!
+            if (!okPass && isEmail) {
+              const fbSign = await signInFirebaseEmailPassword(emailVal, password);
+              if (fbSign.ok && fbSign.user) {
+                fbUserFromEmail = fbSign.user;
+                const newHash = await staticVaultHashPassword(password);
+                existing = upsertStaticVaultAccount({
+                  accountId: existing?.accountId || fbSign.user.uid,
+                  email: emailVal,
+                  username: existing?.username || '',
+                  name: existing?.name || fbSign.user.displayName?.split(' ')[0] || emailVal.split('@')[0] || 'Operatore',
+                  googleUid: existing?.googleUid || fbSign.user.uid,
+                  passHash: newHash,
+                  createdAt: existing?.createdAt || Date.now(),
+                });
+                okPass = true;
+              }
+            }
+
             if (!existing) {
               setAuthFeedback(
                 'Nessun account trovato con queste credenziali su questo browser. Clicca "Iscriviti" per registrarlo qui, oppure entra con "Continua con Google"!',
@@ -5963,14 +6367,13 @@ function initInputsAndUI() {
             }
             if (!existing.passHash) {
               setAuthFeedback(
-                'Questo account usa solo Google: entra con "Continua con Google" e poi imposta una password nelle Opzioni!',
+                'Questo account non ha ancora una password: entra con "Continua con Google" per impostarla subito!',
                 ''
               );
               return;
             }
-            const okPass = await staticVaultVerifyPassword(password, existing.passHash);
             if (!okPass) {
-              setAuthFeedback('Password errata. Riprova oppure entra con "Continua con Google" se è collegato.', '');
+              setAuthFeedback('Password errata. Riprova oppure clicca "Password dimenticata?" per reimpostarla via email.', '');
               return;
             }
             setStaticActiveAccountId(existing.accountId);
@@ -5986,7 +6389,7 @@ function initInputsAndUI() {
                 googleUid: existing.googleUid || '',
               },
               '',
-              null,
+              fbUserFromEmail,
               false
             );
             showToast(`✓ Bentornato ${profile.name}!`, '#4ade80');
@@ -6007,6 +6410,9 @@ function initInputsAndUI() {
       $('pw-modal-title').textContent = authSession.hasPassword ? 'CAMBIA PASSWORD ACCOUNT' : 'IMPOSTA PASSWORD ACCOUNT';
     }
     if ($('pw-current-wrap')) $('pw-current-wrap').style.display = authSession.hasPassword ? 'flex' : 'none';
+    if ($('pw-modal-forgot-wrap')) {
+      $('pw-modal-forgot-wrap').style.display = authSession.hasPassword && authSession.email ? 'block' : 'none';
+    }
     if ($('pw-current-input')) $('pw-current-input').value = '';
     if ($('pw-new-input')) $('pw-new-input').value = '';
     if ($('pw-confirm-input')) $('pw-confirm-input').value = '';
@@ -6016,6 +6422,26 @@ function initInputsAndUI() {
   };
 
   if ($('account-set-pass-btn')) $('account-set-pass-btn').onclick = openPasswordModal;
+  if ($('pw-modal-forgot-btn')) {
+    $('pw-modal-forgot-btn').onclick = async () => {
+      if (!authSession.email) return;
+      const btn = $('pw-modal-forgot-btn');
+      const errEl = $('pw-modal-error');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await sendFirebasePasswordReset(authSession.email);
+        if (errEl) errEl.style.display = 'none';
+        showToast(`✉️ Email di ripristino inviata a ${res.email}!`, '#38bdf8');
+      } catch (err) {
+        if (errEl) {
+          errEl.textContent = err?.message || 'Impossibile inviare l\'email di ripristino.';
+          errEl.style.display = 'block';
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    };
+  }
   if ($('pw-cancel-btn')) {
     $('pw-cancel-btn').onclick = () => {
       if ($('password-modal')) $('password-modal').style.display = 'none';
@@ -6090,6 +6516,9 @@ function initInputsAndUI() {
           upsertStaticVaultAccount(existing);
         }
 
+        if (authSession.email) {
+          linkFirebasePasswordToCurrentUser(authSession.email, newPassword).catch(() => {});
+        }
         authSession.hasPassword = true;
         updateAccountMetaUI();
         if ($('pw-current-input')) $('pw-current-input').value = '';
@@ -6405,6 +6834,9 @@ function initInputsAndUI() {
   // Racing HUD & Podium controls
   if ($('race-cam-btn')) $('race-cam-btn').onclick = () => racingMode?.toggleCamera();
   if ($('race-reset-btn')) $('race-reset-btn').onclick = () => racingMode?.resetLocalToTrack();
+  if ($('race-spec-prev')) $('race-spec-prev').onclick = () => racingMode?.cycleSpectator(-1);
+  if ($('race-spec-next')) $('race-spec-next').onclick = () => racingMode?.cycleSpectator(1);
+  if ($('race-skip-bots-btn')) $('race-skip-bots-btn').onclick = () => racingMode?.forceFinishWait();
   if ($('race-menu-btn')) {
     $('race-menu-btn').onclick = () => {
       setOptionDrawerOpen(!optionDrawerOpen, 'menu');
@@ -6539,13 +6971,18 @@ function initInputsAndUI() {
   if ($('drawer-leave-squad-btn')) {
     $('drawer-leave-squad-btn').onclick = () => {
       setOptionDrawerOpen(false);
+      let simSnapshot = null;
       if (screen === 'game') {
+        if (isSimHost && hostState) simSnapshot = buildSimSnapshotFromHostState();
         stopHostSimulationLoops();
         isSimHost = false;
         hostState = null;
         returnToLobbyUI();
+      } else if (screen === 'race') {
+        racingMode?.stopRace();
+        returnToLobbyUI();
       }
-      net?.send({ type: 'LEAVE_ROOM' });
+      net?.send({ type: 'LEAVE_ROOM', simSnapshot });
     };
   }
 
@@ -6820,15 +7257,21 @@ function initInputsAndUI() {
       return;
     }
     if (screen !== 'game' || !pointerLocked || tabletOpen || ingameMenuOpen || !localPlayer.alive) return;
+    // Filter out Chrome/OS PointerLock single-frame delta spikes that cause sudden random camera snaps
+    const rawMx = e.movementX || 0;
+    const rawMy = e.movementY || 0;
+    if (Math.abs(rawMx) > 220 || Math.abs(rawMy) > 220) return;
+    const mx = Math.max(-85, Math.min(85, rawMx));
+    const my = Math.max(-85, Math.min(85, rawMy));
     if (inLocker && lockerRef) {
       const centerYaw = lockerRef.ry + Math.PI;
-      const nextYaw = localPlayer.yaw - e.movementX * 0.0022;
+      const nextYaw = localPlayer.yaw - mx * 0.0022;
       localPlayer.yaw = Math.max(centerYaw - 0.55, Math.min(centerYaw + 0.55, nextYaw));
-      localPlayer.pitch = Math.max(-0.45, Math.min(0.45, localPlayer.pitch - e.movementY * 0.0022));
+      localPlayer.pitch = Math.max(-0.45, Math.min(0.45, localPlayer.pitch - my * 0.0022));
       return;
     }
-    localPlayer.yaw -= e.movementX * 0.0022;
-    localPlayer.pitch = Math.max(-1.15, Math.min(1.15, localPlayer.pitch - e.movementY * 0.0022));
+    localPlayer.yaw -= mx * 0.0022;
+    localPlayer.pitch = Math.max(-1.15, Math.min(1.15, localPlayer.pitch - my * 0.0022));
   });
 
   window.addEventListener('mousedown', (e) => {
@@ -6907,6 +7350,16 @@ function initInputsAndUI() {
       if (e.code === 'Space' || e.code === 'KeyE') {
         e.preventDefault();
         racingMode?.triggerUseItem();
+      } else if (e.code === 'ArrowLeft') {
+        if (racingMode?._getLocalRacer?.()?.finished) {
+          e.preventDefault();
+          racingMode.cycleSpectator(-1);
+        }
+      } else if (e.code === 'ArrowRight') {
+        if (racingMode?._getLocalRacer?.()?.finished) {
+          e.preventDefault();
+          racingMode.cycleSpectator(1);
+        }
       } else if (e.code === 'KeyF' || e.code === 'KeyQ') {
         e.preventDefault();
         racingMode?.triggerNitro();
@@ -7183,18 +7636,65 @@ async function completeGoogleLogin(user, autoRestored = false, linkedStaticRec =
           displayName: user.displayName || '',
         }),
       });
-      if (apiRes.available && apiRes.ok && apiRes.data?.ok && apiRes.data?.account?.accountId) {
-        await applyUnifiedServerAccount(apiRes.data.account, apiRes.data.sessionToken || '', user, autoRestored);
-        if (!autoRestored) {
-          showToast(`✓ Accesso Google attivo: benvenuto ${profile.name}!`, '#4ade80');
+      if (apiRes.available && apiRes.ok && apiRes.data?.ok) {
+        if (apiRes.data.needsPasswordSetup) {
+          // Mandatory Password Policy: even on auto-restore, Google account without password MUST set one first!
+          authSession.pendingGoogleSetup = {
+            user,
+            firebaseIdToken: fbToken,
+            email: apiRes.data.email || user.email || '',
+            suggestedName: apiRes.data.suggestedName || user.displayName?.split(' ')[0] || '',
+            isNewAccount: Boolean(apiRes.data.isNewAccount),
+            staticMode: false,
+          };
+          if (!autoRestored || screen === 'login') {
+            if ($('splash-screen')) $('splash-screen').style.display = 'none';
+            if ($('login-screen')) $('login-screen').style.display = 'flex';
+            screen = 'login';
+            if ($('auth-main-panel')) $('auth-main-panel').style.display = 'none';
+            if ($('forgot-pass-panel')) $('forgot-pass-panel').style.display = 'none';
+            if ($('google-pass-setup-panel')) $('google-pass-setup-panel').style.display = 'flex';
+            if ($('google-setup-email')) $('google-setup-email').textContent = authSession.pendingGoogleSetup.email;
+            if ($('google-setup-nick')) $('google-setup-nick').value = authSession.pendingGoogleSetup.suggestedName;
+          }
+          return;
         }
-        return;
+        if (apiRes.data?.account?.accountId) {
+          await applyUnifiedServerAccount(apiRes.data.account, apiRes.data.sessionToken || '', user, autoRestored);
+          if (!autoRestored) {
+            showToast(`✓ Accesso Google attivo: benvenuto ${profile.name}!`, '#4ade80');
+          }
+          return;
+        }
       }
     }
   } catch {}
 
   const verifiedEmail = user.emailVerified ? normEmailClient(user.email) : '';
   const staticMatch = linkedStaticRec || findStaticAccountByGoogleOrEmail(user.uid, verifiedEmail);
+  const hasStaticPass = Boolean(staticMatch?.passHash || currentFirebaseUserHasPasswordProvider());
+  if (!hasStaticPass) {
+    authSession.pendingGoogleSetup = {
+      user,
+      firebaseIdToken: '',
+      email: verifiedEmail || user.email || '',
+      suggestedName: staticMatch?.name || user.displayName?.split(' ')[0] || (verifiedEmail ? verifiedEmail.split('@')[0] : 'Operatore'),
+      isNewAccount: !staticMatch,
+      staticMode: true,
+      existingStaticId: staticMatch?.accountId || '',
+    };
+    if (!autoRestored || screen === 'login') {
+      if ($('splash-screen')) $('splash-screen').style.display = 'none';
+      if ($('login-screen')) $('login-screen').style.display = 'flex';
+      screen = 'login';
+      if ($('auth-main-panel')) $('auth-main-panel').style.display = 'none';
+      if ($('forgot-pass-panel')) $('forgot-pass-panel').style.display = 'none';
+      if ($('google-pass-setup-panel')) $('google-pass-setup-panel').style.display = 'flex';
+      if ($('google-setup-email')) $('google-setup-email').textContent = authSession.pendingGoogleSetup.email;
+      if ($('google-setup-nick')) $('google-setup-nick').value = authSession.pendingGoogleSetup.suggestedName;
+    }
+    return;
+  }
   const effectiveAccountId = staticMatch?.accountId || user.uid;
   if (staticMatch) {
     staticMatch.googleUid = user.uid;
@@ -7408,6 +7908,7 @@ function enterLobby() {
         hiding: localPlayer.hiding,
         flashOn: localPlayer.flashOn,
         noise: Math.round(localPlayer.noise),
+        ad: Math.max(0, localAmmo.adrenaline || 0),
       });
     }, 55);
   } else {

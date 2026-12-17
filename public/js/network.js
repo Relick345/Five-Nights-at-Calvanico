@@ -93,6 +93,7 @@ const P2P_HOST_BROADCAST = new Set([
   'GROUP_PROGRESS',
   'VENT_DROP_EVENT',
   'CCTV_CAM_EVENT',
+  'DOOR_BANG_EVENT',
   'DOOR_BREACH_EVENT',
   'LOCKER_AMBUSH_EVENT',
   'RACE_TICK',
@@ -863,7 +864,7 @@ export class CalvanicoNetwork {
           setTimeout(() => { try { conn.close(); } catch {} }, 200);
           return;
         }
-        const joinCode = String(data.code || '').toUpperCase();
+        const joinCode = String(data.code || '').trim();
         const joinName = String(data.name || joinCode).slice(0, 16);
         const joinSkin = data.skin || 'guard';
 
@@ -871,12 +872,14 @@ export class CalvanicoNetwork {
         conn._playerName = joinName;
         this.clientConns.set(joinCode, conn);
 
-        this.members = this.members.filter((m) => m.code !== joinCode);
+        const joinLower = joinCode.toLowerCase();
+        this.members = this.members.filter((m) => String(m.code || '').toLowerCase() !== joinLower);
         this.members.push({
           code: joinCode,
           name: joinName,
           skin: joinSkin,
-          custom: data.custom || { hat: 'default', glasses: 'none', color: 'default' },
+          custom: data.custom || { hat: 'default', glasses: 'none', color: 'default', back: 'none', aura: 'none', pants: 'default', shoes: 'default' },
+          carConfig: data.carConfig || null,
           clearedNights: Array.isArray(data.clearedNights) ? data.clearedNights : [],
           ready: false,
           isHost: false,
@@ -1020,6 +1023,7 @@ export class CalvanicoNetwork {
         name: this.name,
         skin: this.skin,
         custom: this.custom,
+        carConfig: this.carConfig,
         clearedNights: this.clearedNights,
       });
       conn.send({ type: 'P2P_PING', ts: Date.now() });
@@ -1201,6 +1205,32 @@ export class CalvanicoNetwork {
       return true;
     }
     if (t === 'LEAVE_ROOM' || t === 'CREATE_ROOM') {
+      if (t === 'LEAVE_ROOM' && this.isHost && this.members.length > 1) {
+        const remaining = this.members.filter((m) => String(m.code || '').toLowerCase() !== String(this.code || '').toLowerCase());
+        const pool = remaining.filter((m) => m.inMatch);
+        const pickFrom = pool.length > 0 ? pool : remaining;
+        const newHost = pickFrom[Math.floor(Math.random() * pickFrom.length)];
+        const leftName = this.name;
+        this._broadcastClients({ type: 'PLAYER_LEFT', code: this.code, name: leftName });
+        if (newHost) {
+          this._broadcastClients({
+            type: 'HOST_TRANSFERRED',
+            newHostCode: newHost.code,
+            newHostName: newHost.name,
+            oldHostName: leftName,
+            leftName,
+          });
+          if (payload.simSnapshot) {
+            this._broadcastClients({
+              type: 'SIM_HANDOFF',
+              ...payload.simSnapshot,
+              newHostCode: newHost.code,
+            });
+          }
+        }
+        setTimeout(() => this._resetToSoloHostRoom(), 120);
+        return true;
+      }
       this._resetToSoloHostRoom();
       return true;
     }
@@ -1381,9 +1411,9 @@ export class CalvanicoNetwork {
 
     if (t === 'TRANSFER_HOST') {
       if (!this.isHost || this.roomState !== 'lobby') return false;
-      const toCode = String(payload.toCode || payload.targetCode || '').trim().toUpperCase();
-      const targetM = this.members.find((m) => m.code === toCode);
-      if (!targetM || targetM.code === this.code) return false;
+      const toCodeLower = String(payload.toCode || payload.targetCode || '').trim().toLowerCase();
+      const targetM = this.members.find((m) => String(m.code || '').toLowerCase() === toCodeLower);
+      if (!targetM || String(targetM.code || '').toLowerCase() === String(this.code || '').toLowerCase()) return false;
       const oldHostName = this.name;
       for (const m of this.members) {
         m.isHost = m.code === targetM.code;
@@ -1508,11 +1538,20 @@ export class CalvanicoNetwork {
     }
     if (P2P_HOST_TARGETED.has(t)) {
       if (!this.isHost) return false;
-      const targetCode = String(payload.targetCode || '').toUpperCase();
-      const targetConn = this.clientConns.get(targetCode);
+      const rawTarget = String(payload.targetCode || '').trim();
+      const targetLower = rawTarget.toLowerCase();
+      let targetConn = this.clientConns.get(rawTarget);
+      if (!targetConn) {
+        for (const [k, c] of this.clientConns.entries()) {
+          if (String(k || '').toLowerCase() === targetLower) {
+            targetConn = c;
+            break;
+          }
+        }
+      }
       if (targetConn && targetConn.open) {
         if (t === 'SPECTATE_SYNC') {
-          const tm = this.members.find((x) => x.code === targetCode);
+          const tm = this.members.find((x) => String(x.code || '').toLowerCase() === targetLower);
           if (tm) tm.inMatch = true;
           targetConn.send(payload);
           this._emitLobbyState();
