@@ -20,6 +20,10 @@ rules_version = '2';
 //   - lastOnline: number | timestamp (optional)
 //   - isOnline: bool (optional)
 //   - adminAliases: map (optional, <= 500 entries, writable only by verified admin on own doc)
+//   - arsenalPresetsJson: string (optional, <= 2048 chars, serialized weapon presets & names)
+//   - carConfig: map (optional, keys subset of ['paint', 'wheel', 'interior', 'power', 'aero'], values 1-32 chars ^[a-zA-Z0-9_\-]+$)
+//   - quality: string (optional, 'potato' | 'low' | 'medium' | 'high')
+//   - groupClearedJson: string (optional, <= 2048 chars, serialized group cleared nights)
 //
 // Collection: publicProfiles
 // Document ID: {userId} (Firebase Auth UID) - NO PII
@@ -129,6 +133,29 @@ service cloud.firestore {
     function isValidOptionalBool(data, field) {
       return !(field in data) || data[field] is bool;
     }
+    function isValidOptionalBoundedString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+    function isValidCarConfigVal(val) {
+      return val is string && val.size() >= 1 && val.size() <= 32 && val.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidOptionalCarConfig(data) {
+      return !('carConfig' in data) || (
+        data.carConfig is map &&
+        data.carConfig.keys().hasOnly(['paint', 'wheel', 'interior', 'power', 'aero']) &&
+        (!('paint' in data.carConfig) || isValidCarConfigVal(data.carConfig.paint)) &&
+        (!('wheel' in data.carConfig) || isValidCarConfigVal(data.carConfig.wheel)) &&
+        (!('interior' in data.carConfig) || isValidCarConfigVal(data.carConfig.interior)) &&
+        (!('power' in data.carConfig) || isValidCarConfigVal(data.carConfig.power)) &&
+        (!('aero' in data.carConfig) || isValidCarConfigVal(data.carConfig.aero))
+      );
+    }
+    function isValidOptionalQuality(data) {
+      return !('quality' in data) || (
+        data.quality is string &&
+        data.quality in ['potato', 'low', 'medium', 'high']
+      );
+    }
     function isValidUpdatedAtOnUpdate() {
       return !('updatedAt' in incoming().diff(existing()).affectedKeys()) ||
         incoming().updatedAt == request.time;
@@ -153,7 +180,8 @@ service cloud.firestore {
           'uid', 'displayName', 'nickSlug', 'skin', 'hat', 'glasses', 'back', 'aura', 'color',
           'liveryW1', 'liveryW2', 'liveryUtil', 'liveryItem', 'activePresetIdx', 'clearedNights',
           'createdAt', 'updatedAt',
-          'email', 'lastOnline', 'isOnline', 'adminAliases'
+          'email', 'lastOnline', 'isOnline', 'adminAliases',
+          'arsenalPresetsJson', 'carConfig', 'quality', 'groupClearedJson'
         ]) &&
         data.uid == userId &&
         isValidId(data.uid) &&
@@ -176,7 +204,11 @@ service cloud.firestore {
         isValidOptionalEmail(data) &&
         isValidOptionalPresenceTimestamp(data, 'lastOnline') &&
         isValidOptionalBool(data, 'isOnline') &&
-        (!('adminAliases' in data) || (data.adminAliases is map && data.adminAliases.size() <= 500));
+        (!('adminAliases' in data) || (data.adminAliases is map && data.adminAliases.size() <= 500)) &&
+        isValidOptionalBoundedString(data, 'arsenalPresetsJson', 2048) &&
+        isValidOptionalCarConfig(data) &&
+        isValidOptionalQuality(data) &&
+        isValidOptionalBoundedString(data, 'groupClearedJson', 2048);
     }
 
     function isValidPublicProfile(data, userId) {
@@ -270,11 +302,12 @@ service cloud.firestore {
           (
             isOwner(userId) &&
             (
-              // Action: Update cosmetics, liveries, cleared nights, email, or online presence
+              // Action: Update cosmetics, liveries, weapon presets, car config, quality, cleared nights, email, or online presence
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'skin', 'hat', 'glasses', 'back', 'aura', 'color',
                 'liveryW1', 'liveryW2', 'liveryUtil', 'liveryItem',
                 'activePresetIdx', 'clearedNights',
+                'arsenalPresetsJson', 'carConfig', 'quality', 'groupClearedJson',
                 'email', 'lastOnline', 'isOnline', 'updatedAt'
               ]) ||
               // Action: Rename display name (immutable UID stays untouched)

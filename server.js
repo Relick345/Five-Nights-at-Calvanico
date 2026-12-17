@@ -517,6 +517,11 @@ function sanitizeFullProfileData(body = {}, prev = {}) {
       : sanitizeClearedNights(base.clearedNights),
     groupCleared: src.groupCleared ? sanitizeGroupCleared(src.groupCleared) : base.groupCleared || undefined,
     carConfig: src.carConfig ? sanitizeCarConfig(src.carConfig) : sanitizeCarConfig(base.carConfig),
+    quality: ['potato', 'low', 'medium', 'high'].includes(src.quality)
+      ? src.quality
+      : ['potato', 'low', 'medium', 'high'].includes(base.quality)
+      ? base.quality
+      : undefined,
     updatedAt: Date.now(),
   };
   return merged;

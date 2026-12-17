@@ -402,12 +402,35 @@ function buildCompactUserDocPayload(uid, displayName, nickSlug, localProf, inclu
     liveryItem: sanitizeShortId(l.item, 'default', 32),
     activePresetIdx: Math.max(0, Math.min(2, parseInt(localProf?.activePresetIdx, 10) || 0)),
     clearedNights: sanitizeNights(localProf?.clearedNights),
+    quality: ['potato', 'low', 'medium', 'high'].includes(localProf?.quality) ? localProf.quality : 'high',
     lastOnline: Date.now(),
     isOnline: true,
     updatedAt: serverTimestamp(),
   };
   if (localProf?.email) {
     payload.email = String(localProf.email).trim().toLowerCase().slice(0, 160);
+  }
+  if (Array.isArray(localProf?.arsenalPresets) && localProf.arsenalPresets.length > 0) {
+    try {
+      const jsonStr = JSON.stringify(localProf.arsenalPresets).slice(0, 2040);
+      payload.arsenalPresetsJson = jsonStr;
+    } catch {}
+  }
+  if (localProf?.carConfig && typeof localProf.carConfig === 'object') {
+    const cc = localProf.carConfig;
+    payload.carConfig = {
+      paint: sanitizeShortId(cc.paint, 'crimson', 32),
+      wheel: sanitizeShortId(cc.wheel, 'forged', 32),
+      interior: sanitizeShortId(cc.interior, 'carbon', 32),
+      power: sanitizeShortId(cc.power, 'gt', 32),
+      aero: sanitizeShortId(cc.aero, 'street', 32),
+    };
+  }
+  if (localProf?.groupCleared && typeof localProf.groupCleared === 'object') {
+    try {
+      const gcStr = JSON.stringify(localProf.groupCleared).slice(0, 2040);
+      payload.groupClearedJson = gcStr;
+    } catch {}
   }
   if (includeCreatedAt) payload.createdAt = serverTimestamp();
   return payload;
@@ -416,6 +439,7 @@ function buildCompactUserDocPayload(uid, displayName, nickSlug, localProf, inclu
 function profileFingerprint(p) {
   const c = p?.custom || {};
   const l = p?.liveries || {};
+  const cc = p?.carConfig || {};
   return JSON.stringify([
     sanitizeShortId(p?.skin, 'guard', 24),
     sanitizeShortId(c.hat, 'default', 24),
@@ -429,6 +453,14 @@ function profileFingerprint(p) {
     sanitizeShortId(l.item, 'default', 32),
     Math.max(0, Math.min(2, parseInt(p?.activePresetIdx, 10) || 0)),
     sanitizeNights(p?.clearedNights),
+    Array.isArray(p?.arsenalPresets) ? p.arsenalPresets : null,
+    cc.paint || '',
+    cc.wheel || '',
+    cc.interior || '',
+    cc.power || '',
+    cc.aero || '',
+    p?.quality || 'high',
+    p?.groupCleared || null,
   ]);
 }
 
@@ -493,6 +525,26 @@ export async function ensureCloudProfile(user, localFallback = {}) {
       },
       activePresetIdx: typeof d.activePresetIdx === 'number' ? d.activePresetIdx : 0,
       clearedNights: sanitizeNights(d.clearedNights),
+      quality: ['potato', 'low', 'medium', 'high'].includes(d.quality) ? d.quality : undefined,
+      carConfig: d.carConfig && typeof d.carConfig === 'object' ? { ...d.carConfig } : undefined,
+      arsenalPresets: (() => {
+        if (typeof d.arsenalPresetsJson === 'string' && d.arsenalPresetsJson) {
+          try {
+            const parsed = JSON.parse(d.arsenalPresetsJson);
+            if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+          } catch {}
+        }
+        return undefined;
+      })(),
+      groupCleared: (() => {
+        if (typeof d.groupClearedJson === 'string' && d.groupClearedJson) {
+          try {
+            const parsed = JSON.parse(d.groupClearedJson);
+            if (parsed && typeof parsed === 'object') return parsed;
+          } catch {}
+        }
+        return undefined;
+      })(),
     };
     lastSavedFingerprint = profileFingerprint(hydrated);
     const nowMs = Date.now();
@@ -622,8 +674,29 @@ export function scheduleCloudProfileSave(uid, profileObj) {
       liveryItem: sanitizeShortId(l.item, 'default', 32),
       activePresetIdx: Math.max(0, Math.min(2, parseInt(profileObj?.activePresetIdx, 10) || 0)),
       clearedNights: sanitizeNights(profileObj?.clearedNights),
+      quality: ['potato', 'low', 'medium', 'high'].includes(profileObj?.quality) ? profileObj.quality : 'high',
       updatedAt: serverTimestamp(),
     };
+    if (Array.isArray(profileObj?.arsenalPresets) && profileObj.arsenalPresets.length > 0) {
+      try {
+        updatePayload.arsenalPresetsJson = JSON.stringify(profileObj.arsenalPresets).slice(0, 2040);
+      } catch {}
+    }
+    if (profileObj?.carConfig && typeof profileObj.carConfig === 'object') {
+      const cc = profileObj.carConfig;
+      updatePayload.carConfig = {
+        paint: sanitizeShortId(cc.paint, 'crimson', 32),
+        wheel: sanitizeShortId(cc.wheel, 'forged', 32),
+        interior: sanitizeShortId(cc.interior, 'carbon', 32),
+        power: sanitizeShortId(cc.power, 'gt', 32),
+        aero: sanitizeShortId(cc.aero, 'street', 32),
+      };
+    }
+    if (profileObj?.groupCleared && typeof profileObj.groupCleared === 'object') {
+      try {
+        updatePayload.groupClearedJson = JSON.stringify(profileObj.groupCleared).slice(0, 2040);
+      } catch {}
+    }
 
     try {
       if (prevSkin && prevSkin !== skin) {

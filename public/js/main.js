@@ -476,6 +476,7 @@ function buildFullAccountProfilePayload() {
     clearedNights: profile.clearedNights,
     groupCleared: profile.groupCleared,
     carConfig: sanitizeCarConfig(profile.carConfig),
+    quality: ['potato', 'low', 'medium', 'high'].includes(profile.quality) ? profile.quality : 'high',
   };
 }
 
@@ -572,7 +573,17 @@ function hydrateProfileFromAccount(accountId, remote) {
     clearedNights: mergedCleared,
     groupCleared: mergedGroupCleared,
     carConfig: sanitizeCarConfig(remote?.carConfig || cached.carConfig || DEFAULT_CAR_CONFIG),
+    quality: ['potato', 'low', 'medium', 'high'].includes(remote?.quality) ? remote.quality : (cached.quality || 'high'),
   };
+  if (engine && profile.quality) {
+    engine.setQuality(profile.quality);
+  }
+  if ($('quality-select') && profile.quality) {
+    $('quality-select').value = profile.quality;
+  }
+  if (carConfigurator && profile.carConfig) {
+    carConfigurator.setConfig?.(profile.carConfig);
+  }
   activeLoadout = getLoadoutArray(profile.loadoutCfg);
   const fp = JSON.stringify(buildFullAccountProfilePayload());
   lastServerProfileFingerprint = fp;
