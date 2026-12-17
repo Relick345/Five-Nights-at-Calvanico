@@ -1149,6 +1149,11 @@ export class CalvanicoRacingWorld {
 
     this.boostPads = [];
     this.jumps = [];
+    this.chasms = [];
+    this.airRings = [];
+    this.movingBarriers = [];
+    this.staticBarriers = [];
+    this.surfaceZones = [];
     this.itemBoxes = [];
     this.ambushers = [];
     this.startLights = [];
@@ -1178,6 +1183,7 @@ export class CalvanicoRacingWorld {
     this._buildStartGantry();
     this._buildBoostPads();
     this._buildJumpRamps();
+    this._buildTrackObstaclesAndZones();
     this._buildThemeLandmarks();
     this._buildItemBoxes();
     this._buildTracksideAmbushers();
@@ -1873,27 +1879,24 @@ export class CalvanicoRacingWorld {
   }
 
   _buildJumpRamps() {
-    const jumpList = this.trackDef.jumpT || [];
-    if (jumpList.length === 0) return;
+    const chasmDefs = Array.isArray(this.trackDef.chasmJumps) && this.trackDef.chasmJumps.length > 0
+      ? this.trackDef.chasmJumps
+      : (this.trackDef.jumpT || []).map((t) => ({ t, chasmLen: 18, launchVy: 16, kind: 'pit', hasRing: true }));
+    if (chasmDefs.length === 0) return;
 
-    const rampW = Math.min(11.5, this.roadWidth * 0.48);
-    const rampL = 13.0;
-    const rampH = 2.35;
+    const rampW = Math.min(14.0, this.roadWidth * 0.58);
+    const rampL = 13.5;
+    const rampH = 2.6;
 
-    // Build custom wedge BufferGeometry (sloping up from +Z back entry to -Z front launch lip)
     const hw = rampW * 0.5;
     const hl = rampL * 0.5;
     const wedgeGeo = new THREE.BufferGeometry();
     const verts = new Float32Array([
-      // Top inclined deck (+Z y=0.05 -> -Z y=rampH)
       -hw, 0.05,  hl,   hw, 0.05,  hl,   hw, rampH, -hl,
       -hw, 0.05,  hl,   hw, rampH, -hl, -hw, rampH, -hl,
-      // Front vertical drop wall (-Z)
       -hw, 0.0,  -hl,  -hw, rampH, -hl,  hw, rampH, -hl,
       -hw, 0.0,  -hl,   hw, rampH, -hl,  hw, 0.0,  -hl,
-      // Left side triangle
       -hw, 0.0,   hl,  -hw, 0.0,  -hl,  -hw, rampH, -hl,
-      // Right side triangle
        hw, 0.0,   hl,   hw, rampH, -hl,  hw, 0.0,  -hl,
     ]);
     wedgeGeo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
@@ -1901,23 +1904,33 @@ export class CalvanicoRacingWorld {
 
     const deckMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
-      roughness: 0.45,
-      metalness: 0.4,
+      roughness: 0.42,
+      metalness: 0.45,
       emissive: this.trackDef.accentHex || 0xf59e0b,
-      emissiveIntensity: 0.18,
+      emissiveIntensity: 0.22,
     });
     const railMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
     const lipMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
-    const lipGeo = new THREE.BoxGeometry(rampW + 0.3, 0.24, 0.65);
-    const chevGeo = new THREE.PlaneGeometry(rampW * 0.58, 0.85);
-    const railGeo = new THREE.BoxGeometry(0.28, 0.35, Math.hypot(rampL, rampH));
+    const lipGeo = new THREE.BoxGeometry(rampW + 0.35, 0.28, 0.72);
+    const chevGeo = new THREE.PlaneGeometry(rampW * 0.62, 0.9);
+    const railGeo = new THREE.BoxGeometry(0.3, 0.38, Math.hypot(rampL, rampH));
     const slopeAngle = Math.atan2(rampH, rampL);
 
-    jumpList.forEach((t, idx) => {
-      const s = this.sampleAt(t);
-      const lat = idx % 2 === 0 ? 0 : (idx % 4 === 1 ? -2.2 : 2.2);
-      const px = s.x + s.rx * lat;
-      const pz = s.z + s.rz * lat;
+    const chasmColors = {
+      lava: { pit: 0x2b0705, glow: 0xff4500, warn: 0xfacc15 },
+      sea: { pit: 0x051a2e, glow: 0x0ea5e9, warn: 0xf97316 },
+      neon_void: { pit: 0x050816, glow: 0x38bdf8, warn: 0xec4899 },
+      abyss: { pit: 0x0b0518, glow: 0xa855f7, warn: 0xf43f5e },
+      pit: { pit: 0x070a10, glow: 0xef4444, warn: 0xfacc15 },
+    };
+    const ringGeo = new THREE.TorusGeometry(4.2, 0.36, 8, 20);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+
+    chasmDefs.forEach((def) => {
+      const s = this.sampleAt(def.t);
+      // Ramp sits centered on road for clean jump alignment
+      const px = s.x;
+      const pz = s.z;
 
       const g = new THREE.Group();
       g.position.set(px, 0.03, pz);
@@ -1926,42 +1939,221 @@ export class CalvanicoRacingWorld {
       const wedge = new THREE.Mesh(wedgeGeo, deckMat);
       g.add(wedge);
 
-      // Glowing launch lip at the crest
       const lip = new THREE.Mesh(lipGeo, lipMat);
       lip.position.set(0, rampH - 0.05, -hl + 0.25);
       g.add(lip);
 
-      // Side neon rails along slope
       for (const side of [-1, 1]) {
         const rail = new THREE.Mesh(railGeo, railMat);
-        rail.position.set(side * (hw + 0.06), rampH * 0.5 + 0.12, 0);
+        rail.position.set(side * (hw + 0.08), rampH * 0.5 + 0.14, 0);
         rail.rotation.x = slopeAngle;
         g.add(rail);
       }
 
-      // Glowing boost chevrons on the inclined surface
       for (let c = -1; c <= 1; c++) {
-        const zLocal = c * 3.4;
+        const zLocal = c * 3.5;
         const frac = (hl - zLocal) / rampL;
         const chev = new THREE.Mesh(chevGeo, railMat);
-        chev.position.set(0, 0.09 + frac * rampH, zLocal);
+        chev.position.set(0, 0.1 + frac * rampH, zLocal);
         chev.rotation.x = -Math.PI / 2 + slopeAngle;
         g.add(chev);
       }
-
       this.group.add(g);
+
+      const chasmLen = def.chasmLen || 20;
+      const launchVy = def.launchVy || (15.5 + (this.trackDef.level || 1) * 0.8);
       this.jumps.push({
         x: px,
         z: pz,
+        t: def.t,
         tx: s.tx,
         tz: s.tz,
         rx: s.rx,
         rz: s.rz,
         yaw: s.yaw,
-        halfW: hw + 0.7,
-        halfL: hl + 0.5,
+        halfW: hw + 0.85,
+        halfL: hl + 0.6,
         height: rampH,
-        launchVy: 13.5 + (this.trackDef.level || 1) * 0.85,
+        launchVy,
+        chasmLen,
+      });
+
+      // Build glowing CHASM / CREPACCIO immediately after the ramp launch lip!
+      const chasmOffset = hl + chasmLen * 0.5 + 1.5;
+      const cx = px + s.tx * chasmOffset;
+      const cz = pz + s.tz * chasmOffset;
+      const palette = chasmColors[def.kind] || chasmColors.pit;
+      const chasmW = this.roadWidth + 2.2;
+
+      const cg = new THREE.Group();
+      cg.position.set(cx, 0.05, cz);
+      cg.rotation.y = s.yaw;
+
+      // Dark abyss pit covering the road surface
+      const pitGeo = new THREE.PlaneGeometry(chasmW, chasmLen);
+      const pitMat = new THREE.MeshBasicMaterial({ color: palette.pit });
+      const pitMesh = new THREE.Mesh(pitGeo, pitMat);
+      pitMesh.rotation.x = -Math.PI / 2;
+      cg.add(pitMesh);
+
+      // Glowing energy / lava fissure core inside the chasm
+      const coreGeo = new THREE.PlaneGeometry(chasmW * 0.88, chasmLen * 0.62);
+      const coreMat = new THREE.MeshBasicMaterial({ color: palette.glow, transparent: true, opacity: 0.48 });
+      const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+      coreMesh.rotation.x = -Math.PI / 2;
+      coreMesh.position.y = 0.02;
+      cg.add(coreMesh);
+
+      // Caution warning bars on front & back edges of the chasm
+      const barGeo = new THREE.BoxGeometry(chasmW, 0.22, 0.85);
+      const barMat = new THREE.MeshBasicMaterial({ color: palette.warn });
+      const frontBar = new THREE.Mesh(barGeo, barMat);
+      frontBar.position.set(0, 0.1, chasmLen * 0.5);
+      const backBar = new THREE.Mesh(barGeo, barMat);
+      backBar.position.set(0, 0.1, -chasmLen * 0.5);
+      cg.add(frontBar, backBar);
+
+      this.group.add(cg);
+
+      const safeS = this.sampleAt((def.t - 0.022 + 1) % 1);
+      this.chasms.push({
+        x: cx,
+        z: cz,
+        tx: s.tx,
+        tz: s.tz,
+        rx: s.rx,
+        rz: s.rz,
+        halfW: chasmW * 0.5,
+        halfL: chasmLen * 0.5 - 1.2,
+        kind: def.kind || 'pit',
+        coreMat,
+        safeX: safeS.x,
+        safeZ: safeS.z,
+        safeYaw: safeS.yaw,
+      });
+
+      // Floating glowing Air Nitro Ring suspended mid-jump over the chasm!
+      if (def.hasRing !== false) {
+        const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+        ringMesh.position.set(cx, 5.4, cz);
+        ringMesh.rotation.y = s.yaw;
+        this.group.add(ringMesh);
+        this.airRings.push({
+          x: cx,
+          y: 5.4,
+          z: cz,
+          radius: 4.8,
+          mesh: ringMesh,
+          cooldownMap: new Map(),
+        });
+      }
+    });
+  }
+
+  _buildTrackObstaclesAndZones() {
+    // 1. Moving Laser/Road Barriers sliding laterally across the track
+    const mbList = this.trackDef.movingBarriers || [];
+    const barBodyMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.4,
+      metalness: 0.5,
+      emissive: 0xef4444,
+      emissiveIntensity: 0.35,
+    });
+    const laserMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+
+    mbList.forEach((def, idx) => {
+      const s = this.sampleAt(def.t);
+      const w = def.width || 6.0;
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.BoxGeometry(w, 1.55, 1.4), barBodyMat);
+      body.position.y = 0.8;
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(w + 0.15, 0.32, 1.5), laserMat);
+      stripe.position.y = 1.25;
+      g.add(body, stripe);
+      g.position.set(s.x, 0.04, s.z);
+      g.rotation.y = s.yaw;
+      this.group.add(g);
+
+      const maxLat = Math.max(3.5, this.roadWidth * 0.5 - w * 0.5 - 1.4);
+      this.movingBarriers.push({
+        baseX: s.x,
+        baseZ: s.z,
+        x: s.x,
+        z: s.z,
+        t: def.t,
+        rx: s.rx,
+        rz: s.rz,
+        tx: s.tx,
+        tz: s.tz,
+        halfW: w * 0.5 + 0.5,
+        halfL: 1.3,
+        maxLat,
+        speed: def.speed || 1.8,
+        phase: idx * 1.7,
+        lat: 0,
+        mesh: g,
+      });
+    });
+
+    // 2. Static Slalom / Chicane Roadblocks
+    const sbList = this.trackDef.staticBarriers || [];
+    const pylonMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.45, metalness: 0.2 });
+    const baseMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 });
+    const beaconMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+    const blockGeo = new THREE.BoxGeometry(4.4, 1.35, 1.6);
+    const capGeo = new THREE.BoxGeometry(4.5, 0.28, 1.68);
+    const beaconGeo = new THREE.SphereGeometry(0.35, 8, 8);
+
+    sbList.forEach((def) => {
+      const s = this.sampleAt(def.t);
+      const lat = Math.max(-(this.roadWidth * 0.36), Math.min(this.roadWidth * 0.36, def.lat || 0));
+      const bx = s.x + s.rx * lat;
+      const bz = s.z + s.rz * lat;
+      const g = new THREE.Group();
+      const blk = new THREE.Mesh(blockGeo, baseMat);
+      blk.position.y = 0.7;
+      const cap = new THREE.Mesh(capGeo, pylonMat);
+      cap.position.y = 1.25;
+      const bcn = new THREE.Mesh(beaconGeo, beaconMat);
+      bcn.position.y = 1.65;
+      g.add(blk, cap, bcn);
+      g.position.set(bx, 0.04, bz);
+      g.rotation.y = s.yaw;
+      this.group.add(g);
+
+      this.staticBarriers.push({
+        x: bx,
+        z: bz,
+        t: def.t,
+        lat,
+        radius: 2.55,
+        mesh: g,
+      });
+    });
+
+    // 3. Mud (slowdown) & Ice (low-grip slide) Surface Zones
+    const szList = this.trackDef.surfaceZones || [];
+    const mudMat = new THREE.MeshBasicMaterial({ color: 0x5c3a1e, transparent: true, opacity: 0.76 });
+    const iceMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.56 });
+
+    szList.forEach((def) => {
+      const s = this.sampleAt(def.t);
+      const lat = def.lat || 0;
+      const rad = def.radius || 8.0;
+      const zx = s.x + s.rx * lat;
+      const zz = s.z + s.rz * lat;
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(rad, 16), def.kind === 'ice' ? iceMat : mudMat);
+      disc.rotation.x = -Math.PI / 2;
+      disc.position.set(zx, 0.06, zz);
+      this.group.add(disc);
+      this.surfaceZones.push({
+        x: zx,
+        z: zz,
+        t: def.t,
+        lat,
+        radius: rad,
+        kind: def.kind || 'mud',
       });
     });
   }
@@ -2191,6 +2383,23 @@ export class CalvanicoRacingWorld {
         if (amb.rig?.userData?.armR?.shoulder) {
           amb.rig.userData.armR.shoulder.rotation.x = -1.35 + Math.sin(now * 0.007 + amb.t * 10) * 0.4;
         }
+      }
+      // Pulse glowing chasm fissures & rotate floating Air Nitro Rings
+      for (const ch of this.chasms) {
+        if (ch.coreMat) ch.coreMat.opacity = 0.38 + Math.sin(now * 0.005 + ch.x) * 0.18;
+      }
+      for (const ring of this.airRings) {
+        if (ring.mesh) ring.mesh.rotation.z += dt * 1.6;
+      }
+    }
+    // Slide moving barriers deterministically (identical across Host & Clients!)
+    for (const mb of this.movingBarriers) {
+      mb.lat = Math.sin(now * 0.001 * mb.speed + mb.phase) * mb.maxLat;
+      mb.x = mb.baseX + mb.rx * mb.lat;
+      mb.z = mb.baseZ + mb.rz * mb.lat;
+      if (mb.mesh) {
+        mb.mesh.position.x = mb.x;
+        mb.mesh.position.z = mb.z;
       }
     }
   }

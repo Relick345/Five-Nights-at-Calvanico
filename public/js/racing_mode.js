@@ -966,6 +966,146 @@ export class CalvanicoRacingMode {
       ? Math.max(-0.28, Math.min(0.32, racer.vy * 0.022))
       : rampSlopePitch;
     racer.pitch += (targetPitch - racer.pitch) * Math.min(1, dt * 10);
+
+    // 1. Air Nitro Rings (suspended mid-jump above chasms!)
+    for (const ring of this.world?.airRings || []) {
+      const lastHit = ring.cooldownMap.get(racer.id) || 0;
+      if (now - lastHit < 3000) continue;
+      const dx = racer.x - ring.x;
+      const dz = racer.z - ring.z;
+      if (dx * dx + dz * dz < ring.radius * ring.radius && (racer.y || 0) > 1.6) {
+        ring.cooldownMap.set(racer.id, now);
+        racer.nitro = Math.min(100, (racer.nitro || 0) + 35);
+        racer.boostUntil = Math.max(racer.boostUntil || 0, now + 1500);
+        if (isLocal) {
+          playRaceBoost();
+          this.onFeed('💍 ANELLO AEREO! +35% Nitro & Super Turbo!', '#facc15');
+        }
+      }
+    }
+
+    // 2. Chasms / Crepacci — MUST be cleared by jumping (y >= 0.45)! Falling triggers instant Drone Respawn!
+    if ((racer.y || 0) < 0.45 && now > (racer.chasmGraceUntil || 0)) {
+      for (const ch of this.world?.chasms || []) {
+        const dx = racer.x - ch.x;
+        const dz = racer.z - ch.z;
+        const along = dx * ch.tx + dz * ch.tz;
+        const across = dx * ch.rx + dz * ch.rz;
+        if (Math.abs(across) <= ch.halfW && Math.abs(along) <= ch.halfL) {
+          racer.x = ch.safeX;
+          racer.z = ch.safeZ;
+          racer.y = 1.8;
+          racer.vy = 0;
+          racer.yaw = ch.safeYaw;
+          racer.speed = 18;
+          racer.vxBump = 0;
+          racer.vzBump = 0;
+          racer.chasmGraceUntil = now + 1600;
+          racer.invulnUntil = Math.max(racer.invulnUntil || 0, now + 1400);
+          if (isLocal) {
+            playManholeClang();
+            this.onFeed('🕳️ Caduto nel crepaccio! Prendi la rampa in velocità per saltarlo!', '#ef4444');
+          }
+          break;
+        }
+      }
+    }
+
+    // 3. Moving & Static Track Barriers (skip if airborne over them!)
+    const hasShield = now < (racer.shieldUntil || 0);
+    if ((racer.y || 0) < 1.55) {
+      for (const mb of this.world?.movingBarriers || []) {
+        const dx = racer.x - mb.x;
+        const dz = racer.z - mb.z;
+        const along = dx * mb.tx + dz * mb.tz;
+        const across = dx * mb.rx + dz * mb.rz;
+        if (Math.abs(across) < mb.halfW + 0.9 && Math.abs(along) < mb.halfL + 1.4) {
+          if (!hasShield && now - (racer.lastBarrierHitAt || 0) > 650) {
+            racer.lastBarrierHitAt = now;
+            racer.speed *= 0.45;
+            const pushSign = along >= 0 ? 1 : -1;
+            racer.vxBump = (racer.vxBump || 0) + mb.tx * pushSign * 14;
+            racer.vzBump = (racer.vzBump || 0) + mb.tz * pushSign * 14;
+            if (isLocal) {
+              playManholeClang();
+              this.onFeed('🚧 Barriera mobile colpita!', '#f97316');
+            }
+          }
+        }
+      }
+      for (const sb of this.world?.staticBarriers || []) {
+        const dx = racer.x - sb.x;
+        const dz = racer.z - sb.z;
+        const d2 = dx * dx + dz * dz;
+        const hitR = sb.radius + 1.1;
+        if (d2 < hitR * hitR) {
+          const d = Math.max(0.01, Math.sqrt(d2));
+          const nx = dx / d;
+          const nz = dz / d;
+          racer.x = sb.x + nx * hitR;
+          racer.z = sb.z + nz * hitR;
+          if (!hasShield && now - (racer.lastBarrierHitAt || 0) > 550) {
+            racer.lastBarrierHitAt = now;
+            racer.speed *= 0.55;
+            racer.vxBump = (racer.vxBump || 0) + nx * 11;
+            racer.vzBump = (racer.vzBump || 0) + nz * 11;
+            if (isLocal) {
+              playManholeClang();
+              this.onFeed('🚧 Ostacolo in pista!', '#f59e0b');
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Mud (slowdown) & Ice (low-grip slide) Surface Zones
+    if ((racer.y || 0) < 0.35 && now > (racer.boostUntil || 0) && !racer.nitroActive) {
+      for (const sz of this.world?.surfaceZones || []) {
+        const dx = racer.x - sz.x;
+        const dz = racer.z - sz.z;
+        if (dx * dx + dz * dz < sz.radius * sz.radius) {
+          if (sz.kind === 'mud') {
+            racer.speed *= Math.max(0.55, 1 - 2.1 * dt);
+          } else if (sz.kind === 'ice') {
+            racer.yaw = wrapAngle(racer.yaw + Math.sin(now * 0.011 + (racer.aiSeed || 1)) * 0.42 * dt);
+            racer.drifting = racer.speed > 18;
+          }
+        }
+      }
+    }
+
+    // 5. Slipstream / Drafting (Scia Aerodinamica) behind rivals
+    if (racer.speed > 24 && !racer.finished) {
+      const fx = -Math.sin(racer.yaw);
+      const fz = -Math.cos(racer.yaw);
+      let drafting = false;
+      for (const other of this.racers.values()) {
+        if (other.id === racer.id || other.finished) continue;
+        const dx = other.x - racer.x;
+        const dz = other.z - racer.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 5.5 && d < 26) {
+          const dot = (dx * fx + dz * fz) / d;
+          if (dot > 0.91) {
+            drafting = true;
+            break;
+          }
+        }
+      }
+      if (drafting) {
+        racer.draftTimer = (racer.draftTimer || 0) + dt;
+        if (racer.draftTimer > 0.7) {
+          racer.speed += 7.5 * dt;
+          racer.nitro = Math.min(100, (racer.nitro || 0) + 6 * dt);
+          if (isLocal && now - (racer.lastDraftFeedAt || 0) > 4500) {
+            racer.lastDraftFeedAt = now;
+            this.onFeed('💨 SCIA AERODINAMICA! Velocità aumentata!', '#38bdf8');
+          }
+        }
+      } else {
+        racer.draftTimer = Math.max(0, (racer.draftTimer || 0) - dt * 2);
+      }
+    }
   }
 
   // =========================================================
@@ -1544,21 +1684,93 @@ export class CalvanicoRacingMode {
       // Center racing line on corners & pull away from walls proactively
       const wallProximity = Math.abs(closest.lateral) / Math.max(4, this.world.roadWidth * 0.5);
       const curveCentering = Math.max(0.08, (1 - upcomingTurn * 1.55) * (wallProximity > 0.68 ? 0.25 : 1));
-      const clampedLane = Math.max(-halfSafeLane, Math.min(halfSafeLane, ai.laneTarget)) * curveCentering;
-      const tx = targetBoxX !== null && upcomingTurn < 0.30 && wallProximity < 0.6 ? targetBoxX : tgtS.x + tgtS.rx * clampedLane;
-      const tz = targetBoxZ !== null && upcomingTurn < 0.30 && wallProximity < 0.6 ? targetBoxZ : tgtS.z + tgtS.rz * clampedLane;
+      let desiredLane = Math.max(-halfSafeLane, Math.min(halfSafeLane, ai.laneTarget)) * curveCentering;
 
-      // Occasional mild human-like line wander on lower difficulties
-      const wander = errRate > 0 ? Math.sin(now * 0.0017 + (ai.aiSeed || 1)) * errRate * 0.22 : 0;
+      // TRAINED AI: Scan ahead for Chasm Jump Ramps, Moving Barriers, Static Obstacles & Mud/Ice!
+      const fxAI = -Math.sin(ai.yaw);
+      const fzAI = -Math.cos(ai.yaw);
+      let approachingJump = false;
+
+      // A) Prioritize dead-center alignment + speed boost for upcoming Chasm Jump Ramps!
+      for (const j of this.world.jumps || []) {
+        const dx = j.x - ai.x;
+        const dz = j.z - ai.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 2 && d < 72) {
+          const fDot = (dx * fxAI + dz * fzAI) / d;
+          if (fDot > 0.68) {
+            approachingJump = true;
+            desiredLane = 0; // Line up dead-center on the jump ramp & air ring!
+            if (d < 34 && ai.nitro >= 30 && now > (ai.aiNitroUntil || 0)) {
+              ai.aiNitroUntil = now + 1300;
+              ai.nitro = Math.max(0, ai.nitro - 25);
+            }
+            break;
+          }
+        }
+      }
+
+      // B) Dodge Moving Barriers, Static Roadblocks & Mud/Ice zones dynamically!
+      if (!approachingJump) {
+        let bestHazardDist = 52;
+        let dodgeLane = null;
+        for (const mb of this.world.movingBarriers || []) {
+          const dx = mb.baseX - ai.x;
+          const dz = mb.baseZ - ai.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 2 && d < bestHazardDist) {
+            const fDot = (dx * fxAI + dz * fzAI) / d;
+            if (fDot > 0.65) {
+              bestHazardDist = d;
+              // Predict barrier's lateral offset ~0.45s ahead and aim for the wide open gap!
+              const predLat = Math.sin((now + 450) * 0.001 * mb.speed + mb.phase) * mb.maxLat;
+              dodgeLane = predLat >= 0 ? -halfSafeLane * 0.82 : halfSafeLane * 0.82;
+            }
+          }
+        }
+        for (const sb of this.world.staticBarriers || []) {
+          const dx = sb.x - ai.x;
+          const dz = sb.z - ai.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 2 && d < bestHazardDist) {
+            const fDot = (dx * fxAI + dz * fzAI) / d;
+            if (fDot > 0.68) {
+              bestHazardDist = d;
+              dodgeLane = sb.lat >= 0 ? -halfSafeLane * 0.78 : halfSafeLane * 0.78;
+            }
+          }
+        }
+        for (const sz of this.world.surfaceZones || []) {
+          const dx = sz.x - ai.x;
+          const dz = sz.z - ai.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 3 && d < Math.min(bestHazardDist, 42)) {
+            const fDot = (dx * fxAI + dz * fzAI) / d;
+            if (fDot > 0.72) {
+              bestHazardDist = d;
+              dodgeLane = sz.lat >= 0 ? -halfSafeLane * 0.76 : halfSafeLane * 0.76;
+            }
+          }
+        }
+        if (dodgeLane !== null) {
+          desiredLane = dodgeLane;
+        }
+      }
+
+      const tx = !approachingJump && targetBoxX !== null && upcomingTurn < 0.30 && wallProximity < 0.6 ? targetBoxX : tgtS.x + tgtS.rx * desiredLane;
+      const tz = !approachingJump && targetBoxZ !== null && upcomingTurn < 0.30 && wallProximity < 0.6 ? targetBoxZ : tgtS.z + tgtS.rz * desiredLane;
+
+      // Occasional mild human-like line wander on lower difficulties (disabled when aligning for a jump!)
+      const wander = (!approachingJump && errRate > 0) ? Math.sin(now * 0.0017 + (ai.aiSeed || 1)) * errRate * 0.22 : 0;
       const desiredYaw = Math.atan2(-(tx - ai.x), -(tz - ai.z)) + wander;
       const yawErr = wrapAngle(desiredYaw - ai.yaw);
       ai.steer = Math.max(-1, Math.min(1, yawErr * (3.2 * turnSkill)));
-      ai.drifting = (Math.abs(yawErr) > 0.34 || upcomingTurn > 0.45) && ai.speed > 22;
+      ai.drifting = !approachingJump && (Math.abs(yawErr) > 0.34 || upcomingTurn > 0.45) && ai.speed > 22;
       if (ai.drifting) ai.nitro = Math.min(100, ai.nitro + dt * 18);
 
-      // Predictive corner braking scaled by corner sharpness (prevents slamming outer barriers!)
+      // Predictive corner braking (keep full speed when charging a chasm jump ramp!)
       const turnSeverity = Math.max(Math.abs(yawErr) * 1.1, upcomingTurn * 0.95);
-      const cornerFactor = Math.max(0.34, 1 - turnSeverity * 0.58);
+      const cornerFactor = approachingJump ? Math.max(0.88, 1 - Math.abs(yawErr) * 0.2) : Math.max(0.34, 1 - turnSeverity * 0.58);
 
       // Fair difficulty-scaled pace & gentle rubber-banding
       const progGap = leaderProg - ai.progress;
