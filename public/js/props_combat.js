@@ -22,7 +22,8 @@ export function checkSegmentHitsEntity(ox, oz, dx, dz, maxRange, ent, radius = 0
   const px = ox + dx * proj;
   const pz = oz + dz * proj;
   const perp = Math.hypot(ent.x - px, ent.z - pz);
-  const hitRad = ent.isGiant ? radius * 1.48 : radius;
+  const isGiant = !!(ent.isGiant || ENTITIES[ent.id]?.isGiant);
+  const hitRad = isGiant ? radius * 1.48 : radius;
   if (perp <= hitRad) return proj;
   return null;
 }
@@ -348,12 +349,14 @@ export function hostProcessWeaponAction({
   if (def.melee) {
     let hitCount = 0;
     let koName = null;
+    let damageStunned = false;
     for (const ent of gameState.entities) {
       if (ent.koTimer > 0) continue;
+      const isGiant = !!(ent.isGiant || ENTITIES[ent.id]?.isGiant);
       const vx = ent.x - ox;
       const vz = ent.z - oz;
       const dist = Math.hypot(vx, vz);
-      const reach = (def.range || 3.8) + (ent.isGiant ? 0.65 : 0);
+      const reach = (def.range || 3.8) + (isGiant ? 0.65 : 0);
       if (dist > reach) continue;
       const dot = dist > 0.01 ? (vx * dx + vz * dz) / dist : 1;
       if (dot < 0.22) continue;
@@ -363,7 +366,7 @@ export function hostProcessWeaponAction({
       const res = damageEntity(
         ent,
         def.damage,
-        def.stunSec,
+        def.stunSec ?? 0,
         (vx / Math.max(0.2, dist)) * kb,
         (vz / Math.max(0.2, dist)) * kb,
         gameState.doors
@@ -373,6 +376,9 @@ export function hostProcessWeaponAction({
       if (res.ko) {
         koName = ent.name;
         emitEvent(`${def.icon} ${p.name} ha steso ${ent.name} con ${def.shortName}! (KO 15s)`, '#facc15');
+      } else if (res.damageStunned) {
+        damageStunned = true;
+        emitEvent(`⚡ ${p.name} ha STORDITO ${ent.name} a forza di danni!`, '#38bdf8');
       }
     }
 
@@ -405,7 +411,7 @@ export function hostProcessWeaponAction({
     }
 
     broadcastWeaponFx(p.code, weaponId, ox, oz, ox + dx * 2.2, oz + dz * 2.2, hitCount > 0);
-    return { hitCount, koName };
+    return { hitCount, koName, damageStunned };
   }
 
   // --- HITSCAN / PROJECTILE RANGED (shotgun, double_barrel, auto_shotgun, smg, bow, taser) ---
@@ -425,6 +431,7 @@ export function hostProcessWeaponAction({
 
   let hitCount = 0;
   let koName = null;
+  let damageStunned = false;
   let tx = wall.x;
   let tz = wall.z;
 
@@ -449,6 +456,9 @@ export function hostProcessWeaponAction({
       emitEvent(`${def.icon} ${p.name} ha mandato KO ${h.ent.name} con ${def.shortName}!`, '#facc15');
     } else if (weaponId === 'taser') {
       emitEvent(`⚡ ${p.name} ha paralizzato ${h.ent.name} col Taser!`, '#38bdf8');
+    } else if (res.damageStunned) {
+      damageStunned = true;
+      emitEvent(`⚡ ${p.name} ha STORDITO ${h.ent.name} a forza di danni!`, '#38bdf8');
     }
   }
 
@@ -477,7 +487,7 @@ export function hostProcessWeaponAction({
   }
 
   broadcastWeaponFx(p.code, weaponId, ox, oz, tx, tz, hitCount > 0);
-  return { hitCount, koName };
+  return { hitCount, koName, damageStunned };
 }
 
 // =========================================================
@@ -603,8 +613,9 @@ export function hostStepFlyingProps({
     // 1. Check Animatronic hit
     for (const ent of gameState.entities) {
       if (ent.koTimer > 0) continue;
-      const rad = ent.isGiant ? 1.38 : 0.92;
-      if (Math.hypot(nx - ent.x, nz - ent.z) <= rad && ny >= 0.08 && ny <= (ent.isGiant ? 3.4 : 2.5)) {
+      const isGiant = !!(ent.isGiant || ENTITIES[ent.id]?.isGiant);
+      const rad = isGiant ? 1.44 : 0.94;
+      if (Math.hypot(nx - ent.x, nz - ent.z) <= rad && ny >= 0.08 && ny <= (isGiant ? 3.5 : 2.55)) {
         hitEntity = ent;
         impacted = true;
         break;
@@ -707,78 +718,43 @@ export function hostStepFlyingProps({
     const dirZ = fp.vz / hSpeed;
 
     if (def.explosive) {
+      const propDmg = def.damage || 0;
       const affected = applyExplosionArea(
         gameState.entities,
         fp.x,
         fp.z,
-        def.aoeRadius || 5.6,
-        def.damage,
-        def.stunSec ?? 1.75,
-        def.knockback ?? 6.4,
+        def.aoeRadius || 5.8,
+        propDmg,
+        def.stunSec ?? 1.65,
+        def.knockback ?? 9.8,
         gameState.doors,
         false,
         { freeze: !!def.freeze }
       );
-      for (const a of affected) broadcastBlood(a.ent.x, 1.3, a.ent.z, true, 1.45);
-      if (roomSettings.friendlyFire) {
-        const attacker = gameState.players[fp.ownerCode] || { code: fp.ownerCode, name: fp.ownerName };
-        for (const mate of Object.values(gameState.players)) {
-          if (mate.code === fp.ownerCode || !mate.alive || mate.downed || mate.hiding) continue;
-          if (Math.hypot(mate.x - fp.x, mate.z - fp.z) <= (def.aoeRadius || 5.6) * 0.85) {
-            applyFriendlyFireDamage({
-              attacker,
-              victim: mate,
-              rawDamage: def.damage * 0.36,
-              weaponName: def.name,
-              now,
-              roomSettings,
-              gameState,
-              emitEvent,
-              broadcastBlood,
-              sendFriendlyFireHit,
-              onTeamChanged,
-            });
-          }
-        }
-      }
+      for (const a of affected) broadcastBlood(a.ent.x, 1.3, a.ent.z, true, 1.15);
       emitEvent(
         affected.length > 0
-          ? `🧊🧯 ${fp.ownerName} ha BLOCCATO ${affected.length} prof con l'Estintore!`
+          ? `🧊🧯 ${fp.ownerName} ha RESPINTO e CONGELATO ${affected.length} prof con l'Estintore!`
           : `🧯 ${fp.ownerName} ha fatto esplodere un Estintore!`,
         '#38bdf8'
       );
     } else if (hitEntity) {
-      const kb = def.knockback ?? 1.5;
-      const res = damageEntity(
+      const kb = def.knockback ?? 2.2;
+      const propDmg = def.damage || 0;
+      damageEntity(
         hitEntity,
-        def.damage,
+        propDmg,
         def.stunSec ?? 0,
         dirX * kb,
         dirZ * kb,
         gameState.doors
       );
-      broadcastBlood(hitEntity.x, 1.35, hitEntity.z, true, 1.15);
       emitEvent(
-        res.ko
-          ? `${def.icon} ${fp.ownerName} ha STESO ${hitEntity.name} lanciandogli ${def.name}!`
-          : `${def.icon} ${fp.ownerName} ha respinto ${hitEntity.name} con ${def.name} (-${def.damage} HP)!`,
+        `${def.icon} ${fp.ownerName} ha respinto ${hitEntity.name} con ${def.name} (Spinta ${def.weightLabel || 'Media'})!`,
         '#facc15'
       );
     } else if (hitPlayer) {
-      const attacker = gameState.players[fp.ownerCode] || { code: fp.ownerCode, name: fp.ownerName };
-      applyFriendlyFireDamage({
-        attacker,
-        victim: hitPlayer,
-        rawDamage: def.damage * 0.45,
-        weaponName: def.name,
-        now,
-        roomSettings,
-        gameState,
-        emitEvent,
-        broadcastBlood,
-        sendFriendlyFireHit,
-        onTeamChanged,
-      });
+      emitEvent(`${def.icon} ${fp.ownerName} ha colpito ${hitPlayer.name} con ${def.name} (solo spinta)!`, '#fb923c');
     } else if (luredCount > 0) {
       emitEvent(`${def.icon} ${def.name} in frantumi! Il rumore ha attirato ${luredCount} prof!`, '#94a3b8');
     }

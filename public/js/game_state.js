@@ -539,7 +539,7 @@ export function findNearestInteractable({
     return {
       type: 'prop_pickup',
       target: bestProp,
-      label: `[E] Afferra ${def.icon} ${def.name} (Danno ${def.damage})`,
+      label: `[E] Afferra ${def.icon} ${def.name} (Spinta ${def.weightLabel || 'Media'}${def.freeze ? ' · Congela' : ''})`,
     };
   }
 

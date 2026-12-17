@@ -39,6 +39,7 @@ const P2P_HOST_BROADCAST = new Set([
   'DRAFT_START',
   'DRAFT_TICK',
   'GROUP_PROGRESS',
+  'VENT_DROP_EVENT',
 ]);
 
 const P2P_HOST_TARGETED = new Set([
@@ -92,7 +93,7 @@ export class CalvanicoNetwork {
     this.code = '';
     this.name = 'Giocatore';
     this.skin = 'guard';
-    this.custom = { hat: 'default', glasses: 'none', color: 'default' };
+    this.custom = { hat: 'default', glasses: 'none', back: 'none', aura: 'none', color: 'default' };
     this.clearedNights = [];
 
     this.isHost = true;

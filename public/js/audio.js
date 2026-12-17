@@ -422,3 +422,37 @@ export function updateHorrorMusic(now, screen, gameStatus, chaseIntensity) {
   }
   musicStep++;
 }
+
+export function playVentRattle() {
+  ensureAudio();
+  // Metallic duct vibration telegraph before ceiling drop ambush
+  for (let i = 0; i < 4; i++) {
+    setTimeout(() => {
+      playNoiseBurst(0.11, 2400 + i * 350, 0.32, 'bandpass');
+      playTone(170 + (i % 2) * 55, 0.1, 'square', 0.2, 22);
+    }, i * 165);
+  }
+}
+
+export function playVentDropScream(entityId = 'neko') {
+  ensureAudio();
+  // Loud grating slam + sudden terrifying "AHHH!" shriek
+  playNoiseBurst(0.32, 1600, 0.72, 'lowpass');
+  playTone(58, 0.36, 'triangle', 0.65);
+  const f1 = entityId === 'diva' ? 520 : entityId === 'neko' ? 420 : entityId === 'votozero' ? 680 : 210;
+  setTimeout(() => {
+    playNoiseBurst(0.45, 4200, 0.56, 'bandpass');
+    playTone(f1, 0.68, 'sawtooth', 0.54, 48);
+    playTone(f1 * 1.42, 0.58, 'square', 0.38, -32);
+    playTone(f1 * 2.1, 0.42, 'sawtooth', 0.26, 18);
+  }, 55);
+}
+
+export function playDamageStun() {
+  ensureAudio();
+  playNoiseBurst(0.2, 3800, 0.34, 'bandpass');
+  playTone(760, 0.14, 'sawtooth', 0.28, -40);
+  setTimeout(() => playTone(510, 0.18, 'square', 0.24, 25), 85);
+  setTimeout(() => playTone(320, 0.24, 'triangle', 0.22), 180);
+}
+

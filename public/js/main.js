@@ -10,6 +10,7 @@ import {
   playCharacterCue,
   playCrowbarSwing,
   playDaggerSlash,
+  playDamageStun,
   playDecoyAlarm,
   playDoubleBarrelBlast,
   playDraftTick,
@@ -37,12 +38,15 @@ import {
   playTauntHorn,
   playTone,
   playTrapSnap,
+  playVentDropScream,
+  playVentRattle,
   toggleMute,
   updateHorrorMusic,
 } from './audio.js';
 import { LiveCCTVSystem } from './cctv.js';
 import {
   CCTV_CAMERAS,
+  CEILING_VENT_SPOTS,
   CHARGE_STATION,
   DEFAULT_ARSENAL_PRESETS,
   DEFAULT_CUSTOM,
@@ -588,6 +592,7 @@ function refreshSkinAndLockerUI() {
     hatsEl: $('locker-hats'),
     glassesEl: $('locker-glasses'),
     backsEl: $('locker-backs'),
+    aurasEl: $('locker-aura-grid'),
     colorsEl: $('locker-colors'),
     profile,
     onSelectSkin: (skinId) => {
@@ -1658,6 +1663,9 @@ function startHostSimulationLoops() {
       players: hostState.players,
       doors: hostState.doors,
       traps: hostState.traps,
+      fuses: hostState.fuses,
+      keys: hostState.keys,
+      ceilingVents: CEILING_VENT_SPOTS,
       speedMult: totalSpeedMult,
       dt,
       onCatchPlayer: (p, ent) => {
@@ -1707,6 +1715,28 @@ function startHostSimulationLoops() {
         hostEmitEvent(`⚙️ ${ent.name} è finito nella Trappola Shock! (-45 HP, 2.8s)`, '#facc15');
         playTrapSnap();
         hostSyncWorld();
+      },
+      onVentDrop: ({ phase, vent, entity }) => {
+        if (!vent || !entity) return;
+        const payload = {
+          type: 'VENT_DROP_EVENT',
+          phase,
+          ventId: vent.id,
+          x: vent.x,
+          z: vent.z,
+          entityId: entity.id,
+          entityName: entity.name,
+        };
+        net.send(payload);
+        handleVentDropEventLocal(payload);
+        if (phase === 'drop') {
+          hostEmitEvent(`😱 ${entity.name} è piombato dal condotto in ${vent.zone || 'corridoio'}! SCAPPA!`, '#ef4444');
+        }
+      },
+      onAmbushBurst: (ent, chased) => {
+        if (!ent) return;
+        playCharacterCue(ent.id);
+        hostEmitEvent(`⚡ AGGUATO! ${ent.name} è sbucato dall'ombra contro ${chased?.name || 'la squadra'}!`, '#f97316');
       },
     });
 
@@ -1886,6 +1916,7 @@ function startHostSimulationLoops() {
         st: e.stunTimer > 0 || e.trappedTimer > 0 ? 1 : 0,
         fr: e.frozenTimer > 0 ? 1 : 0,
         hf: Math.round((e.hitFlash || 0) * 10) / 10,
+        dy: Math.round((e.dropAnimY || 0) * 100) / 100,
       })),
     };
     if (shouldRelayNet) net.send(fastTick);
@@ -2018,6 +2049,7 @@ function applyFastTickLocal(msg) {
       stunned: !!e.st,
       frozen: !!e.fr,
       hitFlash: e.hf || 0,
+      dropY: e.dy || 0,
     }));
   }
 
@@ -2150,10 +2182,48 @@ function updateHeldPropHUD() {
   if (!hud || !lbl) return;
   if (localPlayer.heldPropType && THROWABLE_PROP_TYPES[localPlayer.heldPropType]) {
     const def = THROWABLE_PROP_TYPES[localPlayer.heldPropType];
-    lbl.textContent = `${def.icon} ${def.name.toUpperCase()} IN MANO (Danno ${def.damage})`;
+    const wLbl = def.weightLabel || 'Media';
+    const extra = def.freeze ? ' · Congela' : '';
+    lbl.textContent = `${def.icon} ${def.name.toUpperCase()} IN MANO (Spinta ${wLbl}${extra})`;
     hud.style.display = 'flex';
   } else {
     hud.style.display = 'none';
+  }
+}
+
+let ventBannerTimeout = null;
+function handleVentDropEventLocal({ phase, ventId, x, z, entityId, entityName }) {
+  engine?.triggerCeilingVentAnim(ventId, phase);
+  const banner = $('vent-ambush-banner');
+  const dist = Math.hypot((localPlayer.x || 0) - (x || 0), (localPlayer.z || 0) - (z || 0));
+
+  if (phase === 'rattle') {
+    playVentRattle();
+    if (dist < 16 && banner) {
+      banner.textContent = '⚠️ GRIGLIA SUL SOFFITTO VIBRA... GUARDA IN ALTO!';
+      banner.classList.remove('drop');
+      banner.style.display = 'block';
+      clearTimeout(ventBannerTimeout);
+      ventBannerTimeout = setTimeout(() => {
+        if (banner) banner.style.display = 'none';
+      }, 1500);
+    }
+  } else if (phase === 'drop') {
+    playVentDropScream(entityId);
+    engine?.triggerPowerSurge(2.4);
+    if (dist < 14) {
+      screenShake = Math.max(screenShake, dist < 7 ? 0.92 : 0.48);
+      if (dist < 8.5) bloodFlash = Math.max(bloodFlash, 0.38);
+      if (banner) {
+        banner.textContent = `😱 AHHH! ${(entityName || 'ANIMATRONIC').toUpperCase()} È CADUTO DAL CONDOTTO! SCAPPA!`;
+        banner.classList.add('drop');
+        banner.style.display = 'block';
+        clearTimeout(ventBannerTimeout);
+        ventBannerTimeout = setTimeout(() => {
+          if (banner) banner.style.display = 'none';
+        }, 2800);
+      }
+    }
   }
 }
 
@@ -2639,6 +2709,8 @@ function fireCurrentWeaponOrThrow() {
     if (res.koName && hostState.stats) {
       hostState.stats.entityKOs++;
       playEntityKO();
+    } else if (res.damageStunned) {
+      playDamageStun();
     }
   } else {
     if (def.isItem) {
@@ -3315,6 +3387,10 @@ function handleNetworkMessage(msg) {
     if (msg.code !== profile.code) playWeaponSound(msg.itemId);
     return;
   }
+  if (msg.type === 'VENT_DROP_EVENT') {
+    handleVentDropEventLocal(msg);
+    return;
+  }
   if (msg.type === 'JUMPSCARE') {
     if (msg.fatal) {
       localPlayer.alive = false;
@@ -3459,6 +3535,7 @@ function handleNetworkMessage(msg) {
       onTeamChanged: () => renderTeamHUD($('team-status'), hostState.players, profile.code),
     });
     if (res.koName && hostState.stats) hostState.stats.entityKOs++;
+    else if (res.damageStunned) playDamageStun();
   } else if (msg.type === 'PLACE_TRAP') {
     const tid = `trap_${Date.now()}_${msg.code}`;
     hostState.traps[tid] = { id: tid, x: msg.x, z: msg.z, owner: msg.code, triggered: false };
@@ -3507,9 +3584,9 @@ function animate(now) {
     const t = now * 0.001;
     engine.updateLobbyVisuals(now, dt);
     if (lobbyNavTab === 'liveries' && screen === 'lobby') {
-      _camTargetPos.set(0.32, 1.56, 2.32);
-      engine.camera.position.lerp(_camTargetPos, Math.min(1, dt * 6));
-      engine.camera.lookAt(-0.18, 1.46, 0);
+      _camTargetPos.set(0.55, 1.62, 4.05);
+      engine.camera.position.lerp(_camTargetPos, Math.min(1, dt * 6.5));
+      engine.camera.lookAt(0.42, 1.48, 2.25);
     } else if (lockerOpen && engine.localLobbyAvatar) {
       const av = engine.localLobbyAvatar;
       av.rotation.y = lockerAngle;
@@ -3727,7 +3804,7 @@ function animate(now) {
     m.position.x += (ent.x - m.position.x) * lerpK;
     m.position.z += (ent.z - m.position.z) * lerpK;
     m.rotation.y = ent.yaw || 0;
-    m.position.y = ent.ko ? 0.24 : 0;
+    m.position.y = ent.ko ? 0.24 : (ent.dropY || 0);
     m.rotation.x = ent.ko ? -1.48 : 0;
 
     const u = m.userData;
@@ -3834,9 +3911,6 @@ function animate(now) {
   if (engine.flashlight) {
     engine.flashlight.intensity = flOn ? (localPlayer.battery < 15 && Math.sin(now * 0.06) > 0.3 ? 16 : 95) : 0;
   }
-  if (engine.flashVolCone) {
-    engine.flashVolCone.visible = flOn && now > jumpscareEndAt;
-  }
   const activeWId = activeLoadout[activeSlot];
   engine.setActiveWeapon(activeWId);
   engine.updateWeaponViewmodels(now, dt, {
@@ -3912,9 +3986,19 @@ function animate(now) {
   // Through-Wall Teammate Nameplates (color dot + name + HP + distance)
   updateTeammateMarkers();
 
-  // Live CCTV feed (Zero-Freeze direct WebGL pass with pre-compiled NV light — skips player camera render while CCTV is open!)
+  // Live CCTV feed (Zero-Freeze direct WebGL pass with bright Night-Vision boost & live motion detector!)
   if (tabletOpen && cctv) {
-    cctv.renderLiveFeed(engine.renderer, engine.scene, now, danger > 0.65, engine.cctvNvLight);
+    const det = cctv.renderLiveFeed(engine.renderer, engine.scene, now, danger > 0.65, engine.cctvNvLight, clientEntities, engine);
+    const mb = $('cctv-motion-badge');
+    if (mb && det) {
+      if (det.motionDetected) {
+        mb.textContent = `⚠ MOVIMENTO: ${det.detectedNames.join(', ')}`;
+        mb.classList.add('alert');
+      } else {
+        mb.textContent = '● NESSUN MOVIMENTO';
+        mb.classList.remove('alert');
+      }
+    }
   } else {
     engine.render();
   }
@@ -4397,17 +4481,38 @@ function initInputsAndUI() {
     returnToLobbyUI();
   };
 
-  // CCTV Controls
+  // CCTV Controls (Lure + Manual Pan)
   $('tablet-close-btn').onclick = () => {
     tabletOpen = false;
     $('tablet-overlay').style.display = 'none';
   };
   $('cctv-lure-btn').onclick = () => triggerCCTVLure();
+  if ($('cctv-pan-left')) {
+    $('cctv-pan-left').onclick = () => {
+      cctv?.panBy(0.24);
+      playTone(440, 0.03, 'sine', 0.06);
+    };
+  }
+  if ($('cctv-pan-center')) {
+    $('cctv-pan-center').onclick = () => {
+      cctv?.resetPan();
+      playTone(580, 0.04, 'sine', 0.07);
+    };
+  }
+  if ($('cctv-pan-right')) {
+    $('cctv-pan-right').onclick = () => {
+      cctv?.panBy(-0.24);
+      playTone(440, 0.03, 'sine', 0.06);
+    };
+  }
 
   // Spectator Switch
   $('spectator-next-btn').onclick = () => cycleSpectatorTarget();
 
-  // Pointer Lock & Mouse Look
+  // Pointer Lock & Mouse Look + Livery 3D Drag-to-Rotate
+  let liveryDragActive = false;
+  let liveryDragLastX = 0;
+
   document.addEventListener('pointerlockchange', () => {
     pointerLocked = document.pointerLockElement === engine?.renderer.domElement;
     const pb = $('pause-banner');
@@ -4415,6 +4520,12 @@ function initInputsAndUI() {
   });
 
   window.addEventListener('mousemove', (e) => {
+    if (liveryDragActive && screen === 'lobby' && lobbyNavTab === 'liveries') {
+      const dx = e.clientX - liveryDragLastX;
+      liveryDragLastX = e.clientX;
+      engine?.rotateLiveryPreview(dx * 0.011);
+      return;
+    }
     if (screen !== 'game' || !pointerLocked || tabletOpen || ingameMenuOpen || !localPlayer.alive) return;
     if (inLocker && lockerRef) {
       const centerYaw = lockerRef.ry + Math.PI;
@@ -4428,6 +4539,12 @@ function initInputsAndUI() {
   });
 
   window.addEventListener('mousedown', (e) => {
+    if (screen === 'lobby' && lobbyNavTab === 'liveries' && e.button === 0 && !e.target.closest('#liveries-panel') && !e.target.closest('#lobby-top-nav') && !e.target.closest('#option-drawer')) {
+      liveryDragActive = true;
+      liveryDragLastX = e.clientX;
+      if (engine) engine.liveryUserDragging = true;
+      return;
+    }
     if (screen !== 'game' || tabletOpen || ingameMenuOpen) return;
     if (
       e.target.closest('button') ||
@@ -4448,6 +4565,10 @@ function initInputsAndUI() {
   });
 
   window.addEventListener('mouseup', (e) => {
+    if (liveryDragActive) {
+      liveryDragActive = false;
+      if (engine) engine.liveryUserDragging = false;
+    }
     if (e.button === 0) mouseDown = false;
   });
 
@@ -4520,6 +4641,13 @@ function initInputsAndUI() {
       $('tablet-overlay').style.display = tabletOpen ? 'flex' : 'none';
       if (tabletOpen) document.exitPointerLock?.();
       else safeRequestPointerLock();
+    } else if (tabletOpen && (e.code === 'KeyA' || e.code === 'ArrowLeft')) {
+      cctv?.panBy(0.2);
+    } else if (tabletOpen && (e.code === 'KeyD' || e.code === 'ArrowRight')) {
+      cctv?.panBy(-0.2);
+    } else if (tabletOpen && (e.code === 'KeyW' || e.code === 'Space')) {
+      e.preventDefault();
+      cctv?.resetPan();
     } else if (e.code === 'KeyV') {
       triggerPing();
     } else if (e.code === 'Space' && !localPlayer.alive) {

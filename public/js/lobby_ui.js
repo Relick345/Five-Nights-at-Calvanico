@@ -1,4 +1,5 @@
 import {
+  COSMETIC_AURAS,
   COSMETIC_BACKS,
   COSMETIC_COLORS,
   COSMETIC_GLASSES,
@@ -36,7 +37,8 @@ export function sanitizeCustom(c) {
   const glasses = COSMETIC_GLASSES.some((g) => g.id === c.glasses) ? c.glasses : 'none';
   const back = COSMETIC_BACKS.some((b) => b.id === c.back) ? c.back : 'none';
   const color = COSMETIC_COLORS.some((k) => k.id === c.color) ? c.color : 'default';
-  return { hat, glasses, back, color };
+  const aura = COSMETIC_AURAS.some((a) => a.id === c.aura) ? c.aura : 'none';
+  return { hat, glasses, back, color, aura };
 }
 
 export function sanitizeLoadoutConfig(cfg) {
@@ -98,6 +100,7 @@ export function renderLockerUI({
   glassesEl,
   backsEl,
   colorsEl,
+  aurasEl,
   profile,
   onSelectSkin,
   onSelectCustom,
@@ -151,6 +154,16 @@ export function renderLockerUI({
       b.title = c.name;
       b.onclick = () => onSelectCustom({ ...profile.custom, color: c.id });
       colorsEl.appendChild(b);
+    });
+  }
+  if (aurasEl) {
+    aurasEl.innerHTML = '';
+    COSMETIC_AURAS.forEach((au) => {
+      const b = document.createElement('button');
+      b.className = 'cosmetic-btn' + ((profile.custom.aura || 'none') === au.id ? ' active' : '');
+      b.innerHTML = `<span class="cos-ic">${au.icon}</span><span>${escapeHtml(au.name)}</span>`;
+      b.onclick = () => onSelectCustom({ ...profile.custom, aura: au.id });
+      aurasEl.appendChild(b);
     });
   }
 }
@@ -450,7 +463,7 @@ export function sanitizeArsenalPresets(presets) {
     out.push({
       id: `preset_${i + 1}`,
       name: cleanName,
-      loadout: sanitizeLoadoutConfig(src.loadout || fallback.loadout),
+      loadout: sanitizeLoadoutConfig(src.loadout || src || fallback.loadout || fallback),
     });
   }
   return out;
@@ -477,7 +490,8 @@ export function renderPresetMiniSummary(containerEl, preset, liveries) {
       if (!w) return '';
       const livId = liveries ? liveries[slotKeys[idx]] || 'default' : 'default';
       const liv = WEAPON_LIVERIES.find((l) => l.id === livId);
-      const swatch = liv && liv.id !== 'default' ? `<span class="mini-liv-dot" style="background:${liv.preview};" title="Livrea: ${escapeHtml(liv.name)}"></span>` : '';
+      const sw = liv ? liv.swatch || liv.preview || '' : '';
+      const swatch = liv && liv.id !== 'default' && sw ? `<span class="mini-liv-dot" style="background:${sw};" title="Livrea: ${escapeHtml(liv.name)}"></span>` : '';
       return `<div class="preset-mini-item" title="${escapeHtml(w.name)}">
         <div class="preset-mini-svg">${getWeaponSvg(id)}</div>
         <div class="preset-mini-lbl">${swatch}${escapeHtml(w.shortName)}</div>
@@ -592,11 +606,10 @@ export function renderLiveryUI({
 
   if (catTabsEl) {
     catTabsEl.innerHTML = '';
-    const cats = [{ id: 'all', name: 'Tutte' }, ...LIVERY_CATEGORIES];
-    cats.forEach((c) => {
+    LIVERY_CATEGORIES.forEach((c) => {
       const b = document.createElement('button');
       b.className = 'liv-cat-btn' + (activeCategory === c.id ? ' active' : '');
-      b.textContent = c.name;
+      b.textContent = c.label || c.name || c.id;
       b.onclick = () => onSelectCategory(c.id);
       catTabsEl.appendChild(b);
     });
@@ -612,11 +625,15 @@ export function renderLiveryUI({
     list.forEach((liv) => {
       const card = document.createElement('button');
       card.className = 'livery-card' + (equippedLivId === liv.id ? ' active' : '') + (liv.animated ? ' is-anim' : '');
+      const swBg = liv.swatch || liv.preview || 'linear-gradient(135deg,#334155,#0f172a)';
+      const catObj = LIVERY_CATEGORIES.find((c) => c.id === liv.category);
+      const catLabel = liv.id === 'default' ? 'Base' : (catObj ? catObj.label : liv.category);
       card.innerHTML = `
-        <div class="livery-swatch" style="background:${liv.preview};">
+        <div class="livery-swatch" style="background:${swBg};">
           ${liv.animated ? '<span class="livery-anim-tag">ANIM</span>' : ''}
         </div>
         <div class="livery-name">${escapeHtml(liv.name)}</div>
+        <div class="livery-cat-sub">${escapeHtml(catLabel)}</div>
       `;
       card.onclick = () => onSelectLivery(liv.id);
       gridEl.appendChild(card);

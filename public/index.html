@@ -10,26 +10,26 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css?v=20261216c" />
+  <link rel="stylesheet" href="./css/style.css?v=20261216d" />
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./js/ai.js": "./js/ai.js?v=20261216c",
-        "./js/audio.js": "./js/audio.js?v=20261216c",
-        "./js/cctv.js": "./js/cctv.js?v=20261216c",
-        "./js/config.js": "./js/config.js?v=20261216c",
-        "./js/engine.js": "./js/engine.js?v=20261216c",
-        "./js/game_state.js": "./js/game_state.js?v=20261216c",
-        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261216c",
-        "./js/minimap.js": "./js/minimap.js?v=20261216c",
-        "./js/models.js": "./js/models.js?v=20261216c",
-        "./js/network.js": "./js/network.js?v=20261216c",
-        "./js/props_combat.js": "./js/props_combat.js?v=20261216c",
-        "./js/textures.js": "./js/textures.js?v=20261216c",
-        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261216c"
+        "./js/ai.js": "./js/ai.js?v=20261216d",
+        "./js/audio.js": "./js/audio.js?v=20261216d",
+        "./js/cctv.js": "./js/cctv.js?v=20261216d",
+        "./js/config.js": "./js/config.js?v=20261216d",
+        "./js/engine.js": "./js/engine.js?v=20261216d",
+        "./js/game_state.js": "./js/game_state.js?v=20261216d",
+        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261216d",
+        "./js/minimap.js": "./js/minimap.js?v=20261216d",
+        "./js/models.js": "./js/models.js?v=20261216d",
+        "./js/network.js": "./js/network.js?v=20261216d",
+        "./js/props_combat.js": "./js/props_combat.js?v=20261216d",
+        "./js/textures.js": "./js/textures.js?v=20261216d",
+        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261216d"
       }
     }
   </script>
@@ -198,6 +198,10 @@
         <div class="locker-section">
           <div class="locker-lbl">Zaini, Ali &amp; Mantelli</div>
           <div id="locker-backs" class="cosmetic-grid"></div>
+        </div>
+        <div class="locker-section">
+          <div class="locker-lbl">Aura &amp; Effetto 3D</div>
+          <div id="locker-aura-grid" class="cosmetic-grid"></div>
         </div>
         <div class="locker-section">
           <div class="locker-lbl">Colore Divisa</div>
@@ -521,15 +525,21 @@
   <div id="tablet-overlay" style="display:none;">
     <div id="tablet-header">
       <span>● SISTEMA TELECAMERE CCTV CALVANICO — LIVE HD</span>
+      <span id="cctv-motion-badge" class="cctv-motion-badge">● NESSUN MOVIMENTO</span>
       <span id="tablet-close-btn" style="cursor:pointer; color:#facc15; font-weight:800;">[M / TAB] CHIUDI TELECAMERE</span>
     </div>
     <div id="cctv-viewport">
       <canvas id="cctv-canvas" width="960" height="540"></canvas>
     </div>
     <div id="tablet-footer">
+      <div class="cctv-pan-group">
+        <button id="cctv-pan-left" class="btn-dark" style="padding:6px 10px; font-size:0.74rem;" title="Ruota Telecamera a Sinistra [A / ←]">◀ [A]</button>
+        <button id="cctv-pan-center" class="btn-dark" style="padding:6px 8px; font-size:0.7rem;" title="Centra Visuale">AUTO</button>
+        <button id="cctv-pan-right" class="btn-dark" style="padding:6px 10px; font-size:0.74rem;" title="Ruota Telecamera a Destra [D / →]">[D] ▶</button>
+      </div>
       <div class="cctv-controls" id="cctv-btn-row"></div>
       <button id="cctv-lure-btn" class="btn-primary" style="padding:7px 14px; font-size:0.78rem;">
-        🔊 Sirena Allarme su questa Telecamera [R]
+        🔊 Sirena Allarme [R]
       </button>
     </div>
   </div>
@@ -557,9 +567,11 @@
 
     <div id="pause-banner">Clicca sullo schermo per mirare · [1-4] Armi · [I] Ispeziona · [M] CCTV · [V] Ping · [P] Menu Option</div>
 
+    <div id="vent-ambush-banner" style="display:none;"></div>
+
     <div id="held-prop-hud" style="display:none;">
       <span id="held-prop-label">🪑 SEDIA IN MANO</span>
-      <span style="color:#f5c518; font-size:0.76rem; margin-left:8px;">[Click SX / R] LANCIA · [E] Posalo</span>
+      <span style="color:#f5c518; font-size:0.76rem; margin-left:8px;">[Click SX / R] LANCIA (Spinta) · [E] Posalo</span>
     </div>
 
     <div id="downed-banner">
@@ -671,6 +683,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js?v=20261216c"></script>
+  <script type="module" src="./js/main.js?v=20261216d"></script>
 </body>
 </html>

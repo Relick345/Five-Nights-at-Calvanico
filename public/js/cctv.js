@@ -9,12 +9,15 @@ export class LiveCCTVSystem {
     this.canvas = canvasEl;
     this.ctx = canvasEl.getContext('2d');
     this.activeIdx = 0;
-    this.cam = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.15, 72);
+    this.manualPan = 0;
+    this.manualMode = false;
+    this.cam = new THREE.PerspectiveCamera(80, window.innerWidth / window.innerHeight, 0.15, 76);
     this.cam.rotation.order = 'YXZ';
     this._lastHudDraw = 0;
     this._crtCache = null;
     this._crtW = 0;
     this._crtH = 0;
+    this._lastDetection = { motionDetected: false, detectedNames: [] };
   }
 
   get activeCamIndex() {
@@ -24,6 +27,20 @@ export class LiveCCTVSystem {
   setCamera(idx) {
     if (!CCTV_CAMERAS.length) return;
     this.activeIdx = ((idx % CCTV_CAMERAS.length) + CCTV_CAMERAS.length) % CCTV_CAMERAS.length;
+    this.manualPan = 0;
+    this.manualMode = false;
+    this._lastHudDraw = 0;
+  }
+
+  panBy(deltaRad) {
+    this.manualMode = true;
+    this.manualPan = Math.max(-0.95, Math.min(0.95, this.manualPan + deltaRad));
+    this._lastHudDraw = 0;
+  }
+
+  resetPan() {
+    this.manualPan = 0;
+    this.manualMode = false;
     this._lastHudDraw = 0;
   }
 
@@ -40,25 +57,25 @@ export class LiveCCTVSystem {
     c.height = ch;
     const ctx = c.getContext('2d');
 
-    // Subtle green night-vision tint wash
-    ctx.fillStyle = 'rgba(10, 46, 22, 0.22)';
+    // Clean crisp green night-vision tint wash (never muddy!)
+    ctx.fillStyle = 'rgba(10, 48, 24, 0.14)';
     ctx.fillRect(0, 0, cw, ch);
 
-    // Pre-baked CRT scanlines (zero per-frame loop!)
-    ctx.fillStyle = 'rgba(0, 12, 4, 0.22)';
+    // Subtle pre-baked CRT scanlines
+    ctx.fillStyle = 'rgba(0, 12, 4, 0.14)';
     for (let y = 0; y < ch; y += 4) {
-      ctx.fillRect(0, y, cw, 1.5);
+      ctx.fillRect(0, y, cw, 1.2);
     }
 
-    // Subtle edge vignette
-    const vig = ctx.createRadialGradient(cw * 0.5, ch * 0.5, Math.min(cw, ch) * 0.28, cw * 0.5, ch * 0.5, Math.max(cw, ch) * 0.65);
+    // Soft edge vignette
+    const vig = ctx.createRadialGradient(cw * 0.5, ch * 0.5, Math.min(cw, ch) * 0.34, cw * 0.5, ch * 0.5, Math.max(cw, ch) * 0.68);
     vig.addColorStop(0, 'rgba(0,0,0,0)');
-    vig.addColorStop(1, 'rgba(0,10,4,0.46)');
+    vig.addColorStop(1, 'rgba(0,10,4,0.36)');
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, cw, ch);
 
     // Corner targeting brackets
-    ctx.strokeStyle = 'rgba(74, 222, 128, 0.78)';
+    ctx.strokeStyle = 'rgba(74, 222, 128, 0.8)';
     ctx.lineWidth = 2;
     const m = 16;
     const bl = 22;
@@ -80,9 +97,9 @@ export class LiveCCTVSystem {
     this._crtCache = c;
   }
 
-  renderLiveFeed(renderer, scene, now, hasGlitch = false, nvLight = null) {
+  renderLiveFeed(renderer, scene, now, hasGlitch = false, nvLight = null, entities = null, engine = null) {
     const cfg = this.getActiveCamera();
-    if (!cfg || !renderer || !scene) return;
+    if (!cfg || !renderer || !scene) return this._lastDetection;
 
     const w = renderer.domElement.clientWidth || window.innerWidth;
     const h = renderer.domElement.clientHeight || window.innerHeight;
@@ -92,25 +109,61 @@ export class LiveCCTVSystem {
       this.cam.updateProjectionMatrix();
     }
 
-    // Smooth security camera pan
-    const pan = Math.sin(now * 0.00052 + cfg.id * 1.7) * 0.28;
+    // Smooth auto-pan OR manual player pan
+    const autoPan = Math.sin(now * 0.00052 + cfg.id * 1.7) * 0.32;
+    const yaw = (cfg.yaw ?? 0) + (this.manualMode ? this.manualPan : autoPan);
     this.cam.position.set(cfg.x, cfg.y, cfg.z);
-    this.cam.rotation.set(cfg.pitch ?? -0.28, (cfg.yaw ?? 0) + pan, 0);
+    this.cam.rotation.set(cfg.pitch ?? -0.26, yaw, 0);
 
-    // Use permanent pre-added scene NV light (ZERO scene.add / shader recompile freeze!)
+    // Temporary Night-Vision illumination boost so CCTV is always crystal-clear even in blackout darkness!
+    const prevAmbient = engine && engine.ambientHemi ? engine.ambientHemi.intensity : null;
+    const prevEnv = typeof scene.environmentIntensity === 'number' ? scene.environmentIntensity : null;
+    const prevFog = scene.fog && typeof scene.fog.density === 'number' ? scene.fog.density : null;
+    if (engine && engine.ambientHemi) {
+      engine.ambientHemi.intensity = Math.max(prevAmbient, 0.62);
+    }
+    if (prevEnv !== null) {
+      scene.environmentIntensity = Math.max(prevEnv, 0.38);
+    }
+    if (prevFog !== null) {
+      scene.fog.density = Math.min(prevFog, 0.02);
+    }
     if (nvLight) {
-      nvLight.position.set(cfg.x, cfg.y - 0.15, cfg.z);
-      nvLight.intensity = 18;
+      nvLight.position.set(cfg.x, cfg.y - 0.12, cfg.z);
+      nvLight.intensity = 34;
     }
 
     renderer.render(scene, this.cam);
 
-    if (nvLight) {
-      nvLight.intensity = 0;
+    // Restore exact gameplay darkness immediately after CCTV render
+    if (nvLight) nvLight.intensity = 0;
+    if (engine && engine.ambientHemi && prevAmbient !== null) engine.ambientHemi.intensity = prevAmbient;
+    if (prevEnv !== null) scene.environmentIntensity = prevEnv;
+    if (prevFog !== null) scene.fog.density = prevFog;
+
+    // Live animatronic motion detection inside active camera cone
+    const detectedNames = [];
+    if (Array.isArray(entities) && entities.length > 0) {
+      const fx = -Math.sin(yaw);
+      const fz = -Math.cos(yaw);
+      for (const ent of entities) {
+        if (!ent || ent.ko || ent.koTimer > 0) continue;
+        const dx = ent.x - cfg.x;
+        const dz = ent.z - cfg.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.2 && dist <= 23) {
+          const dot = (dx / dist) * fx + (dz / dist) * fz;
+          if (dot > 0.36) {
+            detectedNames.push(ent.name || ent.id);
+          }
+        }
+      }
     }
+    const motionDetected = detectedNames.length > 0;
+    this._lastDetection = { motionDetected, detectedNames };
 
     // Throttle lightweight 2D HUD overlay to ~18 Hz
-    if (now - this._lastHudDraw < 55) return;
+    if (now - this._lastHudDraw < 55) return this._lastDetection;
     this._lastHudDraw = now;
 
     const ctx = this.ctx;
@@ -123,31 +176,43 @@ export class LiveCCTVSystem {
 
     // Rolling refresh bar
     const sweepY = ((now * 0.065) % (ch + 36)) - 18;
-    ctx.fillStyle = 'rgba(134, 239, 172, 0.09)';
+    ctx.fillStyle = 'rgba(134, 239, 172, 0.08)';
     ctx.fillRect(0, sweepY, cw, 16);
 
-    // Interference glitch bars when animatronics are close
-    if (hasGlitch) {
-      ctx.fillStyle = 'rgba(220, 255, 225, 0.34)';
-      for (let i = 0; i < 6; i++) {
+    // Subtle interference glitch bars when animatronics are close or spotted
+    if (hasGlitch || motionDetected) {
+      ctx.fillStyle = motionDetected ? 'rgba(248, 113, 113, 0.24)' : 'rgba(220, 255, 225, 0.28)';
+      const count = motionDetected ? 4 : 5;
+      for (let i = 0; i < count; i++) {
         const gy = Math.random() * ch;
-        ctx.fillRect(0, gy, cw, 2 + Math.random() * 6);
+        ctx.fillRect(0, gy, cw, 2 + Math.random() * 5);
       }
     }
 
     const m = 16;
     // Camera title & live REC indicator
-    ctx.fillStyle = 'rgba(5, 14, 8, 0.72)';
-    ctx.fillRect(m + 8, m + 8, 272, 28);
+    ctx.fillStyle = 'rgba(5, 14, 8, 0.78)';
+    ctx.fillRect(m + 8, m + 8, 308, 28);
     ctx.fillStyle = '#4ade80';
     ctx.font = 'bold 13px monospace';
-    ctx.fillText(`● LIVE  CAM ${this.activeIdx + 1} · ${cfg.name}`, m + 16, m + 26);
+    const panTag = this.manualMode ? ' [MAN]' : ' [AUTO]';
+    ctx.fillText(`● LIVE  CAM ${this.activeIdx + 1} · ${cfg.name}${panTag}`, m + 16, m + 26);
+
+    // Motion alert banner right inside the CRT feed
+    if (motionDetected) {
+      const pulse = Math.floor(now / 320) % 2 === 0;
+      ctx.fillStyle = pulse ? 'rgba(185, 28, 28, 0.88)' : 'rgba(127, 29, 29, 0.72)';
+      ctx.fillRect(m + 8, m + 42, 330, 26);
+      ctx.fillStyle = '#fef2f2';
+      ctx.font = 'bold 12px monospace';
+      ctx.fillText(`⚠ MOVIMENTO: ${detectedNames.slice(0, 2).join(', ')}`, m + 16, m + 59);
+    }
 
     const d = new Date();
     const ts = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(
       d.getSeconds()
     ).padStart(2, '0')}`;
-    ctx.fillStyle = 'rgba(5, 14, 8, 0.72)';
+    ctx.fillStyle = 'rgba(5, 14, 8, 0.78)';
     ctx.fillRect(cw - m - 122, m + 8, 114, 28);
     if (Math.floor(now / 520) % 2 === 0) {
       ctx.fillStyle = '#ef4444';
@@ -157,5 +222,6 @@ export class LiveCCTVSystem {
     }
     ctx.fillStyle = '#dcfce7';
     ctx.fillText(`REC ${ts}`, cw - m - 94, m + 26);
+    return this._lastDetection;
   }
 }

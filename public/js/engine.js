@@ -7,6 +7,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   CCTV_CAMERAS,
+  CEILING_VENT_SPOTS,
   CHARGE_STATION,
   ENTITY_ORDER,
   FURNITURE_SPOTS,
@@ -30,6 +31,7 @@ import {
   createBlastDoor,
   createBookshelf,
   createBowViewmodel,
+  createCeilingVentGrate,
   createChalkboard,
   createCoffeePickup,
   createConsumableViewmodel,
@@ -110,31 +112,33 @@ const HorrorCinematicShader = {
 
     void main() {
       vec2 uv = vUv;
-      float chaos = clamp(uDanger * 0.65 + uSanity + uJumpscare * 1.65, 0.0, 1.8);
+      float chaos = clamp(uDanger * 0.55 + uSanity + uJumpscare * 1.55, 0.0, 1.6);
 
-      float tearBand = smoothstep(0.0, 0.06, abs(sin(uv.y * 14.0 - uTime * 4.2)));
-      float tearShift = (hash12(vec2(floor(uv.y * 140.0), floor(uTime * 20.0))) - 0.5) * 0.026 * chaos * (1.0 - tearBand);
-      uv.x = clamp(uv.x + tearShift, 0.0, 1.0);
+      if (chaos > 0.35) {
+        float tearBand = smoothstep(0.0, 0.05, abs(sin(uv.y * 14.0 - uTime * 4.2)));
+        float tearShift = (hash12(vec2(floor(uv.y * 140.0), floor(uTime * 20.0))) - 0.5) * 0.016 * (chaos - 0.35) * (1.0 - tearBand);
+        uv.x = clamp(uv.x + tearShift, 0.0, 1.0);
+      }
 
-      float ab = 0.0012 + chaos * 0.009 + uJumpscare * 0.015;
+      float ab = 0.00045 + chaos * 0.0038 + uJumpscare * 0.012;
       float r = texture2D(tDiffuse, vec2(clamp(uv.x + ab, 0.0, 1.0), uv.y)).r;
       float g = texture2D(tDiffuse, uv).g;
       float b = texture2D(tDiffuse, vec2(clamp(uv.x - ab, 0.0, 1.0), uv.y)).b;
       vec3 col = vec3(r, g, b);
 
-      col = mix(col, col * vec3(0.92, 0.96, 1.07), 0.16);
+      col = mix(col, col * vec3(0.96, 0.98, 1.04), 0.1);
       if (uJumpscare > 0.05) {
         col = mix(col, col * vec3(1.32, 0.82, 0.80), uJumpscare * 0.62);
       }
 
-      float scan = 0.97 + 0.03 * sin(vUv.y * 540.0 + uTime * 8.0);
-      float grain = (hash12(vUv * 900.0 + fract(uTime * 13.7)) - 0.5) * (0.036 + chaos * 0.085);
+      float scan = 0.994 + 0.006 * sin(vUv.y * 540.0 + uTime * 6.0);
+      float grain = (hash12(vUv * 900.0 + fract(uTime * 13.7)) - 0.5) * (0.008 + chaos * 0.028);
       col = col * scan + grain;
 
       vec2 d = vUv - 0.5;
       float distSq = dot(d, d);
-      float vig = smoothstep(0.95, 0.24, distSq * (1.16 + chaos * 0.5));
-      col *= mix(1.0, vig, 0.54);
+      float vig = smoothstep(0.98, 0.28, distSq * (1.05 + chaos * 0.42));
+      col *= mix(1.0, vig, 0.22 + chaos * 0.16);
 
       if (uBlood > 0.01) {
         float edge = smoothstep(0.14, 0.52, distSq);
@@ -221,14 +225,14 @@ export class CalvanicoEngine {
       }
     }
 
-    // Player tactical flashlight (optimized shadow frustum & resolution for smooth FPS on older GPUs)
-    this.flashlight = new THREE.SpotLight(0xfff4df, 0, 48, Math.PI / 4.2, 0.56, 1.2);
-    this.flashlight.position.set(-0.22, -0.14, 0);
-    this.flashlight.target.position.set(0, -0.06, -1);
+    // Player tactical flashlight (clean directional SpotLight beam with ZERO volumetric cone mesh in front of screen!)
+    this.flashlight = new THREE.SpotLight(0xfff5e4, 0, 44, Math.PI / 3.9, 0.45, 1.12);
+    this.flashlight.position.set(0.16, -0.1, -0.05);
+    this.flashlight.target.position.set(0, -0.04, -1);
     this.flashlight.castShadow = !this.isSoftwareGl;
     this.flashlight.shadow.mapSize.set(512, 512);
     this.flashlight.shadow.camera.near = 0.4;
-    this.flashlight.shadow.camera.far = 28;
+    this.flashlight.shadow.camera.far = 32;
     this.flashlight.shadow.focus = 0.85;
     this.flashlight.shadow.bias = -0.0005;
     this.flashlight.shadow.normalBias = 0.03;
@@ -241,22 +245,8 @@ export class CalvanicoEngine {
     this.camera.add(this.weaponFlashLight);
     this.weaponFlashTimer = 0;
 
-    // Subtle flashlight volumetric cone
-    this.flashVolCone = new THREE.Mesh(
-      new THREE.ConeGeometry(1.18, 5.8, 12, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: 0xfff5dc,
-        transparent: true,
-        opacity: 0.032,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      })
-    );
-    this.flashVolCone.rotation.x = Math.PI / 2;
-    this.flashVolCone.position.set(-0.18, -0.14, -2.95);
-    this.flashVolCone.visible = false;
-    this.camera.add(this.flashVolCone);
+    // No screen-blocking volumetric cone mesh (kept null for clean vision!)
+    this.flashVolCone = null;
 
     // All 20 Arsenal First-Person 3D Viewmodels + flashlight fallback
     this.flashlightVM = createFlashlightViewmodel();
@@ -366,6 +356,8 @@ export class CalvanicoEngine {
     this.ceilingFans = [];
     this.ventFans = [];
     this.securityCams = [];
+    this.ceilingVentMeshes = {};
+    this.powerSurgeTimer = 0;
     this.animatedMonitors = [];
     this.corridorLightSpots = [];
     this.corridorLightPool = [];
@@ -448,16 +440,28 @@ export class CalvanicoEngine {
     }
   }
 
+  rotateLiveryPreview(deltaYaw) {
+    this.liveryPreviewAngle += deltaYaw;
+  }
+
   setLiveryPreviewWeapon(weaponId, liveryId) {
     if (!this.liveryPreviewGroup) return;
     if (this.liveryPreviewWeaponId !== weaponId || !this.liveryPreviewVM) {
       while (this.liveryPreviewGroup.children.length > 0) {
         this.liveryPreviewGroup.remove(this.liveryPreviewGroup.children[0]);
       }
-      // Subtle studio turntable pedestal ring
+      // Dedicated studio key & rim lighting so every livery (matte, gold, carbon, neon, animated) pops!
+      const studioKey = new THREE.PointLight(0xfff4d6, 30, 12, 1.15);
+      studioKey.position.set(1.4, 1.35, 1.85);
+      const studioRim = new THREE.PointLight(0x38bdf8, 18, 12, 1.2);
+      studioRim.position.set(-1.5, 0.85, -1.1);
+      const studioFill = new THREE.PointLight(0xffffff, 12, 10, 1.2);
+      studioFill.position.set(0, -0.4, 1.6);
+
+      // Studio turntable pedestal
       const ped = new THREE.Mesh(
         new THREE.CylinderGeometry(0.68, 0.78, 0.09, 28),
-        new THREE.MeshStandardMaterial({ color: 0x161a24, metalness: 0.7, roughness: 0.35 })
+        new THREE.MeshStandardMaterial({ color: 0x161a24, metalness: 0.72, roughness: 0.32 })
       );
       ped.position.set(0, -0.58, 0);
       const ring = new THREE.Mesh(
@@ -466,15 +470,27 @@ export class CalvanicoEngine {
       );
       ring.rotation.x = Math.PI / 2;
       ring.position.set(0, -0.53, 0);
-      this.liveryPreviewGroup.add(ped, ring);
+      this.liveryPreviewGroup.add(studioKey, studioRim, studioFill, ped, ring);
 
       const vm = createWeaponViewmodelById(weaponId || 'shotgun');
+      vm.group.visible = true;
       vm.group.position.set(0, 0, 0);
       vm.group.rotation.set(0, 0, 0);
-      // Scale to fill center stage nicely
-      const bigWeapons = ['shotgun', 'double_barrel', 'auto_shotgun', 'rpg', 'smg', 'bow'];
-      const sc = bigWeapons.includes(weaponId) ? 2.25 : 2.95;
+      vm.group.scale.setScalar(1);
+      vm.group.updateMatrixWorld(true);
+
+      // Auto-center & normalize scale via Box3 so EVERY weapon fits dead-center in frame!
+      const box = new THREE.Box3().setFromObject(vm.group);
+      const size = new THREE.Vector3();
+      const center = new THREE.Vector3();
+      box.getSize(size);
+      box.getCenter(center);
+      const maxDim = Math.max(0.18, size.x, size.y, size.z);
+      const targetSpan = 1.25;
+      const sc = Math.max(1.35, Math.min(3.6, targetSpan / maxDim));
+      vm.group.position.set(-center.x * sc, -center.y * sc, -center.z * sc);
       vm.group.scale.setScalar(sc);
+
       const holder = new THREE.Group();
       holder.add(vm.group);
       this.liveryPreviewGroup.add(holder);
@@ -694,7 +710,7 @@ export class CalvanicoEngine {
     this.lobbyGroup.add(this.lobbyDust);
     this.lobbyGroup.add(this.lobbyAvatarsGroup);
     // 3D Weapon Livery preview stage (positioned cleanly in front of Lobby camera when LIVREE tab is open)
-    this.liveryPreviewGroup.position.set(0, 1.48, 2.35);
+    this.liveryPreviewGroup.position.set(0, 1.48, 2.25);
     this.lobbyGroup.add(this.liveryPreviewGroup);
   }
 
@@ -833,6 +849,8 @@ export class CalvanicoEngine {
     this.ceilingFans = [];
     this.ventFans = [];
     this.securityCams = [];
+    this.ceilingVentMeshes = {};
+    this.powerSurgeTimer = 0;
     this.animatedMonitors = [];
     this.corridorLightSpots = [];
     this.corridorLightPool = [];
@@ -842,15 +860,31 @@ export class CalvanicoEngine {
     this.hideFirstPersonRig();
   }
 
+  triggerPowerSurge(durationSec = 2.2) {
+    this.powerSurgeTimer = Math.max(this.powerSurgeTimer || 0, durationSec);
+  }
+
+  triggerCeilingVentAnim(ventId, phase) {
+    const vent = this.ceilingVentMeshes && this.ceilingVentMeshes[ventId];
+    if (!vent || !vent.userData) return;
+    if (phase === 'rattle') {
+      vent.userData.rattleTimer = 1.25;
+    } else if (phase === 'drop') {
+      vent.userData.rattleTimer = 0;
+      vent.userData.openTimer = 5.5;
+      this.spawnImpactBurst(vent.position.x, 3.35, vent.position.z, 0x94a3b8, 12);
+    }
+  }
+
   buildGameWorld(gameState, localCode) {
     this.clearGameWorld();
     const TEX = this.TEX;
 
-    // Fixed 2-SpotLight pool for teammates (zero shader recompiles & silky 60fps even with 8 players!)
+    // Dedicated SpotLight pool for teammates so you clearly see where teammates illuminate walls & halls!
     this.teammateSpotPool = [];
-    const spotPoolCount = this.qualityLevel === 'low' || this.isSoftwareGl ? 1 : 2;
+    const spotPoolCount = this.qualityLevel === 'low' || this.isSoftwareGl ? 2 : 4;
     for (let i = 0; i < spotPoolCount; i++) {
-      const sp = new THREE.SpotLight(0xfff4df, 0, 26, Math.PI / 4.2, 0.58, 1.32);
+      const sp = new THREE.SpotLight(0xfff5e4, 0, 34, Math.PI / 4.0, 0.44, 1.2);
       sp.castShadow = false;
       const tgt = new THREE.Object3D();
       this.gameGroup.add(sp, tgt);
@@ -858,9 +892,11 @@ export class CalvanicoEngine {
       this.teammateSpotPool.push({ light: sp, target: tgt });
     }
 
-    // Darker starting ambient so Fuses + Flashlights make a dramatic visual difference!
-    this.ambientHemi = new THREE.HemisphereLight(0x30426e, 0x0d0b14, 0.56);
+    // Genuine blackout darkness BEFORE generators/fuses are repaired (flashlight is essential!)
+    this.ambientHemi = new THREE.HemisphereLight(0x1b2748, 0x05050a, 0.1);
     this.gameGroup.add(this.ambientHemi);
+    this.scene.environmentIntensity = 0.08;
+    if (this.scene.fog) this.scene.fog.density = 0.068;
 
     const worldW = MAP_COLS * TILE_SIZE;
     const worldH = MAP_ROWS * TILE_SIZE;
@@ -1200,6 +1236,13 @@ export class CalvanicoEngine {
       this.securityCams.push(prop);
     });
 
+    // Ceiling Vent Ambush Grates (rattle & slam open when an animatronic drops from above!)
+    (CEILING_VENT_SPOTS || []).forEach((v) => {
+      const grate = createCeilingVentGrate(TEX, v.x, v.z);
+      this.gameGroup.add(grate);
+      this.ceilingVentMeshes[v.id] = grate;
+    });
+
     if (gameState.fuses) {
       for (const f of Object.values(gameState.fuses)) {
         const panel = createFusePanel(TEX, f.x, f.z, f.ry || 0);
@@ -1306,27 +1349,19 @@ export class CalvanicoEngine {
     }
     const g = buildBlenderGuard(this.TEX, p.name, false, false, p.skin || 'guard', true, p.custom || null, sqHex);
 
-    // Volumetric cone
-    const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(0.75, 4.6, 12, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: 0xfff5d6,
-        transparent: true,
-        opacity: 0.085,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      })
+    // Crisp glowing flashlight lens bulb on teammate's hand (NO bulky cone mesh blocking view!)
+    const bulb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.055, 8, 8),
+      new THREE.MeshBasicMaterial({ color: 0xfff8dc })
     );
-    cone.rotation.x = -Math.PI / 2;
-    cone.position.set(0.32, 1.48, 2.55);
-    g.add(cone);
+    bulb.position.set(0.32, 1.36, 0.42);
+    g.add(bulb);
 
     g.position.set(p.x, 0, p.z);
     g.visible = true;
     g.userData.skinId = p.skin || 'guard';
     g.userData.squadColor = sqHex;
-    g.userData.cone = cone;
+    g.userData.cone = bulb;
     g.userData.spotLight = null;
     g.userData.spotTarget = null;
     g.userData.flashOn = !!p.flashOn;
@@ -1350,9 +1385,10 @@ export class CalvanicoEngine {
     const cz = this.camera.position.z;
     const candidates = [];
     for (const g of Object.values(this.remoteMeshes)) {
-      if (!g.visible || !g.userData.cone || !g.userData.cone.visible) continue;
+      const isFlashOn = !!(g.userData.flashOn || (g.userData.cone && g.userData.cone.visible));
+      if (!g.visible || !isFlashOn) continue;
       const d2 = (g.position.x - cx) ** 2 + (g.position.z - cz) ** 2;
-      if (d2 < 32 * 32) candidates.push({ g, d2 });
+      if (d2 < 42 * 42) candidates.push({ g, d2 });
     }
     candidates.sort((a, b) => a.d2 - b.d2);
     for (let i = 0; i < this.teammateSpotPool.length; i++) {
@@ -1365,14 +1401,16 @@ export class CalvanicoEngine {
       const g = pick.g;
       const yaw = g.rotation.y || 0;
       const pitch = g.userData.targetPitch || 0;
-      const yOff = g.userData.crouching ? 0.92 : 1.48;
-      slot.light.position.set(g.position.x, yOff, g.position.z);
+      const yOff = g.userData.crouching ? 0.96 : 1.48;
+      const fx = Math.sin(yaw);
+      const fz = Math.cos(yaw);
+      slot.light.position.set(g.position.x + fx * 0.38, yOff, g.position.z + fz * 0.38);
       slot.target.position.set(
-        g.position.x + Math.sin(yaw) * 8.0,
-        Math.max(0.2, yOff + Math.sin(pitch) * 6.0),
-        g.position.z + Math.cos(yaw) * 8.0
+        g.position.x + fx * 10.5,
+        Math.max(0.15, yOff + Math.sin(pitch) * 8.0),
+        g.position.z + fz * 10.5
       );
-      slot.light.intensity = 18;
+      slot.light.intensity = 68;
     }
   }
 
@@ -1388,10 +1426,11 @@ export class CalvanicoEngine {
   setQuality(level) {
     this.qualityLevel = level;
     if (level === 'low' || this.isSoftwareGl) {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.82));
+      // Keep crisp 1.0 pixel ratio (never blurry 0.82!) while saving GPU via shadows/composer off
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
-      this.camera.far = 48;
+      this.camera.far = 62;
       this.camera.updateProjectionMatrix();
       if (this.corridorDust) this.corridorDust.visible = false;
       if (this.flashlight) this.flashlight.castShadow = false;
@@ -1874,7 +1913,7 @@ export class CalvanicoEngine {
     }
     this.activeJumpscareId = entityId;
     this.flashlight.intensity = 0;
-    this.flashVolCone.visible = false;
+    if (this.flashVolCone) this.flashVolCone.visible = false;
     this.heldPropGroup.visible = false;
     Object.values(this.weaponVMs).forEach((vm) => {
       vm.group.visible = false;
@@ -1930,11 +1969,23 @@ export class CalvanicoEngine {
     const smooth = 1 - Math.exp(-15 * dt);
     const fuseArr = Object.values(fuses || {});
     const fixedCount = fuseArr.filter((f) => f.fixed).length;
+    const powerRatio = fuseArr.length > 0 ? fixedCount / fuseArr.length : 0;
 
-    // Gradually brighten ambient hemisphere slightly as real electrical panels come online
+    if (this.powerSurgeTimer > 0) {
+      this.powerSurgeTimer = Math.max(0, this.powerSurgeTimer - dt);
+    }
+    const surgeFlicker = this.powerSurgeTimer > 0 ? (Math.sin(now * 0.09) > 0.15 ? 0.28 : 1.0) : 1.0;
+
+    // Pitch-dark atmosphere BEFORE generators are repaired -> smoothly brightens as fuses come online!
     if (this.ambientHemi) {
-      const targetHemi = 0.48 + (fuseArr.length > 0 ? (fixedCount / fuseArr.length) * 0.42 : 0.25);
+      const targetHemi = (0.1 + powerRatio * 0.36) * surgeFlicker;
       this.ambientHemi.intensity += (targetHemi - this.ambientHemi.intensity) * Math.min(1, dt * 2.5);
+    }
+    const targetEnv = (0.07 + powerRatio * 0.23) * surgeFlicker;
+    this.scene.environmentIntensity += (targetEnv - (this.scene.environmentIntensity || 0.08)) * Math.min(1, dt * 2.5);
+    if (this.scene.fog && typeof this.scene.fog.density === 'number') {
+      const targetFog = 0.068 - powerRatio * 0.032;
+      this.scene.fog.density += (targetFog - this.scene.fog.density) * Math.min(1, dt * 2.2);
     }
 
     // Update fixture visuals + physical vibration/flicker whenever their sector's Fuse is repaired!
@@ -1951,18 +2002,17 @@ export class CalvanicoEngine {
           const ageSec = (now - spot.poweredAt) / 1000;
           const bootSurge = ageSec < 2.2 ? Math.sin(now * 0.085 + spot.seed) > -0.25 : true;
           const vibBuzz = Math.sin(now * 0.062 + spot.seed) * Math.sin(now * 0.023 + spot.seed * 1.7);
-          const onNow = bootSurge && vibBuzz > -0.68;
-          spot.fixtureMat.color.setHex(onNow ? 0xe0f2fe : 0x475569);
+          const onNow = bootSurge && vibBuzz > -0.68 && surgeFlicker > 0.5;
+          spot.fixtureMat.color.setHex(onNow ? 0xe0f2fe : 0x334155);
           spot.haloMat.color.setHex(0x93c5fd);
-          spot.haloMat.opacity = onNow ? 0.36 + vibBuzz * 0.08 : 0.07;
-          // Physical micro-vibration on energized fluorescent tube
+          spot.haloMat.opacity = onNow ? 0.36 + vibBuzz * 0.08 : 0.05;
           const jitter = (ageSec < 2.5 ? 0.026 : 0.008) * Math.sin(now * 0.14 + spot.seed);
           spot.fixture.position.x = spot.baseX + jitter;
           spot.fixture.position.z = spot.baseZ - jitter * 0.6;
         } else {
-          spot.fixtureMat.color.setHex(0x361015);
+          spot.fixtureMat.color.setHex(0x280a0e);
           spot.haloMat.color.setHex(0x7f1d1d);
-          spot.haloMat.opacity = 0.09 + Math.sin(now * 0.004 + spot.seed) * 0.03;
+          spot.haloMat.opacity = 0.06 + Math.sin(now * 0.004 + spot.seed) * 0.02;
           spot.fixture.position.x = spot.baseX;
           spot.fixture.position.z = spot.baseZ;
         }
@@ -1977,19 +2027,42 @@ export class CalvanicoEngine {
       if (slot.spot._powered) {
         const ageSec = (now - (slot.spot.poweredAt || 0)) / 1000;
         const n = Math.sin(now * 0.055 + slot.spot.seed) * Math.sin(now * 0.019 + slot.spot.seed * 2);
-        slot.light.color.setHex(slot.spot.alwaysOn ? 0x7dd3fc : 0xdbeafe);
-        const baseInt = slot.spot.alwaysOn ? 18 : 24;
+        slot.light.color.setHex(slot.spot.alwaysOn ? 0x93c5fd : 0xe0f2fe);
+        const baseInt = slot.spot.alwaysOn ? 11 : 26;
         slot.light.intensity =
-          ageSec < 2.2
+          (ageSec < 2.2
             ? n > -0.2
               ? baseInt * 1.15
-              : 4
+              : 3
             : n > 0.72
               ? baseInt * 0.35
-              : baseInt + n * 3.5;
+              : baseInt + n * 3.5) * surgeFlicker;
       } else {
-        slot.light.color.setHex(0x991b1b);
-        slot.light.intensity = 2.8 + Math.sin(now * 0.005 + slot.spot.seed) * 0.9;
+        // Unpowered sectors remain genuinely dark with just a faint emergency red ember
+        slot.light.color.setHex(0x7f1d1d);
+        slot.light.intensity = 0.85 + Math.sin(now * 0.005 + slot.spot.seed) * 0.3;
+      }
+    }
+
+    // Animate Ceiling Vent Ambush Grates (rattle telegraph -> slam open!)
+    for (const v of Object.values(this.ceilingVentMeshes || {})) {
+      const u = v.userData;
+      if (!u || !u.hatch) continue;
+      if (u.rattleTimer > 0) {
+        u.rattleTimer = Math.max(0, u.rattleTimer - dt);
+        u.hatch.rotation.x = Math.sin(now * 0.095) * 0.18;
+      } else if (u.openTimer > 0) {
+        u.openTimer = Math.max(0, u.openTimer - dt);
+        u.hatch.rotation.x += (1.82 - u.hatch.rotation.x) * Math.min(1, dt * 16);
+      } else {
+        u.hatch.rotation.x += (0 - u.hatch.rotation.x) * Math.min(1, dt * 3.2);
+      }
+    }
+
+    // Animate 3D cosmetic auras on teammates in-game
+    for (const rm of Object.values(this.remoteMeshes)) {
+      if (rm.visible && rm.userData && rm.userData.auraGroup) {
+        this._animateAuraGroup(rm.userData.auraGroup, now, dt);
       }
     }
 
@@ -2206,13 +2279,45 @@ export class CalvanicoEngine {
     }
   }
 
+  _animateAuraGroup(ag, now, dt) {
+    if (!ag || !ag.userData) return;
+    const t = ag.userData.auraType;
+    if (t === 'cyber_ring' || t === 'golden_halo') {
+      ag.rotation.y += dt * 1.45;
+      if (ag.children[1]) ag.children[1].rotation.z = Math.sin(now * 0.0025) * 0.45;
+    } else {
+      ag.rotation.y += dt * 0.9;
+      for (const p of ag.children) {
+        const u = p.userData;
+        if (!u) continue;
+        const ang = u.baseAngle + now * 0.0012 * u.speed;
+        p.position.x = Math.cos(ang) * 0.52;
+        p.position.z = Math.sin(ang) * 0.52;
+        p.position.y = ((u.baseY + now * 0.00045 * u.speed) % 1.85) + 0.15;
+        p.rotation.y += dt * 2.4;
+      }
+    }
+  }
+
   updateLobbyVisuals(now, dt) {
+    // Keep Lobby / Locker / Livery studio brightly illuminated regardless of in-game darkness state
+    if (this.lobbyGroup && this.lobbyGroup.visible) {
+      this.scene.environmentIntensity = 0.42;
+      if (this.scene.fog) this.scene.fog.density = 0.036;
+      for (const av of this.lobbyAvatarsGroup.children) {
+        if (av.userData && av.userData.auraGroup) {
+          this._animateAuraGroup(av.userData.auraGroup, now, dt);
+        }
+      }
+    }
     updateAnimatedLiveryMaterials(dt, now);
     if (this.liveryPreviewGroup && this.liveryPreviewGroup.visible && this.liveryPreviewVM) {
-      this.liveryPreviewAngle += dt * 0.65;
+      if (!this.liveryUserDragging) {
+        this.liveryPreviewAngle += dt * 0.65;
+      }
       this.liveryPreviewVM.holder.rotation.y = this.liveryPreviewAngle;
-      this.liveryPreviewVM.holder.rotation.x = Math.sin(now * 0.0016) * 0.12;
-      this.liveryPreviewVM.holder.position.y = Math.sin(now * 0.0024) * 0.05;
+      this.liveryPreviewVM.holder.rotation.x = Math.sin(now * 0.0016) * 0.1;
+      this.liveryPreviewVM.holder.position.y = Math.sin(now * 0.0024) * 0.04;
     }
   }
 

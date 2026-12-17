@@ -11,6 +11,10 @@ export const SKINS = [
   { id: 'chef', name: 'Zio Benni Crew', shirt: 0x9b1c2c, pants: 0x3b4d36, hat: 'chef', hatCol: 0xf8fafc, visor: null },
   { id: 'detective', name: 'Detective', shirt: 0x6b4423, pants: 0x291d14, hat: 'fedora', hatCol: 0x4a2e16, visor: null },
   { id: 'cyborg', name: 'Cyborg', shirt: 0x64748b, pants: 0x334155, hat: 'none', hatCol: 0x475569, visor: 0x38bdf8 },
+  { id: 'medic', name: 'Param. Emergenza', shirt: 0xe2e8f0, pants: 0x1e293b, hat: 'cap', hatCol: 0xdc2626, visor: null },
+  { id: 'phantom', name: 'Spettro Notturno', shirt: 0x312e81, pants: 0x0f172a, hat: 'none', hatCol: 0x4338ca, visor: 0xc084fc },
+  { id: 'hazmat', name: 'Tuta Biohazard', shirt: 0xeab308, pants: 0xca8a04, hat: 'helmet', hatCol: 0xfacc15, visor: 0x111827 },
+  { id: 'royal', name: 'Guardia Reale', shirt: 0x7f1d1d, pants: 0x1c1917, hat: 'crown', hatCol: 0xfacc15, visor: null },
 ];
 
 export const COSMETIC_HATS = [
@@ -26,6 +30,11 @@ export const COSMETIC_HATS = [
   { id: 'devil', name: 'Corna Diavolo', icon: '😈' },
   { id: 'wizard', name: 'Cappello Mago', icon: '🧙' },
   { id: 'headphones', name: 'Cuffie Gaming', icon: '🎧' },
+  { id: 'samurai', name: 'Elmo Samurai', icon: '⛩️' },
+  { id: 'beret', name: 'Basco Tattico', icon: '🎖️' },
+  { id: 'tophat', name: 'Cilindro Elegante', icon: '🎩' },
+  { id: 'ushanka', name: 'Colbacco Artico', icon: '❄️' },
+  { id: 'knight', name: 'Elmo Cavaliere', icon: '🛡️' },
   { id: 'none', name: 'Senza Cappello', icon: '🚫' },
 ];
 
@@ -40,6 +49,11 @@ export const COSMETIC_GLASSES = [
   { id: '3d', name: 'Occhiali 3D', icon: '🎬' },
   { id: 'pirate', name: 'Benda Pirata', icon: '🏴‍☠️' },
   { id: 'cybermask', name: 'Maschera Neon', icon: '🤖' },
+  { id: 'nvg', name: 'Visore Notturno', icon: '🟢' },
+  { id: 'aviator', name: 'Aviator Oro', icon: '✈️' },
+  { id: 'monocle', name: 'Monocolo Nobile', icon: '🧐' },
+  { id: 'welder', name: 'Occhiali Saldatore', icon: '🥽' },
+  { id: 'oni_mask', name: 'Maschera Oni', icon: '👹' },
 ];
 
 export const COSMETIC_BACKS = [
@@ -49,6 +63,11 @@ export const COSMETIC_BACKS = [
   { id: 'jetpack', name: 'Jetpack Turbo', icon: '🚀' },
   { id: 'cape', name: 'Mantello Eroe', icon: '🦸' },
   { id: 'backpack', name: 'Zaino Scuola', icon: '🎒' },
+  { id: 'katana', name: 'Doppie Katane', icon: '⚔️' },
+  { id: 'shield', name: 'Scudo Antisommossa', icon: '🛡️' },
+  { id: 'oxygen_tank', name: 'Bombole Ossigeno', icon: '🫧' },
+  { id: 'guitar', name: 'Chitarra Rock', icon: '🎸' },
+  { id: 'bat_wings', name: 'Ali Pipistrello', icon: '🦇' },
 ];
 
 export const COSMETIC_COLORS = [
@@ -64,6 +83,20 @@ export const COSMETIC_COLORS = [
   { id: 'snow', name: 'Bianco Artico', hex: 0xe2e8f0, css: '#e2e8f0' },
   { id: 'orange', name: 'Arancio Tattico', hex: 0xf97316, css: '#f97316' },
   { id: 'lime', name: 'Lime Radioattivo', hex: 0x84cc16, css: '#84cc16' },
+  { id: 'bordeaux', name: 'Bordeaux Scuro', hex: 0x7f1d1d, css: '#7f1d1d' },
+  { id: 'cobalt', name: 'Blu Notte', hex: 0x1d4ed8, css: '#1d4ed8' },
+  { id: 'teal', name: 'Verde Petrolio', hex: 0x0f766e, css: '#0f766e' },
+  { id: 'silver', name: 'Argento Cromo', hex: 0x94a3b8, css: '#94a3b8' },
+];
+
+export const COSMETIC_AURAS = [
+  { id: 'none', name: 'Nessuna', icon: '🚫', color: null },
+  { id: 'sparks', name: 'Scintille', icon: '⚡', color: 0x38bdf8 },
+  { id: 'ember', name: 'Braci Fuoco', icon: '🔥', color: 0xf97316 },
+  { id: 'frost', name: 'Cristalli Gelo', icon: '❄️', color: 0x7dd3fc },
+  { id: 'cyber_ring', name: 'Anello Cyber', icon: '💠', color: 0x22d3ee },
+  { id: 'shadow_mist', name: 'Ombra Oscura', icon: '🌑', color: 0xa855f7 },
+  { id: 'golden_halo', name: 'Polvere Oro', icon: '✨', color: 0xfacc15 },
 ];
 
 export const DEFAULT_CUSTOM = {
@@ -71,6 +104,7 @@ export const DEFAULT_CUSTOM = {
   glasses: 'none',
   back: 'none',
   color: 'default',
+  aura: 'none',
 };
 
 // =========================================================
@@ -468,16 +502,17 @@ export const MAX_LOADOUT_SLOTS = 4;
 export const DRAFT_DURATION_SEC = 30;
 
 // =========================================================
-// OGGETTI LANCIABILI CON FISICA REALE E ROTTURA
+// OGGETTI LANCIABILI CON FISICA REALE — ZERO DANNO HP, SPINTA PROPORZIONALE AL PESO!
 // =========================================================
 export const THROWABLE_PROP_TYPES = {
   chair: {
     id: 'chair',
     name: 'Sedia',
     icon: '🪑',
-    damage: 46,
+    weightLabel: 'Pesante',
+    damage: 0,
     stunSec: 0,
-    knockback: 2.6,
+    knockback: 5.8,
     speed: 14.5,
     upBoost: 3.8,
     shatterColor: 0x3b82f6,
@@ -488,9 +523,10 @@ export const THROWABLE_PROP_TYPES = {
     id: 'bottle',
     name: 'Bottiglia di Vetro',
     icon: '🍾',
-    damage: 24,
+    weightLabel: 'Leggero',
+    damage: 0,
     stunSec: 0,
-    knockback: 0.55,
+    knockback: 1.4,
     speed: 19.0,
     upBoost: 4.5,
     shatterColor: 0x4ade80,
@@ -499,13 +535,14 @@ export const THROWABLE_PROP_TYPES = {
   },
   extinguisher: {
     id: 'extinguisher',
-    name: 'Estintore',
+    name: 'Estintore CO2',
     icon: '🧯',
-    damage: 92,
-    aoeRadius: 5.6,
-    stunSec: 1.75,
+    weightLabel: 'Massiccio · Cryo',
+    damage: 0,
+    aoeRadius: 5.8,
+    stunSec: 1.65,
     freeze: true,
-    knockback: 6.4,
+    knockback: 9.8,
     speed: 13.0,
     upBoost: 3.5,
     shatterColor: 0xe0f2fe,
@@ -517,9 +554,10 @@ export const THROWABLE_PROP_TYPES = {
     id: 'monitor',
     name: 'Monitor CRT',
     icon: '🖥️',
-    damage: 68,
+    weightLabel: 'Massiccio',
+    damage: 0,
     stunSec: 0,
-    knockback: 4.6,
+    knockback: 7.8,
     speed: 12.8,
     upBoost: 3.4,
     shatterColor: 0x38bdf8,
@@ -530,9 +568,10 @@ export const THROWABLE_PROP_TYPES = {
     id: 'toolbox',
     name: 'Cassetta Attrezzi',
     icon: '🧰',
-    damage: 58,
+    weightLabel: 'Pesante',
+    damage: 0,
     stunSec: 0,
-    knockback: 3.1,
+    knockback: 4.9,
     speed: 14.0,
     upBoost: 3.6,
     shatterColor: 0xdc2626,
@@ -543,9 +582,10 @@ export const THROWABLE_PROP_TYPES = {
     id: 'pizza_stack',
     name: 'Scatola Pizza',
     icon: '🍕',
-    damage: 20,
+    weightLabel: 'Leggero',
+    damage: 0,
     stunSec: 0,
-    knockback: 0.35,
+    knockback: 1.1,
     speed: 18.0,
     upBoost: 4.2,
     shatterColor: 0xf59e0b,
@@ -556,9 +596,10 @@ export const THROWABLE_PROP_TYPES = {
     id: 'cake',
     name: 'Torta di Festa',
     icon: '🎂',
-    damage: 26,
+    weightLabel: 'Leggero',
+    damage: 0,
     stunSec: 0,
-    knockback: 0.55,
+    knockback: 1.5,
     speed: 16.5,
     upBoost: 4.1,
     shatterColor: 0xf472b6,
@@ -569,9 +610,10 @@ export const THROWABLE_PROP_TYPES = {
     id: 'lamp',
     name: 'Lampada da Tavolo',
     icon: '🛋️',
-    damage: 36,
+    weightLabel: 'Medio',
+    damage: 0,
     stunSec: 0,
-    knockback: 1.1,
+    knockback: 2.6,
     speed: 16.0,
     upBoost: 3.9,
     shatterColor: 0xfef08a,
@@ -582,9 +624,10 @@ export const THROWABLE_PROP_TYPES = {
     id: 'books',
     name: 'Pila di Libri',
     icon: '📚',
-    damage: 34,
+    weightLabel: 'Medio',
+    damage: 0,
     stunSec: 0,
-    knockback: 1.2,
+    knockback: 2.9,
     speed: 15.8,
     upBoost: 3.8,
     shatterColor: 0x60a5fa,
@@ -595,9 +638,10 @@ export const THROWABLE_PROP_TYPES = {
     id: 'trashbin',
     name: 'Cestino Metallico',
     icon: '🗑️',
-    damage: 48,
+    weightLabel: 'Pesante',
+    damage: 0,
     stunSec: 0,
-    knockback: 2.2,
+    knockback: 4.4,
     speed: 14.2,
     upBoost: 3.7,
     shatterColor: 0x94a3b8,
@@ -608,9 +652,10 @@ export const THROWABLE_PROP_TYPES = {
     id: 'speaker',
     name: 'Cassa Audio',
     icon: '🔊',
-    damage: 62,
+    weightLabel: 'Pesante',
+    damage: 0,
     stunSec: 0,
-    knockback: 2.7,
+    knockback: 6.4,
     speed: 13.4,
     upBoost: 3.5,
     shatterColor: 0x334155,
@@ -621,9 +666,10 @@ export const THROWABLE_PROP_TYPES = {
     id: 'stool',
     name: 'Sgabello',
     icon: '🪑',
-    damage: 40,
+    weightLabel: 'Medio',
+    damage: 0,
     stunSec: 0,
-    knockback: 1.75,
+    knockback: 3.8,
     speed: 15.6,
     upBoost: 4.0,
     shatterColor: 0xd97706,
@@ -634,9 +680,10 @@ export const THROWABLE_PROP_TYPES = {
     id: 'vase',
     name: 'Vaso Ceramica',
     icon: '🏺',
-    damage: 30,
+    weightLabel: 'Medio',
+    damage: 0,
     stunSec: 0,
-    knockback: 0.85,
+    knockback: 2.2,
     speed: 17.8,
     upBoost: 4.3,
     shatterColor: 0xc084fc,
@@ -647,9 +694,10 @@ export const THROWABLE_PROP_TYPES = {
     id: 'crate',
     name: 'Cassa di Legno',
     icon: '📦',
-    damage: 72,
+    weightLabel: 'Massiccio',
+    damage: 0,
     stunSec: 0,
-    knockback: 3.4,
+    knockback: 8.6,
     speed: 12.2,
     upBoost: 3.2,
     shatterColor: 0xb45309,
@@ -1022,6 +1070,7 @@ export let THROWABLE_SPOTS = [];
 export let FURNITURE_SPOTS = [];
 export let SURFACE_SUPPLY_POOL = [];
 export let CCTV_CAMERAS = [];
+export let CEILING_VENT_SPOTS = [];
 export let CHARGE_STATION = { x: 6.0, z: 4.42 };
 
 function localToWorld(cx, cz, ry, lx, lz) {
@@ -1377,24 +1426,54 @@ function buildDynamicLayoutForMap(rawMap, night) {
     const restExt = zWalls.find((w) => isFreeWallFace(w.col, w.row, w.dir));
     if (restExt) placeExtinguisherWallSlot(restExt, zName);
 
-    // Structured dining tables, festive rugs & diner booths across the room floor!
+    // Structured restaurant dining rows (aligned tables + cozy booths along west/south sides, ZERO floating clutter!)
     const partyFloor = safeOpenTiles
       .filter((t) => getZoneForTile(t.col, t.row) === zName && isFreeFloor(t.col, t.row))
       .sort((a, b) => a.row - b.row || a.col - b.col);
-    const tablePicks = pickSpread(partyFloor, 5 + night, night * 19 + 5, 1.55);
-    tablePicks.forEach((t, i) => {
+    const minPartyCol = partyFloor.length ? Math.min(...partyFloor.map((t) => t.col)) : 0;
+    const minPartyRow = partyFloor.length ? Math.min(...partyFloor.map((t) => t.row)) : 0;
+    // Place structured restaurant tables on neat checkerboard / aligned dining lanes with generous walkways
+    const diningPicked = [];
+    for (const t of partyFloor) {
+      const dc = t.col - minPartyCol;
+      const dr = t.row - minPartyRow;
+      if (diningPicked.length >= 6 + night) break;
+      const aligned = (dc % 2 === 0 && dr % 2 === 0) || (partyFloor.length <= 8 && (dc + dr) % 2 === 0);
+      if (aligned && !diningPicked.some((p) => Math.abs(p.col - t.col) + Math.abs(p.row - t.row) <= 1)) {
+        diningPicked.push(t);
+      }
+    }
+    if (diningPicked.length < 4) {
+      for (const t of partyFloor) {
+        if (diningPicked.length >= 5) break;
+        if (!diningPicked.includes(t) && !diningPicked.some((p) => Math.hypot(p.col - t.col, p.row - t.row) < 1.35)) {
+          diningPicked.push(t);
+        }
+      }
+    }
+    diningPicked.forEach((t, i) => {
       claimFloor(t.col, t.row);
-      const kind = i === 0 ? 'rug_table' : i % 3 === 1 ? 'dining_booth' : 'party_table';
+      const isEdge = t.col === minPartyCol || t.row === minPartyRow;
+      const kind = i === 0 ? 'rug_table' : isEdge ? 'dining_booth' : 'party_table';
       addFurniture(kind, (t.col + 0.5) * TILE_SIZE, (t.row + 0.5) * TILE_SIZE, 0, zName);
     });
   }
 
-  // 4) ATRIO NORD — Reception / School Lobby (reception desk, waiting benches, vending, plants, extinguisher!)
+  // 4) ATRIO NORD — Real Hall / Reception (reception counter near entrance wall, waiting benches against walls, plants!)
   {
     const zName = 'ATRIO NORD';
     const zWalls = safeWallFaces.filter((w) => getZoneForTile(w.col, w.row) === zName && isFreeWallFace(w.col, w.row, w.dir));
-    const wallKinds = ['hall_bench', 'vending', 'bookshelf', 'plant', 'cabinet'];
-    const wallPicks = pickSpread(zWalls, 4 + Math.floor(night / 2), night * 23 + 2, 1.8);
+    const northWalls = zWalls.filter((w) => w.dir === 'N').sort((a, b) => a.col - b.col);
+    // Dedicated Reception Counter flush near the Hall wall (NOT a random desk floating in the middle!)
+    if (northWalls.length > 0) {
+      const recW = northWalls[Math.floor(northWalls.length / 2)];
+      placeWallFixture(recW, 'restaurant_counter', zName, 1.44);
+    } else if (zWalls.length > 0) {
+      placeWallFixture(zWalls[0], 'restaurant_counter', zName, 1.44);
+    }
+    const wallKinds = ['hall_bench', 'plant', 'vending', 'bookshelf', 'hall_bench', 'cabinet'];
+    const remAtrioWalls = zWalls.filter((w) => isFreeWallFace(w.col, w.row, w.dir));
+    const wallPicks = pickSpread(remAtrioWalls, 4 + Math.floor(night / 2), night * 23 + 2, 1.8);
     wallPicks.forEach((w, i) => {
       if (!isFreeWallFace(w.col, w.row, w.dir)) return;
       const k = wallKinds[i % wallKinds.length];
@@ -1402,14 +1481,6 @@ function buildDynamicLayoutForMap(rawMap, night) {
     });
     const lobbyExt = zWalls.find((w) => isFreeWallFace(w.col, w.row, w.dir));
     if (lobbyExt) placeExtinguisherWallSlot(lobbyExt, zName);
-
-    // Reception desk on an open lobby tile
-    const lobbyFloor = safeOpenTiles.filter((t) => getZoneForTile(t.col, t.row) === zName && isFreeFloor(t.col, t.row));
-    if (lobbyFloor.length > 0) {
-      const rec = lobbyFloor[Math.floor(lobbyFloor.length / 2)];
-      claimFloor(rec.col, rec.row);
-      addFurniture('teacher_desk', (rec.col + 0.5) * TILE_SIZE, (rec.row + 0.5) * TILE_SIZE, 0, zName);
-    }
   }
 
   // 5) CORRIDOIO — Clean Navigable Hallways (STRICTLY wall-lined: benches, extinguishers, medkits, vending, plants, shelves)
@@ -1469,14 +1540,15 @@ function buildDynamicLayoutForMap(rawMap, night) {
       placeWallFixture(w, k, zName, k === 'restaurant_counter' ? 1.44 : k === 'hall_bench' ? 1.62 : 1.56);
     });
 
-    // Structured center dining & work areas in South Wing
+    // Structured Restaurant Dining & Storage Bay in South Wing (NO random school desks!)
     const southFloor = safeOpenTiles
       .filter((t) => getZoneForTile(t.col, t.row) === zName && isFreeFloor(t.col, t.row) && !usedWallTiles.has(`${t.col},${t.row}`))
       .sort((a, b) => a.row - b.row || a.col - b.col);
-    const southCenterPicks = pickSpread(southFloor, 4 + night * 2, night * 59 + 1, 2.1);
+    const southCenterPicks = pickSpread(southFloor, 4 + night * 2, night * 59 + 1, 2.2);
     southCenterPicks.forEach((t, i) => {
       claimFloor(t.col, t.row);
-      const kind = t.col < cols * 0.4 ? (i % 2 === 0 ? 'lab_bench' : 'desk_chair') : i % 2 === 0 ? 'dining_booth' : 'party_table';
+      // West side = restaurant prep / dining booths, East side = dining hall tables
+      const kind = t.col < cols * 0.42 ? (i % 2 === 0 ? 'dining_booth' : 'party_table') : i % 3 === 0 ? 'rug_table' : 'party_table';
       addFurniture(kind, (t.col + 0.5) * TILE_SIZE, (t.row + 0.5) * TILE_SIZE, 0, zName);
     });
   }
@@ -1652,16 +1724,107 @@ function buildDynamicLayoutForMap(rawMap, night) {
       })),
   ];
 
-  // CCTV cameras positioned cleanly inside map bounds
+  // =========================================================================
+  // WALL-SAFE DYNAMIC CCTV CAMERAS (guaranteed open ceiling tile + clear sightline!)
+  // =========================================================================
+  const raySightScore = (col, row, dirX, dirZ) => {
+    let steps = 0;
+    for (let s = 1; s <= 10; s++) {
+      const nc = col + Math.round(dirX * s);
+      const nr = row + Math.round(dirZ * s);
+      if (nr <= 0 || nr >= rows - 1 || nc <= 0 || nc >= cols - 1) break;
+      const ch = rawMap[nr][nc];
+      if (ch === '#') break;
+      steps += ch === '.' || ch === 'a' ? 1 : 0.6;
+    }
+    return steps;
+  };
+  const pickBestYawForTile = (col, row) => {
+    // Three.js camera looks down -Z when yaw=0 -> forward = (-sin(yaw), -cos(yaw))
+    const dirs = [
+      { yaw: 0, dx: 0, dz: -1 },
+      { yaw: Math.PI, dx: 0, dz: 1 },
+      { yaw: Math.PI / 2, dx: -1, dz: 0 },
+      { yaw: -Math.PI / 2, dx: 1, dz: 0 },
+      { yaw: Math.PI / 4, dx: -0.71, dz: -0.71 },
+      { yaw: -Math.PI / 4, dx: 0.71, dz: -0.71 },
+      { yaw: (3 * Math.PI) / 4, dx: -0.71, dz: 0.71 },
+      { yaw: (-3 * Math.PI) / 4, dx: 0.71, dz: 0.71 },
+    ];
+    let best = dirs[0];
+    let bestScore = -1;
+    for (const d of dirs) {
+      const sc = raySightScore(col, row, d.dx, d.dz);
+      if (sc > bestScore) {
+        bestScore = sc;
+        best = d;
+      }
+    }
+    return best;
+  };
+  const makeCamAt = (id, name, targetCol, targetRow) => {
+    // Snap to closest open '.' tile with best visibility
+    let bestTile = null;
+    let bestMetric = -999;
+    for (const t of openTiles) {
+      const dist = Math.hypot(t.col - targetCol, t.row - targetRow);
+      if (dist > 6) continue;
+      const sight = pickBestYawForTile(t.col, t.row);
+      const sightLen = raySightScore(t.col, t.row, sight.dx, sight.dz);
+      const metric = sightLen * 1.4 - dist * 1.65;
+      if (metric > bestMetric) {
+        bestMetric = metric;
+        bestTile = { col: t.col, row: t.row, yaw: sight.yaw, dx: sight.dx, dz: sight.dz };
+      }
+    }
+    if (!bestTile) {
+      const fb = openTiles[Math.min(openTiles.length - 1, Math.floor(openTiles.length * 0.5))] || { col: 5, row: 2 };
+      const sight = pickBestYawForTile(fb.col, fb.row);
+      bestTile = { col: fb.col, row: fb.row, yaw: sight.yaw, dx: sight.dx, dz: sight.dz };
+    }
+    // Mount slightly offset toward the back of the tile (away from look direction) for wide framing without wall clipping
+    const cx = (bestTile.col + 0.5) * TILE_SIZE - bestTile.dx * 0.75;
+    const cz = (bestTile.row + 0.5) * TILE_SIZE - bestTile.dz * 0.75;
+    return {
+      id,
+      name,
+      x: cx,
+      y: 3.18,
+      z: cz,
+      yaw: bestTile.yaw,
+      pitch: -0.24,
+      zone: getZoneForTile(bestTile.col, bestTile.row),
+    };
+  };
+
   const cctvs = [
-    { id: 0, name: 'CAM-01 ATRIO NORD', x: Math.min(21, (cols * 0.35) * TILE_SIZE), y: 3.35, z: 5.2, yaw: -2.35, pitch: -0.3 },
-    { id: 1, name: 'CAM-02 LAB SCIENZE', x: (cols - 1.4) * TILE_SIZE, y: 3.35, z: 5.2, yaw: 2.35, pitch: -0.3 },
-    { id: 2, name: 'CAM-03 HALL CENTRALE', x: (cols * 0.5) * TILE_SIZE, y: 3.35, z: 22.0, yaw: Math.PI, pitch: -0.28 },
-    { id: 3, name: 'CAM-04 CORRIDOIO SUD', x: 6.0, y: 3.35, z: (rows - 5.5) * TILE_SIZE, yaw: -2.2, pitch: -0.3 },
-    { id: 4, name: 'CAM-05 USCITA CALVANICO', x: (cols * 0.5) * TILE_SIZE, y: 3.35, z: (rows - 1.4) * TILE_SIZE, yaw: 0.0, pitch: -0.28 },
+    makeCamAt(0, 'CAM-01 ATRIO NORD', Math.floor(cols * 0.36), 1),
+    makeCamAt(1, 'CAM-02 LAB SCIENZE', cols - 2, 2),
+    makeCamAt(2, 'CAM-03 SALA FESTE', Math.floor(cols * 0.78), 7),
+    makeCamAt(3, 'CAM-04 CORRIDOIO CENTRALE', Math.floor(cols * 0.5), 10),
+    makeCamAt(4, 'CAM-05 ALA SUD', Math.floor(cols * 0.22), Math.max(11, rows - 5)),
+    makeCamAt(5, 'CAM-06 USCITA CALVANICO', Math.floor(cols * 0.5), rows - 2),
   ];
 
-  return { zones, lockers, bats, coffees, ammos, medkits, throwables, furniture, supplyPool, cctvs };
+  // =========================================================================
+  // CEILING VENT AMBUSH SPOTS (for smart Animatronic drop-down jumpscares!)
+  // =========================================================================
+  const ventCandidates = openTiles.filter((t) => {
+    // Never right inside spawn office (col<=4, row<=4) or blocked choke
+    if (t.col <= 4 && t.row <= 4) return false;
+    if (isNearChoke(t.col, t.row)) return false;
+    return true;
+  });
+  const ceilingVents = pickSpread(ventCandidates, 6 + night * 2, night * 61 + 7, 3.2).map((t, idx) => ({
+    id: `cvent_${idx}`,
+    col: t.col,
+    row: t.row,
+    x: (t.col + 0.5) * TILE_SIZE,
+    z: (t.row + 0.5) * TILE_SIZE,
+    zone: getZoneForTile(t.col, t.row),
+  }));
+
+  return { zones, lockers, bats, coffees, ammos, medkits, throwables, furniture, supplyPool, cctvs, ceilingVents };
 }
 
 export function setActiveNightMap(night = 3) {
@@ -1682,6 +1845,7 @@ export function setActiveNightMap(night = 3) {
   FURNITURE_SPOTS = built.furniture;
   SURFACE_SUPPLY_POOL = built.supplyPool;
   CCTV_CAMERAS = built.cctvs;
+  CEILING_VENT_SPOTS = built.ceilingVents || [];
   CHARGE_STATION = { x: 6.0, z: 4.42 };
 
   // Update entity spawn tiles cleanly to valid bottom-half open tiles on any map size
@@ -1948,8 +2112,28 @@ export const WEAPON_LIVERIES = [
     swatch: 'linear-gradient(135deg, #0f172a 0%, #1e3a5f 60%, #090d16 100%)',
     pattern: 'camo_night',
     color: 0x1e293b,
-    roughness: 0.55,
-    metalness: 0.35,
+    roughness: 0.52,
+    metalness: 0.38,
+  },
+  {
+    id: 'tac_woodland',
+    name: 'Foresta Tattica',
+    category: 'tactical',
+    swatch: 'linear-gradient(135deg, #14532d 0%, #3f6212 52%, #362516 100%)',
+    pattern: 'camo_woodland',
+    color: 0x365314,
+    roughness: 0.64,
+    metalness: 0.2,
+  },
+  {
+    id: 'tac_arctic',
+    name: 'Ghiaccio Artico',
+    category: 'tactical',
+    swatch: 'linear-gradient(135deg, #f8fafc 0%, #bae6fd 50%, #64748b 100%)',
+    pattern: 'camo_arctic',
+    color: 0xe2e8f0,
+    roughness: 0.45,
+    metalness: 0.28,
   },
   // ORO & METALLI
   {
@@ -1959,9 +2143,9 @@ export const WEAPON_LIVERIES = [
     swatch: 'linear-gradient(135deg, #fef08a 0%, #eab308 45%, #a16207 100%)',
     pattern: 'gold_engraved',
     color: 0xfacc15,
-    emissive: 0x452800,
-    emissiveIntensity: 0.22,
-    roughness: 0.18,
+    emissive: 0x5c3700,
+    emissiveIntensity: 0.28,
+    roughness: 0.16,
     metalness: 0.96,
   },
   {
@@ -1971,8 +2155,10 @@ export const WEAPON_LIVERIES = [
     swatch: 'linear-gradient(135deg, #18181b 0%, #f59e0b 48%, #09090b 100%)',
     pattern: 'gold_obsidian',
     color: 0xf59e0b,
-    roughness: 0.22,
-    metalness: 0.92,
+    emissive: 0x3f2400,
+    emissiveIntensity: 0.2,
+    roughness: 0.2,
+    metalness: 0.94,
   },
   {
     id: 'platinum_chrome',
@@ -1981,8 +2167,32 @@ export const WEAPON_LIVERIES = [
     swatch: 'linear-gradient(135deg, #f8fafc 0%, #94a3b8 50%, #e2e8f0 100%)',
     pattern: 'brushed_chrome',
     color: 0xe2e8f0,
-    roughness: 0.14,
-    metalness: 0.96,
+    roughness: 0.12,
+    metalness: 0.98,
+  },
+  {
+    id: 'gold_damascus',
+    name: 'Acciaio Damasco',
+    category: 'gold',
+    swatch: 'linear-gradient(135deg, #1e3a8a 0%, #c026d3 48%, #0f172a 100%)',
+    pattern: 'gold_damascus',
+    color: 0x6366f1,
+    emissive: 0x312e81,
+    emissiveIntensity: 0.32,
+    roughness: 0.18,
+    metalness: 0.92,
+  },
+  {
+    id: 'gold_rose',
+    name: 'Oro Rosa Reale',
+    category: 'gold',
+    swatch: 'linear-gradient(135deg, #fecdd3 0%, #e11d48 48%, #881337 100%)',
+    pattern: 'gold_rose',
+    color: 0xfda4af,
+    emissive: 0x4c0519,
+    emissiveIntensity: 0.24,
+    roughness: 0.16,
+    metalness: 0.95,
   },
   // CARBONIO
   {
@@ -1992,8 +2202,8 @@ export const WEAPON_LIVERIES = [
     swatch: 'repeating-linear-gradient(45deg, #181a22 0 6px, #2b303e 6px 12px)',
     pattern: 'carbon_weave',
     color: 0x262a34,
-    roughness: 0.32,
-    metalness: 0.62,
+    roughness: 0.28,
+    metalness: 0.68,
   },
   {
     id: 'carbon_crimson',
@@ -2001,11 +2211,11 @@ export const WEAPON_LIVERIES = [
     category: 'carbon',
     swatch: 'linear-gradient(135deg, #14161f 0%, #991b1b 60%, #1c1917 100%)',
     pattern: 'carbon_crimson',
-    color: 0x7f1d1d,
-    emissive: 0x450a0a,
-    emissiveIntensity: 0.35,
-    roughness: 0.28,
-    metalness: 0.68,
+    color: 0x991b1b,
+    emissive: 0x5c0d0d,
+    emissiveIntensity: 0.4,
+    roughness: 0.24,
+    metalness: 0.72,
   },
   {
     id: 'carbon_forged',
@@ -2014,8 +2224,32 @@ export const WEAPON_LIVERIES = [
     swatch: 'linear-gradient(135deg, #0f172a 0%, #334155 42%, #020617 100%)',
     pattern: 'carbon_forged',
     color: 0x1e293b,
+    roughness: 0.22,
+    metalness: 0.82,
+  },
+  {
+    id: 'carbon_emerald',
+    name: 'Carbonio Smeraldo',
+    category: 'carbon',
+    swatch: 'linear-gradient(135deg, #052e16 0%, #10b981 52%, #090d14 100%)',
+    pattern: 'carbon_emerald',
+    color: 0x10b981,
+    emissive: 0x064e3b,
+    emissiveIntensity: 0.42,
     roughness: 0.24,
-    metalness: 0.78,
+    metalness: 0.74,
+  },
+  {
+    id: 'carbon_gold',
+    name: 'Carbonio & Oro',
+    category: 'carbon',
+    swatch: 'linear-gradient(135deg, #111827 0%, #f59e0b 52%, #1f2937 100%)',
+    pattern: 'carbon_gold',
+    color: 0xd97706,
+    emissive: 0x451a03,
+    emissiveIntensity: 0.3,
+    roughness: 0.22,
+    metalness: 0.84,
   },
   // NEON
   {
@@ -2026,9 +2260,9 @@ export const WEAPON_LIVERIES = [
     pattern: 'neon_grid_cyan',
     color: 0x06b6d4,
     emissive: 0x00e5ff,
-    emissiveIntensity: 0.72,
-    roughness: 0.24,
-    metalness: 0.52,
+    emissiveIntensity: 0.82,
+    roughness: 0.22,
+    metalness: 0.56,
   },
   {
     id: 'neon_plasma',
@@ -2038,9 +2272,9 @@ export const WEAPON_LIVERIES = [
     pattern: 'neon_grid_pink',
     color: 0xec4899,
     emissive: 0xe11d48,
-    emissiveIntensity: 0.75,
-    roughness: 0.24,
-    metalness: 0.48,
+    emissiveIntensity: 0.85,
+    roughness: 0.22,
+    metalness: 0.52,
   },
   {
     id: 'neon_toxic',
@@ -2050,9 +2284,33 @@ export const WEAPON_LIVERIES = [
     pattern: 'neon_grid_lime',
     color: 0x22c55e,
     emissive: 0x84cc16,
-    emissiveIntensity: 0.72,
-    roughness: 0.26,
-    metalness: 0.44,
+    emissiveIntensity: 0.82,
+    roughness: 0.24,
+    metalness: 0.48,
+  },
+  {
+    id: 'neon_ultraviolet',
+    name: 'Ultravioletto',
+    category: 'neon',
+    swatch: 'linear-gradient(135deg, #7c3aed 0%, #1e1b4b 50%, #e879f9 100%)',
+    pattern: 'neon_ultraviolet',
+    color: 0xa855f7,
+    emissive: 0x9333ea,
+    emissiveIntensity: 0.88,
+    roughness: 0.2,
+    metalness: 0.55,
+  },
+  {
+    id: 'neon_inferno',
+    name: 'Neon Inferno',
+    category: 'neon',
+    swatch: 'linear-gradient(135deg, #ef4444 0%, #1c1917 50%, #fb923c 100%)',
+    pattern: 'neon_inferno',
+    color: 0xf97316,
+    emissive: 0xdc2626,
+    emissiveIntensity: 0.88,
+    roughness: 0.22,
+    metalness: 0.54,
   },
   // ANIMATE
   {
@@ -2064,9 +2322,9 @@ export const WEAPON_LIVERIES = [
     animated: 'magma',
     color: 0xff5500,
     emissive: 0xff3b00,
-    emissiveIntensity: 0.95,
-    roughness: 0.34,
-    metalness: 0.35,
+    emissiveIntensity: 1.0,
+    roughness: 0.3,
+    metalness: 0.38,
   },
   {
     id: 'anim_circuit',
@@ -2077,9 +2335,9 @@ export const WEAPON_LIVERIES = [
     animated: 'circuit',
     color: 0x38bdf8,
     emissive: 0x0ea5e9,
-    emissiveIntensity: 0.9,
-    roughness: 0.2,
-    metalness: 0.65,
+    emissiveIntensity: 0.95,
+    roughness: 0.18,
+    metalness: 0.68,
   },
   {
     id: 'anim_holo',
@@ -2090,9 +2348,9 @@ export const WEAPON_LIVERIES = [
     animated: 'holo',
     color: 0xd8b4fe,
     emissive: 0xa855f7,
-    emissiveIntensity: 0.78,
-    roughness: 0.14,
-    metalness: 0.88,
+    emissiveIntensity: 0.85,
+    roughness: 0.12,
+    metalness: 0.9,
   },
   {
     id: 'anim_storm',
@@ -2103,9 +2361,48 @@ export const WEAPON_LIVERIES = [
     animated: 'storm',
     color: 0x60a5fa,
     emissive: 0x3b82f6,
+    emissiveIntensity: 0.95,
+    roughness: 0.2,
+    metalness: 0.66,
+  },
+  {
+    id: 'anim_galaxy',
+    name: 'Nebulosa Galattica',
+    category: 'animated',
+    swatch: 'linear-gradient(135deg, #0f172a 0%, #6d28d9 42%, #ec4899 72%, #38bdf8 100%)',
+    pattern: 'anim_galaxy',
+    animated: 'galaxy',
+    color: 0x8b5cf6,
+    emissive: 0x6d28d9,
     emissiveIntensity: 0.92,
+    roughness: 0.16,
+    metalness: 0.78,
+  },
+  {
+    id: 'anim_matrix',
+    name: 'Codice Matrix',
+    category: 'animated',
+    swatch: 'linear-gradient(135deg, #020617 0%, #16a34a 52%, #4ade80 100%)',
+    pattern: 'anim_matrix',
+    animated: 'matrix',
+    color: 0x22c55e,
+    emissive: 0x16a34a,
+    emissiveIntensity: 0.96,
     roughness: 0.22,
-    metalness: 0.62,
+    metalness: 0.6,
+  },
+  {
+    id: 'anim_lava_gold',
+    name: 'Oro Fuso Calvanico',
+    category: 'animated',
+    swatch: 'linear-gradient(135deg, #18181b 0%, #f59e0b 45%, #fef08a 100%)',
+    pattern: 'anim_lava_gold',
+    animated: 'lava_gold',
+    color: 0xf59e0b,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.94,
+    roughness: 0.16,
+    metalness: 0.92,
   },
 ];
 

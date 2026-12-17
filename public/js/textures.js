@@ -625,16 +625,16 @@ export async function createAllTextures(onProgress) {
     TEX.liveries[key] = makeCanvasTex(256, 256, drawFn, { repeat, srgb: true });
   };
 
-  // TACTICAL CAMOS
+  // TACTICAL CAMOS (layered organic splinter + micro weave)
   const drawCamo = (ctx, w, h, palette) => {
     ctx.fillStyle = palette[0];
     ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 42; i++) {
+    for (let i = 0; i < 56; i++) {
       ctx.fillStyle = palette[1 + (i % (palette.length - 1))];
       const bx = (i * 67) % w;
       const by = (i * 103) % h;
-      const bw = 34 + ((i * 29) % 58);
-      const bh = 22 + ((i * 19) % 44);
+      const bw = 28 + ((i * 29) % 58);
+      const bh = 18 + ((i * 19) % 44);
       ctx.beginPath();
       ctx.moveTo(bx, by);
       ctx.lineTo(bx + bw * 0.65, by - bh * 0.25);
@@ -644,9 +644,9 @@ export async function createAllTextures(onProgress) {
       ctx.closePath();
       ctx.fill();
     }
-    ctx.strokeStyle = 'rgba(0,0,0,0.16)';
-    ctx.lineWidth = 2;
-    for (let y = 0; y < h; y += 16) {
+    ctx.strokeStyle = 'rgba(0,0,0,0.14)';
+    ctx.lineWidth = 1.5;
+    for (let y = 0; y < h; y += 12) {
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(w, y);
@@ -656,17 +656,20 @@ export async function createAllTextures(onProgress) {
   makeLivTex('camo_urban', (ctx, w, h) => drawCamo(ctx, w, h, ['#1f2937', '#475569', '#94a3b8', '#0f172a']));
   makeLivTex('camo_desert', (ctx, w, h) => drawCamo(ctx, w, h, ['#926c47', '#c29b6c', '#5c4028', '#d6b98c']));
   makeLivTex('camo_night', (ctx, w, h) => drawCamo(ctx, w, h, ['#0b1120', '#1e293b', '#0f172a', '#312e81']));
+  makeLivTex('camo_woodland', (ctx, w, h) => drawCamo(ctx, w, h, ['#1a2e05', '#365314', '#4d7c0f', '#422006', '#14532d']));
+  makeLivTex('camo_arctic', (ctx, w, h) => drawCamo(ctx, w, h, ['#e2e8f0', '#f8fafc', '#94a3b8', '#bae6fd', '#64748b']));
 
   // GOLD & METALS
   makeLivTex('gold_engraved', (ctx, w, h) => {
     const grd = ctx.createLinearGradient(0, 0, w, h);
-    grd.addColorStop(0, '#fde047');
-    grd.addColorStop(0.5, '#d97706');
-    grd.addColorStop(1, '#fef08a');
+    grd.addColorStop(0, '#fef08a');
+    grd.addColorStop(0.35, '#eab308');
+    grd.addColorStop(0.65, '#ca8a04');
+    grd.addColorStop(1, '#fef9c3');
     ctx.fillStyle = grd;
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = 'rgba(120, 53, 15, 0.55)';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(113, 63, 18, 0.55)';
+    ctx.lineWidth = 2.5;
     for (let y = 16; y < h; y += 32) {
       for (let x = 16; x < w; x += 32) {
         ctx.beginPath();
@@ -676,6 +679,10 @@ export async function createAllTextures(onProgress) {
         ctx.moveTo(x - 14, y);
         ctx.lineTo(x + 14, y);
         ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(x, y - 14);
+        ctx.lineTo(x, y + 14);
+        ctx.stroke();
       }
     }
   });
@@ -683,16 +690,16 @@ export async function createAllTextures(onProgress) {
     ctx.fillStyle = '#09090d';
     ctx.fillRect(0, 0, w, h);
     ctx.strokeStyle = '#f59e0b';
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 6;
     for (let i = -w; i < w * 2; i += 44) {
       ctx.beginPath();
       ctx.moveTo(i, 0);
       ctx.lineTo(i + w * 0.4, h);
       ctx.stroke();
     }
-    ctx.strokeStyle = '#fde047';
+    ctx.strokeStyle = '#fef08a';
     ctx.lineWidth = 2;
-    for (let i = -w + 8; i < w * 2; i += 44) {
+    for (let i = -w + 9; i < w * 2; i += 44) {
       ctx.beginPath();
       ctx.moveTo(i, 0);
       ctx.lineTo(i + w * 0.4, h);
@@ -701,15 +708,48 @@ export async function createAllTextures(onProgress) {
   });
   makeLivTex('brushed_chrome', (ctx, w, h) => {
     const grd = ctx.createLinearGradient(0, 0, 0, h);
-    grd.addColorStop(0, '#e2e8f0');
-    grd.addColorStop(0.45, '#94a3b8');
-    grd.addColorStop(0.55, '#f8fafc');
+    grd.addColorStop(0, '#f1f5f9');
+    grd.addColorStop(0.42, '#94a3b8');
+    grd.addColorStop(0.55, '#ffffff');
     grd.addColorStop(1, '#64748b');
     ctx.fillStyle = grd;
     ctx.fillRect(0, 0, w, h);
     for (let y = 0; y < h; y += 2) {
-      ctx.fillStyle = y % 4 === 0 ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.1)';
+      ctx.fillStyle = y % 4 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.12)';
       ctx.fillRect(0, y, w, 1);
+    }
+  });
+  makeLivTex('gold_damascus', (ctx, w, h) => {
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 24; i++) {
+      const y0 = (i / 24) * h;
+      ctx.strokeStyle = i % 3 === 0 ? '#e879f9' : i % 3 === 1 ? '#38bdf8' : '#4338ca';
+      ctx.lineWidth = i % 2 === 0 ? 5 : 3;
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 16) {
+        const yy = y0 + Math.sin(x * 0.05 + i * 0.7) * 14 + Math.cos(x * 0.09 - i) * 7;
+        if (x === 0) ctx.moveTo(x, yy);
+        else ctx.lineTo(x, yy);
+      }
+      ctx.stroke();
+    }
+  });
+  makeLivTex('gold_rose', (ctx, w, h) => {
+    const grd = ctx.createLinearGradient(0, 0, w, h);
+    grd.addColorStop(0, '#ffe4e6');
+    grd.addColorStop(0.4, '#fb7185');
+    grd.addColorStop(0.75, '#be123c');
+    grd.addColorStop(1, '#fecdd3');
+    ctx.fillStyle = grd;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(255, 241, 242, 0.35)';
+    ctx.lineWidth = 2;
+    for (let i = -w; i < w * 2; i += 28) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i + h * 0.5, h);
+      ctx.stroke();
     }
   });
 
@@ -728,8 +768,8 @@ export async function createAllTextures(onProgress) {
     }
     if (accent) {
       ctx.strokeStyle = accent;
-      ctx.lineWidth = 4;
-      for (let i = -w; i < w * 2; i += 64) {
+      ctx.lineWidth = 4.5;
+      for (let i = -w; i < w * 2; i += 56) {
         ctx.beginPath();
         ctx.moveTo(i, 0);
         ctx.lineTo(i + h, h);
@@ -737,14 +777,16 @@ export async function createAllTextures(onProgress) {
       }
     }
   };
-  makeLivTex('carbon_weave', (ctx, w, h) => drawCarbon(ctx, w, h, '#0b0e14', '#273043'));
-  makeLivTex('carbon_crimson', (ctx, w, h) => drawCarbon(ctx, w, h, '#0d090c', '#261820', '#ef4444'));
+  makeLivTex('carbon_weave', (ctx, w, h) => drawCarbon(ctx, w, h, '#0b0e14', '#2e384f'));
+  makeLivTex('carbon_crimson', (ctx, w, h) => drawCarbon(ctx, w, h, '#0d090c', '#2c1820', '#ef4444'));
+  makeLivTex('carbon_emerald', (ctx, w, h) => drawCarbon(ctx, w, h, '#06140d', '#163827', '#10b981'));
+  makeLivTex('carbon_gold', (ctx, w, h) => drawCarbon(ctx, w, h, '#0f0e0a', '#2f291c', '#f59e0b'));
   makeLivTex('carbon_forged', (ctx, w, h) => {
     ctx.fillStyle = '#090b10';
     ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 85; i++) {
-      const shade = 20 + ((i * 23) % 44);
-      ctx.fillStyle = `rgb(${shade},${shade + 4},${shade + 12})`;
+    for (let i = 0; i < 95; i++) {
+      const shade = 24 + ((i * 23) % 52);
+      ctx.fillStyle = `rgb(${shade},${shade + 5},${shade + 14})`;
       ctx.save();
       ctx.translate((i * 47) % w, (i * 83) % h);
       ctx.rotate((i * 0.7) % Math.PI);
@@ -775,10 +817,16 @@ export async function createAllTextures(onProgress) {
     ctx.moveTo(0, h * 0.5);
     ctx.lineTo(w, h * 0.5);
     ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(w * 0.5, 0);
+    ctx.lineTo(w * 0.5, h);
+    ctx.stroke();
   };
   makeLivTex('neon_grid_cyan', (ctx, w, h) => drawNeonGrid(ctx, w, h, '#04121f', '#06b6d4', '#67e8f9'));
   makeLivTex('neon_grid_pink', (ctx, w, h) => drawNeonGrid(ctx, w, h, '#19061a', '#ec4899', '#f472b6'));
   makeLivTex('neon_grid_lime', (ctx, w, h) => drawNeonGrid(ctx, w, h, '#061a10', '#22c55e', '#86efac'));
+  makeLivTex('neon_ultraviolet', (ctx, w, h) => drawNeonGrid(ctx, w, h, '#15082b', '#8b5cf6', '#f0abfc'));
+  makeLivTex('neon_inferno', (ctx, w, h) => drawNeonGrid(ctx, w, h, '#1c0606', '#ef4444', '#fb923c'));
 
   // ANIMATED LIVERY TEXTURES (UV-scrolled smoothly in engine.js with zero per-frame redraws!)
   makeLivTex('anim_magma', (ctx, w, h) => {
@@ -828,7 +876,7 @@ export async function createAllTextures(onProgress) {
     grd.addColorStop(1, '#38bdf8');
     ctx.fillStyle = grd;
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.34)';
     ctx.lineWidth = 3;
     for (let i = -w; i < w * 2; i += 24) {
       ctx.beginPath();
@@ -850,6 +898,54 @@ export async function createAllTextures(onProgress) {
         lx = (lx + ((y + b * 17) % 2 === 0 ? 22 : -18) + w) % w;
         ctx.lineTo(lx, y);
       }
+      ctx.stroke();
+    }
+  });
+  makeLivTex('anim_galaxy', (ctx, w, h) => {
+    const grd = ctx.createRadialGradient(w * 0.5, h * 0.5, 10, w * 0.5, h * 0.5, w * 0.72);
+    grd.addColorStop(0, '#ec4899');
+    grd.addColorStop(0.38, '#6d28d9');
+    grd.addColorStop(0.72, '#1e1b4b');
+    grd.addColorStop(1, '#020617');
+    ctx.fillStyle = grd;
+    ctx.fillRect(0, 0, w, h);
+    for (let s = 0; s < 140; s++) {
+      const sx = (s * 73) % w;
+      const sy = (s * 131) % h;
+      const sr = s % 5 === 0 ? 2.4 : 1.1;
+      ctx.fillStyle = s % 4 === 0 ? '#38bdf8' : s % 3 === 0 ? '#f472b6' : '#ffffff';
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+  makeLivTex('anim_matrix', (ctx, w, h) => {
+    ctx.fillStyle = '#020b05';
+    ctx.fillRect(0, 0, w, h);
+    ctx.font = 'bold 14px monospace';
+    for (let x = 6; x < w; x += 18) {
+      for (let y = 14; y < h; y += 18) {
+        const bright = ((x + y * 3) % 7 === 0);
+        ctx.fillStyle = bright ? '#bbf7d0' : '#22c55e';
+        ctx.fillText(String.fromCharCode(48 + ((x * 7 + y * 13) % 42)), x, y);
+      }
+    }
+  });
+  makeLivTex('anim_lava_gold', (ctx, w, h) => {
+    ctx.fillStyle = '#141210';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 12; i++) {
+      const y = (i / 12) * h;
+      const grd = ctx.createLinearGradient(0, y, w, y + 20);
+      grd.addColorStop(0, '#78350f');
+      grd.addColorStop(0.45, '#f59e0b');
+      grd.addColorStop(0.6, '#fef9c3');
+      grd.addColorStop(1, '#92400e');
+      ctx.strokeStyle = grd;
+      ctx.lineWidth = 8;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(w * 0.3, y - 22, w * 0.7, y + 22, w, y);
       ctx.stroke();
     }
   });

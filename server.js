@@ -41,6 +41,7 @@ const HOST_BROADCAST_TYPES = new Set([
   'GROUP_PROGRESS',
   'SIM_HOST_CHANGED',
   'PING_BROADCAST',
+  'VENT_DROP_EVENT',
 ]);
 
 const HOST_TARGETED_TYPES = new Set([
@@ -81,11 +82,12 @@ const CLIENT_TO_HOST_TYPES = new Set([
 const DROPPABLE_HIGH_FREQ = new Set(['FAST_TICK', 'PLAYER_MOVE']);
 
 function sanitizeCustom(c) {
-  if (!c || typeof c !== 'object') return { hat: 'default', glasses: 'none', back: 'none', color: 'default' };
+  if (!c || typeof c !== 'object') return { hat: 'default', glasses: 'none', back: 'none', aura: 'none', color: 'default' };
   return {
     hat: String(c.hat || 'default').slice(0, 20),
     glasses: String(c.glasses || 'none').slice(0, 20),
     back: String(c.back || 'none').slice(0, 20),
+    aura: String(c.aura || 'none').slice(0, 24),
     color: String(c.color || 'default').slice(0, 20),
   };
 }

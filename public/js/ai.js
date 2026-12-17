@@ -1,4 +1,5 @@
 import {
+  CEILING_VENT_SPOTS,
   ENTITIES,
   MAP_COLS,
   MAP_ROWS,
@@ -19,6 +20,23 @@ export function isTileWalkableForEntity(col, row, doors, isGiant = false) {
   if (ch === 'B' && doors && doors.B && !doors.B.unlocked) return false;
   if (ch === 'G' && doors && doors.G && !doors.G.unlocked) return false;
   if (ch === 'E' && doors && doors.E && !doors.E.unlocked) return false;
+  return true;
+}
+
+export function canEntityStandAt(x, z, doors, isGiant = false) {
+  const cg = worldToGrid(x, z);
+  if (!isTileWalkableForEntity(cg.col, cg.row, doors, isGiant)) return false;
+  const r = isGiant ? 0.62 : 0.32;
+  const offsets = [
+    [-r, -r],
+    [r, -r],
+    [-r, r],
+    [r, r],
+  ];
+  for (const [ox, oz] of offsets) {
+    const g = worldToGrid(x + ox, z + oz);
+    if (!isTileWalkableForEntity(g.col, g.row, doors, isGiant)) return false;
+  }
   return true;
 }
 
@@ -110,6 +128,47 @@ export function getRandomWalkableTile(doors, isGiant = false, preferFarFrom = nu
   return list[Math.floor(Math.random() * list.length)];
 }
 
+function getDoorFlags(doors) {
+  return {
+    red: doors && doors.R ? doors.R.unlocked : false,
+    blue: doors && doors.B ? doors.B.unlocked : false,
+    green: doors && doors.G ? doors.G.unlocked : false,
+    exit: doors && doors.E ? doors.E.unlocked : false,
+  };
+}
+
+function pickSmartPatrolTile(doors, isGiant, ag, fuses, keys, standing) {
+  const candidates = [];
+  if (fuses) {
+    for (const f of Object.values(fuses)) {
+      if (!f.fixed) candidates.push({ x: f.x, z: f.z });
+    }
+  }
+  if (keys) {
+    for (const k of Object.values(keys)) {
+      if (!k.collected) candidates.push({ x: k.x, z: k.z });
+    }
+  }
+  if (standing && standing.length > 0) {
+    for (const p of standing) {
+      if (!p.hiding && !isInsideVentCoords(p.x, p.z)) {
+        candidates.push({
+          x: p.x + (Math.random() - 0.5) * 6.5,
+          z: p.z + (Math.random() - 0.5) * 6.5,
+        });
+      }
+    }
+  }
+  if (candidates.length > 0 && Math.random() < 0.58) {
+    const pick = candidates[Math.floor(Math.random() * candidates.length)];
+    const snapped = findNearestWalkableTile(pick.x, pick.z, getDoorFlags(doors), isGiant);
+    if (snapped && (snapped.col !== ag.col || snapped.row !== ag.row)) {
+      return { col: snapped.col, row: snapped.row };
+    }
+  }
+  return getRandomWalkableTile(doors, isGiant, ag);
+}
+
 export function isPlayerLookingAt(player, entity, threshold = 0.72) {
   const dx = entity.x - player.x;
   const dz = entity.z - player.z;
@@ -156,6 +215,7 @@ export function canEntityCatchPlayer(ent, p, doors) {
   if (!p || !p.alive || p.downed) return false;
   if ((p.invulnTimer || 0) > 0) return false;
   if (ent.koTimer > 0 || ent.stunTimer > 0 || ent.trappedTimer > 0) return false;
+  if ((ent.dropAnimY || 0) > 0.7) return false;
   if (isInsideVentCoords(p.x, p.z)) return false;
   const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
   const isGiant = !!spec.isGiant;
@@ -169,16 +229,20 @@ export function canEntityCatchPlayer(ent, p, doors) {
 export function createEntityState(entityId) {
   const spec = ENTITIES[entityId] || ENTITIES.gaudieri;
   const pos = tileCenter(spec.spawnTile.col, spec.spawnTile.row);
+  const maxHp = spec.maxHp || 120;
   return {
     id: spec.id,
     name: spec.name,
+    isGiant: !!spec.isGiant,
     x: pos.x,
     z: pos.z,
     vx: 0,
     vz: 0,
     yaw: 0,
-    hp: spec.maxHp || 120,
-    maxHp: spec.maxHp || 120,
+    hp: maxHp,
+    maxHp,
+    stunDamageAccum: 0,
+    stunThreshold: Math.max(40, Math.round(maxHp * 0.44)),
     mode: 'PATROL',
     targetTile: null,
     investigatePos: null,
@@ -200,17 +264,19 @@ export function createEntityState(entityId) {
     lastProgressX: pos.x,
     lastProgressZ: pos.z,
     patrolHoldTimer: 0,
+    ambushTimer: 0,
+    ambushCooldown: 10 + Math.random() * 6,
+    ambushBoostTimer: 0,
+    ventDropCooldown: 14 + Math.random() * 10,
+    pendingVentDrop: null,
+    dropAnimY: 0,
+    alleyWaitTimer: 0,
     contactTimers: {},
   };
 }
 
 export function applySoundLure(entities, rawX, rawZ, range = 52, duration = 8.5, doors = null, excludeIds = null) {
-  const doorFlags = {
-    red: doors && doors.R ? doors.R.unlocked : false,
-    blue: doors && doors.B ? doors.B.unlocked : false,
-    green: doors && doors.G ? doors.G.unlocked : false,
-    exit: doors && doors.E ? doors.E.unlocked : false,
-  };
+  const doorFlags = getDoorFlags(doors);
   const snapped = findNearestWalkableTile(rawX, rawZ, doorFlags, false);
   const snappedGiant = findNearestWalkableTile(rawX, rawZ, doorFlags, true);
   const excluded = excludeIds ? new Set(Array.isArray(excludeIds) ? excludeIds : [excludeIds]) : null;
@@ -233,6 +299,7 @@ export function applySoundLure(entities, rawX, rawZ, range = 52, duration = 8.5,
       };
       ent.investigatePos = { x: tgt.x, z: tgt.z };
       ent.searchTimer = 1.6;
+      ent.ambushTimer = 0;
       if (ent.stunTimer <= 0 && ent.trappedTimer <= 0 && ent.frozenTimer <= 0) {
         ent.mode = 'LURED';
       }
@@ -243,17 +310,26 @@ export function applySoundLure(entities, rawX, rawZ, range = 52, duration = 8.5,
 }
 
 export function damageEntity(ent, dmg, stunSec = 0.6, knockbackX = 0, knockbackZ = 0, doors = null, opts = null) {
-  if (!ent || ent.koTimer > 0) return { hit: false, ko: false, hp: 0 };
+  if (!ent || ent.koTimer > 0) return { hit: false, ko: false, hp: 0, damageStunned: false };
   const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
-  const isGiant = !!spec.isGiant;
+  const isGiant = !!(ent.isGiant || spec.isGiant);
   const freeze = !!(opts && opts.freeze);
-  ent.hp = Math.max(0, (ent.hp ?? spec.maxHp ?? 120) - dmg);
-  ent.hitFlash = 1.0;
-  // Clear lure on direct hit so struck animatronics never spin on the impact tile!
-  ent.lureTarget = null;
+  const actualDmg = Math.max(0, Number(dmg) || 0);
 
-  // Wall-safe weight-proportional knockback: immediate jolt (45%) + smooth visible slide (55% over 0.28s)
-  const kbScale = isGiant ? 0.62 : 1.0;
+  if (actualDmg > 0) {
+    ent.hp = Math.max(0, (ent.hp ?? spec.maxHp ?? 120) - actualDmg);
+    ent.stunDamageAccum = (ent.stunDamageAccum || 0) + actualDmg;
+    ent.hitFlash = 1.0;
+  } else {
+    // Thrown object pushback (0 damage): brief physical recoil flash without touching HP or damage-stun meter
+    ent.hitFlash = Math.max(ent.hitFlash || 0, 0.32);
+  }
+  // Clear lure & ambush on direct hit so struck animatronics react cleanly
+  ent.lureTarget = null;
+  ent.ambushTimer = 0;
+
+  // Wall-safe & alley-safe weight-proportional knockback: immediate jolt (48%) + smooth visible slide (52% over 0.28s)
+  const kbScale = isGiant ? 0.66 : 1.0;
   const kbx = knockbackX * kbScale;
   const kbz = knockbackZ * kbScale;
   const kbDist = Math.hypot(kbx, kbz);
@@ -261,13 +337,16 @@ export function damageEntity(ent, dmg, stunSec = 0.6, knockbackX = 0, knockbackZ
     const immFrac = 0.48;
     const immX = kbx * immFrac;
     const immZ = kbz * immFrac;
-    const steps = Math.max(1, Math.ceil(Math.hypot(immX, immZ) / 0.25));
+    const steps = Math.max(1, Math.ceil(Math.hypot(immX, immZ) / 0.22));
     for (let i = 1; i <= steps; i++) {
       const nx = ent.x + immX / steps;
       const nz = ent.z + immZ / steps;
-      const ng = worldToGrid(nx, nz);
-      if (isTileWalkableForEntity(ng.col, ng.row, doors, isGiant)) {
+      if (canEntityStandAt(nx, nz, doors, isGiant)) {
         ent.x = nx;
+        ent.z = nz;
+      } else if (canEntityStandAt(nx, ent.z, doors, isGiant)) {
+        ent.x = nx;
+      } else if (canEntityStandAt(ent.x, nz, doors, isGiant)) {
         ent.z = nz;
       } else {
         break;
@@ -282,19 +361,23 @@ export function damageEntity(ent, dmg, stunSec = 0.6, knockbackX = 0, knockbackZ
 
   if (ent.hp <= 0) {
     ent.hp = 0;
+    ent.stunDamageAccum = 0;
     ent.koTimer = spec.koDuration || 14;
     ent.stunTimer = 0;
     ent.frozenTimer = 0;
     ent.trappedTimer = 0;
     ent.knockbackTimer = 0;
     ent.lureTarget = null;
+    ent.pendingVentDrop = null;
+    ent.dropAnimY = 0;
     ent.mode = 'KO';
     ent.vx = 0;
     ent.vz = 0;
     ent.contactTimers = {};
-    return { hit: true, ko: true, hp: 0 };
+    return { hit: true, ko: true, hp: 0, damageStunned: false };
   }
 
+  let damageStunned = false;
   if (stunSec > 0) {
     const dur = stunSec * (spec.stunMult || 1.0);
     ent.stunTimer = Math.max(ent.stunTimer || 0, dur);
@@ -302,8 +385,17 @@ export function damageEntity(ent, dmg, stunSec = 0.6, knockbackX = 0, knockbackZ
       ent.frozenTimer = Math.max(ent.frozenTimer || 0, dur);
     }
     ent.mode = 'STUNNED';
+  } else if (actualDmg > 0) {
+    const threshold = ent.stunThreshold || Math.max(40, Math.round((ent.maxHp || spec.maxHp || 120) * 0.44));
+    if (ent.stunDamageAccum >= threshold) {
+      ent.stunDamageAccum = 0;
+      const dur = 2.4 * (spec.stunMult || 1.0);
+      ent.stunTimer = Math.max(ent.stunTimer || 0, dur);
+      ent.mode = 'STUNNED';
+      damageStunned = true;
+    }
   }
-  return { hit: true, ko: false, hp: ent.hp, frozen: freeze && stunSec > 0 };
+  return { hit: true, ko: false, hp: ent.hp, frozen: freeze && stunSec > 0, damageStunned };
 }
 
 export function applyFlashbangArea(entities, fx, fz, radius = 9.5, dmg = 45, stunSec = 5.5, knockback = 5.2, doors = null) {
@@ -371,40 +463,53 @@ export function stepEntitiesAI({
   players,
   doors,
   traps = null,
+  fuses = null,
+  keys = null,
+  ceilingVents = null,
   speedMult = 1,
   dt = 0.05,
   onCatchPlayer,
   onLockerCheck,
   onLungeStart,
   onTrapTrigger,
+  onVentDrop = null,
+  onAmbushBurst = null,
 }) {
   const standing = Object.values(players).filter((p) => p.alive && !p.downed);
+  if (entities && typeof entities._globalVentCd === 'number') {
+    entities._globalVentCd = Math.max(0, entities._globalVentCd - dt);
+  }
+  const activeVents = Array.isArray(ceilingVents) ? ceilingVents : null;
 
   for (let i = 0; i < entities.length; i++) {
     const ent = entities[i];
     const spec = ENTITIES[ent.id] || ENTITIES.gaudieri;
-    const isGiant = !!spec.isGiant;
+    const isGiant = !!(ent.isGiant || spec.isGiant);
+    ent.isGiant = isGiant;
     if (!ent.contactTimers) ent.contactTimers = {};
     if (ent.hitFlash > 0) ent.hitFlash = Math.max(0, ent.hitFlash - dt * 3.2);
     if (ent.frozenTimer > 0) ent.frozenTimer = Math.max(0, ent.frozenTimer - dt);
+    if (ent.dropAnimY > 0) ent.dropAnimY = Math.max(0, ent.dropAnimY - dt * 13.5);
+    if (ent.ambushCooldown > 0) ent.ambushCooldown = Math.max(0, ent.ambushCooldown - dt);
+    if (ent.ambushBoostTimer > 0) ent.ambushBoostTimer = Math.max(0, ent.ambushBoostTimer - dt);
+    if (ent.ventDropCooldown > 0) ent.ventDropCooldown = Math.max(0, ent.ventDropCooldown - dt);
 
-    // Smooth wall-safe knockback slide (so thrown CRT monitors / chairs / shotguns visibly push animatronics back!)
+    // Smooth wall-safe & alley-safe knockback slide (so thrown chairs / monitors visibly push animatronics back without clipping!)
     if (ent.knockbackTimer > 0) {
       const kDt = Math.min(dt, ent.knockbackTimer);
       ent.knockbackTimer = Math.max(0, ent.knockbackTimer - dt);
       const decay = 0.55 + 0.45 * (ent.knockbackTimer / 0.28);
       const nx = ent.x + (ent.knockbackVx || 0) * kDt * decay;
       const nz = ent.z + (ent.knockbackVz || 0) * kDt * decay;
-      const ng = worldToGrid(nx, nz);
-      if (isTileWalkableForEntity(ng.col, ng.row, doors, isGiant)) {
+      if (canEntityStandAt(nx, nz, doors, isGiant)) {
         ent.x = nx;
         ent.z = nz;
+      } else if (canEntityStandAt(nx, ent.z, doors, isGiant)) {
+        ent.x = nx;
+      } else if (canEntityStandAt(ent.x, nz, doors, isGiant)) {
+        ent.z = nz;
       } else {
-        const ngx = worldToGrid(nx, ent.z);
-        const ngz = worldToGrid(ent.x, nz);
-        if (isTileWalkableForEntity(ngx.col, ngx.row, doors, isGiant)) ent.x = nx;
-        else if (isTileWalkableForEntity(ngz.col, ngz.row, doors, isGiant)) ent.z = nz;
-        else ent.knockbackTimer = 0;
+        ent.knockbackTimer = 0;
       }
     }
 
@@ -419,6 +524,7 @@ export function stepEntitiesAI({
       ent.contactTimers = {};
       if (ent.koTimer <= 0) {
         ent.hp = ent.maxHp || spec.maxHp || 120;
+        ent.stunDamageAccum = 0;
         ent.mode = 'PATROL';
       }
       continue;
@@ -435,7 +541,7 @@ export function stepEntitiesAI({
       continue;
     }
 
-    // 3. Stunned / Frozen (Extinguisher cryo-block, Taser, Flashbang, EMP)
+    // 3. Stunned / Frozen (Extinguisher cryo-block, Damage Stun, Taser, Flashbang, EMP)
     if (ent.stunTimer > 0) {
       ent.stunTimer = Math.max(0, ent.stunTimer - dt);
       ent.mode = ent.frozenTimer > 0 ? 'FROZEN' : 'STUNNED';
@@ -458,6 +564,7 @@ export function stepEntitiesAI({
           ent.trappedTimer = 2.8;
           ent.mode = 'TRAPPED';
           ent.lureTarget = null;
+          ent.pendingVentDrop = null;
           ent.vx = 0;
           ent.vz = 0;
           ent.hp = Math.max(10, (ent.hp ?? spec.maxHp ?? 120) - 45);
@@ -470,6 +577,80 @@ export function stepEntitiesAI({
       if (triggeredTrap) continue;
     }
 
+    // 4.5 Ceiling Vent Drop-Down Ambush (telegraph rattle -> sudden drop + scream + sprint chase!)
+    if (!isGiant && activeVents && activeVents.length > 0) {
+      if (ent.pendingVentDrop) {
+        ent.pendingVentDrop.timer -= dt;
+        ent.vx = 0;
+        ent.vz = 0;
+        ent.mode = 'VENT_AMBUSH';
+        if (ent.pendingVentDrop.timer <= 0) {
+          const { vent, targetCode } = ent.pendingVentDrop;
+          const tgt = standing.find((pl) => pl.code === targetCode) || standing[0] || null;
+          ent.x = vent.x;
+          ent.z = vent.z;
+          ent.dropAnimY = 3.45;
+          ent.mode = 'CHASE';
+          ent.targetTile = null;
+          ent.lureTarget = null;
+          ent.ambushBoostTimer = 3.2;
+          ent.ventDropCooldown = 28 + Math.random() * 14;
+          ent.investigatePos = tgt ? { x: tgt.x, z: tgt.z } : { x: vent.x, z: vent.z };
+          ent.searchTimer = 2.8;
+          if (tgt) ent.yaw = Math.atan2(tgt.x - vent.x, tgt.z - vent.z);
+          ent.pendingVentDrop = null;
+          if (onVentDrop) {
+            onVentDrop({ phase: 'drop', vent, entity: ent, targetPlayer: tgt });
+          }
+        }
+        continue;
+      } else if (
+        ent.mode === 'PATROL' &&
+        (ent.ventDropCooldown || 0) <= 0 &&
+        (entities._globalVentCd || 0) <= 0 &&
+        standing.length > 0
+      ) {
+        let farFromEveryone = true;
+        for (const p of standing) {
+          if (Math.hypot(p.x - ent.x, p.z - ent.z) < 13.5) {
+            farFromEveryone = false;
+            break;
+          }
+        }
+        if (farFromEveryone) {
+          let chosenVent = null;
+          let chosenPlayer = null;
+          for (const p of standing) {
+            if (p.hiding || isInsideVentCoords(p.x, p.z)) continue;
+            for (const v of activeVents) {
+              const dv = Math.hypot(p.x - v.x, p.z - v.z);
+              if (dv >= 2.5 && dv <= 7.8) {
+                const vg = worldToGrid(v.x, v.z);
+                if (isTileWalkableForEntity(vg.col, vg.row, doors, false)) {
+                  chosenVent = v;
+                  chosenPlayer = p;
+                  break;
+                }
+              }
+            }
+            if (chosenVent) break;
+          }
+          if (chosenVent && chosenPlayer && Math.random() < 0.08) {
+            ent.pendingVentDrop = {
+              vent: chosenVent,
+              timer: 1.15,
+              targetCode: chosenPlayer.code,
+            };
+            entities._globalVentCd = 25;
+            if (onVentDrop) {
+              onVentDrop({ phase: 'rattle', vent: chosenVent, entity: ent, targetPlayer: chosenPlayer });
+            }
+            continue;
+          }
+        }
+      }
+    }
+
     if (ent.lureTarget) {
       ent.lureTarget.timer -= dt;
       if (ent.lureTarget.timer <= 0) ent.lureTarget = null;
@@ -479,6 +660,8 @@ export function stepEntitiesAI({
     let chased = null;
     let bestD = Infinity;
     let someoneStaringAtDiva = false;
+    let nearestHiddenCornerPlayer = null;
+    let nearestHiddenCornerDist = Infinity;
 
     for (const p of standing) {
       const d = Math.hypot(p.x - ent.x, p.z - ent.z);
@@ -504,12 +687,17 @@ export function stepEntitiesAI({
 
       if (isInsideVentCoords(p.x, p.z)) continue;
 
-      const effectiveSight = spec.sightRange * (p.flashlight ? 1.38 : 0.54);
+      if (!los && d >= 5.5 && d <= 11.2 && d < nearestHiddenCornerDist) {
+        nearestHiddenCornerDist = d;
+        nearestHiddenCornerPlayer = p;
+      }
+
+      const effectiveSight = spec.sightRange * (p.flashlight ? 1.42 : 0.56);
       const canSee = d < effectiveSight && los;
-      const flashlightBeamSpotted = p.flashlight && d < 10.5 && (los || d < 7.2);
+      const flashlightBeamSpotted = p.flashlight && d < 11.2 && (los || d < 7.4);
       const hearDist = p.noise * spec.hearingMult;
       const canHear = hearDist > 1.2 && d < hearDist;
-      const nekoAmbush = ent.id === 'neko' && !p.flashlight && d < 15 && los;
+      const nekoAmbush = ent.id === 'neko' && !p.flashlight && d < 15.5 && los;
 
       if (canSee || flashlightBeamSpotted || canHear || nekoAmbush) {
         if (d < bestD) {
@@ -525,6 +713,14 @@ export function stepEntitiesAI({
 
     const luredPriority = Boolean(ent.lureTarget && (!chased || bestD > 2.8));
 
+    // If waiting in corner AMBUSH and player appears in sight -> BURST SPRINT!
+    if (chased && (ent.ambushTimer || 0) > 0) {
+      ent.ambushTimer = 0;
+      ent.ambushBoostTimer = 2.4;
+      ent.ambushCooldown = 18;
+      if (onAmbushBurst) onAmbushBurst(ent, chased);
+    }
+
     ent.gazeSlowed = ent.id === 'diva' && someoneStaringAtDiva;
     ent.eyesOpen = ent.id === 'diva' && (Boolean(chased && !luredPriority) || someoneStaringAtDiva);
 
@@ -532,8 +728,18 @@ export function stepEntitiesAI({
     let targetPos = null;
     let speed = spec.patrolSpeed * speedMult;
 
+    // Make sure Giant (or any entity) is never sitting on an invalid tile after map/door updates
+    if (!isTileWalkableForEntity(ag.col, ag.row, doors, isGiant)) {
+      const safeTile = findNearestWalkableTile(ent.x, ent.z, getDoorFlags(doors), isGiant);
+      if (safeTile) {
+        ent.x += (safeTile.x - ent.x) * Math.min(1, dt * 8);
+        ent.z += (safeTile.z - ent.z) * Math.min(1, dt * 8);
+      }
+    }
+
     if (luredPriority) {
       ent.mode = 'LURED';
+      ent.alleyWaitTimer = 0;
       speed = (spec.chaseSpeed * 0.94) * speedMult;
       const lg = worldToGrid(ent.lureTarget.x, ent.lureTarget.z);
       if (ag.col === lg.col && ag.row === lg.row) {
@@ -541,7 +747,6 @@ export function stepEntitiesAI({
         if (distToLure > 0.55) {
           targetPos = { x: ent.lureTarget.x, z: ent.lureTarget.z };
         } else {
-          // Natural brief look-around (NEVER spin endlessly in circles!)
           if (!ent.lureTarget.arrivedTimer) {
             ent.lookBaseYaw = ent.yaw || 0;
             ent.lookPhase = 0;
@@ -552,7 +757,7 @@ export function stepEntitiesAI({
           if (ent.lureTarget.arrivedTimer >= 1.25) {
             ent.lureTarget = null;
             ent.investigatePos = null;
-            ent.targetTile = getRandomWalkableTile(doors, isGiant, ag);
+            ent.targetTile = pickSmartPatrolTile(doors, isGiant, ag, fuses, keys, standing);
           }
         }
       } else {
@@ -563,8 +768,9 @@ export function stepEntitiesAI({
     } else if (chased) {
       ent.mode = 'CHASE';
       ent.investigatePos = { x: chased.x, z: chased.z };
-      ent.searchTimer = 1.6;
+      ent.searchTimer = 1.8;
       speed = spec.chaseSpeed * speedMult;
+      if ((ent.ambushBoostTimer || 0) > 0) speed *= 1.22;
 
       if (ent.id === 'neko' && !isPlayerLookingAt(chased, ent, 0.4)) {
         speed *= 1.14;
@@ -574,29 +780,58 @@ export function stepEntitiesAI({
       }
 
       const pg = worldToGrid(chased.x, chased.z);
-      // If Giant Zio Benni sees a player hiding inside a narrow alley, path to nearest giant-walkable tile!
+      // Giant Zio Benni vs Narrow Alley: path to edge briefly, roar, then FLANK instead of freezing forever!
       if (isGiant && !isTileWalkableForEntity(pg.col, pg.row, doors, true)) {
-        const near = findNearestWalkableTile(chased.x, chased.z, {
-          red: doors && doors.R ? doors.R.unlocked : false,
-          blue: doors && doors.B ? doors.B.unlocked : false,
-          green: doors && doors.G ? doors.G.unlocked : false,
-          exit: doors && doors.E ? doors.E.unlocked : false,
-        }, true);
+        const near = findNearestWalkableTile(chased.x, chased.z, getDoorFlags(doors), true);
         if (ag.col === near.col && ag.row === near.row) {
-          // Giant stares angrily at the narrow alley entrance unable to squeeze in!
+          ent.alleyWaitTimer = (ent.alleyWaitTimer || 0) + dt;
           ent.yaw = Math.atan2(chased.x - ent.x, chased.z - ent.z);
+          if (ent.alleyWaitTimer >= 1.55) {
+            // Break stalemate and flank around to another sector!
+            ent.alleyWaitTimer = 0;
+            ent.investigatePos = null;
+            ent.mode = 'PATROL';
+            ent.targetTile = getRandomWalkableTile(doors, true, ag);
+            const nextFlank = findNextStepAStar(ag.col, ag.row, ent.targetTile.col, ent.targetTile.row, doors, true);
+            if (nextFlank) targetPos = tileCenter(nextFlank.col, nextFlank.row);
+          }
         } else {
+          ent.alleyWaitTimer = 0;
           const next = findNextStepAStar(ag.col, ag.row, near.col, near.row, doors, true);
           if (next) targetPos = tileCenter(next.col, next.row);
+          else {
+            ent.targetTile = getRandomWalkableTile(doors, true, ag);
+          }
         }
-      } else if (ag.col === pg.col && ag.row === pg.row) {
-        targetPos = { x: chased.x, z: chased.z };
       } else {
-        const next = findNextStepAStar(ag.col, ag.row, pg.col, pg.row, doors, isGiant);
-        if (next) targetPos = tileCenter(next.col, next.row);
+        ent.alleyWaitTimer = 0;
+        if (ag.col === pg.col && ag.row === pg.row) {
+          targetPos = { x: chased.x, z: chased.z };
+        } else {
+          const next = findNextStepAStar(ag.col, ag.row, pg.col, pg.row, doors, isGiant);
+          if (next) targetPos = tileCenter(next.col, next.row);
+          else {
+            // Fallback: step toward nearest valid tile if direct A* blocked
+            const nearSafe = findNearestWalkableTile(chased.x, chased.z, getDoorFlags(doors), isGiant);
+            const nextSafe = findNextStepAStar(ag.col, ag.row, nearSafe.col, nearSafe.row, doors, isGiant);
+            if (nextSafe) targetPos = tileCenter(nextSafe.col, nextSafe.row);
+          }
+        }
+      }
+    } else if (!isGiant && (ent.ambushTimer || 0) > 0) {
+      // Corner Ambush crouch-wait: listen quietly for approaching footsteps, ready to pounce!
+      ent.mode = 'AMBUSH';
+      ent.ambushTimer = Math.max(0, ent.ambushTimer - dt);
+      if (nearestHiddenCornerPlayer) {
+        ent.yaw = Math.atan2(nearestHiddenCornerPlayer.x - ent.x, nearestHiddenCornerPlayer.z - ent.z);
+      }
+      if (ent.ambushTimer <= 0) {
+        ent.mode = 'PATROL';
+        ent.targetTile = pickSmartPatrolTile(doors, isGiant, ag, fuses, keys, standing);
       }
     } else if (ent.investigatePos) {
       ent.mode = ent.searchTimer > 0 ? 'SEARCH' : 'INVESTIGATE';
+      ent.alleyWaitTimer = 0;
       speed = ((spec.patrolSpeed + spec.chaseSpeed) * 0.62) * speedMult;
       const ig = worldToGrid(ent.investigatePos.x, ent.investigatePos.z);
       if (isGiant && !isTileWalkableForEntity(ig.col, ig.row, doors, true)) {
@@ -612,7 +847,7 @@ export function stepEntitiesAI({
           ent.yaw = (ent.lookBaseYaw || 0) + Math.sin(ent.lookPhase) * 0.52;
           if (ent.searchTimer <= 0.25) {
             ent.investigatePos = null;
-            ent.targetTile = getRandomWalkableTile(doors, isGiant, ag);
+            ent.targetTile = pickSmartPatrolTile(doors, isGiant, ag, fuses, keys, standing);
           }
         } else {
           ent.investigatePos = null;
@@ -624,13 +859,24 @@ export function stepEntitiesAI({
       }
     } else {
       ent.mode = 'PATROL';
+      ent.alleyWaitTimer = 0;
+      // Opportunity to set up a corner ambush when a player approaches around a wall!
+      if (!isGiant && nearestHiddenCornerPlayer && (ent.ambushCooldown || 0) <= 0 && Math.random() < 0.045) {
+        ent.ambushTimer = 2.1;
+        ent.ambushCooldown = 16;
+        ent.mode = 'AMBUSH';
+        ent.vx = 0;
+        ent.vz = 0;
+        ent.yaw = Math.atan2(nearestHiddenCornerPlayer.x - ent.x, nearestHiddenCornerPlayer.z - ent.z);
+        continue;
+      }
       speed = (spec.patrolSpeed * 1.12) * speedMult;
       if (!ent.targetTile || (ag.col === ent.targetTile.col && ag.row === ent.targetTile.row)) {
-        ent.targetTile = getRandomWalkableTile(doors, isGiant, ag);
+        ent.targetTile = pickSmartPatrolTile(doors, isGiant, ag, fuses, keys, standing);
       }
       const next = findNextStepAStar(ag.col, ag.row, ent.targetTile.col, ent.targetTile.row, doors, isGiant);
       if (next) targetPos = tileCenter(next.col, next.row);
-      else ent.targetTile = getRandomWalkableTile(doors, isGiant, ag);
+      else ent.targetTile = pickSmartPatrolTile(doors, isGiant, ag, fuses, keys, standing);
     }
 
     if (targetPos) {
@@ -665,8 +911,11 @@ export function stepEntitiesAI({
         const nz = ent.z + vz * step;
         const ng = worldToGrid(nx, nz);
 
-        // Smooth wall-corner sliding so animatronics never snag on doorways or corners
-        if (isTileWalkableForEntity(ng.col, ng.row, doors, isGiant)) {
+        // Smooth wall-corner sliding (with extra safety radius for Giant Zio Benni)
+        const canStep = isGiant
+          ? canEntityStandAt(nx, nz, doors, true) || isTileWalkableForEntity(ng.col, ng.row, doors, true)
+          : isTileWalkableForEntity(ng.col, ng.row, doors, false);
+        if (canStep) {
           ent.x = nx;
           ent.z = nz;
         } else {
@@ -677,10 +926,9 @@ export function stepEntitiesAI({
           } else if (isTileWalkableForEntity(ngz.col, ngz.row, doors, isGiant)) {
             ent.z = nz;
           } else {
-            // Gently pull toward current walkable tile center to unstick
             const tc = tileCenter(ag.col, ag.row);
-            ent.x += (tc.x - ent.x) * Math.min(1, dt * 4.5);
-            ent.z += (tc.z - ent.z) * Math.min(1, dt * 4.5);
+            ent.x += (tc.x - ent.x) * Math.min(1, dt * 5.2);
+            ent.z += (tc.z - ent.z) * Math.min(1, dt * 5.2);
           }
         }
 
@@ -689,14 +937,14 @@ export function stepEntitiesAI({
         ent.vz = (ent.z - prevZ) / Math.max(0.001, dt);
         ent.yaw = Math.atan2(vx, vz);
 
-        // Anti-stuck watchdog: if barely moving for >0.85s while trying to walk, re-center & re-plan
+        // Anti-stuck watchdog: if barely moving for >0.75s while trying to walk, re-center & re-plan
         const progDist = Math.hypot(ent.x - (ent.lastProgressX ?? ent.x), ent.z - (ent.lastProgressZ ?? ent.z));
         if (moved < step * 0.18 || progDist < 0.08) {
           ent.stuckTimer = (ent.stuckTimer || 0) + dt;
-          if (ent.stuckTimer > 0.85) {
-            const tc = tileCenter(ag.col, ag.row);
-            ent.x += (tc.x - ent.x) * 0.6;
-            ent.z += (tc.z - ent.z) * 0.6;
+          if (ent.stuckTimer > 0.75) {
+            const safe = findNearestWalkableTile(ent.x, ent.z, getDoorFlags(doors), isGiant);
+            ent.x += (safe.x - ent.x) * 0.72;
+            ent.z += (safe.z - ent.z) * 0.72;
             ent.targetTile = getRandomWalkableTile(doors, isGiant, ag);
             if (!chased) ent.investigatePos = null;
             ent.stuckTimer = 0;
@@ -715,6 +963,18 @@ export function stepEntitiesAI({
     } else {
       ent.vx = 0;
       ent.vz = 0;
+      // Extra watchdog when no targetPos was computed during PATROL/CHASE (fixes Giant standing idle after weird knockbacks)
+      if (ent.mode === 'PATROL' || (ent.mode === 'CHASE' && ent.alleyWaitTimer === 0)) {
+        ent.stuckTimer = (ent.stuckTimer || 0) + dt;
+        if (ent.stuckTimer > 0.85) {
+          const safe = findNearestWalkableTile(ent.x, ent.z, getDoorFlags(doors), isGiant);
+          ent.x += (safe.x - ent.x) * 0.65;
+          ent.z += (safe.z - ent.z) * 0.65;
+          ent.targetTile = getRandomWalkableTile(doors, isGiant, ag);
+          ent.investigatePos = null;
+          ent.stuckTimer = 0;
+        }
+      }
     }
 
     for (const p of standing) {
@@ -734,3 +994,6 @@ export function stepEntitiesAI({
     }
   }
 }
+
+export { CEILING_VENT_SPOTS };
+
