@@ -6471,110 +6471,119 @@ function initInputsAndUI() {
             '#4ade80'
           );
         } else {
-          // Static hosting (GitHub Pages) PBKDF2-SHA256 vault + Firebase Email/Password fallback!
-          const emailVal = isEmail ? normEmailClient(ident) : '';
-          if (isEmail && !emailVal) {
+          // Static hosting (GitHub Pages): MANDATORY Firebase Auth + Firestore registration!
+          // Never create local-only ACC_ ghost accounts that don't exist in Firebase.
+          if (!isEmail) {
+            setAuthFeedback(
+              'Per registrarti o accedere online inserisci la tua Email (es. nome@gmail.com) oppure usa "Continua con Google".',
+              ''
+            );
+            return;
+          }
+          const emailVal = normEmailClient(ident);
+          if (!emailVal) {
             setAuthFeedback('Inserisci un indirizzo email valido (es. nome@gmail.com).', '');
             return;
           }
 
           if (authFormMode === 'register') {
-            const existing = findStaticAccountByIdentifier(ident);
-            if (existing) {
-              setAuthFeedback(
-                `Esiste già un account con "${ident}". Vai su Accedi oppure usa Continua con Google!`,
-                ''
-              );
+            const fbReg = await ensureFirebaseEmailPasswordAccount(emailVal, password);
+            if (!fbReg.ok || !fbReg.user?.uid) {
+              const code = String(fbReg.code || '');
+              if (code === 'auth/email-already-in-use') {
+                setAuthFeedback(
+                  `Esiste già un account Firebase con "${emailVal}". Vai su Accedi oppure usa "Continua con Google"!`,
+                  ''
+                );
+              } else if (code === 'auth/weak-password') {
+                setAuthFeedback('Password troppo debole: usa almeno 6 caratteri.', '');
+              } else if (code === 'auth/invalid-email') {
+                setAuthFeedback('Indirizzo email non valido.', '');
+              } else {
+                setAuthFeedback(
+                  `Impossibile registrare l'account su Firebase (${fbReg.reason || code || 'errore di rete'}). Riprova o usa Google.`,
+                  ''
+                );
+              }
               return;
             }
-            if (isEmail) {
-              ensureFirebaseEmailPasswordAccount(emailVal, password).catch(() => {});
-            }
-            const accId = `ACC_${createClientToken().replace(/[^a-zA-Z0-9]/g, '').slice(0, 16).toUpperCase()}`;
+            const fbUser = fbReg.user;
             const passHash = await staticVaultHashPassword(password);
-            const nick = (displayName || (emailVal ? emailVal.split('@')[0] : ident)).trim().slice(0, 16) || 'Operatore';
+            const nick = (displayName || emailVal.split('@')[0] || 'Operatore').trim().slice(0, 16) || 'Operatore';
             const rec = upsertStaticVaultAccount({
-              accountId: accId,
+              accountId: fbUser.uid,
               email: emailVal,
-              username: isEmail ? '' : ident.toLowerCase(),
+              username: '',
               name: nick,
-              googleUid: '',
+              googleUid: fbUser.uid,
               passHash,
               createdAt: Date.now(),
             });
-            setStaticActiveAccountId(rec.accountId);
+            setStaticActiveAccountId(fbUser.uid);
             if ($('auth-password')) $('auth-password').value = '';
             await applyUnifiedServerAccount(
               {
-                accountId: rec.accountId,
-                email: rec.email,
-                username: rec.username,
-                name: rec.name,
+                accountId: fbUser.uid,
+                email: emailVal,
+                username: '',
+                name: nick,
                 hasPassword: true,
                 hasGoogle: false,
-                googleUid: '',
+                googleUid: fbUser.uid,
               },
               '',
-              null,
+              fbUser,
               false
             );
-            showToast(`✓ Account creato! Benvenuto ${profile.name}!`, '#4ade80');
+            showToast(`✓ Account registrato su Firebase Cloud! Benvenuto ${profile.name}!`, '#4ade80');
           } else {
-            let existing = findStaticAccountByIdentifier(ident);
-            let okPass = existing?.passHash ? await staticVaultVerifyPassword(password, existing.passHash) : false;
-            let fbUserFromEmail = null;
-
-            // If local vault has no match or old password (e.g. after Firebase password reset email), verify directly via Firebase Auth!
-            if (!okPass && isEmail) {
-              const fbSign = await signInFirebaseEmailPassword(emailVal, password);
-              if (fbSign.ok && fbSign.user) {
-                fbUserFromEmail = fbSign.user;
-                const newHash = await staticVaultHashPassword(password);
-                existing = upsertStaticVaultAccount({
-                  accountId: existing?.accountId || fbSign.user.uid,
-                  email: emailVal,
-                  username: existing?.username || '',
-                  name: existing?.name || fbSign.user.displayName?.split(' ')[0] || emailVal.split('@')[0] || 'Operatore',
-                  googleUid: existing?.googleUid || fbSign.user.uid,
-                  passHash: newHash,
-                  createdAt: existing?.createdAt || Date.now(),
-                });
-                okPass = true;
+            // Mandatory Firebase Auth sign-in (if not registered in Firebase, user MUST register!)
+            const fbSign = await signInFirebaseEmailPassword(emailVal, password);
+            if (!fbSign.ok || !fbSign.user?.uid) {
+              const code = String(fbSign.code || '');
+              if (code === 'auth/user-not-found' || code === 'auth/invalid-credential') {
+                setAuthFeedback(
+                  'Account non registrato su Firebase o password errata. Se avevi un vecchio account locale, clicca "Iscriviti" per registrarti su Firebase Cloud (oppure usa Google)!',
+                  ''
+                );
+              } else if (code === 'auth/wrong-password') {
+                setAuthFeedback('Password errata. Riprova oppure clicca "Password dimenticata?" per reimpostarla.', '');
+              } else if (code === 'auth/too-many-requests') {
+                setAuthFeedback('Troppi tentativi. Attendi qualche minuto prima di riprovare.', '');
+              } else {
+                setAuthFeedback(
+                  `Accesso Firebase non riuscito (${fbSign.reason || code || 'errore'}). Clicca "Iscriviti" o usa Google.`,
+                  ''
+                );
               }
-            }
-
-            if (!existing) {
-              setAuthFeedback(
-                'Nessun account trovato con queste credenziali su questo browser. Clicca "Iscriviti" per registrarlo qui, oppure entra con "Continua con Google"!',
-                ''
-              );
               return;
             }
-            if (!existing.passHash) {
-              setAuthFeedback(
-                'Questo account non ha ancora una password: entra con "Continua con Google" per impostarla subito!',
-                ''
-              );
-              return;
-            }
-            if (!okPass) {
-              setAuthFeedback('Password errata. Riprova oppure clicca "Password dimenticata?" per reimpostarla via email.', '');
-              return;
-            }
-            setStaticActiveAccountId(existing.accountId);
+            const fbUser = fbSign.user;
+            const prevLocal = findStaticAccountByIdentifier(emailVal);
+            const newHash = await staticVaultHashPassword(password);
+            const existing = upsertStaticVaultAccount({
+              accountId: fbUser.uid,
+              email: emailVal,
+              username: prevLocal?.username || '',
+              name: prevLocal?.name || fbUser.displayName?.split(' ')[0] || emailVal.split('@')[0] || 'Operatore',
+              googleUid: fbUser.uid,
+              passHash: newHash,
+              createdAt: prevLocal?.createdAt || Date.now(),
+            });
+            setStaticActiveAccountId(fbUser.uid);
             if ($('auth-password')) $('auth-password').value = '';
             await applyUnifiedServerAccount(
               {
-                accountId: existing.accountId,
-                email: existing.email || '',
+                accountId: fbUser.uid,
+                email: emailVal,
                 username: existing.username || '',
                 name: existing.name || 'Operatore',
                 hasPassword: true,
-                hasGoogle: Boolean(existing.googleUid),
-                googleUid: existing.googleUid || '',
+                hasGoogle: Boolean(fbUser.providerData?.some((p) => p?.providerId === 'google.com')),
+                googleUid: fbUser.uid,
               },
               '',
-              fbUserFromEmail,
+              fbUser,
               false
             );
             showToast(`✓ Bentornato ${profile.name}!`, '#4ade80');
@@ -7800,21 +7809,27 @@ async function restorePersistentServerSession() {
       return true;
     }
 
-    // Static hosting (GitHub Pages): auto-restore active PBKDF2 vault account so session NEVER expires!
+    // Static hosting (GitHub Pages): ONLY restore accounts backed by a real Firebase UID (never legacy local-only ACC_ ghosts!)
     const staticId = getStaticActiveAccountId();
     if (staticId) {
       const vault = readStaticVault();
       const rec = vault[staticId];
-      if (rec?.accountId) {
+      const isLegacyLocalGhost = !rec?.googleUid || String(rec.accountId || '').startsWith('ACC_');
+      if (isLegacyLocalGhost) {
+        // Force legacy unregistered local account to re-register properly on Firebase!
+        setStaticActiveAccountId('');
+        return false;
+      }
+      if (rec?.accountId && authSession.firebaseUser?.uid === rec.googleUid) {
         await applyUnifiedServerAccount(
           {
-            accountId: rec.accountId,
-            email: rec.email || '',
+            accountId: rec.googleUid,
+            email: rec.email || authSession.firebaseUser?.email || '',
             username: rec.username || '',
             name: rec.name || 'Operatore',
             hasPassword: Boolean(rec.passHash),
-            hasGoogle: Boolean(rec.googleUid),
-            googleUid: rec.googleUid || '',
+            hasGoogle: Boolean(authSession.firebaseUser?.providerData?.some((p) => p?.providerId === 'google.com')),
+            googleUid: rec.googleUid,
           },
           '',
           authSession.firebaseUser,
