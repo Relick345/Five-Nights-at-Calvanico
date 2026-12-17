@@ -399,10 +399,12 @@ export class CalvanicoNetwork {
       let freshFbToken = this.firebaseIdToken || '';
       if (this.getFirebaseIdToken) {
         try {
-          const tok = await this.getFirebaseIdToken(false);
+          const shouldForce = !this.lastFbTokenAt || Date.now() - this.lastFbTokenAt > 40 * 60 * 1000;
+          const tok = await this.getFirebaseIdToken(shouldForce);
           if (tok) {
             freshFbToken = tok;
             this.firebaseIdToken = tok;
+            this.lastFbTokenAt = Date.now();
           }
         } catch {}
       }

@@ -9,9 +9,11 @@
 
 import { initializeApp, getApps, getApp } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-app.js';
 import {
+  browserLocalPersistence,
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
   signOut,
 } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
@@ -174,6 +176,9 @@ export async function initFirebaseCloud(onAuthChange) {
 
       app = getApps().length ? getApp() : initializeApp(cfg);
       auth = getAuth(app);
+      try {
+        await setPersistence(auth, browserLocalPersistence);
+      } catch {}
       // CRITICAL: Always pass cfg.firestoreDatabaseId (never rely on '(default)')
       db = getFirestore(app, cfg.firestoreDatabaseId);
       googleProvider = new GoogleAuthProvider();

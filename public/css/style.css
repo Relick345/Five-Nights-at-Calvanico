@@ -179,9 +179,10 @@ canvas#game-canvas {
   line-height: 1.4;
 }
 
-/* Login & Rename Modals */
+/* Login, Rename & Password Modals */
 #login-screen,
-#nick-modal {
+#nick-modal,
+#password-modal {
   position: fixed;
   inset: 0;
   background: radial-gradient(circle at center, rgba(27, 11, 18, 0.96) 0%, rgba(5, 5, 9, 0.97) 80%);
@@ -192,6 +193,9 @@ canvas#game-canvas {
   z-index: 55;
   text-align: center;
   padding: 20px;
+}
+#password-modal {
+  z-index: 90;
 }
 
 .card {
@@ -3259,6 +3263,184 @@ button:active {
   text-overflow: ellipsis;
 }
 
+.splash-session-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 7px 14px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.84);
+  border: 1px solid rgba(74, 222, 128, 0.42);
+  color: #e2e8f0;
+  font-size: 0.82rem;
+  backdrop-filter: blur(8px);
+}
+
+.ssb-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 8px #4ade80;
+  flex-shrink: 0;
+}
+
+.ssb-sep {
+  color: #64748b;
+}
+
+.ssb-switch-btn {
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
+  color: #93c5fd;
+  font-family: var(--font-body);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.ssb-switch-btn:hover {
+  color: #fde047;
+}
+
+.auth-micro-tip {
+  margin-top: 8px;
+  font-size: 0.72rem;
+  color: #94a3b8;
+  line-height: 1.38;
+}
+
+.pass-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.pass-input-wrap input {
+  width: 100%;
+  padding-right: 40px;
+}
+.pass-eye-btn {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  padding: 4px 6px;
+  font-size: 0.9rem;
+  color: #94a3b8;
+  cursor: pointer;
+  line-height: 1;
+}
+.pass-eye-btn:hover {
+  color: #fde047;
+}
+.pass-eye-btn:active {
+  transform: translateY(-50%) scale(0.95);
+}
+
+.pass-strength-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.pass-strength-track {
+  flex: 1;
+  height: 4px;
+  background: rgba(148, 163, 184, 0.2);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.pass-strength-track i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  border-radius: 3px;
+  transition: width 0.2s ease, background-color 0.2s ease;
+}
+.pass-strength-row span {
+  font-size: 0.68rem;
+  font-weight: 700;
+  min-width: 52px;
+  text-align: right;
+}
+
+.auth-session-note {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.72rem;
+  color: #94a3b8;
+  line-height: 1.35;
+}
+
+.gsetup-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: rgba(22, 163, 74, 0.14);
+  border: 1px solid rgba(74, 222, 128, 0.38);
+}
+.gsetup-check {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #22c55e;
+  color: #052e16;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.gsetup-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #86efac;
+}
+.gsetup-email {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.acc-pill {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #cbd5e1;
+}
+.acc-pill.ok {
+  background: rgba(22, 163, 74, 0.18);
+  border-color: rgba(74, 222, 128, 0.42);
+  color: #86efac;
+}
+.acc-pill.warn {
+  background: rgba(217, 119, 6, 0.18);
+  border-color: rgba(251, 191, 36, 0.4);
+  color: #fde68a;
+}
+
 /* =========================================================
    FORTNITE-STYLE RADIAL EMOTE WHEEL ([E] IN LOBBY)
    ========================================================= */
@@ -5132,18 +5314,21 @@ button:active {
 }
 
 /* =========================================================
-   GARAGE LIVE TOTAL PERFORMANCE PANEL
+   GARAGE LIVE TOTAL PERFORMANCE TELEMETRY DOCK
    ========================================================= */
 .vc-stats-panel {
-  position: fixed;
-  left: 28px;
-  bottom: 28px;
-  width: 274px;
-  z-index: 26;
-  background: rgba(14, 11, 13, 0.86);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  position: absolute;
+  left: 52px;
+  top: 106px;
+  width: min(780px, calc(100% - 480px));
+  z-index: 18;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: rgba(14, 11, 13, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   border-left: 3px solid #c42a2a;
-  padding: 12px 14px 11px;
+  padding: 7px 14px 8px;
   color: #f0ece9;
   font-family: 'Inter', system-ui, sans-serif;
   pointer-events: none;
@@ -5152,51 +5337,61 @@ button:active {
 
 .vc-sp-head {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin-bottom: 9px;
-  padding-bottom: 7px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .vc-sp-kicker {
-  font-size: 0.62rem;
+  font-size: 0.58rem;
   font-weight: 700;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.16em;
   color: #e05252;
+  white-space: nowrap;
 }
 
 .vc-sp-setup {
-  font-size: 0.72rem;
+  font-size: 0.67rem;
   color: #b8adad;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.vc-sp-row {
-  margin-bottom: 7px;
+.vc-sp-grid {
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
 }
 
-.vc-sp-row:last-child {
-  margin-bottom: 0;
+.vc-sp-row {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
 .vc-sp-lbl {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  font-size: 0.7rem;
-  color: #d6cece;
-  margin-bottom: 3px;
+  gap: 4px;
+  font-size: 0.62rem;
+  color: #cfc6c6;
+  white-space: nowrap;
 }
 
 .vc-sp-num {
-  display: flex;
+  display: inline-flex;
   align-items: baseline;
-  gap: 5px;
+  gap: 3px;
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.66rem;
+  flex-shrink: 0;
 }
 
 .vc-sp-num strong {
@@ -5207,7 +5402,7 @@ button:active {
 .vc-sp-delta {
   font-style: normal;
   font-weight: 700;
-  font-size: 0.68rem;
+  font-size: 0.61rem;
 }
 
 .vc-sp-delta.pos {
@@ -5219,7 +5414,7 @@ button:active {
 }
 
 .vc-sp-bar {
-  height: 5px;
+  height: 4px;
   background: rgba(255, 255, 255, 0.12);
   overflow: hidden;
 }
@@ -5231,16 +5426,38 @@ button:active {
   transition: width 0.22s ease;
 }
 
-@media (max-width: 1024px) {
+@media (max-width: 1100px) {
   .vc-stats-panel {
-    left: 14px;
-    bottom: 14px;
-    width: 230px;
-    padding: 9px 11px;
+    left: 24px;
+    right: 24px;
+    width: auto;
+    padding: 6px 12px 7px;
+  }
+
+  .vc-sp-grid {
+    gap: 10px;
   }
 }
 
-@media (max-width: 680px) {
+@media (max-width: 720px) {
+  .vc-sp-head {
+    display: none;
+  }
+
+  .vc-sp-grid {
+    gap: 7px;
+  }
+
+  .vc-sp-lbl {
+    font-size: 0.58rem;
+  }
+
+  .vc-sp-num {
+    font-size: 0.6rem;
+  }
+}
+
+@media (max-width: 600px) {
   .vc-stats-panel {
     display: none;
   }

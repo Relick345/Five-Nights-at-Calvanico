@@ -166,8 +166,12 @@ const authSession = {
   username: '',
   email: '',
   nickSlug: '',
-  sessionToken: '', // kept strictly in JS memory!
+  hasPassword: false,
+  hasGoogle: false,
+  googleUid: '',
+  sessionToken: '', // kept strictly in JS memory (persistent HttpOnly cookie restores on reload!)
   firebaseUser: null,
+  pendingGoogleSetup: null, // { user, firebaseIdToken, email, suggestedName, isNewAccount }
   isAdmin: false, // STRICTLY set from server-verified Firebase ID token only!
 };
 
@@ -277,19 +281,21 @@ function scheduleServerFolderProfileSave() {
 }
 
 function scheduleLocalAccountProfileSave() {
-  if (authSession.mode !== 'local' || !authSession.sessionToken) return;
+  if (!authSession.sessionToken) return;
   const payload = buildFullAccountProfilePayload();
   const fp = JSON.stringify(payload);
   if (fp === lastLocalProfileFingerprint) return;
   if (localProfileSaveTimer) clearTimeout(localProfileSaveTimer);
   localProfileSaveTimer = setTimeout(async () => {
     localProfileSaveTimer = null;
-    if (authSession.mode !== 'local' || !authSession.sessionToken) return;
+    if (!authSession.sessionToken) return;
     try {
       const res = await fetch('/api/auth/profile', {
         method: 'POST',
+        credentials: 'same-origin',
         headers: {
           'Content-Type': 'application/json',
+          'X-Requested-With': 'FNC-Auth',
           Authorization: `Bearer ${authSession.sessionToken}`,
         },
         body: JSON.stringify(payload),
@@ -318,9 +324,10 @@ function saveProfile() {
     };
     localStorage.setItem(getProfileStorageKey(authSession.accountId), JSON.stringify(safeCache));
   } catch {}
-  if (authSession.mode === 'google' && authSession.accountId) {
-    scheduleCloudProfileSave(authSession.accountId, profile);
-  } else if (authSession.mode === 'local' && authSession.sessionToken) {
+  if (authSession.firebaseUser?.uid) {
+    scheduleCloudProfileSave(authSession.firebaseUser.uid, profile);
+  }
+  if (authSession.sessionToken) {
     scheduleLocalAccountProfileSave();
   }
   // Persist full profile (presets, liveries, nights, carConfig, skin, custom) in isolated per-account server folder
@@ -366,20 +373,57 @@ function hydrateProfileFromAccount(accountId, remote) {
 
 function updateAccountMetaUI() {
   const metaEl = $('my-account-meta');
-  if (!metaEl) return;
-  if (authSession.mode === 'google') {
-    metaEl.textContent = authSession.email
-      ? `Google Cloud · ${authSession.email}`
-      : 'Account Google · Cloud Sync';
-    metaEl.style.color = '#38bdf8';
-  } else if (authSession.mode === 'local') {
-    metaEl.textContent = authSession.username
-      ? `@${authSession.username} · Account Sicuro`
-      : 'Account Sicuro';
-    metaEl.style.color = '#4ade80';
-  } else {
-    metaEl.textContent = 'Account Sicuro';
-    metaEl.style.color = '#94a3b8';
+  if (metaEl) {
+    if (authSession.email) {
+      const modeTag = authSession.hasGoogle && authSession.hasPassword
+        ? 'Google + Password'
+        : authSession.hasGoogle
+        ? 'Google Cloud'
+        : 'Email & Password';
+      metaEl.textContent = `${modeTag} · ${authSession.email}`;
+      metaEl.style.color = authSession.hasGoogle ? '#38bdf8' : '#4ade80';
+    } else if (authSession.username) {
+      metaEl.textContent = `@${authSession.username} · Account Unificato`;
+      metaEl.style.color = '#4ade80';
+    } else if (authSession.mode === 'google') {
+      metaEl.textContent = 'Account Google · Cloud Sync';
+      metaEl.style.color = '#38bdf8';
+    } else {
+      metaEl.textContent = 'Account Sicuro';
+      metaEl.style.color = '#94a3b8';
+    }
+  }
+
+  const gPill = $('acc-pill-google');
+  if (gPill) {
+    gPill.textContent = authSession.hasGoogle ? '✓ Google collegato' : 'Google non collegato';
+    gPill.className = authSession.hasGoogle ? 'acc-pill ok' : 'acc-pill warn';
+  }
+  const pPill = $('acc-pill-pass');
+  if (pPill) {
+    pPill.textContent = authSession.hasPassword ? '✓ Password attiva' : 'Nessuna Password';
+    pPill.className = authSession.hasPassword ? 'acc-pill ok' : 'acc-pill warn';
+  }
+  const setPassBtn = $('account-set-pass-btn');
+  if (setPassBtn) {
+    setPassBtn.textContent = authSession.hasPassword ? '🔑 Cambia Password' : '🔑 Imposta Password';
+    setPassBtn.style.display = authSession.sessionToken ? 'block' : 'none';
+  }
+  const linkGoogleBtn = $('account-link-google-btn');
+  if (linkGoogleBtn) {
+    linkGoogleBtn.style.display =
+      authSession.sessionToken && !authSession.hasGoogle && isFirebaseReady() ? 'block' : 'none';
+  }
+
+  const splashBadge = $('splash-session-badge');
+  const splashName = $('splash-session-name');
+  if (splashBadge && splashName) {
+    if (authSession.accountId && profile.name) {
+      splashName.textContent = profile.name;
+      splashBadge.style.display = 'inline-flex';
+    } else {
+      splashBadge.style.display = 'none';
+    }
   }
 }
 
@@ -5242,21 +5286,121 @@ function initInputsAndUI() {
     }
   };
 
+  const updatePasswordStrength = (value, fillEl, lblEl) => {
+    if (!fillEl || !lblEl) return;
+    const v = String(value || '');
+    if (!v) {
+      fillEl.style.width = '0%';
+      lblEl.textContent = '';
+      return;
+    }
+    let score = 0;
+    if (v.length >= 6) score++;
+    if (v.length >= 10) score++;
+    if (/[A-Z]/.test(v) && /[a-z]/.test(v)) score++;
+    if (/[0-9]/.test(v)) score++;
+    if (/[^a-zA-Z0-9]/.test(v)) score++;
+    if (v.length < 6 || score <= 1) {
+      fillEl.style.width = '30%';
+      fillEl.style.backgroundColor = '#ef4444';
+      lblEl.textContent = 'Debole';
+      lblEl.style.color = '#f87171';
+    } else if (score <= 3) {
+      fillEl.style.width = '66%';
+      fillEl.style.backgroundColor = '#f59e0b';
+      lblEl.textContent = 'Media';
+      lblEl.style.color = '#fbbf24';
+    } else {
+      fillEl.style.width = '100%';
+      fillEl.style.backgroundColor = '#22c55e';
+      lblEl.textContent = 'Forte';
+      lblEl.style.color = '#4ade80';
+    }
+  };
+
+  const showGooglePassSetupView = (setupData) => {
+    authSession.pendingGoogleSetup = setupData;
+    if ($('auth-main-panel')) $('auth-main-panel').style.display = 'none';
+    if ($('google-pass-setup-panel')) $('google-pass-setup-panel').style.display = 'flex';
+    if ($('google-setup-email')) $('google-setup-email').textContent = setupData.email || 'Account Google verificato';
+    if ($('google-setup-nick')) $('google-setup-nick').value = setupData.suggestedName || '';
+    if ($('google-setup-pass')) $('google-setup-pass').value = '';
+    if ($('google-setup-pass2')) $('google-setup-pass2').value = '';
+    updatePasswordStrength('', $('gsetup-pass-strength-fill'), $('gsetup-pass-strength-lbl'));
+    setAuthFeedback('', '');
+    $('google-setup-pass')?.focus();
+  };
+
+  const showMainAuthView = () => {
+    authSession.pendingGoogleSetup = null;
+    if ($('google-pass-setup-panel')) $('google-pass-setup-panel').style.display = 'none';
+    if ($('auth-main-panel')) $('auth-main-panel').style.display = 'block';
+    setAuthFeedback('', '');
+  };
+
   const setAuthTabMode = (mode) => {
     authFormMode = mode === 'register' ? 'register' : 'login';
+    showMainAuthView();
     $('auth-tab-login')?.classList.toggle('active', authFormMode === 'login');
     $('auth-tab-register')?.classList.toggle('active', authFormMode === 'register');
     $('auth-tab-login')?.setAttribute('aria-selected', String(authFormMode === 'login'));
     $('auth-tab-register')?.setAttribute('aria-selected', String(authFormMode === 'register'));
+    if ($('login-google-label')) {
+      $('login-google-label').textContent = authFormMode === 'register' ? 'Iscriviti con Google' : 'Continua con Google';
+    }
+    if ($('login-google-tag')) {
+      $('login-google-tag').textContent = authFormMode === 'register' ? '+ Password' : 'Un clic';
+    }
+    if ($('google-link-tip')) {
+      $('google-link-tip').textContent =
+        authFormMode === 'register'
+          ? 'Dopo Google imposterai una password, così su Accedi potrai entrare sia con Google sia con Email e Password.'
+          : 'Hai già un account con email e password? Con la stessa email Google entri subito nello stesso profilo!';
+    }
+    if ($('auth-username-lbl')) {
+      $('auth-username-lbl').textContent = authFormMode === 'register' ? 'Email (o Nome Utente)' : 'Email o Nome Utente';
+    }
+    if ($('auth-username')) {
+      $('auth-username').placeholder =
+        authFormMode === 'register' ? 'es. emanuele.orlandi@gmail.com' : 'es. nome@gmail.com oppure marco_99';
+    }
     if ($('auth-display-wrap')) $('auth-display-wrap').style.display = authFormMode === 'register' ? 'flex' : 'none';
+    if ($('auth-pass-strength')) {
+      $('auth-pass-strength').style.display = authFormMode === 'register' ? 'flex' : 'none';
+    }
     if ($('auth-password')) {
       $('auth-password').setAttribute('autocomplete', authFormMode === 'register' ? 'new-password' : 'current-password');
     }
     if ($('auth-submit-btn')) {
-      $('auth-submit-btn').textContent = authFormMode === 'register' ? 'CREA ACCOUNT E GIOCA' : "ACCEDI ALL'ACCOUNT";
+      $('auth-submit-btn').textContent = authFormMode === 'register' ? 'ISCRIVITI E GIOCA' : "ACCEDI ALL'ACCOUNT";
     }
     setAuthFeedback('', '');
   };
+
+  // Password show/hide eye toggles across all auth & account modals
+  document.querySelectorAll('[data-toggle-pass]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.getAttribute('data-toggle-pass');
+      const inp = targetId ? $(targetId) : null;
+      if (!inp) return;
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      btn.textContent = show ? '🙈' : '👁️';
+    });
+  });
+
+  if ($('auth-password')) {
+    $('auth-password').addEventListener('input', (e) => {
+      if (authFormMode === 'register') {
+        updatePasswordStrength(e.target.value, $('auth-pass-strength-fill'), $('auth-pass-strength-lbl'));
+      }
+    });
+  }
+  if ($('google-setup-pass')) {
+    $('google-setup-pass').addEventListener('input', (e) => {
+      updatePasswordStrength(e.target.value, $('gsetup-pass-strength-fill'), $('gsetup-pass-strength-lbl'));
+    });
+  }
 
   // Splash Screen
   $('enter-game-btn').onclick = async () => {
@@ -5273,6 +5417,15 @@ function initInputsAndUI() {
       $('auth-username')?.focus();
     }
   };
+  if ($('splash-switch-account-btn')) {
+    $('splash-switch-account-btn').onclick = async () => {
+      ensureAudio();
+      const sv = $('splash-video');
+      if (sv) sv.pause();
+      $('splash-screen').style.display = 'none';
+      await logoutAccount(true);
+    };
+  }
   $('splash-mute-btn').onclick = () => {
     const sv = $('splash-video');
     if (!sv) return;
@@ -5283,9 +5436,10 @@ function initInputsAndUI() {
     skipLoadingNow = true;
   };
 
-  // Auth Tabs & Google Sign-In + Username/Password Auth
+  // Auth Tabs & Unified Google + Email/Password Auth
   if ($('auth-tab-login')) $('auth-tab-login').onclick = () => setAuthTabMode('login');
   if ($('auth-tab-register')) $('auth-tab-register').onclick = () => setAuthTabMode('register');
+  if ($('google-setup-back-btn')) $('google-setup-back-btn').onclick = () => showMainAuthView();
 
   const googleBtn = $('login-google-btn');
   if (googleBtn) {
@@ -5293,17 +5447,68 @@ function initInputsAndUI() {
       if (authBusy) return;
       authBusy = true;
       googleBtn.disabled = true;
-      setAuthFeedback('', 'Apertura accesso Google Cloud...');
+      setAuthFeedback(
+        '',
+        authFormMode === 'register' ? 'Verifica Google per iscrizione...' : 'Accesso con Google in corso...'
+      );
       try {
         const user = await signInWithGoogleAccount();
-        await completeGoogleLogin(user);
+        const fbToken = await user.getIdToken(true);
+        let serverHandled = false;
+
+        try {
+          const res = await fetch('/api/auth/google', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'FNC-Auth',
+            },
+            body: JSON.stringify({
+              firebaseIdToken: fbToken,
+              mode: authFormMode,
+              displayName: user.displayName || '',
+            }),
+          });
+          if (res.status !== 404) {
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+              setAuthFeedback(data.error || 'Accesso con Google non riuscito.', '');
+              serverHandled = true;
+            } else if (data.needsPasswordSetup) {
+              serverHandled = true;
+              showGooglePassSetupView({
+                user,
+                firebaseIdToken: fbToken,
+                email: data.email || user.email || '',
+                suggestedName: data.suggestedName || user.displayName?.split(' ')[0] || '',
+                isNewAccount: Boolean(data.isNewAccount),
+              });
+            } else if (data.account?.accountId) {
+              serverHandled = true;
+              await applyUnifiedServerAccount(data.account, data.sessionToken, user, false);
+              showToast(
+                data.linkedExisting
+                  ? `✓ Account esistente collegato a Google! Bentornato ${profile.name}!`
+                  : `✓ Accesso Google attivo: benvenuto ${profile.name}!`,
+                '#4ade80'
+              );
+            }
+          }
+        } catch {
+          // Static hosting fallback (e.g., GitHub Pages)
+        }
+
+        if (!serverHandled) {
+          await completeGoogleLogin(user);
+        }
       } catch (err) {
         const code = err?.code || '';
         let msg = err?.message || 'Accesso con Google non riuscito.';
         if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
           msg = 'Accesso con Google annullato.';
         } else if (code === 'auth/popup-blocked') {
-          msg = 'Popup bloccato dal browser: consenti i popup oppure usa Nome Utente e Password.';
+          msg = 'Popup bloccato dal browser: consenti i popup oppure usa Email e Password.';
         }
         setAuthFeedback(msg, '');
       } finally {
@@ -5313,17 +5518,79 @@ function initInputsAndUI() {
     };
   }
 
+  // Step 2: Complete "Iscriviti con Google" by saving account password
+  const googleSetupForm = $('google-pass-setup-panel');
+  if (googleSetupForm) {
+    googleSetupForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (authBusy || !authSession.pendingGoogleSetup) return;
+      const pending = authSession.pendingGoogleSetup;
+      const nick = String($('google-setup-nick')?.value || '').trim();
+      const pass = String($('google-setup-pass')?.value || '');
+      const pass2 = String($('google-setup-pass2')?.value || '');
+
+      if (nick.length < 2) {
+        setAuthFeedback('Inserisci un nickname di almeno 2 caratteri.', '');
+        return;
+      }
+      if (pass.length < 6) {
+        setAuthFeedback('La password deve avere almeno 6 caratteri.', '');
+        return;
+      }
+      if (pass !== pass2) {
+        setAuthFeedback('Le due password non coincidono.', '');
+        return;
+      }
+
+      authBusy = true;
+      const btn = $('google-setup-submit-btn');
+      if (btn) btn.disabled = true;
+      setAuthFeedback('', 'Salvataggio account Google + Password...');
+      try {
+        const freshToken = pending.user ? await pending.user.getIdToken(true) : pending.firebaseIdToken;
+        const res = await fetch('/api/auth/google/complete', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'FNC-Auth',
+          },
+          body: JSON.stringify({
+            firebaseIdToken: freshToken,
+            password: pass,
+            displayName: nick,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok || !data.account?.accountId) {
+          setAuthFeedback(data.error || 'Impossibile completare la registrazione.', '');
+          return;
+        }
+        if ($('google-setup-pass')) $('google-setup-pass').value = '';
+        if ($('google-setup-pass2')) $('google-setup-pass2').value = '';
+        authSession.pendingGoogleSetup = null;
+        await applyUnifiedServerAccount(data.account, data.sessionToken, pending.user, false);
+        showToast('✓ Account pronto! Ora puoi accedere sia con Google sia con Email e Password.', '#4ade80');
+      } catch {
+        setAuthFeedback('Server non raggiungibile al momento. Riprova tra un attimo.', '');
+      } finally {
+        authBusy = false;
+        if (btn) btn.disabled = false;
+      }
+    });
+  }
+
   const authForm = $('auth-form');
   if (authForm) {
     authForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (authBusy) return;
-      const username = String($('auth-username')?.value || '').trim();
+      const ident = String($('auth-username')?.value || '').trim();
       const password = String($('auth-password')?.value || '');
       const displayName = String($('auth-display-name')?.value || '').trim();
 
-      if (username.length < 3) {
-        setAuthFeedback('Il nome utente deve avere almeno 3 caratteri (lettere, numeri, _ . -).', '');
+      if (ident.length < 3) {
+        setAuthFeedback('Inserisci una email valida oppure un nome utente di almeno 3 caratteri.', '');
         return;
       }
       if (password.length < 6) {
@@ -5334,48 +5601,42 @@ function initInputsAndUI() {
       authBusy = true;
       const submitBtn = $('auth-submit-btn');
       if (submitBtn) submitBtn.disabled = true;
-      setAuthFeedback('', authFormMode === 'register' ? 'Creazione account sicuro...' : 'Verifica credenziali...');
+      setAuthFeedback('', authFormMode === 'register' ? 'Creazione account permanente...' : 'Verifica credenziali...');
 
       try {
         const endpoint = authFormMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+        const isEmail = ident.includes('@');
         const body =
           authFormMode === 'register'
-            ? { username, password, displayName: displayName || username }
-            : { username, password };
+            ? {
+                email: isEmail ? ident : undefined,
+                username: isEmail ? undefined : ident,
+                password,
+                displayName: displayName || (isEmail ? ident.split('@')[0] : ident),
+              }
+            : { identifier: ident, username: ident, password };
         const res = await fetch(endpoint, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'FNC-Auth',
+          },
           body: JSON.stringify(body),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ok || !data.account?.accountId) {
-          setAuthFeedback(data.error || data.reason || 'Credenziali non valide o nome utente già in uso.', '');
+          setAuthFeedback(data.error || data.reason || 'Credenziali non valide o account già registrato.', '');
           return;
         }
 
         // Clear password field immediately from DOM!
         if ($('auth-password')) $('auth-password').value = '';
 
-        const acc = data.account;
-        authSession.mode = 'local';
-        authSession.accountId = acc.accountId;
-        authSession.username = acc.username || username.toLowerCase();
-        authSession.email = '';
-        authSession.nickSlug = '';
-        authSession.sessionToken = data.sessionToken; // Memory-only Bearer token!
-        authSession.firebaseUser = null;
-        cloudSocialState = { friends: [], incomingRequests: [], outgoingRequests: [] };
-
-        hydrateProfileFromAccount(acc.accountId, {
-          name: acc.name,
-          ...(acc.profileData || {}),
-        });
-        setAuthFeedback('', '');
-        $('login-screen').style.display = 'none';
-        enterLobby();
+        await applyUnifiedServerAccount(data.account, data.sessionToken, null, false);
         showToast(
           authFormMode === 'register'
-            ? `✓ Account @${authSession.username} creato! Benvenuto ${profile.name}!`
+            ? `✓ Account creato! Benvenuto ${profile.name}!`
             : `✓ Bentornato ${profile.name}!`,
           '#4ade80'
         );
@@ -5386,6 +5647,124 @@ function initInputsAndUI() {
         if (submitBtn) submitBtn.disabled = false;
       }
     });
+  }
+
+  // Option Drawer -> Set / Change Password Modal
+  const openPasswordModal = () => {
+    if ($('pw-modal-title')) {
+      $('pw-modal-title').textContent = authSession.hasPassword ? 'CAMBIA PASSWORD ACCOUNT' : 'IMPOSTA PASSWORD ACCOUNT';
+    }
+    if ($('pw-current-wrap')) $('pw-current-wrap').style.display = authSession.hasPassword ? 'flex' : 'none';
+    if ($('pw-current-input')) $('pw-current-input').value = '';
+    if ($('pw-new-input')) $('pw-new-input').value = '';
+    if ($('pw-confirm-input')) $('pw-confirm-input').value = '';
+    if ($('pw-modal-error')) $('pw-modal-error').style.display = 'none';
+    if ($('password-modal')) $('password-modal').style.display = 'flex';
+    (authSession.hasPassword ? $('pw-current-input') : $('pw-new-input'))?.focus();
+  };
+
+  if ($('account-set-pass-btn')) $('account-set-pass-btn').onclick = openPasswordModal;
+  if ($('pw-cancel-btn')) {
+    $('pw-cancel-btn').onclick = () => {
+      if ($('password-modal')) $('password-modal').style.display = 'none';
+    };
+  }
+  if ($('pw-save-btn')) {
+    $('pw-save-btn').onclick = async () => {
+      const currentPassword = String($('pw-current-input')?.value || '');
+      const newPassword = String($('pw-new-input')?.value || '');
+      const confirmPassword = String($('pw-confirm-input')?.value || '');
+      const errEl = $('pw-modal-error');
+      const setErr = (m) => {
+        if (!errEl) return;
+        errEl.textContent = m;
+        errEl.style.display = m ? 'block' : 'none';
+      };
+      if (newPassword.length < 6) {
+        setErr('La nuova password deve avere almeno 6 caratteri.');
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        setErr('Le due password non coincidono.');
+        return;
+      }
+      if (authSession.hasPassword && !currentPassword && !authSession.firebaseUser) {
+        setErr('Inserisci la password attuale.');
+        return;
+      }
+      setErr('');
+      const saveBtn = $('pw-save-btn');
+      if (saveBtn) saveBtn.disabled = true;
+      try {
+        const fbToken = authSession.firebaseUser ? await getCurrentFirebaseIdToken(false) : '';
+        const res = await fetch('/api/auth/password', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'FNC-Auth',
+            ...(authSession.sessionToken ? { Authorization: `Bearer ${authSession.sessionToken}` } : {}),
+          },
+          body: JSON.stringify({ currentPassword, newPassword, firebaseIdToken: fbToken || undefined }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          setErr(data.error || 'Impossibile salvare la password.');
+          return;
+        }
+        authSession.hasPassword = true;
+        if (data.account?.email) authSession.email = data.account.email;
+        updateAccountMetaUI();
+        if ($('pw-current-input')) $('pw-current-input').value = '';
+        if ($('pw-new-input')) $('pw-new-input').value = '';
+        if ($('pw-confirm-input')) $('pw-confirm-input').value = '';
+        if ($('password-modal')) $('password-modal').style.display = 'none';
+        showToast('✓ Password salvata! Ora puoi entrare sia con Email e Password sia con Google.', '#4ade80');
+      } catch {
+        setErr('Server non raggiungibile al momento.');
+      } finally {
+        if (saveBtn) saveBtn.disabled = false;
+      }
+    };
+  }
+
+  // Option Drawer -> Explicit Link Google Account button
+  if ($('account-link-google-btn')) {
+    $('account-link-google-btn').onclick = async () => {
+      const btn = $('account-link-google-btn');
+      if (btn) btn.disabled = true;
+      try {
+        const user = await signInWithGoogleAccount();
+        const fbToken = await user.getIdToken(true);
+        const res = await fetch('/api/auth/link-google', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'FNC-Auth',
+            ...(authSession.sessionToken ? { Authorization: `Bearer ${authSession.sessionToken}` } : {}),
+          },
+          body: JSON.stringify({ firebaseIdToken: fbToken }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          showToast(data.error || 'Impossibile collegare Google.', '#ef4444');
+          return;
+        }
+        authSession.hasGoogle = true;
+        authSession.googleUid = user.uid;
+        authSession.firebaseUser = user;
+        if (data.account?.email) authSession.email = data.account.email;
+        updateAccountMetaUI();
+        showToast('✓ Account Google collegato! Ora puoi accedere in entrambi i modi.', '#4ade80');
+      } catch (err) {
+        if (err?.code !== 'auth/popup-closed-by-user') {
+          showToast(err?.message || 'Collegamento Google annullato.', '#f59e0b');
+        }
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    };
   }
 
   // Logout / Switch Account
@@ -6300,12 +6679,108 @@ function cycleSpectatorTarget() {
 // =========================================================
 // ACCOUNT LIFECYCLE, BOOTSTRAP & NETWORK START
 // =========================================================
+async function applyUnifiedServerAccount(acc, sessionToken, fbUser = null, autoRestored = false) {
+  if (!acc?.accountId) return;
+  authSession.mode = fbUser || acc.hasGoogle ? 'google' : 'local';
+  authSession.accountId = acc.accountId;
+  authSession.username = acc.username || '';
+  authSession.email = acc.email || fbUser?.email || '';
+  authSession.hasPassword = Boolean(acc.hasPassword);
+  authSession.hasGoogle = Boolean(acc.hasGoogle || fbUser);
+  authSession.googleUid = acc.googleUid || fbUser?.uid || '';
+  authSession.sessionToken = sessionToken || '';
+  authSession.firebaseUser = fbUser || authSession.firebaseUser || null;
+  authSession.pendingGoogleSetup = null;
+
+  let cloudMerged = null;
+  if (fbUser && isFirebaseReady()) {
+    try {
+      const fallback = loadProfile(acc.accountId);
+      cloudMerged = await ensureCloudProfile(fbUser, { ...fallback, name: acc.name });
+      if (cloudMerged) authSession.nickSlug = cloudMerged.nickSlug || '';
+      cloudSocialState = await loadCloudSocialGraph(fbUser.uid, true);
+    } catch {
+      cloudSocialState = { friends: [], incomingRequests: [], outgoingRequests: [] };
+    }
+  } else {
+    cloudSocialState = { friends: [], incomingRequests: [], outgoingRequests: [] };
+  }
+
+  hydrateProfileFromAccount(acc.accountId, {
+    ...(cloudMerged || {}),
+    ...(acc.profileData || {}),
+    name: acc.name || cloudMerged?.displayName || 'Operatore',
+  });
+  updateAccountMetaUI();
+
+  if (autoRestored && screen === 'splash') {
+    return;
+  }
+  if ($('login-status')) $('login-status').style.display = 'none';
+  if ($('login-error')) $('login-error').style.display = 'none';
+  if ($('google-pass-setup-panel')) $('google-pass-setup-panel').style.display = 'none';
+  if ($('auth-main-panel')) $('auth-main-panel').style.display = 'block';
+  if ($('login-screen')) $('login-screen').style.display = 'none';
+  enterLobby();
+}
+
+async function restorePersistentServerSession() {
+  try {
+    const res = await fetch('/api/auth/me', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+    if (!res.ok) return false;
+    const data = await res.json().catch(() => ({}));
+    if (!data?.ok || !data?.account?.accountId) return false;
+    await applyUnifiedServerAccount(data.account, data.sessionToken || '', authSession.firebaseUser, true);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function completeGoogleLogin(user, autoRestored = false) {
   if (!user?.uid) return;
+
+  // Try unified backend first so linked Email+Password accounts stay merged on auto-restore too!
+  try {
+    const fbToken = await user.getIdToken(false);
+    if (fbToken) {
+      const res = await fetch('/api/auth/google', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'FNC-Auth',
+        },
+        body: JSON.stringify({
+          firebaseIdToken: fbToken,
+          mode: 'login',
+          displayName: user.displayName || '',
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (data?.ok && data?.account?.accountId) {
+          await applyUnifiedServerAccount(data.account, data.sessionToken || '', user, autoRestored);
+          if (!autoRestored) {
+            showToast(`✓ Accesso Google attivo: benvenuto ${profile.name}!`, '#4ade80');
+          }
+          return;
+        }
+      }
+    }
+  } catch {}
+
   authSession.mode = 'google';
   authSession.accountId = user.uid;
   authSession.username = '';
   authSession.email = user.email || '';
+  authSession.hasGoogle = true;
+  authSession.hasPassword = false;
+  authSession.googleUid = user.uid;
   authSession.sessionToken = '';
   authSession.firebaseUser = user;
 
@@ -6318,6 +6793,7 @@ async function completeGoogleLogin(user, autoRestored = false) {
     hydrateProfileFromAccount(user.uid, { displayName: user.displayName || 'Operatore' });
   }
   cloudSocialState = await loadCloudSocialGraph(user.uid, true);
+  updateAccountMetaUI();
 
   if (autoRestored && screen === 'splash') {
     // Stay on splash until user clicks ENTRA NEL TURNO, ready to jump straight into lobby!
@@ -6349,7 +6825,18 @@ async function logoutAccount(signOutFirebase = true) {
       net.disconnect();
     } catch {}
   }
-  if (signOutFirebase && authSession.mode === 'google') {
+  // Explicitly revoke permanent server session cookie & hash on logout
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'X-Requested-With': 'FNC-Auth',
+        ...(authSession.sessionToken ? { Authorization: `Bearer ${authSession.sessionToken}` } : {}),
+      },
+    });
+  } catch {}
+  if (signOutFirebase && (authSession.mode === 'google' || authSession.firebaseUser)) {
     try {
       await signOutGoogleAccount();
     } catch {}
@@ -6368,13 +6855,19 @@ async function logoutAccount(signOutFirebase = true) {
   authSession.username = '';
   authSession.email = '';
   authSession.nickSlug = '';
+  authSession.hasPassword = false;
+  authSession.hasGoogle = false;
+  authSession.googleUid = '';
   authSession.sessionToken = '';
   authSession.firebaseUser = null;
+  authSession.pendingGoogleSetup = null;
   authSession.isAdmin = false;
   adminModalOpen = false;
   adminAccountsCache = [];
   if ($('open-admin-btn')) $('open-admin-btn').style.display = 'none';
   if ($('admin-panel-modal')) $('admin-panel-modal').style.display = 'none';
+  if ($('password-modal')) $('password-modal').style.display = 'none';
+  if ($('splash-session-badge')) $('splash-session-badge').style.display = 'none';
   cloudSocialState = { friends: [], incomingRequests: [], outgoingRequests: [] };
   wsSocialState = { friends: [], incomingRequests: [], outgoingRequests: [], pendingInvites: [] };
   socialState = { friends: [], incomingRequests: [], outgoingRequests: [], pendingInvites: [] };
@@ -6398,6 +6891,8 @@ async function logoutAccount(signOutFirebase = true) {
   if ($('arsenal-panel')) $('arsenal-panel').style.display = 'none';
   if ($('liveries-panel')) $('liveries-panel').style.display = 'none';
   if ($('nick-modal')) $('nick-modal').style.display = 'none';
+  if ($('google-pass-setup-panel')) $('google-pass-setup-panel').style.display = 'none';
+  if ($('auth-main-panel')) $('auth-main-panel').style.display = 'block';
   screen = 'login';
   if ($('login-screen')) $('login-screen').style.display = 'flex';
   if ($('auth-password')) $('auth-password').value = '';
@@ -6415,7 +6910,7 @@ function enterLobby() {
     code: profile.code,
     accountId: authSession.accountId || undefined,
     sessionToken: authSession.sessionToken || undefined,
-    getFirebaseIdToken: authSession.mode === 'google' ? getCurrentFirebaseIdToken : null,
+    getFirebaseIdToken: authSession.firebaseUser ? getCurrentFirebaseIdToken : null,
     name: profile.name,
     token: profile.token,
     skin: profile.skin,
@@ -6423,7 +6918,7 @@ function enterLobby() {
     carConfig: sanitizeCarConfig(profile.carConfig),
     clearedNights: profile.clearedNights,
     cloudFriends:
-      authSession.mode === 'google'
+      authSession.firebaseUser
         ? (cloudSocialState.friends || []).map((f) => ({ code: f.code, name: f.name }))
         : undefined,
   };
@@ -6481,20 +6976,31 @@ function enterLobby() {
 async function boot() {
   initInputsAndUI();
 
-  // Initialize Firebase Cloud Auth in background (auto-restores existing Google session without blocking render)
+  // 1. Immediately auto-restore permanent HttpOnly cookie session (NEVER expires until Logout!)
+  const serverRestoredPromise = restorePersistentServerSession();
+
+  // 2. Initialize Firebase Cloud Auth in background (auto-restores Google session & refreshes Admin token)
   initFirebaseCloud(async (fbUser) => {
-    if (fbUser && authSession.mode !== 'local' && authSession.accountId !== fbUser.uid) {
+    if (!fbUser) return;
+    authSession.firebaseUser = fbUser;
+    await serverRestoredPromise;
+    // Skip auto-login if user is actively in Step 2 of Google signup password setup!
+    if (authSession.pendingGoogleSetup) return;
+    if (!authSession.accountId) {
       try {
         await completeGoogleLogin(fbUser, true);
       } catch (err) {
         console.warn('[FirebaseCloud] Auto-restore failed:', err?.message || err);
       }
+    } else if (net && authSession.hasGoogle) {
+      net.getFirebaseIdToken = getCurrentFirebaseIdToken;
     }
   }).then((ready) => {
     const gBtn = $('login-google-btn');
     if (gBtn && !ready && !isFirebaseReady()) {
       gBtn.style.display = 'none';
     }
+    updateAccountMetaUI();
   });
 
   TEX = await createAllTextures();

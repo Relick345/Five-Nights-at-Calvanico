@@ -1038,31 +1038,33 @@ export class VantaCarConfigurator {
         <div id="vc-aeroCards" class="vc-side-cards">${aeroCardsHtml}</div>
         <div id="vc-wheelCards" class="vc-wheel-cards">${wheelCardsHtml}</div>
 
-        <!-- Always-visible Total Performance Stats Panel (updates live + shows deltas on hover!) -->
+        <!-- Always-visible Total Performance Telemetry Dock (below header, never overlaps cards) -->
         <aside id="vc-stats-panel" class="vc-stats-panel" aria-label="Prestazioni totali auto">
           <div class="vc-sp-head">
             <span class="vc-sp-kicker">PRESTAZIONI TOTALI</span>
             <span id="vc-sp-setup" class="vc-sp-setup">V8 Equilibrato · Corsa Y-Spoke</span>
           </div>
-          <div class="vc-sp-row">
-            <div class="vc-sp-lbl"><span>Velocità Max</span><span class="vc-sp-num"><strong id="vc-sp-v-speed">324 km/h</strong><em id="vc-sp-d-speed" class="vc-sp-delta"></em></span></div>
-            <div class="vc-sp-bar"><i id="vc-sp-b-speed" style="width:72%"></i></div>
-          </div>
-          <div class="vc-sp-row">
-            <div class="vc-sp-lbl"><span>Accelerazione</span><span class="vc-sp-num"><strong id="vc-sp-v-accel">90</strong><em id="vc-sp-d-accel" class="vc-sp-delta"></em></span></div>
-            <div class="vc-sp-bar"><i id="vc-sp-b-accel" style="width:75%"></i></div>
-          </div>
-          <div class="vc-sp-row">
-            <div class="vc-sp-lbl"><span>Grip Curva</span><span class="vc-sp-num"><strong id="vc-sp-v-grip">82</strong><em id="vc-sp-d-grip" class="vc-sp-delta"></em></span></div>
-            <div class="vc-sp-bar"><i id="vc-sp-b-grip" style="width:78%"></i></div>
-          </div>
-          <div class="vc-sp-row">
-            <div class="vc-sp-lbl"><span>Controllo Drift</span><span class="vc-sp-num"><strong id="vc-sp-v-drift">80</strong><em id="vc-sp-d-drift" class="vc-sp-delta"></em></span></div>
-            <div class="vc-sp-bar"><i id="vc-sp-b-drift" style="width:74%"></i></div>
-          </div>
-          <div class="vc-sp-row">
-            <div class="vc-sp-lbl"><span>Potenza Nitro</span><span class="vc-sp-num"><strong id="vc-sp-v-boost">102%</strong><em id="vc-sp-d-boost" class="vc-sp-delta"></em></span></div>
-            <div class="vc-sp-bar"><i id="vc-sp-b-boost" style="width:70%"></i></div>
+          <div class="vc-sp-grid">
+            <div class="vc-sp-row">
+              <div class="vc-sp-lbl"><span>Velocità</span><span class="vc-sp-num"><strong id="vc-sp-v-speed">324 km/h</strong><em id="vc-sp-d-speed" class="vc-sp-delta"></em></span></div>
+              <div class="vc-sp-bar"><i id="vc-sp-b-speed" style="width:72%"></i></div>
+            </div>
+            <div class="vc-sp-row">
+              <div class="vc-sp-lbl"><span>Acceleraz.</span><span class="vc-sp-num"><strong id="vc-sp-v-accel">90</strong><em id="vc-sp-d-accel" class="vc-sp-delta"></em></span></div>
+              <div class="vc-sp-bar"><i id="vc-sp-b-accel" style="width:75%"></i></div>
+            </div>
+            <div class="vc-sp-row">
+              <div class="vc-sp-lbl"><span>Grip</span><span class="vc-sp-num"><strong id="vc-sp-v-grip">82</strong><em id="vc-sp-d-grip" class="vc-sp-delta"></em></span></div>
+              <div class="vc-sp-bar"><i id="vc-sp-b-grip" style="width:78%"></i></div>
+            </div>
+            <div class="vc-sp-row">
+              <div class="vc-sp-lbl"><span>Drift</span><span class="vc-sp-num"><strong id="vc-sp-v-drift">80</strong><em id="vc-sp-d-drift" class="vc-sp-delta"></em></span></div>
+              <div class="vc-sp-bar"><i id="vc-sp-b-drift" style="width:74%"></i></div>
+            </div>
+            <div class="vc-sp-row">
+              <div class="vc-sp-lbl"><span>Nitro</span><span class="vc-sp-num"><strong id="vc-sp-v-boost">102%</strong><em id="vc-sp-d-boost" class="vc-sp-delta"></em></span></div>
+              <div class="vc-sp-bar"><i id="vc-sp-b-boost" style="width:70%"></i></div>
+            </div>
           </div>
         </aside>
 
@@ -1145,6 +1147,7 @@ export class VantaCarConfigurator {
     this.elTopbox = this.root.querySelector('#vc-topbox');
     this.elTopImgs = Array.from(this.root.querySelectorAll('.vc-top-img'));
     this.elSpecs = this.root.querySelector('#vc-specs');
+    this.elStatsPanel = this.root.querySelector('#vc-stats-panel');
     this.elDarkHeader = this.elDark.querySelector('.vc-header.dark');
     this.elLightHeader = this.elLight.querySelector('.vc-header.light');
     this.elDarkPill = this.elDarkHeader.querySelector('.vc-pill');
@@ -1578,6 +1581,10 @@ export class VantaCarConfigurator {
       this.elWheelCardsWrap.style.top = '';
       this.elPowerCardsWrap.style.top = '';
       this.elAeroCardsWrap.style.top = '';
+    }
+
+    if (this.elStatsPanel) {
+      this.elStatsPanel.style.top = `${Math.round(hdr + 6)}px`;
     }
 
     this._layoutSummary(0);

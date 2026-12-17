@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css?v=20261217f" />
+  <link rel="stylesheet" href="./css/style.css?v=20261217h" />
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
@@ -19,16 +19,16 @@
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
         "./js/ai.js": "./js/ai.js?v=20261217f",
         "./js/audio.js": "./js/audio.js?v=20261217f",
-        "./js/car_configurator.js": "./js/car_configurator.js?v=20261217f",
+        "./js/car_configurator.js": "./js/car_configurator.js?v=20261217g",
         "./js/cctv.js": "./js/cctv.js?v=20261217f",
         "./js/config.js": "./js/config.js?v=20261217f",
         "./js/engine.js": "./js/engine.js?v=20261217f",
-        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261217f",
+        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261217h",
         "./js/game_state.js": "./js/game_state.js?v=20261217f",
         "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261217f",
         "./js/minimap.js": "./js/minimap.js?v=20261217f",
         "./js/models.js": "./js/models.js?v=20261217f",
-        "./js/network.js": "./js/network.js?v=20261217f",
+        "./js/network.js": "./js/network.js?v=20261217h",
         "./js/props_combat.js": "./js/props_combat.js?v=20261217f",
         "./js/racing_engine.js": "./js/racing_engine.js?v=20261217f",
         "./js/racing_mode.js": "./js/racing_mode.js?v=20261217f",
@@ -52,6 +52,12 @@
     <div class="splash-overlay">
       <h1 class="glitch-title">FIVE NIGHTS AT CALVANICO</h1>
       <p class="splash-sub">TURNO NOTTURNO ISTITUTO CALVANICO · CO-OP HORROR &amp; SURVIVAL 3D</p>
+      <div id="splash-session-badge" class="splash-session-badge" style="display:none;">
+        <span class="ssb-dot"></span>
+        <span>Bentornato <strong id="splash-session-name"></strong></span>
+        <span class="ssb-sep">·</span>
+        <button type="button" id="splash-switch-account-btn" class="ssb-switch-btn">Cambia account</button>
+      </div>
       <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center;">
         <button id="enter-game-btn" class="btn-red" style="padding:13px 32px; font-size:1.05rem;">&gt;&gt; ENTRA NEL TURNO</button>
         <button id="splash-mute-btn" class="btn-dark">🔇 Audio Video: OFF</button>
@@ -76,47 +82,106 @@
     </div>
   </div>
 
-  <!-- 3. Accesso Account Sicuro (Google Cloud oppure Nome Utente + Password) -->
+  <!-- 3. Accesso Account Unificato (Google + Email/Password collegati automaticamente, Sessione Permanente) -->
   <div id="login-screen" style="display:none;">
     <h1 class="glitch-title" style="font-size:2.3rem;">FIVE NIGHTS AT CALVANICO</h1>
-    <p style="color:#cbd5e1; max-width:500px; margin:0 0 18px 0; line-height:1.48; font-size:0.9rem;">
-      Accedi al tuo <strong>account sicuro</strong>: amici, inviti, Armadietto 3D e Livree restano sempre collegati al tuo account anche se cambi nickname!
+    <p style="color:#cbd5e1; max-width:520px; margin:0 0 18px 0; line-height:1.48; font-size:0.9rem;">
+      Un solo <strong>account unificato</strong>: entra con <strong>Google</strong> oppure con <strong>Email e Password</strong> usando la stessa email. La sessione resta sempre attiva finché non esci!
     </p>
     <div class="card auth-card">
-      <button type="button" id="login-google-btn" class="btn-google">
-        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-          <path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.67-.22-2.45H12v4.64h6.45c-.28 1.5-1.12 2.77-2.39 3.62v3.01h3.87c2.26-2.08 3.57-5.15 3.57-8.82z"/>
-          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3.01c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1C3.25 21.3 7.31 24 12 24z"/>
-          <path fill="#FBBC05" d="M5.28 14.28A7.22 7.22 0 0 1 4.9 12c0-.79.14-1.56.38-2.28V6.62H1.28A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.28 5.38l4-3.1z"/>
-          <path fill="#EA4335" d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.94 1.19 15.23 0 12 0 7.31 0 3.25 2.7 1.28 6.62l4 3.1c.95-2.84 3.6-4.95 6.72-4.95z"/>
-        </svg>
-        <span>Accedi con Google</span>
-        <span class="google-sub-tag">Cloud Sync</span>
-      </button>
+      <!-- Primary Auth View (Login / Register tabs) -->
+      <div id="auth-main-panel">
+        <div class="auth-tabs" role="tablist" style="margin-bottom:12px;">
+          <button type="button" id="auth-tab-login" class="auth-tab-btn active" role="tab" aria-selected="true">Accedi</button>
+          <button type="button" id="auth-tab-register" class="auth-tab-btn" role="tab" aria-selected="false">Iscriviti</button>
+        </div>
 
-      <div class="auth-divider"><span>oppure Nome Utente e Password</span></div>
+        <button type="button" id="login-google-btn" class="btn-google">
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.67-.22-2.45H12v4.64h6.45c-.28 1.5-1.12 2.77-2.39 3.62v3.01h3.87c2.26-2.08 3.57-5.15 3.57-8.82z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3.01c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1C3.25 21.3 7.31 24 12 24z"/>
+            <path fill="#FBBC05" d="M5.28 14.28A7.22 7.22 0 0 1 4.9 12c0-.79.14-1.56.38-2.28V6.62H1.28A11.98 11.98 0 0 0 0 12c0 1.94.46 3.77 1.28 5.38l4-3.1z"/>
+            <path fill="#EA4335" d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.94 1.19 15.23 0 12 0 7.31 0 3.25 2.7 1.28 6.62l4 3.1c.95-2.84 3.6-4.95 6.72-4.95z"/>
+          </svg>
+          <span id="login-google-label">Continua con Google</span>
+          <span id="login-google-tag" class="google-sub-tag">Un clic</span>
+        </button>
 
-      <div class="auth-tabs" role="tablist">
-        <button type="button" id="auth-tab-login" class="auth-tab-btn active" role="tab" aria-selected="true">Accedi</button>
-        <button type="button" id="auth-tab-register" class="auth-tab-btn" role="tab" aria-selected="false">Crea Nuovo Account</button>
+        <div id="google-link-tip" class="auth-micro-tip">
+          Hai già un account con email e password? Con la stessa email Google entri subito nello stesso profilo!
+        </div>
+
+        <div class="auth-divider" style="margin:10px 0;"><span>oppure Email e Password</span></div>
+
+        <form id="auth-form" class="auth-fields" autocomplete="on">
+          <div class="auth-field">
+            <label for="auth-username" id="auth-username-lbl" class="auth-field-lbl">Email o Nome Utente</label>
+            <input type="text" id="auth-username" placeholder="es. nome@gmail.com oppure marco_99" maxlength="120" autocomplete="username" required />
+          </div>
+          <div class="auth-field">
+            <label for="auth-password" class="auth-field-lbl">Password</label>
+            <div class="pass-input-wrap">
+              <input type="password" id="auth-password" placeholder="Minimo 6 caratteri" maxlength="64" autocomplete="current-password" required />
+              <button type="button" class="pass-eye-btn" data-toggle-pass="auth-password" title="Mostra/nascondi password" aria-label="Mostra o nascondi password">👁️</button>
+            </div>
+            <div id="auth-pass-strength" class="pass-strength-row" style="display:none;">
+              <div class="pass-strength-track"><i id="auth-pass-strength-fill"></i></div>
+              <span id="auth-pass-strength-lbl"></span>
+            </div>
+          </div>
+          <div class="auth-field" id="auth-display-wrap" style="display:none;">
+            <label for="auth-display-name" class="auth-field-lbl">Nickname in Gioco (modificabile sempre)</label>
+            <input type="text" id="auth-display-name" placeholder="Il nome visibile agli amici..." maxlength="16" autocomplete="nickname" />
+          </div>
+          <button type="submit" class="btn-primary" id="auth-submit-btn" style="width:100%; padding:11px 16px; font-size:0.96rem;">
+            ACCEDI ALL'ACCOUNT
+          </button>
+        </form>
+
+        <div class="auth-session-note">
+          <span>🔓</span>
+          <span>Sessione permanente: resti collegato automaticamente finché non clicchi Esci.</span>
+        </div>
       </div>
 
-      <form id="auth-form" class="auth-fields" autocomplete="on">
-        <div class="auth-field">
-          <label for="auth-username" class="auth-field-lbl">Nome Utente</label>
-          <input type="text" id="auth-username" placeholder="es. marco_99" maxlength="20" autocomplete="username" required />
+      <!-- Step 2 for "Iscriviti con Google": Set Account Password so BOTH Google and Email+Password login work! -->
+      <form id="google-pass-setup-panel" class="auth-fields" style="display:none;" autocomplete="on">
+        <div class="gsetup-banner">
+          <span class="gsetup-check">✓</span>
+          <div style="min-width:0;">
+            <div class="gsetup-title">Google verificato · Completa Iscrizione</div>
+            <div id="google-setup-email" class="gsetup-email"></div>
+          </div>
+        </div>
+        <div style="font-size:0.78rem; color:#cbd5e1; line-height:1.42;">
+          Imposta una <strong>password</strong> per questo account: così su <strong>Accedi</strong> potrai entrare sia con <em>Continua con Google</em> sia con <em>Email e Password</em>!
         </div>
         <div class="auth-field">
-          <label for="auth-password" class="auth-field-lbl">Password</label>
-          <input type="password" id="auth-password" placeholder="Minimo 6 caratteri" maxlength="72" autocomplete="current-password" required />
+          <label for="google-setup-nick" class="auth-field-lbl">Nickname in Gioco</label>
+          <input type="text" id="google-setup-nick" placeholder="Il tuo nickname..." maxlength="16" required />
         </div>
-        <div class="auth-field" id="auth-display-wrap" style="display:none;">
-          <label for="auth-display-name" class="auth-field-lbl">Nickname in Gioco (modificabile sempre)</label>
-          <input type="text" id="auth-display-name" placeholder="Il nome visibile agli amici..." maxlength="16" autocomplete="nickname" />
+        <div class="auth-field">
+          <label for="google-setup-pass" class="auth-field-lbl">Crea Password (min. 6 caratteri)</label>
+          <div class="pass-input-wrap">
+            <input type="password" id="google-setup-pass" placeholder="Scegli una password sicura..." maxlength="64" autocomplete="new-password" required />
+            <button type="button" class="pass-eye-btn" data-toggle-pass="google-setup-pass" title="Mostra/nascondi password" aria-label="Mostra o nascondi password">👁️</button>
+          </div>
+          <div id="gsetup-pass-strength" class="pass-strength-row">
+            <div class="pass-strength-track"><i id="gsetup-pass-strength-fill"></i></div>
+            <span id="gsetup-pass-strength-lbl"></span>
+          </div>
         </div>
-        <button type="submit" class="btn-primary" id="auth-submit-btn" style="width:100%; padding:11px 16px; font-size:0.96rem;">
-          ACCEDI ALL'ACCOUNT
-        </button>
+        <div class="auth-field">
+          <label for="google-setup-pass2" class="auth-field-lbl">Conferma Password</label>
+          <div class="pass-input-wrap">
+            <input type="password" id="google-setup-pass2" placeholder="Ripeti la password..." maxlength="64" autocomplete="new-password" required />
+            <button type="button" class="pass-eye-btn" data-toggle-pass="google-setup-pass2" title="Mostra/nascondi password" aria-label="Mostra o nascondi password">👁️</button>
+          </div>
+        </div>
+        <div style="display:flex; gap:8px; margin-top:4px;">
+          <button type="button" id="google-setup-back-btn" class="btn-dark" style="padding:10px 14px;">← Indietro</button>
+          <button type="submit" id="google-setup-submit-btn" class="btn-primary" style="flex:1; padding:10px 14px;">SALVA PASSWORD E ENTRA</button>
+        </div>
       </form>
 
       <div id="login-status" class="auth-status-note" style="display:none;"></div>
@@ -136,6 +201,42 @@
       <div style="display:flex; gap:8px; justify-content:flex-end;">
         <button class="btn-dark" id="rename-cancel-btn">Annulla</button>
         <button class="btn-primary" id="rename-save-btn">Salva Nome</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Inline Set / Change Password Modal (accessible from Menu Option -> Account) -->
+  <div id="password-modal" style="display:none;">
+    <div class="card" style="display:flex; flex-direction:column; gap:10px; min-width:330px; max-width:410px; text-align:left;">
+      <strong id="pw-modal-title" style="color:#f5c518; font-size:0.98rem; letter-spacing:0.8px;">IMPOSTA PASSWORD ACCOUNT</strong>
+      <div id="pw-modal-desc" style="font-size:0.78rem; color:#94a3b8; line-height:1.4;">
+        Imposta una password per poter entrare sia con Email e Password sia con Continua con Google.
+      </div>
+      <div class="auth-field" id="pw-current-wrap" style="display:none;">
+        <label for="pw-current-input" class="auth-field-lbl">Password Attuale</label>
+        <div class="pass-input-wrap">
+          <input type="password" id="pw-current-input" placeholder="Password attuale..." maxlength="64" autocomplete="current-password" />
+          <button type="button" class="pass-eye-btn" data-toggle-pass="pw-current-input" aria-label="Mostra o nascondi password">👁️</button>
+        </div>
+      </div>
+      <div class="auth-field">
+        <label for="pw-new-input" class="auth-field-lbl">Nuova Password (min. 6 caratteri)</label>
+        <div class="pass-input-wrap">
+          <input type="password" id="pw-new-input" placeholder="Nuova password..." maxlength="64" autocomplete="new-password" />
+          <button type="button" class="pass-eye-btn" data-toggle-pass="pw-new-input" aria-label="Mostra o nascondi password">👁️</button>
+        </div>
+      </div>
+      <div class="auth-field">
+        <label for="pw-confirm-input" class="auth-field-lbl">Conferma Nuova Password</label>
+        <div class="pass-input-wrap">
+          <input type="password" id="pw-confirm-input" placeholder="Ripeti nuova password..." maxlength="64" autocomplete="new-password" />
+          <button type="button" class="pass-eye-btn" data-toggle-pass="pw-confirm-input" aria-label="Mostra o nascondi password">👁️</button>
+        </div>
+      </div>
+      <div id="pw-modal-error" class="inline-error" style="display:none;"></div>
+      <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:4px;">
+        <button type="button" class="btn-dark" id="pw-cancel-btn">Annulla</button>
+        <button type="button" class="btn-primary" id="pw-save-btn">Salva Password</button>
       </div>
     </div>
   </div>
@@ -507,7 +608,20 @@
         🚪 ESCI DALLA SQUADRA
       </button>
 
-      <div class="ig-sec-title" style="margin-top:14px;">ACCOUNT</div>
+      <div class="ig-sec-title" style="margin-top:14px;">ACCOUNT &amp; ACCESSO</div>
+      <div id="account-status-pills" class="account-status-pills">
+        <span class="acc-pill ok">● Sessione Permanente</span>
+        <span id="acc-pill-google" class="acc-pill">Google</span>
+        <span id="acc-pill-pass" class="acc-pill">Password</span>
+      </div>
+      <div style="display:flex; flex-direction:column; gap:7px; margin-bottom:8px;">
+        <button type="button" id="account-set-pass-btn" class="btn-dark" style="width:100%; padding:8px 10px; font-size:0.8rem;">
+          🔑 Imposta / Cambia Password
+        </button>
+        <button type="button" id="account-link-google-btn" class="btn-blue" style="width:100%; padding:8px 10px; font-size:0.8rem; display:none;">
+          🔗 Collega Account Google
+        </button>
+      </div>
       <button id="logout-account-btn" class="btn-dark" style="width:100%; padding:9px; font-size:0.82rem; color:#fca5a5; border-color:rgba(248,113,113,0.34);">
         🔒 Esci / Cambia Account
       </button>
@@ -1001,6 +1115,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js?v=20261217f"></script>
+  <script type="module" src="./js/main.js?v=20261217h"></script>
 </body>
 </html>

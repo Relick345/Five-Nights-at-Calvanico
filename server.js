@@ -9,7 +9,9 @@ const { WebSocketServer, WebSocket } = require('ws');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const FIREBASE_CONFIG_PATH = path.join(__dirname, 'firebase-applet-config.json');
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_COOKIE_NAME = 'fnc_session';
+const SESSION_COOKIE_MAX_AGE = 315360000; // 10 years — persistent until explicit logout
+const MAX_SESSIONS_PER_ACCOUNT = 12;
 const ADMIN_EMAIL = 'riccardonicchi27@gmail.com';
 const VALID_RACE_TRACKS = new Set([
   'calvanico_school',
@@ -147,9 +149,18 @@ function verifyPassword(password, stored) {
   }
 }
 
+function hashSessionToken(token) {
+  return crypto.createHash('sha256').update(String(token || '')).digest('hex');
+}
+
+function generateOpaqueSessionToken() {
+  return `sess_${crypto.randomBytes(32).toString('hex')}`;
+}
+
 function signSessionToken(uid, username) {
+  // Non-expiring HMAC fallback token (sessions stay active until explicit logout)
   const payload = Buffer.from(
-    JSON.stringify({ uid, username, exp: Date.now() + SESSION_TTL_MS }),
+    JSON.stringify({ uid, username, iat: Date.now() }),
     'utf8'
   ).toString('base64url');
   const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
@@ -167,11 +178,75 @@ function verifySessionToken(token) {
     const b = Buffer.from(expected, 'utf8');
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
     const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    if (!data || !data.uid || typeof data.exp !== 'number' || data.exp < Date.now()) return null;
+    if (!data || !data.uid) return null;
     return data;
   } catch {
     return null;
   }
+}
+
+function parseCookies(req) {
+  const out = {};
+  const raw = String(req?.headers?.cookie || '');
+  if (!raw) return out;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    if (k) {
+      try {
+        out[k] = decodeURIComponent(v);
+      } catch {
+        out[k] = v;
+      }
+    }
+  }
+  return out;
+}
+
+function isSecureRequest(req) {
+  const xfProto = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  if (xfProto === 'https') return true;
+  if (req?.socket?.encrypted) return true;
+  const host = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || '').toLowerCase();
+  if (host && !host.startsWith('localhost') && !host.startsWith('127.0.0.1') && !host.startsWith('[::1]')) {
+    return true;
+  }
+  return false;
+}
+
+function buildSessionCookieHeader(req, token, clear = false) {
+  const secure = isSecureRequest(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${clear ? '' : encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    clear ? 'Max-Age=0' : `Max-Age=${SESSION_COOKIE_MAX_AGE}`,
+  ];
+  if (secure) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  return parts.join('; ');
+}
+
+function verifyCookieCsrf(req) {
+  const xrw = String(req?.headers?.['x-requested-with'] || '').trim();
+  if (xrw === 'FNC-Auth' || xrw === 'XMLHttpRequest') return true;
+  const origin = String(req?.headers?.origin || '').trim();
+  const host = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (origin && host) {
+    try {
+      const originHost = new URL(origin).host.toLowerCase();
+      if (originHost === host) return true;
+    } catch {}
+  }
+  return false;
 }
 
 function readJsonBody(req, maxBytes = 8192) {
@@ -199,11 +274,13 @@ function readJsonBody(req, maxBytes = 8192) {
   });
 }
 
-function sendHttpJson(res, status, obj) {
-  res.writeHead(status, {
+function sendHttpJson(res, status, obj, extraHeaders = null) {
+  const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-  });
+    ...(extraHeaders || {}),
+  };
+  res.writeHead(status, headers);
   res.end(JSON.stringify(obj));
 }
 
@@ -436,6 +513,11 @@ function normUsername(str) {
   return /^[a-zA-Z0-9_.\-]{3,20}$/.test(s) ? s : '';
 }
 
+function normEmail(str) {
+  const s = String(str || '').trim().toLowerCase().slice(0, 120);
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(s) ? s : '';
+}
+
 function createCalvanicoServer(options = {}) {
   const clientsByCode = new Map();
   const rooms = new Map();
@@ -443,6 +525,9 @@ function createCalvanicoServer(options = {}) {
   const accounts = new Map();
   const displayNameIndex = new Map(); // nickKey(displayName) -> account.key
   const usernameIndex = new Map(); // usernameLower -> account.key
+  const emailIndex = new Map(); // emailLower -> account.key
+  const googleUidIndex = new Map(); // firebaseUid -> account.key
+  const sessionHashIndex = new Map(); // sha256(sessionToken) -> account.key
   const persistPath = options.persistPath || null;
   const accountsDir = persistPath ? path.resolve(path.dirname(persistPath), 'accounts') : null;
   const verifyFirebaseTokenFn =
@@ -500,6 +585,116 @@ function createCalvanicoServer(options = {}) {
     const nk = nickKey(acc.name || acc.key);
     if (nk) displayNameIndex.set(nk, acc.key);
     if (acc.usernameLower) usernameIndex.set(acc.usernameLower, acc.key);
+    if (acc.emailLower) emailIndex.set(acc.emailLower, acc.key);
+    if (acc.googleUid) googleUidIndex.set(acc.googleUid, acc.key);
+    if (Array.isArray(acc.sessionHashes)) {
+      for (const h of acc.sessionHashes) {
+        if (typeof h === 'string' && h.length === 64) sessionHashIndex.set(h, acc.key);
+      }
+    }
+  }
+
+  function issuePersistentSession(acc) {
+    const rawToken = generateOpaqueSessionToken();
+    const h = hashSessionToken(rawToken);
+    if (!Array.isArray(acc.sessionHashes)) acc.sessionHashes = [];
+    acc.sessionHashes.push(h);
+    while (acc.sessionHashes.length > MAX_SESSIONS_PER_ACCOUNT) {
+      const evicted = acc.sessionHashes.shift();
+      if (evicted && sessionHashIndex.get(evicted) === acc.key) {
+        sessionHashIndex.delete(evicted);
+      }
+    }
+    sessionHashIndex.set(h, acc.key);
+    schedulePersist();
+    return rawToken;
+  }
+
+  function verifyAnySessionToken(rawToken) {
+    if (!rawToken || typeof rawToken !== 'string') return null;
+    const h = hashSessionToken(rawToken);
+    const accKey = sessionHashIndex.get(h);
+    if (accKey && accounts.has(accKey)) {
+      const acc = accounts.get(accKey);
+      return { uid: acc.key, username: acc.username || acc.email || acc.name };
+    }
+    const hmacClaims = verifySessionToken(rawToken);
+    if (hmacClaims && hmacClaims.uid && accounts.has(hmacClaims.uid)) {
+      return hmacClaims;
+    }
+    return null;
+  }
+
+  function revokeSessionToken(rawToken) {
+    if (!rawToken || typeof rawToken !== 'string') return;
+    const h = hashSessionToken(rawToken);
+    const accKey = sessionHashIndex.get(h);
+    sessionHashIndex.delete(h);
+    if (accKey && accounts.has(accKey)) {
+      const acc = accounts.get(accKey);
+      if (Array.isArray(acc.sessionHashes)) {
+        acc.sessionHashes = acc.sessionHashes.filter((x) => x !== h);
+        schedulePersist();
+      }
+    }
+  }
+
+  function resolveRequestSession(req, requireCsrfIfCookie = false) {
+    const authHeader = String(req?.headers?.authorization || '');
+    if (authHeader.startsWith('Bearer ')) {
+      const bearer = authHeader.slice(7).trim();
+      const claims = verifyAnySessionToken(bearer);
+      if (claims && accounts.has(claims.uid)) {
+        return { acc: accounts.get(claims.uid), token: bearer, viaCookie: false };
+      }
+    }
+    const cookies = parseCookies(req);
+    const cookieTok = cookies[SESSION_COOKIE_NAME];
+    if (cookieTok) {
+      if (requireCsrfIfCookie && !verifyCookieCsrf(req)) {
+        return { csrfRejected: true };
+      }
+      const claims = verifyAnySessionToken(cookieTok);
+      if (claims && accounts.has(claims.uid)) {
+        return { acc: accounts.get(claims.uid), token: cookieTok, viaCookie: true };
+      }
+    }
+    return null;
+  }
+
+  function serializeAccountForClient(acc) {
+    return {
+      accountId: acc.key,
+      username: acc.username || '',
+      email: acc.email || '',
+      name: acc.name,
+      hasPassword: Boolean(acc.passHash),
+      hasGoogle: Boolean(acc.googleUid || acc.authType === 'firebase'),
+      googleUid: acc.googleUid || '',
+      isAdmin: Boolean(acc.emailLower === ADMIN_EMAIL && acc.googleUid),
+      profileData: acc.profileData || {},
+    };
+  }
+
+  function pickUniqueDisplayName(preferred, excludeKey = '') {
+    const base = normNick(preferred || '') || 'Operatore';
+    const candidates = [base];
+    const stem = base.slice(0, 11).trim() || 'Op';
+    for (let i = 0; i < 12; i++) {
+      const suffix = Math.floor(100 + Math.random() * 899);
+      candidates.push(normNick(`${stem}_${suffix}`));
+    }
+    for (const cand of candidates) {
+      if (!cand || cand.length < 2) continue;
+      const nk = nickKey(cand);
+      const owner = displayNameIndex.get(nk);
+      const directAcc = accounts.get(nk);
+      const takenByOther =
+        (owner && owner !== excludeKey && accounts.has(owner)) ||
+        (directAcc && directAcc.key !== excludeKey);
+      if (!takenByOther) return cand;
+    }
+    return normNick(`Op_${crypto.randomBytes(3).toString('hex')}`);
   }
 
   function resolveAccountKey(rawInput) {
@@ -507,12 +702,14 @@ function createCalvanicoServer(options = {}) {
     const trimmed = String(rawInput).trim();
     if (!trimmed) return '';
     if (accounts.has(trimmed)) return trimmed;
+    if (googleUidIndex.has(trimmed)) return googleUidIndex.get(trimmed);
     if (clientsByCode.has(trimmed)) return trimmed;
     const nk = nickKey(trimmed);
     if (accounts.has(nk)) return nk;
     if (clientsByCode.has(nk)) return nk;
     if (displayNameIndex.has(nk)) return displayNameIndex.get(nk);
     const ul = trimmed.toLowerCase();
+    if (emailIndex.has(ul)) return emailIndex.get(ul);
     if (usernameIndex.has(ul)) return usernameIndex.get(ul);
     return nk;
   }
@@ -544,13 +741,21 @@ function createCalvanicoServer(options = {}) {
         }
         const folderProf = readAccountFolderProfile(key);
         const mergedProf = folderProf || (item.profileData && typeof item.profileData === 'object' ? sanitizeFullProfileData(item.profileData) : null);
+        const emailNorm = item.email ? normEmail(item.email) : '';
+        const sessionHashes = Array.isArray(item.sessionHashes)
+          ? item.sessionHashes.filter((h) => typeof h === 'string' && h.length === 64).slice(-MAX_SESSIONS_PER_ACCOUNT)
+          : [];
         const acc = {
           key,
           immutableId: Boolean(item.immutableId),
           authType: item.authType || (item.passHash ? 'local' : item.immutableId ? 'firebase' : 'legacy'),
           username: item.username || null,
           usernameLower: item.username ? String(item.username).toLowerCase() : null,
+          email: emailNorm || null,
+          emailLower: emailNorm || null,
+          googleUid: item.googleUid ? String(item.googleUid).trim() : null,
           passHash: item.passHash || null,
+          sessionHashes,
           name: normNick(item.name || key) || key,
           token: String(item.token || key),
           profileData: mergedProf,
@@ -581,7 +786,10 @@ function createCalvanicoServer(options = {}) {
           immutableId: Boolean(acc.immutableId),
           authType: acc.authType || 'legacy',
           username: acc.username || undefined,
+          email: acc.email || undefined,
+          googleUid: acc.googleUid || undefined,
           passHash: acc.passHash || undefined,
+          sessionHashes: Array.isArray(acc.sessionHashes) && acc.sessionHashes.length ? acc.sessionHashes : undefined,
           name: acc.name,
           token: acc.token,
           profileData: acc.profileData || undefined,
@@ -611,13 +819,18 @@ function createCalvanicoServer(options = {}) {
   function getOrCreateAccount(key, name, token, opts = {}) {
     let acc = accounts.get(key);
     if (!acc) {
+      const emailNorm = opts.email ? normEmail(opts.email) : '';
       acc = {
         key,
         immutableId: Boolean(opts.immutableId),
         authType: opts.authType || (opts.immutableId ? 'firebase' : 'legacy'),
         username: opts.username || null,
         usernameLower: opts.username ? String(opts.username).toLowerCase() : null,
+        email: emailNorm || null,
+        emailLower: emailNorm || null,
+        googleUid: opts.googleUid ? String(opts.googleUid).trim() : null,
         passHash: opts.passHash || null,
+        sessionHashes: [],
         name: name || key,
         token: token || key,
         profileData: opts.profileData || null,
@@ -633,6 +846,20 @@ function createCalvanicoServer(options = {}) {
       let dirty = false;
       if (opts.immutableId && !acc.immutableId) {
         acc.immutableId = true;
+        dirty = true;
+      }
+      if (opts.email) {
+        const emailNorm = normEmail(opts.email);
+        if (emailNorm && acc.emailLower !== emailNorm) {
+          acc.email = emailNorm;
+          acc.emailLower = emailNorm;
+          indexAccount(acc);
+          dirty = true;
+        }
+      }
+      if (opts.googleUid && acc.googleUid !== opts.googleUid) {
+        acc.googleUid = String(opts.googleUid).trim();
+        indexAccount(acc);
         dirty = true;
       }
       if (opts.authType && acc.authType !== opts.authType && !acc.passHash) {
@@ -906,17 +1133,21 @@ function createCalvanicoServer(options = {}) {
       return;
     }
 
-    // Secure Username + Password Account Registration (scrypt + immutable accountId)
+    // Secure Email or Username + Password Account Registration (scrypt + immutable accountId + permanent session)
     if (reqUrl.pathname === '/api/auth/register' && req.method === 'POST') {
       try {
         const body = await readJsonBody(req);
-        const username = normUsername(body.username);
+        const rawIdent = String(body.email || body.username || '').trim();
+        const email = normEmail(body.email || (rawIdent.includes('@') ? rawIdent : ''));
+        const username = email ? normUsername(body.username) : normUsername(body.username || rawIdent);
         const password = String(body.password || '');
-        const displayName = normNick(body.displayName || username);
-        if (!username) {
+        const defaultName = body.displayName || username || (email ? email.split('@')[0] : '');
+        const displayName = normNick(defaultName);
+
+        if (!email && !username) {
           sendHttpJson(res, 400, {
             ok: false,
-            error: 'Nome utente non valido (3-20 caratteri: lettere, numeri, _, -, .).',
+            error: 'Inserisci un indirizzo email valido oppure un nome utente (3-20 caratteri: lettere, numeri, _, -, .).',
           });
           return;
         }
@@ -928,8 +1159,15 @@ function createCalvanicoServer(options = {}) {
           sendHttpJson(res, 400, { ok: false, error: 'Inserisci un nome visualizzato di almeno 2 caratteri.' });
           return;
         }
-        const uLower = username.toLowerCase();
-        if (usernameIndex.has(uLower)) {
+        if (email && emailIndex.has(email)) {
+          sendHttpJson(res, 409, {
+            ok: false,
+            error: `L'email "${email}" è già registrata. Vai su Accedi o usa Continua con Google!`,
+          });
+          return;
+        }
+        const uLower = username ? username.toLowerCase() : '';
+        if (uLower && usernameIndex.has(uLower)) {
           sendHttpJson(res, 409, { ok: false, error: `Il nome utente "${username}" è già registrato.` });
           return;
         }
@@ -943,77 +1181,430 @@ function createCalvanicoServer(options = {}) {
         const acc = getOrCreateAccount(accountId, displayName, accountId, {
           immutableId: true,
           authType: 'local',
-          username,
+          username: username || null,
+          email: email || null,
           passHash: hashPassword(password),
           profileData: sanitizeFullProfileData(body),
         });
         writeAccountFolder(acc);
-        const sessionToken = signSessionToken(acc.key, acc.username);
-        sendHttpJson(res, 201, {
-          ok: true,
-          sessionToken,
-          account: {
-            accountId: acc.key,
-            username: acc.username,
-            name: acc.name,
-            profileData: acc.profileData,
+        const sessionToken = issuePersistentSession(acc);
+        sendHttpJson(
+          res,
+          201,
+          {
+            ok: true,
+            sessionToken,
+            account: serializeAccountForClient(acc),
           },
-        });
+          { 'Set-Cookie': buildSessionCookieHeader(req, sessionToken, false) }
+        );
       } catch (err) {
         sendHttpJson(res, 400, { ok: false, error: err?.message || 'Errore nella registrazione.' });
       }
       return;
     }
 
-    // Secure Username + Password Login
+    // Secure Email or Username + Password Login (permanent session until logout)
     if (reqUrl.pathname === '/api/auth/login' && req.method === 'POST') {
       try {
         const body = await readJsonBody(req);
-        const rawUser = String(body.username || '').trim();
+        const rawIdent = String(body.identifier || body.email || body.username || '').trim();
         const password = String(body.password || '');
-        const uLower = rawUser.toLowerCase();
-        const accKey = usernameIndex.get(uLower);
+        const lower = rawIdent.toLowerCase();
+        const accKey = emailIndex.get(lower) || usernameIndex.get(lower);
         const acc = accKey ? accounts.get(accKey) : null;
-        if (!acc || !acc.passHash || !verifyPassword(password, acc.passHash)) {
-          sendHttpJson(res, 401, { ok: false, error: 'Nome utente o password non validi.' });
+        if (!acc) {
+          sendHttpJson(res, 401, { ok: false, error: 'Email/nome utente o password non validi.' });
           return;
         }
-        const sessionToken = signSessionToken(acc.key, acc.username);
-        sendHttpJson(res, 200, {
-          ok: true,
-          sessionToken,
-          account: {
-            accountId: acc.key,
-            username: acc.username,
-            name: acc.name,
-            profileData: acc.profileData || {},
+        if (!acc.passHash) {
+          sendHttpJson(res, 401, {
+            ok: false,
+            code: 'GOOGLE_ONLY_NO_PASSWORD',
+            error: 'Questo account è stato creato con Google senza password: accedi con "Continua con Google" e poi imposta una password dal menu Account.',
+          });
+          return;
+        }
+        if (!verifyPassword(password, acc.passHash)) {
+          sendHttpJson(res, 401, { ok: false, error: 'Email/nome utente o password non validi.' });
+          return;
+        }
+        const sessionToken = issuePersistentSession(acc);
+        sendHttpJson(
+          res,
+          200,
+          {
+            ok: true,
+            sessionToken,
+            account: serializeAccountForClient(acc),
           },
-        });
+          { 'Set-Cookie': buildSessionCookieHeader(req, sessionToken, false) }
+        );
       } catch (err) {
         sendHttpJson(res, 400, { ok: false, error: err?.message || 'Errore nel login.' });
       }
       return;
     }
 
-    // Authenticated Profile Fetch / Save (Authorization: Bearer <token>)
-    if ((reqUrl.pathname === '/api/auth/me' || reqUrl.pathname === '/api/auth/profile') && (req.method === 'GET' || req.method === 'POST')) {
-      const authHeader = String(req.headers.authorization || '');
-      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-      const claims = verifySessionToken(token);
-      if (!claims || !accounts.has(claims.uid)) {
-        sendHttpJson(res, 401, { ok: false, error: 'Sessione non valida o scaduta.' });
+    // Unified Google Sign-In / Sign-Up with Automatic Email-to-Account Linking!
+    if (reqUrl.pathname === '/api/auth/google' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const firebaseIdToken = String(body.firebaseIdToken || '').trim();
+        const mode = body.mode === 'register' ? 'register' : 'login';
+        const fbClaims = await verifyFirebaseTokenFn(firebaseIdToken);
+        if (!fbClaims || !fbClaims.uid) {
+          sendHttpJson(res, 401, { ok: false, error: 'Token Google non valido. Riprova l\'accesso con Google.' });
+          return;
+        }
+
+        const fbUid = normAccountId(fbClaims.uid);
+        const fbEmail = fbClaims.email_verified ? normEmail(fbClaims.email) : '';
+        if (!fbUid) {
+          sendHttpJson(res, 401, { ok: false, error: 'ID account Google non valido.' });
+          return;
+        }
+
+        // 1. Lookup by Google UID first, then by VERIFIED email (auto-links existing Email+Password account!)
+        let acc = null;
+        let linkedExisting = false;
+        const byGoogleKey = googleUidIndex.get(fbUid) || (accounts.has(fbUid) ? fbUid : '');
+        if (byGoogleKey && accounts.has(byGoogleKey)) {
+          acc = accounts.get(byGoogleKey);
+        } else if (fbEmail) {
+          const byEmailKey = emailIndex.get(fbEmail) || usernameIndex.get(fbEmail);
+          if (byEmailKey && accounts.has(byEmailKey)) {
+            acc = accounts.get(byEmailKey);
+            linkedExisting = true;
+          }
+        }
+
+        if (acc) {
+          // Permanently link Google UID & verified email to this unified account
+          let dirty = false;
+          if (acc.googleUid !== fbUid) {
+            acc.googleUid = fbUid;
+            dirty = true;
+          }
+          if (fbEmail && acc.emailLower !== fbEmail) {
+            acc.email = fbEmail;
+            acc.emailLower = fbEmail;
+            dirty = true;
+          }
+          if (!acc.immutableId) {
+            acc.immutableId = true;
+            dirty = true;
+          }
+          if (dirty) {
+            indexAccount(acc);
+            writeAccountFolder(acc);
+            schedulePersist();
+          }
+
+          // If signing up via Google and account has no password yet, prompt password setup step!
+          if (mode === 'register' && !acc.passHash) {
+            sendHttpJson(res, 200, {
+              ok: true,
+              needsPasswordSetup: true,
+              isNewAccount: false,
+              email: fbEmail || acc.email || '',
+              suggestedName: acc.name || (fbEmail ? fbEmail.split('@')[0] : 'Operatore'),
+              accountId: acc.key,
+            });
+            return;
+          }
+
+          const sessionToken = issuePersistentSession(acc);
+          sendHttpJson(
+            res,
+            200,
+            {
+              ok: true,
+              linkedExisting,
+              isNewAccount: false,
+              sessionToken,
+              account: serializeAccountForClient(acc),
+            },
+            { 'Set-Cookie': buildSessionCookieHeader(req, sessionToken, false) }
+          );
+          return;
+        }
+
+        // Brand-new Google user!
+        const preferredName = normNick(
+          body.displayName || (fbEmail ? fbEmail.split('@')[0] : '') || 'Operatore'
+        );
+        const suggestedName = pickUniqueDisplayName(preferredName);
+
+        if (mode === 'register') {
+          // On "Iscriviti con Google", ask user to set their password right away so both Google & Email+Password work!
+          sendHttpJson(res, 200, {
+            ok: true,
+            needsPasswordSetup: true,
+            isNewAccount: true,
+            email: fbEmail,
+            suggestedName,
+          });
+          return;
+        }
+
+        // On "Continua con Google" (login tab) for a brand-new user: create unified account immediately
+        const newAcc = getOrCreateAccount(fbUid, suggestedName, fbUid, {
+          immutableId: true,
+          authType: 'firebase',
+          email: fbEmail || null,
+          googleUid: fbUid,
+          profileData: sanitizeFullProfileData(body),
+        });
+        writeAccountFolder(newAcc);
+        const sessionToken = issuePersistentSession(newAcc);
+        sendHttpJson(
+          res,
+          201,
+          {
+            ok: true,
+            linkedExisting: false,
+            isNewAccount: true,
+            sessionToken,
+            account: serializeAccountForClient(newAcc),
+          },
+          { 'Set-Cookie': buildSessionCookieHeader(req, sessionToken, false) }
+        );
+      } catch (err) {
+        sendHttpJson(res, 400, { ok: false, error: err?.message || 'Errore accesso con Google.' });
+      }
+      return;
+    }
+
+    // Complete Google Sign-Up by Setting Account Password (enables both Google AND Email+Password login!)
+    if (reqUrl.pathname === '/api/auth/google/complete' && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const firebaseIdToken = String(body.firebaseIdToken || '').trim();
+        const password = String(body.password || '');
+        const fbClaims = await verifyFirebaseTokenFn(firebaseIdToken);
+        if (!fbClaims || !fbClaims.uid) {
+          sendHttpJson(res, 401, { ok: false, error: 'Sessione Google non valida. Riprova con Google.' });
+          return;
+        }
+        if (password.length < 6 || password.length > 64) {
+          sendHttpJson(res, 400, { ok: false, error: 'La password deve avere tra 6 e 64 caratteri.' });
+          return;
+        }
+
+        const fbUid = normAccountId(fbClaims.uid);
+        const fbEmail = fbClaims.email_verified ? normEmail(fbClaims.email) : '';
+        if (!fbUid) {
+          sendHttpJson(res, 401, { ok: false, error: 'ID account Google non valido.' });
+          return;
+        }
+
+        let acc = null;
+        const byGoogleKey = googleUidIndex.get(fbUid) || (accounts.has(fbUid) ? fbUid : '');
+        if (byGoogleKey && accounts.has(byGoogleKey)) {
+          acc = accounts.get(byGoogleKey);
+        } else if (fbEmail) {
+          const byEmailKey = emailIndex.get(fbEmail) || usernameIndex.get(fbEmail);
+          if (byEmailKey && accounts.has(byEmailKey)) acc = accounts.get(byEmailKey);
+        }
+
+        const desiredName = normNick(body.displayName || (acc ? acc.name : '') || (fbEmail ? fbEmail.split('@')[0] : 'Operatore'));
+        if (!desiredName || desiredName.length < 2) {
+          sendHttpJson(res, 400, { ok: false, error: 'Inserisci un nickname di almeno 2 caratteri.' });
+          return;
+        }
+
+        const excludeKey = acc ? acc.key : fbUid;
+        const dKey = nickKey(desiredName);
+        const ownerOfNick = displayNameIndex.get(dKey);
+        if ((ownerOfNick && ownerOfNick !== excludeKey && accounts.has(ownerOfNick)) || (accounts.has(dKey) && dKey !== excludeKey)) {
+          sendHttpJson(res, 409, { ok: false, error: `Il nickname "${desiredName}" è già in uso da un altro account.` });
+          return;
+        }
+
+        if (acc) {
+          if (acc.name !== desiredName) {
+            const oldNk = nickKey(acc.name);
+            if (oldNk && displayNameIndex.get(oldNk) === acc.key) displayNameIndex.delete(oldNk);
+            acc.name = desiredName;
+          }
+          acc.googleUid = fbUid;
+          if (fbEmail) {
+            acc.email = fbEmail;
+            acc.emailLower = fbEmail;
+          }
+          acc.passHash = hashPassword(password);
+          acc.immutableId = true;
+          indexAccount(acc);
+          writeAccountFolder(acc);
+          schedulePersist();
+        } else {
+          acc = getOrCreateAccount(fbUid, desiredName, fbUid, {
+            immutableId: true,
+            authType: 'firebase',
+            email: fbEmail || null,
+            googleUid: fbUid,
+            passHash: hashPassword(password),
+            profileData: sanitizeFullProfileData(body),
+          });
+          writeAccountFolder(acc);
+        }
+
+        const sessionToken = issuePersistentSession(acc);
+        sendHttpJson(
+          res,
+          201,
+          {
+            ok: true,
+            sessionToken,
+            account: serializeAccountForClient(acc),
+          },
+          { 'Set-Cookie': buildSessionCookieHeader(req, sessionToken, false) }
+        );
+      } catch (err) {
+        sendHttpJson(res, 400, { ok: false, error: err?.message || 'Errore completamento iscrizione.' });
+      }
+      return;
+    }
+
+    // Authenticated Set / Change Password (for Google users adding password or any user updating password)
+    if (reqUrl.pathname === '/api/auth/password' && req.method === 'POST') {
+      const resolved = resolveRequestSession(req, true);
+      if (resolved?.csrfRejected) {
+        sendHttpJson(res, 403, { ok: false, error: 'Richiesta non autorizzata.' });
         return;
       }
-      const acc = accounts.get(claims.uid);
+      if (!resolved?.acc) {
+        sendHttpJson(res, 401, { ok: false, error: 'Accesso richiesto.' });
+        return;
+      }
+      try {
+        const body = await readJsonBody(req);
+        const newPassword = String(body.newPassword || body.password || '');
+        const currentPassword = String(body.currentPassword || '');
+        const emailInput = body.email ? normEmail(body.email) : '';
+
+        if (newPassword.length < 6 || newPassword.length > 64) {
+          sendHttpJson(res, 400, { ok: false, error: 'La nuova password deve avere tra 6 e 64 caratteri.' });
+          return;
+        }
+        const acc = resolved.acc;
+        if (acc.passHash) {
+          let authorized = currentPassword && verifyPassword(currentPassword, acc.passHash);
+          if (!authorized && typeof body.firebaseIdToken === 'string' && body.firebaseIdToken.length > 20) {
+            const fbClaims = await verifyFirebaseTokenFn(body.firebaseIdToken);
+            if (fbClaims && (fbClaims.uid === acc.googleUid || fbClaims.uid === acc.key)) {
+              authorized = true;
+            }
+          }
+          if (!authorized) {
+            sendHttpJson(res, 401, { ok: false, error: 'La password attuale non è corretta.' });
+            return;
+          }
+        }
+        if (emailInput && emailInput !== acc.emailLower) {
+          const existingEmailOwner = emailIndex.get(emailInput);
+          if (existingEmailOwner && existingEmailOwner !== acc.key && accounts.has(existingEmailOwner)) {
+            sendHttpJson(res, 409, { ok: false, error: 'Questa email è già collegata a un altro account.' });
+            return;
+          }
+          if (acc.emailLower && emailIndex.get(acc.emailLower) === acc.key) emailIndex.delete(acc.emailLower);
+          acc.email = emailInput;
+          acc.emailLower = emailInput;
+        }
+        acc.passHash = hashPassword(newPassword);
+        indexAccount(acc);
+        schedulePersist();
+        sendHttpJson(res, 200, { ok: true, account: serializeAccountForClient(acc) });
+      } catch (err) {
+        sendHttpJson(res, 400, { ok: false, error: err?.message || 'Errore aggiornamento password.' });
+      }
+      return;
+    }
+
+    // Authenticated Explicit Link Google Account (for Email+Password users inside Account Menu)
+    if (reqUrl.pathname === '/api/auth/link-google' && req.method === 'POST') {
+      const resolved = resolveRequestSession(req, true);
+      if (resolved?.csrfRejected) {
+        sendHttpJson(res, 403, { ok: false, error: 'Richiesta non autorizzata.' });
+        return;
+      }
+      if (!resolved?.acc) {
+        sendHttpJson(res, 401, { ok: false, error: 'Accesso richiesto.' });
+        return;
+      }
+      try {
+        const body = await readJsonBody(req);
+        const fbClaims = await verifyFirebaseTokenFn(String(body.firebaseIdToken || '').trim());
+        if (!fbClaims || !fbClaims.uid || !fbClaims.email_verified) {
+          sendHttpJson(res, 401, { ok: false, error: 'Verifica Google non riuscita.' });
+          return;
+        }
+        const fbUid = normAccountId(fbClaims.uid);
+        const fbEmail = normEmail(fbClaims.email);
+        const acc = resolved.acc;
+        const otherGoogleOwner = googleUidIndex.get(fbUid) || (accounts.has(fbUid) ? fbUid : '');
+        if (otherGoogleOwner && otherGoogleOwner !== acc.key && accounts.has(otherGoogleOwner)) {
+          sendHttpJson(res, 409, { ok: false, error: 'Questo account Google è già collegato a un altro profilo.' });
+          return;
+        }
+        if (fbEmail) {
+          const otherEmailOwner = emailIndex.get(fbEmail);
+          if (otherEmailOwner && otherEmailOwner !== acc.key && accounts.has(otherEmailOwner)) {
+            sendHttpJson(res, 409, { ok: false, error: `L'email "${fbEmail}" appartiene già a un altro profilo.` });
+            return;
+          }
+          if (acc.emailLower && emailIndex.get(acc.emailLower) === acc.key) emailIndex.delete(acc.emailLower);
+          acc.email = fbEmail;
+          acc.emailLower = fbEmail;
+        }
+        acc.googleUid = fbUid;
+        indexAccount(acc);
+        writeAccountFolder(acc);
+        schedulePersist();
+        sendHttpJson(res, 200, { ok: true, account: serializeAccountForClient(acc) });
+      } catch (err) {
+        sendHttpJson(res, 400, { ok: false, error: err?.message || 'Errore collegamento Google.' });
+      }
+      return;
+    }
+
+    // Explicit Logout (revokes persistent session token & clears HttpOnly cookie)
+    if (reqUrl.pathname === '/api/auth/logout' && req.method === 'POST') {
+      const resolved = resolveRequestSession(req, true);
+      if (resolved?.csrfRejected) {
+        sendHttpJson(res, 403, { ok: false, error: 'Richiesta non autorizzata.' });
+        return;
+      }
+      if (resolved?.token) {
+        revokeSessionToken(resolved.token);
+      }
+      sendHttpJson(
+        res,
+        200,
+        { ok: true },
+        { 'Set-Cookie': buildSessionCookieHeader(req, '', true) }
+      );
+      return;
+    }
+
+    // Authenticated Profile Fetch / Save (Authorization: Bearer <token> OR persistent HttpOnly Cookie)
+    if ((reqUrl.pathname === '/api/auth/me' || reqUrl.pathname === '/api/auth/profile') && (req.method === 'GET' || req.method === 'POST')) {
+      const resolved = resolveRequestSession(req, req.method === 'POST');
+      if (resolved?.csrfRejected) {
+        sendHttpJson(res, 403, { ok: false, error: 'Richiesta non autorizzata.' });
+        return;
+      }
+      if (!resolved?.acc) {
+        sendHttpJson(res, 401, { ok: false, error: 'Nessuna sessione attiva.' });
+        return;
+      }
+      const acc = resolved.acc;
       if (req.method === 'GET') {
         sendHttpJson(res, 200, {
           ok: true,
-          account: {
-            accountId: acc.key,
-            username: acc.username,
-            name: acc.name,
-            profileData: acc.profileData || {},
-          },
+          sessionToken: resolved.token,
+          account: serializeAccountForClient(acc),
         });
         return;
       }
@@ -1281,8 +1872,10 @@ function createCalvanicoServer(options = {}) {
     broadcastRoom(room, buildLobbyStatePayload(room));
   }
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     ws.isAlive = true;
+    const wsCookies = parseCookies(req);
+    ws._cookieSessionToken = wsCookies[SESSION_COOKIE_NAME] || '';
     ws._meta = {
       code: null,
       name: 'Giocatore',
@@ -1322,7 +1915,7 @@ function createCalvanicoServer(options = {}) {
 
       if (msg.type === 'REGISTER') {
         const rawName = normNick(msg.name || msg.code);
-        const requestedAccountId = normAccountId(msg.accountId);
+        let requestedAccountId = normAccountId(msg.accountId);
         const nameKey = nickKey(rawName || msg.code);
         if (!nameKey || nameKey.length < 2) {
           sendJson(ws, { type: 'NICK_TAKEN', reason: 'Inserisci un nickname di almeno 2 caratteri.' });
@@ -1341,37 +1934,57 @@ function createCalvanicoServer(options = {}) {
         let verifiedAdmin = false;
         let verifiedEmail = '';
 
+        // If client passes a linked Google UID, resolve to the unified account key transparently
+        if (requestedAccountId && !accounts.has(requestedAccountId) && googleUidIndex.has(requestedAccountId)) {
+          requestedAccountId = googleUidIndex.get(requestedAccountId);
+        }
+
         if (requestedAccountId) {
-          // Immutable Account Mode (Firebase Google UID or Server ACC_... Username/Password account)
+          const suppliedToken = String(msg.sessionToken || ws._cookieSessionToken || '');
+          const sessionClaims = suppliedToken ? verifyAnySessionToken(suppliedToken) : null;
+          const existingAccRef = accounts.get(requestedAccountId);
+
+          // Cryptographically verify Firebase ID token whenever provided (grants Admin + validates Google identity)
+          let fbClaims = null;
+          if (typeof msg.firebaseIdToken === 'string' && msg.firebaseIdToken.length > 20) {
+            try {
+              fbClaims = await verifyFirebaseTokenFn(msg.firebaseIdToken);
+              if (ws.readyState !== WebSocket.OPEN) return;
+            } catch {
+              fbClaims = null;
+            }
+          }
+
           if (requestedAccountId.startsWith('ACC_')) {
-            const claims = verifySessionToken(msg.sessionToken);
-            if (!claims || claims.uid !== requestedAccountId) {
-              sendJson(ws, { type: 'AUTH_REQUIRED', reason: 'Sessione account scaduta. Effettua di nuovo l\'accesso.' });
+            const validViaSession = Boolean(sessionClaims && sessionClaims.uid === requestedAccountId);
+            const validViaLinkedGoogle = Boolean(
+              fbClaims &&
+                existingAccRef &&
+                ((existingAccRef.googleUid && fbClaims.uid === existingAccRef.googleUid) ||
+                  (fbClaims.email_verified &&
+                    existingAccRef.emailLower &&
+                    fbClaims.email === existingAccRef.emailLower))
+            );
+            if (!validViaSession && !validViaLinkedGoogle) {
+              sendJson(ws, { type: 'AUTH_REQUIRED', reason: 'Accesso richiesto per questo account.' });
               return;
             }
             authType = 'local';
           } else {
             authType = 'firebase';
-            // Cryptographically verify Firebase ID token before ever granting Admin privileges!
-            if (typeof msg.firebaseIdToken === 'string' && msg.firebaseIdToken.length > 20) {
-              try {
-                const fbClaims = await verifyFirebaseTokenFn(msg.firebaseIdToken);
-                if (ws.readyState !== WebSocket.OPEN) return;
-                if (
-                  fbClaims &&
-                  fbClaims.uid === requestedAccountId &&
-                  fbClaims.email_verified === true &&
-                  typeof fbClaims.email === 'string' &&
-                  fbClaims.email.toLowerCase() === ADMIN_EMAIL
-                ) {
-                  verifiedAdmin = true;
-                  verifiedEmail = fbClaims.email.toLowerCase();
-                }
-              } catch {
-                verifiedAdmin = false;
-              }
-            }
           }
+
+          if (
+            fbClaims &&
+            fbClaims.email_verified === true &&
+            typeof fbClaims.email === 'string' &&
+            fbClaims.email.toLowerCase() === ADMIN_EMAIL &&
+            (fbClaims.uid === requestedAccountId || (existingAccRef && existingAccRef.googleUid === fbClaims.uid))
+          ) {
+            verifiedAdmin = true;
+            verifiedEmail = fbClaims.email.toLowerCase();
+          }
+
           key = requestedAccountId;
           clientToken = String(msg.token || requestedAccountId).slice(0, 128);
           immutable = true;
@@ -1878,6 +2491,17 @@ function createCalvanicoServer(options = {}) {
             if (prevNk && displayNameIndex.get(prevNk) === targetKey) displayNameIndex.delete(prevNk);
             if (targetAcc.usernameLower && usernameIndex.get(targetAcc.usernameLower) === targetKey) {
               usernameIndex.delete(targetAcc.usernameLower);
+            }
+            if (targetAcc.emailLower && emailIndex.get(targetAcc.emailLower) === targetKey) {
+              emailIndex.delete(targetAcc.emailLower);
+            }
+            if (targetAcc.googleUid && googleUidIndex.get(targetAcc.googleUid) === targetKey) {
+              googleUidIndex.delete(targetAcc.googleUid);
+            }
+            if (Array.isArray(targetAcc.sessionHashes)) {
+              for (const h of targetAcc.sessionHashes) {
+                if (sessionHashIndex.get(h) === targetKey) sessionHashIndex.delete(h);
+              }
             }
             accounts.delete(targetKey);
           }

@@ -1000,7 +1000,7 @@ function httpJson(method, url, body = null, headers = {}) {
           try {
             json = JSON.parse(text);
           } catch {}
-          resolve({ status: res.statusCode, json, text });
+          resolve({ status: res.statusCode, headers: res.headers, json, text });
         });
       }
     );
@@ -1649,6 +1649,198 @@ async function testRacingUpgradeAndVerifiedAdmin() {
   }
 }
 
+async function testPermanentSessionAndGoogleEmailLinking() {
+  const os = require('os');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'calvanico-perm-auth-'));
+  const persistFile = path.join(tmpDir, 'social.json');
+
+  const extractSessionCookie = (headers) => {
+    const raw = headers && headers['set-cookie'];
+    const arr = Array.isArray(raw) ? raw : raw ? [raw] : [];
+    const found = arr.find((c) => c.startsWith('fnc_session='));
+    assert.ok(found, `Expected fnc_session Set-Cookie header, got: ${JSON.stringify(arr)}`);
+    return {
+      rawHeader: found,
+      cookiePair: found.split(';')[0],
+    };
+  };
+
+  const mockVerifyFirebaseIdToken = async (tok) => {
+    if (tok === 'EMANUELE_VERIFIED_GOOGLE_TOKEN_1234567890') {
+      return { uid: 'FB_EMANUELE_UID', email: 'Emanuele.Orlandi@gmail.com', email_verified: true };
+    }
+    if (tok === 'EMANUELE_UNVERIFIED_GOOGLE_TOKEN_1234567890') {
+      return { uid: 'FB_UNVERIFIED_SPOOF', email: 'emanuele.orlandi@gmail.com', email_verified: false };
+    }
+    if (tok === 'NUOVO_GOOGLE_USER_TOKEN_1234567890') {
+      return { uid: 'FB_GIULIA_UID', email: 'giulia.rossi@gmail.com', email_verified: true };
+    }
+    return null;
+  };
+
+  try {
+    let emanueleAccountId = '';
+    let emanueleCookie = '';
+    let giuliaAccountId = '';
+
+    // PHASE 1: Register with Email + Password, verify persistent HttpOnly cookie
+    {
+      const srv1 = createCalvanicoServer({
+        persistPath: persistFile,
+        verifyFirebaseIdToken: mockVerifyFirebaseIdToken,
+      });
+      await new Promise((res) => srv1.httpServer.listen(0, '127.0.0.1', res));
+      const base = `http://127.0.0.1:${srv1.httpServer.address().port}`;
+      try {
+        const reg = await httpJson('POST', `${base}/api/auth/register`, {
+          email: 'emanuele.orlandi@gmail.com',
+          password: 'PasswordSicura99',
+          displayName: 'EmanueleO',
+          clearedNights: [1, 2],
+        });
+        assert.strictEqual(reg.status, 201, `Expected 201 on email register, got ${reg.status}: ${reg.text}`);
+        assert.strictEqual(reg.json.account.email, 'emanuele.orlandi@gmail.com');
+        assert.strictEqual(reg.json.account.hasPassword, true);
+        assert.strictEqual(reg.json.account.hasGoogle, false);
+        emanueleAccountId = reg.json.account.accountId;
+
+        const ck = extractSessionCookie(reg.headers);
+        assert.ok(ck.rawHeader.includes('HttpOnly'), 'Session cookie must be HttpOnly');
+        assert.ok(ck.rawHeader.includes('Max-Age=315360000'), 'Session cookie must be permanent (10 years)');
+        emanueleCookie = ck.cookiePair;
+      } finally {
+        await srv1.close();
+      }
+    }
+
+    // PHASE 2: Restart server — permanent session cookie MUST still work without expiring!
+    {
+      const srv2 = createCalvanicoServer({
+        persistPath: persistFile,
+        verifyFirebaseIdToken: mockVerifyFirebaseIdToken,
+      });
+      await new Promise((res) => srv2.httpServer.listen(0, '127.0.0.1', res));
+      const base = `http://127.0.0.1:${srv2.httpServer.address().port}`;
+      try {
+        const me = await httpJson('GET', `${base}/api/auth/me`, null, { Cookie: emanueleCookie });
+        assert.strictEqual(me.status, 200, `Session must survive server restart without expiring, got ${me.status}`);
+        assert.strictEqual(me.json.account.accountId, emanueleAccountId);
+        assert.strictEqual(me.json.account.name, 'EmanueleO');
+        assert.deepStrictEqual(me.json.account.profileData.clearedNights, [1, 2]);
+        assert.ok(me.json.sessionToken && me.json.sessionToken.startsWith('sess_'));
+
+        // Unverified Google token with same email MUST NOT link to Emanuele's account!
+        const spoofRes = await httpJson('POST', `${base}/api/auth/google`, {
+          firebaseIdToken: 'EMANUELE_UNVERIFIED_GOOGLE_TOKEN_1234567890',
+          mode: 'login',
+        });
+        assert.strictEqual(spoofRes.status, 201);
+        assert.notStrictEqual(
+          spoofRes.json.account.accountId,
+          emanueleAccountId,
+          'Unverified Google email must NEVER auto-link into an existing Email+Password account'
+        );
+
+        // Verified Google login with SAME email MUST automatically link into Emanuele's EXACT existing account!
+        const googleLinkRes = await httpJson('POST', `${base}/api/auth/google`, {
+          firebaseIdToken: 'EMANUELE_VERIFIED_GOOGLE_TOKEN_1234567890',
+          mode: 'login',
+        });
+        assert.strictEqual(googleLinkRes.status, 200);
+        assert.strictEqual(googleLinkRes.json.linkedExisting, true, 'Must flag linkedExisting=true');
+        assert.strictEqual(googleLinkRes.json.account.accountId, emanueleAccountId, 'Must enter the exact existing accountId');
+        assert.strictEqual(googleLinkRes.json.account.name, 'EmanueleO', 'Must preserve original nickname');
+        assert.deepStrictEqual(googleLinkRes.json.account.profileData.clearedNights, [1, 2], 'Must preserve progress');
+        assert.strictEqual(googleLinkRes.json.account.hasPassword, true, 'Must keep password login enabled');
+        assert.strictEqual(googleLinkRes.json.account.hasGoogle, true, 'Must now have Google linked');
+
+        // Afterwards, BOTH Email+Password login AND Google login work and land in the exact same account!
+        const passLogin = await httpJson('POST', `${base}/api/auth/login`, {
+          identifier: 'emanuele.orlandi@gmail.com',
+          password: 'PasswordSicura99',
+        });
+        assert.strictEqual(passLogin.status, 200);
+        assert.strictEqual(passLogin.json.account.accountId, emanueleAccountId);
+
+        const googleAgain = await httpJson('POST', `${base}/api/auth/google`, {
+          firebaseIdToken: 'EMANUELE_VERIFIED_GOOGLE_TOKEN_1234567890',
+          mode: 'login',
+        });
+        assert.strictEqual(googleAgain.status, 200);
+        assert.strictEqual(googleAgain.json.account.accountId, emanueleAccountId);
+
+        // PHASE 3: Brand-new user clicks "Iscriviti con Google" -> needsPasswordSetup -> completes with password!
+        const gSignupStep1 = await httpJson('POST', `${base}/api/auth/google`, {
+          firebaseIdToken: 'NUOVO_GOOGLE_USER_TOKEN_1234567890',
+          mode: 'register',
+        });
+        assert.strictEqual(gSignupStep1.status, 200);
+        assert.strictEqual(gSignupStep1.json.needsPasswordSetup, true, 'Google signup must prompt password setup');
+        assert.strictEqual(gSignupStep1.json.email, 'giulia.rossi@gmail.com');
+
+        const gSignupStep2 = await httpJson('POST', `${base}/api/auth/google/complete`, {
+          firebaseIdToken: 'NUOVO_GOOGLE_USER_TOKEN_1234567890',
+          displayName: 'GiuliaR',
+          password: 'GiuliaPass2026!',
+        });
+        assert.strictEqual(gSignupStep2.status, 201);
+        assert.strictEqual(gSignupStep2.json.account.hasGoogle, true);
+        assert.strictEqual(gSignupStep2.json.account.hasPassword, true);
+        assert.strictEqual(gSignupStep2.json.account.email, 'giulia.rossi@gmail.com');
+        giuliaAccountId = gSignupStep2.json.account.accountId;
+
+        // Giulia can now sign in with Email + Password OR with Google!
+        const giuliaPassLogin = await httpJson('POST', `${base}/api/auth/login`, {
+          identifier: 'giulia.rossi@gmail.com',
+          password: 'GiuliaPass2026!',
+        });
+        assert.strictEqual(giuliaPassLogin.status, 200);
+        assert.strictEqual(giuliaPassLogin.json.account.accountId, giuliaAccountId);
+
+        const giuliaGoogleLogin = await httpJson('POST', `${base}/api/auth/google`, {
+          firebaseIdToken: 'NUOVO_GOOGLE_USER_TOKEN_1234567890',
+          mode: 'login',
+        });
+        assert.strictEqual(giuliaGoogleLogin.status, 200);
+        assert.strictEqual(giuliaGoogleLogin.json.account.accountId, giuliaAccountId);
+
+        // PHASE 4: CSRF check on cookie-authenticated POST + explicit Logout revocation
+        const csrfBlocked = await httpJson(
+          'POST',
+          `${base}/api/auth/password`,
+          { currentPassword: 'PasswordSicura99', newPassword: 'NewPassword77!' },
+          { Cookie: emanueleCookie }
+        );
+        assert.strictEqual(csrfBlocked.status, 403, 'Cookie POST without CSRF header/origin must be rejected with 403');
+
+        const csrfAllowed = await httpJson(
+          'POST',
+          `${base}/api/auth/password`,
+          { currentPassword: 'PasswordSicura99', newPassword: 'NewPassword77!' },
+          { Cookie: emanueleCookie, 'X-Requested-With': 'FNC-Auth' }
+        );
+        assert.strictEqual(csrfAllowed.status, 200, 'Cookie POST with X-Requested-With must succeed');
+
+        const logoutRes = await httpJson('POST', `${base}/api/auth/logout`, {}, {
+          Cookie: emanueleCookie,
+          'X-Requested-With': 'FNC-Auth',
+        });
+        assert.strictEqual(logoutRes.status, 200);
+        const clearedCk = extractSessionCookie(logoutRes.headers);
+        assert.ok(clearedCk.rawHeader.includes('Max-Age=0'), 'Logout must clear fnc_session cookie');
+
+        const afterLogout = await httpJson('GET', `${base}/api/auth/me`, null, { Cookie: emanueleCookie });
+        assert.strictEqual(afterLogout.status, 401, 'Revoked session cookie must be rejected after explicit logout');
+      } finally {
+        await srv2.close();
+      }
+    }
+    console.log('✓ Never-expiring sessions across restarts, automatic Email↔Google linking, Google+Password signup, CSRF & logout revocation tests passed');
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
 (async () => {
   await testMapAndAStar();
   await testMultiplayerServer();
@@ -1656,6 +1848,7 @@ async function testRacingUpgradeAndVerifiedAdmin() {
   await testAccountAuthAndRenamePersistence();
   await testPerAccountFoldersAndNewGameplay();
   await testRacingUpgradeAndVerifiedAdmin();
+  await testPermanentSessionAndGoogleEmailLinking();
   console.log('\nALL AUTOMATED TESTS PASSED!');
   process.exit(0);
 })().catch((err) => {
