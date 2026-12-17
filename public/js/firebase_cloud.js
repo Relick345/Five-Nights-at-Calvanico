@@ -40,6 +40,19 @@ import {
   writeBatch,
 } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js';
 
+export const ADMIN_EMAIL = 'riccardonicchi27@gmail.com';
+export function isCloudAdminEmail(email) {
+  return String(email || '').trim().toLowerCase() === ADMIN_EMAIL;
+}
+
+const PRESENCE_STALE_MS = 120000;
+function isPresenceOnline(isOnlineFlag, lastOnlineMs) {
+  if (!isOnlineFlag) return false;
+  const ts = typeof lastOnlineMs === 'number' ? lastOnlineMs : (lastOnlineMs?.toMillis ? lastOnlineMs.toMillis() : 0);
+  if (!ts) return false;
+  return Date.now() - ts < PRESENCE_STALE_MS;
+}
+
 export const OperationType = Object.freeze({
   CREATE: 'create',
   UPDATE: 'update',
@@ -389,8 +402,13 @@ function buildCompactUserDocPayload(uid, displayName, nickSlug, localProf, inclu
     liveryItem: sanitizeShortId(l.item, 'default', 32),
     activePresetIdx: Math.max(0, Math.min(2, parseInt(localProf?.activePresetIdx, 10) || 0)),
     clearedNights: sanitizeNights(localProf?.clearedNights),
+    lastOnline: Date.now(),
+    isOnline: true,
     updatedAt: serverTimestamp(),
   };
+  if (localProf?.email) {
+    payload.email = String(localProf.email).trim().toLowerCase().slice(0, 160);
+  }
   if (includeCreatedAt) payload.createdAt = serverTimestamp();
   return payload;
 }
@@ -477,26 +495,51 @@ export async function ensureCloudProfile(user, localFallback = {}) {
       clearedNights: sanitizeNights(d.clearedNights),
     };
     lastSavedFingerprint = profileFingerprint(hydrated);
+    const nowMs = Date.now();
     publicProfileCache.set(uid, {
-      data: { uid, displayName: hydrated.displayName, nickSlug: hydrated.nickSlug, skin: hydrated.skin },
-      fetchedAt: Date.now(),
+      data: {
+        uid,
+        displayName: hydrated.displayName,
+        nickSlug: hydrated.nickSlug,
+        skin: hydrated.skin,
+        lastOnline: nowMs,
+        isOnline: true,
+        online: true,
+      },
+      fetchedAt: nowMs,
     });
+    // Backfill email & update presence non-blockingly
+    const presencePatch = { lastOnline: nowMs, isOnline: true, updatedAt: serverTimestamp() };
+    if (user.email && !d.email) {
+      presencePatch.email = String(user.email).trim().toLowerCase().slice(0, 160);
+    }
+    try {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'users', uid), presencePatch);
+      batch.update(doc(db, 'publicProfiles', uid), { lastOnline: nowMs, isOnline: true, updatedAt: serverTimestamp() });
+      await batch.commit();
+    } catch {}
+    hydrated.adminAliases = (d.adminAliases && typeof d.adminAliases === 'object') ? { ...d.adminAliases } : {};
     return hydrated;
   }
 
-  // First-time Google sign-in: claim unique nickname + create compact profile in 1 atomic batch
+  // First-time sign-in: claim unique nickname + create compact profile in 1 atomic batch
   const suggested =
     localFallback?.name ||
     (user.displayName ? user.displayName.split(' ')[0] : '') ||
     (user.email ? user.email.split('@')[0] : 'Operatore');
   const { displayName, nickSlug } = await pickFreeCloudNickname(uid, suggested);
 
-  const userPayload = buildCompactUserDocPayload(uid, displayName, nickSlug, localFallback, true);
+  const fallbackWithEmail = { ...localFallback, email: user.email || localFallback?.email || '' };
+  const userPayload = buildCompactUserDocPayload(uid, displayName, nickSlug, fallbackWithEmail, true);
+  const nowMs = Date.now();
   const publicPayload = {
     uid,
     displayName,
     nickSlug,
     skin: userPayload.skin,
+    lastOnline: nowMs,
+    isOnline: true,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -681,7 +724,17 @@ async function fetchPublicProfileCached(uid, force = false) {
     const snap = await getDoc(doc(db, 'publicProfiles', uid));
     if (snap.exists()) {
       const d = snap.data();
-      const out = { uid, displayName: d.displayName || uid.slice(0, 8), nickSlug: d.nickSlug || '', skin: d.skin || 'guard' };
+      const lastOnline = typeof d.lastOnline === 'number' ? d.lastOnline : (d.lastOnline?.toMillis ? d.lastOnline.toMillis() : (d.updatedAt?.toMillis ? d.updatedAt.toMillis() : 0));
+      const online = isPresenceOnline(d.isOnline, lastOnline);
+      const out = {
+        uid,
+        displayName: d.displayName || uid.slice(0, 8),
+        nickSlug: d.nickSlug || '',
+        skin: d.skin || 'guard',
+        lastOnline,
+        isOnline: !!d.isOnline,
+        online,
+      };
       publicProfileCache.set(uid, { data: out, fetchedAt: now });
       return out;
     }
@@ -690,7 +743,7 @@ async function fetchPublicProfileCached(uid, force = false) {
       handleFirestoreError(err, OperationType.GET, `publicProfiles/${uid}`);
     } catch {}
   }
-  return { uid, displayName: uid.slice(0, 10), nickSlug: '', skin: 'guard' };
+  return { uid, displayName: uid.slice(0, 10), nickSlug: '', skin: 'guard', lastOnline: 0, isOnline: false, online: false };
 }
 
 /**
@@ -747,7 +800,8 @@ export async function loadCloudSocialGraph(uid, force = false) {
         uid: r.otherUid,
         name: prof.displayName,
         skin: prof.skin,
-        online: false,
+        online: !!prof.online,
+        lastOnline: prof.lastOnline || 0,
         inGame: false,
         roomId: null,
       });
@@ -899,4 +953,214 @@ export async function deleteCloudFriendship(myUid, otherUid) {
 
 export function invalidateCloudSocialCache() {
   socialGraphCache.fetchedAt = 0;
+  publicProfileCache.clear();
+}
+
+/**
+ * Updates online/offline presence heartbeat on /users/{uid} and /publicProfiles/{uid}.
+ */
+export async function updateCloudPresence(uid, online = true) {
+  if (!db || !uid || !auth?.currentUser || auth.currentUser.uid !== uid) return;
+  const nowMs = Date.now();
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', uid), { lastOnline: nowMs, isOnline: !!online, updatedAt: serverTimestamp() });
+    batch.update(doc(db, 'publicProfiles', uid), { lastOnline: nowMs, isOnline: !!online, updatedAt: serverTimestamp() });
+    await batch.commit();
+  } catch {}
+}
+
+/**
+ * Admin-only: lists all registered Firestore user accounts (up to 200) with email, nickname, lastOnline & online status.
+ */
+export async function loadCloudAdminUsers() {
+  if (!db || !auth?.currentUser || !isCloudAdminEmail(auth.currentUser.email)) {
+    return [];
+  }
+  try {
+    const q = query(collection(db, 'users'), limit(200));
+    const snap = await getDocs(q);
+    const out = [];
+    snap.forEach((docSnap) => {
+      const d = docSnap.data() || {};
+      const lastOnline = typeof d.lastOnline === 'number'
+        ? d.lastOnline
+        : (d.lastOnline?.toMillis ? d.lastOnline.toMillis() : (d.updatedAt?.toMillis ? d.updatedAt.toMillis() : 0));
+      const createdAt = d.createdAt?.toMillis ? d.createdAt.toMillis() : 0;
+      const online = isPresenceOnline(d.isOnline, lastOnline);
+      out.push({
+        accountId: docSnap.id,
+        uid: docSnap.id,
+        code: docSnap.id,
+        name: d.displayName || docSnap.id.slice(0, 10),
+        displayName: d.displayName || docSnap.id.slice(0, 10),
+        nickSlug: d.nickSlug || '',
+        email: d.email || '',
+        skin: d.skin || 'guard',
+        color: d.color || 'default',
+        clearedNights: Array.isArray(d.clearedNights) ? d.clearedNights : [],
+        online,
+        lastSeenAt: lastOnline,
+        lastOnline,
+        createdAt,
+        inGame: false,
+        roomId: null,
+        source: 'firestore',
+      });
+    });
+    out.sort((a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0) || (b.lastOnline || 0) - (a.lastOnline || 0));
+    return out;
+  } catch (err) {
+    console.warn('[FirebaseCloud] loadCloudAdminUsers failed:', err?.message || err);
+    return [];
+  }
+}
+
+const ADMIN_ALIASES_STORAGE_KEY = 'fnac_admin_aliases_v1';
+
+export function loadLocalAdminAliases() {
+  try {
+    const raw = localStorage.getItem(ADMIN_ALIASES_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function saveAdminAliases(adminUid, aliasesMap) {
+  const clean = {};
+  if (aliasesMap && typeof aliasesMap === 'object') {
+    for (const [k, v] of Object.entries(aliasesMap)) {
+      const key = String(k || '').trim();
+      const val = String(v || '').trim().slice(0, 32);
+      if (key && val) clean[key] = val;
+    }
+  }
+  try {
+    localStorage.setItem(ADMIN_ALIASES_STORAGE_KEY, JSON.stringify(clean));
+  } catch {}
+  if (!db || !adminUid || !auth?.currentUser || auth.currentUser.uid !== adminUid || !isCloudAdminEmail(auth.currentUser.email)) {
+    return clean;
+  }
+  try {
+    await updateDoc(doc(db, 'users', adminUid), {
+      adminAliases: clean,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('[FirebaseCloud] saveAdminAliases failed:', err?.message || err);
+  }
+  return clean;
+}
+
+export async function adminUpdateCloudUser(targetUid, patch = {}) {
+  if (!db || !targetUid || !auth?.currentUser || !isCloudAdminEmail(auth.currentUser.email)) {
+    return { ok: false, reason: 'Permesso negato' };
+  }
+  try {
+    const userPatch = { updatedAt: serverTimestamp() };
+    const pubPatch = { updatedAt: serverTimestamp() };
+    if (typeof patch.displayName === 'string' && patch.displayName.trim().length >= 2) {
+      const cleanName = sanitizeDisplayName(patch.displayName);
+      userPatch.displayName = cleanName;
+      userPatch.nickSlug = toNickSlug(cleanName);
+      pubPatch.displayName = cleanName;
+      pubPatch.nickSlug = toNickSlug(cleanName);
+    }
+    if (typeof patch.skin === 'string' && patch.skin) {
+      userPatch.skin = sanitizeShortId(patch.skin, 'guard', 24);
+      pubPatch.skin = userPatch.skin;
+    }
+    if (typeof patch.color === 'string' && patch.color) {
+      userPatch.color = sanitizeShortId(patch.color, 'default', 24);
+    }
+    if (Array.isArray(patch.clearedNights)) {
+      userPatch.clearedNights = sanitizeNights(patch.clearedNights);
+    }
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', targetUid), userPatch);
+    batch.update(doc(db, 'publicProfiles', targetUid), pubPatch);
+    await batch.commit();
+    publicProfileCache.delete(targetUid);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, reason: err?.message || 'Errore aggiornamento Firestore' };
+  }
+}
+
+export async function adminDeleteCloudUser(targetUid) {
+  if (!db || !targetUid || !auth?.currentUser || !isCloudAdminEmail(auth.currentUser.email)) {
+    return { ok: false, reason: 'Permesso negato' };
+  }
+  try {
+    await deleteDoc(doc(db, 'users', targetUid));
+    try { await deleteDoc(doc(db, 'publicProfiles', targetUid)); } catch {}
+    publicProfileCache.delete(targetUid);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, reason: err?.message || 'Errore eliminazione Firestore' };
+  }
+}
+
+/**
+ * Persistent Cloud Invites (/invites/{id}) so Admin (or friends) can invite anyone even on P2P/offline!
+ */
+export async function sendCloudInvite({ fromUid, fromName, toUid, roomId, isAdminInvite = false, mode = '' }) {
+  if (!db || !auth?.currentUser || auth.currentUser.uid !== fromUid || !toUid || !roomId) {
+    return { ok: false, reason: 'Firebase non pronto' };
+  }
+  const inviteId = `${fromUid.slice(0, 12)}_${toUid.slice(0, 12)}_${Date.now()}`;
+  try {
+    await setDoc(doc(db, 'invites', inviteId), {
+      fromUid,
+      fromName: sanitizeDisplayName(fromName, 'Operatore'),
+      toUid: String(toUid).trim(),
+      roomId: String(roomId).trim().slice(0, 40),
+      isAdminInvite: !!isAdminInvite,
+      mode: String(mode || '').slice(0, 24),
+      createdAt: Date.now(),
+    });
+    return { ok: true, inviteId };
+  } catch (err) {
+    return { ok: false, reason: err?.message || 'Errore invio invito cloud' };
+  }
+}
+
+export async function pollCloudInvites(myUid) {
+  if (!db || !myUid || !auth?.currentUser || auth.currentUser.uid !== myUid) return [];
+  try {
+    const q = query(collection(db, 'invites'), where('toUid', '==', myUid), limit(20));
+    const snap = await getDocs(q);
+    const now = Date.now();
+    const out = [];
+    snap.forEach((docSnap) => {
+      const d = docSnap.data() || {};
+      const createdAt = typeof d.createdAt === 'number' ? d.createdAt : 0;
+      // Ignore & clean up invites older than 15 minutes
+      if (createdAt && now - createdAt > 15 * 60 * 1000) {
+        deleteDoc(doc(db, 'invites', docSnap.id)).catch(() => {});
+        return;
+      }
+      out.push({
+        id: docSnap.id,
+        fromCode: d.fromUid,
+        fromName: d.fromName || 'Operatore',
+        roomId: d.roomId,
+        isAdminInvite: !!d.isAdminInvite,
+        mode: d.mode || '',
+        createdAt,
+      });
+    });
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export async function deleteCloudInvite(inviteId) {
+  if (!db || !inviteId || !auth?.currentUser) return;
+  try {
+    await deleteDoc(doc(db, 'invites', inviteId));
+  } catch {}
 }

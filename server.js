@@ -2172,7 +2172,8 @@ function createCalvanicoServer(options = {}) {
         if (msg.rejoinRoomId) {
           const rKey = resolveAccountKey(msg.rejoinRoomId);
           const tgt = rooms.get(String(msg.rejoinRoomId).trim()) || rooms.get(rKey);
-          if (tgt && tgt.state === 'lobby' && tgt.members.length < MAX_ROOM_PLAYERS && tgt.id !== key) {
+          const canRejoinPlaying = tgt && tgt.state === 'playing' && tgt.members.length < MAX_ROOM_PLAYERS;
+          if (tgt && (tgt.state === 'lobby' || canRejoinPlaying) && tgt.members.length < MAX_ROOM_PLAYERS && tgt.id !== key) {
             tgt.members = tgt.members.filter((m) => m.code !== key);
             tgt.members.push({
               code: key,
@@ -2183,7 +2184,7 @@ function createCalvanicoServer(options = {}) {
               clearedNights: meta.clearedNights,
               ready: false,
               isHost: false,
-              inMatch: false,
+              inMatch: tgt.state === 'playing',
               colorIdx: pickFreeColorIdx(tgt),
             });
             meta.roomId = tgt.id;
@@ -3161,7 +3162,7 @@ function createCalvanicoServer(options = {}) {
 
       if (HOST_BROADCAST_TYPES.has(msg.type)) {
         if (activeSimCode !== meta.code && room.hostCode !== meta.code) return;
-        if (msg.type === 'MATCH_END') {
+        if (msg.type === 'MATCH_END' || msg.type === 'RACE_FINISH') {
           room.state = 'lobby';
           room.simHostCode = null;
           for (const m of room.members) {
@@ -3170,7 +3171,7 @@ function createCalvanicoServer(options = {}) {
           }
         }
         broadcastRoom(room, msg, meta.code, DROPPABLE_HIGH_FREQ.has(msg.type));
-        if (msg.type === 'MATCH_END') {
+        if (msg.type === 'MATCH_END' || msg.type === 'RACE_FINISH') {
           broadcastRoom(room, buildLobbyStatePayload(room));
         }
         return;

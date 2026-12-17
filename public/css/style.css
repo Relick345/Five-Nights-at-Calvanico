@@ -5964,3 +5964,160 @@ button:active {
 
 
 
+
+
+/* =========================================================
+   CUSTOM SLEEK SCROLLBARS & RANGE SLIDERS (NO NATIVE WHITE BARS!)
+   ========================================================= */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(245, 197, 24, 0.42) rgba(10, 14, 24, 0.25);
+}
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+*::-webkit-scrollbar-track {
+  background: rgba(10, 14, 24, 0.32);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgba(245, 197, 24, 0.55), rgba(217, 119, 6, 0.55));
+  border-radius: 999px;
+  border: 1px solid rgba(10, 14, 24, 0.4);
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, rgba(253, 224, 71, 0.85), rgba(245, 158, 11, 0.85));
+}
+
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+  height: 22px;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.25), rgba(245, 197, 24, 0.45));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #fef08a, #f59e0b);
+  border: 2px solid #0f172a;
+  box-shadow: 0 0 10px rgba(245, 197, 24, 0.65);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.16);
+  box-shadow: 0 0 16px rgba(253, 224, 71, 0.9);
+}
+input[type="range"]::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.25), rgba(245, 197, 24, 0.45));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #fef08a, #f59e0b);
+  border: 2px solid #0f172a;
+  box-shadow: 0 0 10px rgba(245, 197, 24, 0.65);
+}
+
+/* =========================================================
+   ENHANCED LIVERY SWATCHES (CARBON WEAVE, METALLIC SHEEN, NEON)
+   ========================================================= */
+.livery-swatch {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -10px 18px rgba(0, 0, 0, 0.42);
+}
+.livery-swatch-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+}
+.livery-swatch.liv-cat-carbon .livery-swatch-overlay {
+  background-image:
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.11) 0 4px, transparent 4px 8px),
+    repeating-linear-gradient(-45deg, rgba(0, 0, 0, 0.35) 0 4px, transparent 4px 8px);
+}
+.livery-swatch.liv-cat-gold .livery-swatch-overlay {
+  background: linear-gradient(120deg, transparent 15%, rgba(255, 255, 255, 0.45) 45%, transparent 65%);
+}
+.livery-swatch.liv-cat-neon .livery-swatch-overlay {
+  background-image: repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.12) 0 1px, transparent 1px 4px);
+  box-shadow: inset 0 0 14px rgba(56, 189, 248, 0.45);
+}
+.livery-swatch.liv-cat-tactical .livery-swatch-overlay {
+  background-image: radial-gradient(circle at 22% 35%, rgba(0, 0, 0, 0.28) 12%, transparent 32%),
+    radial-gradient(circle at 75% 68%, rgba(255, 255, 255, 0.12) 10%, transparent 30%);
+}
+.livery-card.is-anim .livery-swatch-overlay {
+  background: linear-gradient(110deg, transparent 20%, rgba(255, 255, 255, 0.36) 50%, transparent 80%);
+  background-size: 220% 100%;
+  animation: liveryShimmer 2.8s linear infinite;
+}
+@keyframes liveryShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.livery-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(245, 197, 24, 0.55);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+/* =========================================================
+   CAR INTERIOR STAT BADGES & SOCIAL / LOBBY POLISH
+   ========================================================= */
+.vc-mc-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 5px;
+  font-size: 10px;
+  line-height: 1.25;
+}
+.vc-mc-pro {
+  color: #4ade80;
+  font-weight: 600;
+}
+.vc-mc-con {
+  color: #fca5a5;
+  opacity: 0.85;
+}
+.vc-mc.selected .vc-mc-pro {
+  color: #15803d;
+}
+.vc-mc.selected .vc-mc-con {
+  color: #991b1b;
+}
+
+.friend-row.friend-offline {
+  opacity: 0.78;
+}
+.friend-row.friend-offline:hover {
+  opacity: 1;
+}
+
+#option-drawer {
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-left: 1px solid rgba(245, 197, 24, 0.22);
+}
+.drawer-pane {
+  padding-right: 6px;
+}

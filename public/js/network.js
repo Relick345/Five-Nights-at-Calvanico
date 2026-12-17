@@ -1284,23 +1284,28 @@ export class CalvanicoNetwork {
       this._emitP2PSocialSync();
     }
     if (['INVITE', 'INVITE_DECLINED', 'FRIEND_REQUEST', 'FRIEND_ACCEPT', 'FRIEND_DECLINE'].includes(t)) {
-      const toCode = String(payload.toCode || payload.toName || payload.fromCode || '').trim().toUpperCase();
+      const rawTo = String(payload.toCode || payload.toName || payload.fromCode || '').trim();
+      const toCode = rawTo.length <= 10 ? rawTo.toUpperCase() : rawTo;
       if (!toCode) return false;
-      if (toCode === this.code && t === 'FRIEND_REQUEST') {
-        this._emit({ type: 'FRIEND_ERROR', reason: 'Non puoi mandare la richiesta di amicizia a te stesso!' });
+      if (toCode.toLowerCase() === String(this.code || '').toLowerCase() && t === 'FRIEND_REQUEST') {
+        if (!payload.silentIfOffline) {
+          this._emit({ type: 'FRIEND_ERROR', reason: 'Non puoi mandare la richiesta di amicizia a te stesso!' });
+        }
         return true;
       }
       if (!this.peer || !this.connected) {
-        if (t === 'FRIEND_REQUEST') this._emit({ type: 'FRIEND_ERROR', reason: 'Connessione P2P non ancora pronta. Riprova tra un attimo.' });
-        else if (t === 'INVITE') this._emit({ type: 'INVITE_ERROR', reason: 'Connessione P2P non ancora pronta.' });
+        if (!payload.silentIfOffline) {
+          if (t === 'FRIEND_REQUEST') this._emit({ type: 'FRIEND_ERROR', reason: 'Connessione P2P non ancora pronta. Riprova tra un attimo.' });
+          else if (t === 'INVITE') this._emit({ type: 'INVITE_ERROR', reason: 'Connessione P2P non ancora pronta.' });
+        }
         return false;
       }
 
       if (t === 'FRIEND_ACCEPT') {
-        const req = this.p2pSocial.incomingRequests.find((r) => r.fromCode === toCode);
+        const req = this.p2pSocial.incomingRequests.find((r) => String(r.fromCode || '').toLowerCase() === toCode.toLowerCase());
         const fname = req?.fromName || toCode;
-        this.p2pSocial.incomingRequests = this.p2pSocial.incomingRequests.filter((r) => r.fromCode !== toCode);
-        if (!this.p2pSocial.friends.some((f) => f.code === toCode)) {
+        this.p2pSocial.incomingRequests = this.p2pSocial.incomingRequests.filter((r) => String(r.fromCode || '').toLowerCase() !== toCode.toLowerCase());
+        if (!this.p2pSocial.friends.some((f) => String(f.code || '').toLowerCase() === toCode.toLowerCase())) {
           this.p2pSocial.friends.push({ code: toCode, name: fname });
         }
         this.p2pPresence.set(toCode, { ...(this.p2pPresence.get(toCode) || {}), online: true, name: fname, roomId: toCode });
@@ -1308,7 +1313,7 @@ export class CalvanicoNetwork {
         this._emit({ type: 'FRIEND_ACCEPTED', fromCode: toCode, fromName: fname });
         this._emitP2PSocialSync();
       } else if (t === 'FRIEND_DECLINE') {
-        this.p2pSocial.incomingRequests = this.p2pSocial.incomingRequests.filter((r) => r.fromCode !== toCode);
+        this.p2pSocial.incomingRequests = this.p2pSocial.incomingRequests.filter((r) => String(r.fromCode || '').toLowerCase() !== toCode.toLowerCase());
         this._saveP2PSocial();
         this._emitP2PSocialSync();
       }
@@ -1320,10 +1325,12 @@ export class CalvanicoNetwork {
         if (settled) return;
         settled = true;
         try { ic.close(); } catch {}
-        if (t === 'INVITE') {
-          this._emit({ type: 'INVITE_ERROR', reason: `${toCode} è offline o non raggiungibile.` });
-        } else if (t === 'FRIEND_REQUEST') {
-          this._emit({ type: 'FRIEND_ERROR', code: toCode, reason: `${toCode} è offline o non raggiungibile.` });
+        if (!payload.silentIfOffline) {
+          if (t === 'INVITE') {
+            this._emit({ type: 'INVITE_ERROR', reason: `${toCode} è offline o non raggiungibile.` });
+          } else if (t === 'FRIEND_REQUEST') {
+            this._emit({ type: 'FRIEND_ERROR', code: toCode, reason: `${toCode} è offline o non raggiungibile.` });
+          }
         }
       }, 4500);
 
@@ -1359,10 +1366,12 @@ export class CalvanicoNetwork {
         if (settled) return;
         settled = true;
         clearTimeout(failTimer);
-        if (t === 'INVITE') {
-          this._emit({ type: 'INVITE_ERROR', reason: `${toCode} è offline o non raggiungibile.` });
-        } else if (t === 'FRIEND_REQUEST') {
-          this._emit({ type: 'FRIEND_ERROR', code: toCode, reason: `${toCode} è offline o non raggiungibile.` });
+        if (!payload.silentIfOffline) {
+          if (t === 'INVITE') {
+            this._emit({ type: 'INVITE_ERROR', reason: `${toCode} è offline o non raggiungibile.` });
+          } else if (t === 'FRIEND_REQUEST') {
+            this._emit({ type: 'FRIEND_ERROR', code: toCode, reason: `${toCode} è offline o non raggiungibile.` });
+          }
         }
       });
       return true;
@@ -1525,15 +1534,15 @@ export class CalvanicoNetwork {
     }
     if (P2P_HOST_BROADCAST.has(t)) {
       if (!this.isHost) return false;
-      if (t === 'MATCH_END') {
+      if (t === 'MATCH_END' || t === 'RACE_FINISH') {
         this.roomState = 'lobby';
         for (const m of this.members) {
           m.inMatch = false;
           m.ready = m.isHost;
         }
       }
-      this._broadcastClients(payload, null, false);
-      if (t === 'MATCH_END') this._emitLobbyState();
+      this._broadcastClients(payload, null, t === 'RACE_TICK');
+      if (t === 'MATCH_END' || t === 'RACE_FINISH') this._emitLobbyState();
       return true;
     }
     if (P2P_HOST_TARGETED.has(t)) {
@@ -1563,7 +1572,7 @@ export class CalvanicoNetwork {
     }
 
     if (!this.isHost && this.hostConn && this.hostConn.open) {
-      if (t === 'PLAYER_MOVE') {
+      if (t === 'PLAYER_MOVE' || t === 'RACE_STATE') {
         return sendUnreliableFast(this.hostConn, { ...payload, code: this.code });
       }
       this.hostConn.send({ ...payload, code: this.code });

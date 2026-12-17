@@ -1,4 +1,70 @@
 rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: users
+// Document ID: {userId} (Firebase Auth UID)
+// Fields:
+//   - uid: string (required, immutable, matches userId)
+//   - displayName: string (required, 2-16 chars)
+//   - nickSlug: string (required, 2-24 chars, lowercase slug)
+//   - skin, hat, glasses, back, aura, color: string (required, 1-24 chars)
+//   - liveryW1, liveryW2, liveryUtil, liveryItem: string (required, 1-32 chars)
+//   - activePresetIdx: int (required, 0..2)
+//   - clearedNights: list<int> (required, max 5 items, values 1..5)
+//   - createdAt: timestamp (required, immutable)
+//   - updatedAt: timestamp (required)
+//   - email: string (optional, <= 160 chars, PII - owner/admin only)
+//   - lastOnline: number | timestamp (optional)
+//   - isOnline: bool (optional)
+//   - adminAliases: map (optional, <= 500 entries, writable only by verified admin on own doc)
+//
+// Collection: publicProfiles
+// Document ID: {userId} (Firebase Auth UID) - NO PII
+// Fields:
+//   - uid: string (required, immutable, matches userId)
+//   - displayName: string (required, 2-16 chars)
+//   - nickSlug: string (required, 2-24 chars)
+//   - skin: string (required, 1-24 chars)
+//   - createdAt: timestamp (required, immutable)
+//   - updatedAt: timestamp (required)
+//   - lastOnline: number | timestamp (optional)
+//   - isOnline: bool (optional)
+//
+// Collection: nicknames
+// Document ID: {nickSlug}
+// Fields:
+//   - uid: string (required, immutable, owner UID)
+//   - displayName: string (required, 2-16 chars)
+//   - createdAt: timestamp (required, immutable)
+//   - updatedAt: timestamp (required)
+//
+// Collection: friendships
+// Document ID: {pairId} ("{uidA}__{uidB}" sorted lexicographically)
+// Fields:
+//   - pairId: string (required, immutable)
+//   - users: list<string> (required, immutable, length 2, sorted)
+//   - requesterUid: string (required, immutable)
+//   - receiverUid: string (required, immutable)
+//   - status: string (required, 'pending' | 'accepted')
+//   - createdAt: timestamp (required, immutable)
+//   - updatedAt: timestamp (required)
+//
+// Collection: invites
+// Document ID: {inviteId}
+// Fields:
+//   - fromUid: string (required, matches request.auth.uid on create)
+//   - fromName: string (required, 1-32 chars)
+//   - toUid: string (required, valid ID)
+//   - roomId: string (required, 1-64 chars)
+//   - createdAt: timestamp | number (required)
+//   - isAdminInvite: bool (optional, true only if isAdmin())
+//   - mode: string (optional, 1-32 chars)
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -40,10 +106,32 @@ service cloud.firestore {
     function isValidShortId(val, maxLen) {
       return val is string && val.size() >= 1 && val.size() <= maxLen && val.matches('^[a-z0-9_]+$');
     }
+    function isValidNightVal(v) {
+      return v is int && v >= 1 && v <= 5;
+    }
     function isValidClearedNights(arr) {
       return arr is list &&
         arr.size() <= 5 &&
-        (arr.size() == 0 || (arr[0] is int && arr[0] >= 1 && arr[0] <= 5));
+        (arr.size() < 1 || isValidNightVal(arr[0])) &&
+        (arr.size() < 2 || isValidNightVal(arr[1])) &&
+        (arr.size() < 3 || isValidNightVal(arr[2])) &&
+        (arr.size() < 4 || isValidNightVal(arr[3])) &&
+        (arr.size() < 5 || isValidNightVal(arr[4]));
+    }
+    function isValidOptionalEmail(data) {
+      return !('email' in data) || (data.email is string && data.email.size() <= 160);
+    }
+    function isValidOptionalPresenceTimestamp(data, field) {
+      return !(field in data) ||
+        data[field] is timestamp ||
+        (data[field] is number && data[field] >= 0);
+    }
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+    function isValidUpdatedAtOnUpdate() {
+      return !('updatedAt' in incoming().diff(existing()).affectedKeys()) ||
+        incoming().updatedAt == request.time;
     }
     function isPairParticipantId(pairId) {
       return isSignedIn() && (
@@ -64,10 +152,10 @@ service cloud.firestore {
         data.keys().hasOnly([
           'uid', 'displayName', 'nickSlug', 'skin', 'hat', 'glasses', 'back', 'aura', 'color',
           'liveryW1', 'liveryW2', 'liveryUtil', 'liveryItem', 'activePresetIdx', 'clearedNights',
-          'createdAt', 'updatedAt'
+          'createdAt', 'updatedAt',
+          'email', 'lastOnline', 'isOnline', 'adminAliases'
         ]) &&
         data.uid == userId &&
-        data.uid == request.auth.uid &&
         isValidId(data.uid) &&
         isValidDisplayName(data.displayName) &&
         isValidSlug(data.nickSlug) &&
@@ -84,20 +172,28 @@ service cloud.firestore {
         data.activePresetIdx is int && data.activePresetIdx >= 0 && data.activePresetIdx <= 2 &&
         isValidClearedNights(data.clearedNights) &&
         data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        data.updatedAt is timestamp &&
+        isValidOptionalEmail(data) &&
+        isValidOptionalPresenceTimestamp(data, 'lastOnline') &&
+        isValidOptionalBool(data, 'isOnline') &&
+        (!('adminAliases' in data) || (data.adminAliases is map && data.adminAliases.size() <= 500));
     }
 
     function isValidPublicProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'nickSlug', 'skin', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'displayName', 'nickSlug', 'skin', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'nickSlug', 'skin', 'createdAt', 'updatedAt',
+          'lastOnline', 'isOnline'
+        ]) &&
         data.uid == userId &&
-        data.uid == request.auth.uid &&
         isValidId(data.uid) &&
         isValidDisplayName(data.displayName) &&
         isValidSlug(data.nickSlug) &&
         isValidShortId(data.skin, 24) &&
         data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
+        data.updatedAt is timestamp &&
+        isValidOptionalPresenceTimestamp(data, 'lastOnline') &&
+        isValidOptionalBool(data, 'isOnline');
     }
 
     function isValidNicknameClaim(data) {
@@ -133,6 +229,22 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidInvite(data) {
+      return data.keys().hasAll(['fromUid', 'fromName', 'toUid', 'roomId', 'createdAt']) &&
+        data.keys().hasOnly(['fromUid', 'fromName', 'toUid', 'roomId', 'createdAt', 'isAdminInvite', 'mode']) &&
+        isValidId(data.fromUid) &&
+        data.fromUid == request.auth.uid &&
+        data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 32 &&
+        isValidId(data.toUid) &&
+        data.roomId is string && data.roomId.size() >= 1 && data.roomId.size() <= 64 && data.roomId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        (
+          (data.createdAt is timestamp && data.createdAt == request.time) ||
+          (data.createdAt is number && data.createdAt >= 0)
+        ) &&
+        (!('isAdminInvite' in data) || (data.isAdminInvite is bool && (!data.isAdminInvite || isAdmin()))) &&
+        (!('mode' in data) || (data.mode is string && data.mode.size() >= 1 && data.mode.size() <= 32));
+    }
+
     // =========================================================
     // 1. OWNER-ONLY PROFILE (/users/{userId})
     // =========================================================
@@ -140,89 +252,81 @@ service cloud.firestore {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
 
-      allow create: if isVerified() &&
+      allow create: if isSignedIn() &&
         isValidId(userId) &&
         isOwner(userId) &&
         isValidUserProfile(incoming(), userId) &&
+        (!('adminAliases' in incoming()) || isAdmin()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
-      allow update: if isVerified() &&
+      allow update: if isSignedIn() &&
         isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        isValidUpdatedAtOnUpdate() &&
         (
           (
             isOwner(userId) &&
-            isValidUserProfile(incoming(), userId) &&
-            incoming().uid == existing().uid &&
-            incoming().createdAt == existing().createdAt &&
-            incoming().updatedAt == request.time &&
             (
-              // Action: Update cosmetics, liveries, or cleared nights
+              // Action: Update cosmetics, liveries, cleared nights, email, or online presence
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'skin', 'hat', 'glasses', 'back', 'aura', 'color',
                 'liveryW1', 'liveryW2', 'liveryUtil', 'liveryItem',
-                'activePresetIdx', 'clearedNights', 'updatedAt'
+                'activePresetIdx', 'clearedNights',
+                'email', 'lastOnline', 'isOnline', 'updatedAt'
               ]) ||
               // Action: Rename display name (immutable UID stays untouched)
-              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'nickSlug', 'updatedAt'])
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'nickSlug', 'updatedAt']) ||
+              // Action: Verified admin managing private custom display aliases on their own doc
+              (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['adminAliases', 'updatedAt']))
             )
           ) ||
           (
             isAdmin() &&
-            incoming().uid == existing().uid &&
-            incoming().createdAt == existing().createdAt &&
-            incoming().updatedAt == request.time &&
-            isValidDisplayName(incoming().displayName) &&
-            isValidShortId(incoming().skin, 24) &&
-            isValidClearedNights(incoming().clearedNights)
+            !('adminAliases' in incoming().diff(existing()).affectedKeys())
           )
         );
 
-      allow delete: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow delete: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
     // =========================================================
     // 2. NON-PII PUBLIC PROFILE CARD (/publicProfiles/{userId})
     // =========================================================
     match /publicProfiles/{userId} {
-      // Direct get by UID only (friends resolve current displayName after renames); list reserved to verified admin
+      // Direct get by UID only (friends resolve current displayName & presence); list reserved to verified admin
       allow get: if isSignedIn() && isValidId(userId);
       allow list: if isAdmin();
 
-      allow create: if isVerified() &&
+      allow create: if isSignedIn() &&
         isValidId(userId) &&
         isOwner(userId) &&
         isValidPublicProfile(incoming(), userId) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
-      allow update: if isVerified() &&
+      allow update: if isSignedIn() &&
         isValidId(userId) &&
+        isValidPublicProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        isValidUpdatedAtOnUpdate() &&
         (
           (
             isOwner(userId) &&
-            isValidPublicProfile(incoming(), userId) &&
-            incoming().uid == existing().uid &&
-            incoming().createdAt == existing().createdAt &&
-            incoming().updatedAt == request.time &&
             (
               // Action: Update display name / nickname slug
               incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'nickSlug', 'updatedAt']) ||
-              // Action: Update public uniform skin
-              incoming().diff(existing()).affectedKeys().hasOnly(['skin', 'updatedAt'])
+              // Action: Update public uniform skin and/or presence
+              incoming().diff(existing()).affectedKeys().hasOnly(['skin', 'lastOnline', 'isOnline', 'updatedAt'])
             )
           ) ||
-          (
-            isAdmin() &&
-            incoming().uid == existing().uid &&
-            incoming().createdAt == existing().createdAt &&
-            incoming().updatedAt == request.time &&
-            isValidDisplayName(incoming().displayName) &&
-            isValidShortId(incoming().skin, 24)
-          )
+          isAdmin()
         );
 
-      allow delete: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow delete: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
     }
 
     // =========================================================
@@ -233,14 +337,14 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidSlug(nickSlug);
       allow list: if isAdmin();
 
-      allow create: if isVerified() &&
+      allow create: if isSignedIn() &&
         isValidSlug(nickSlug) &&
         isValidNicknameClaim(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         existsAfter(/databases/$(database)/documents/publicProfiles/$(request.auth.uid));
 
-      allow update: if isVerified() &&
+      allow update: if isSignedIn() &&
         isValidSlug(nickSlug) &&
         isValidNicknameClaim(incoming()) &&
         existing().uid == request.auth.uid &&
@@ -250,7 +354,7 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']);
 
       // Owner or verified admin hard-deletes old nickname doc immediately so storage never bloats
-      allow delete: if isVerified() &&
+      allow delete: if isSignedIn() &&
         isValidSlug(nickSlug) &&
         (existing().uid == request.auth.uid || isAdmin());
     }
@@ -272,7 +376,7 @@ service cloud.firestore {
       allow list: if isSignedIn() &&
         (isAdmin() || request.auth.uid in resource.data.users);
 
-      allow create: if isVerified() &&
+      allow create: if isSignedIn() &&
         isValidId(pairId) &&
         isValidFriendship(incoming(), pairId) &&
         incoming().requesterUid == request.auth.uid &&
@@ -282,7 +386,7 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/publicProfiles/$(incoming().receiverUid));
 
       // Terminal State Locking: only receiver may accept 'pending' -> 'accepted'; once 'accepted', immutable
-      allow update: if isVerified() &&
+      allow update: if isSignedIn() &&
         isValidId(pairId) &&
         isValidFriendship(incoming(), pairId) &&
         existing().status == 'pending' &&
@@ -297,9 +401,35 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
 
       // Either participant or verified admin may cancel, decline, or remove friendship
-      allow delete: if isVerified() &&
+      allow delete: if isSignedIn() &&
         isValidId(pairId) &&
         (request.auth.uid in existing().users || isAdmin());
+    }
+
+    // =========================================================
+    // 5. ROOM INVITES (/invites/{inviteId})
+    // =========================================================
+    match /invites/{inviteId} {
+      allow get, list: if isSignedIn() &&
+        (
+          resource.data.toUid == request.auth.uid ||
+          resource.data.fromUid == request.auth.uid ||
+          isAdmin()
+        );
+
+      allow create: if isSignedIn() &&
+        isValidId(inviteId) &&
+        isValidInvite(incoming());
+
+      allow update: if false;
+
+      allow delete: if isSignedIn() &&
+        isValidId(inviteId) &&
+        (
+          existing().toUid == request.auth.uid ||
+          existing().fromUid == request.auth.uid ||
+          isAdmin()
+        );
     }
   }
 }

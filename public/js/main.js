@@ -146,24 +146,58 @@ import { CalvanicoRacingMode, buildRaceInitState } from './racing_mode.js';
 import { createAllTextures } from './textures.js';
 import {
   acceptCloudFriendRequest,
+  adminDeleteCloudUser,
+  adminUpdateCloudUser,
   currentFirebaseUserHasPasswordProvider,
   deleteCloudFriendship,
+  deleteCloudInvite,
   ensureCloudProfile,
   ensureFirebaseEmailPasswordAccount,
   getCurrentFirebaseIdToken,
   initFirebaseCloud,
   invalidateCloudSocialCache,
+  isCloudAdminEmail,
   isFirebaseReady,
   linkFirebasePasswordToCurrentUser,
+  loadCloudAdminUsers,
   loadCloudSocialGraph,
+  loadLocalAdminAliases,
+  pollCloudInvites,
   renameCloudDisplayName,
+  saveAdminAliases,
   scheduleCloudProfileSave,
   sendCloudFriendRequest,
+  sendCloudInvite,
   sendFirebasePasswordReset,
   signInFirebaseEmailPassword,
   signInWithGoogleAccount,
   signOutGoogleAccount,
+  updateCloudPresence,
 } from './firebase_cloud.js';
+
+let adminAliases = loadLocalAdminAliases();
+let cloudPresenceInterval = null;
+let cloudSocialPollInterval = null;
+const seenCloudInviteIds = new Set();
+
+function getAdminDisplayName(code, fallbackName) {
+  if (authSession.isAdmin && code && adminAliases && adminAliases[code]) {
+    return adminAliases[code];
+  }
+  return fallbackName || code || 'Operatore';
+}
+
+function formatLastSeen(ts) {
+  if (!ts) return 'Mai registrato';
+  const d = new Date(Number(ts));
+  if (Number.isNaN(d.getTime())) return 'Sconosciuto';
+  const diffMin = Math.floor((Date.now() - d.getTime()) / 60000);
+  if (diffMin < 1) return 'Pochi secondi fa';
+  if (diffMin < 60) return `${diffMin} min fa`;
+  const diffH = Math.floor(diffMin / 60);
+  if (diffH < 24) return `${diffH} ore fa`;
+  return d.toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
 
 const STORAGE_KEY = 'fnac_calvanico_profile_v4';
 const LEGACY_KEY = 'fnac_calvanico_profile_v3';
@@ -602,6 +636,16 @@ function updateAccountMetaUI() {
       splashBadge.style.display = 'none';
     }
   }
+
+  // Ensure Admin button is visible whenever logged in as verified Admin email (even on GitHub Pages / P2P)
+  const effectiveEmail = authSession.email || authSession.firebaseUser?.email || '';
+  if (isCloudAdminEmail(effectiveEmail)) {
+    authSession.isAdmin = true;
+  }
+  const openAdminBtn = $('open-admin-btn');
+  if (openAdminBtn) {
+    openAdminBtn.style.display = authSession.isAdmin ? 'inline-flex' : 'none';
+  }
 }
 
 // =========================================================
@@ -633,7 +677,8 @@ let socialState = {
 };
 
 function applyMergedSocialState() {
-  if (authSession.mode !== 'google') {
+  const hasCloud = Boolean(authSession.mode === 'google' || authSession.firebaseUser?.uid);
+  if (!hasCloud) {
     socialState = {
       friends: Array.isArray(wsSocialState.friends) ? wsSocialState.friends : [],
       incomingRequests: Array.isArray(wsSocialState.incomingRequests) ? wsSocialState.incomingRequests : [],
@@ -641,26 +686,29 @@ function applyMergedSocialState() {
       pendingInvites: Array.isArray(wsSocialState.pendingInvites) ? wsSocialState.pendingInvites : [],
     };
   } else {
-    // Merge persistent Firestore cloud friendships + real-time WS presence/invites & cross-auth friendships
+    // Merge persistent Firestore cloud friendships + real-time WS/P2P presence & invites
     const friendMap = new Map();
+    const myCodeLow = String(profile.code || '').toLowerCase();
     for (const f of cloudSocialState.friends || []) {
-      if (!f?.code || f.code === profile.code) continue;
-      friendMap.set(f.code, { ...f });
+      if (!f?.code || String(f.code).toLowerCase() === myCodeLow) continue;
+      friendMap.set(String(f.code).toLowerCase(), { ...f });
     }
     for (const f of wsSocialState.friends || []) {
-      if (!f?.code || f.code === profile.code) continue;
-      const existing = friendMap.get(f.code);
+      if (!f?.code || String(f.code).toLowerCase() === myCodeLow) continue;
+      const k = String(f.code).toLowerCase();
+      const existing = friendMap.get(k);
       if (existing) {
-        friendMap.set(f.code, {
+        friendMap.set(k, {
           ...existing,
           name: f.online && f.name ? f.name : (existing.name || f.name),
           skin: f.skin || existing.skin,
-          online: !!f.online,
+          online: Boolean(f.online || existing.online),
+          lastOnline: Math.max(Number(f.lastOnline || 0), Number(existing.lastOnline || 0)),
           inGame: !!f.inGame,
-          roomId: f.roomId || null,
+          roomId: f.roomId || existing.roomId || null,
         });
       } else {
-        friendMap.set(f.code, { ...f });
+        friendMap.set(k, { ...f });
       }
     }
     const friends = Array.from(friendMap.values()).sort(
@@ -669,15 +717,18 @@ function applyMergedSocialState() {
 
     const incMap = new Map();
     for (const r of cloudSocialState.incomingRequests || []) {
-      if (r?.fromCode && !friendMap.has(r.fromCode)) incMap.set(r.fromCode, r);
+      const k = String(r?.fromCode || '').toLowerCase();
+      if (k && !friendMap.has(k)) incMap.set(k, r);
     }
     for (const r of wsSocialState.incomingRequests || []) {
-      if (r?.fromCode && !friendMap.has(r.fromCode)) incMap.set(r.fromCode, r);
+      const k = String(r?.fromCode || '').toLowerCase();
+      if (k && !friendMap.has(k)) incMap.set(k, r);
     }
 
     const outMap = new Map();
     for (const r of cloudSocialState.outgoingRequests || []) {
-      if (r?.toCode && !friendMap.has(r.toCode)) outMap.set(r.toCode, r);
+      const k = String(r?.toCode || '').toLowerCase();
+      if (k && !friendMap.has(k)) outMap.set(k, r);
     }
     for (const r of wsSocialState.outgoingRequests || []) {
       if (r?.toCode && !friendMap.has(r.toCode)) outMap.set(r.toCode, r);
@@ -1418,6 +1469,42 @@ function showAdminBroadcastBanner(text, fromName = 'Amministratore') {
   }, 8500);
 }
 
+async function refreshAdminAccountsList() {
+  if (!authSession.isAdmin) return;
+  net?.send({ type: 'ADMIN_LIST_ACCOUNTS' });
+  try {
+    const cloudUsers = await loadCloudAdminUsers();
+    if (Array.isArray(cloudUsers) && cloudUsers.length > 0) {
+      const merged = new Map();
+      for (const a of cloudUsers) {
+        merged.set(String(a.code || a.uid).toLowerCase(), { ...a });
+      }
+      for (const a of adminAccountsCache || []) {
+        const k = String(a.code || a.uid || '').toLowerCase();
+        if (!k) continue;
+        const prev = merged.get(k);
+        if (prev) {
+          merged.set(k, {
+            ...prev,
+            ...a,
+            email: a.email || prev.email || '',
+            lastOnline: Math.max(Number(a.lastSeenAt || a.lastOnline || 0), Number(prev.lastOnline || 0)),
+            online: Boolean(a.online || prev.online),
+          });
+        } else {
+          merged.set(k, { ...a });
+        }
+      }
+      adminAccountsCache = Array.from(merged.values()).sort(
+        (a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0) || (b.lastOnline || b.lastSeenAt || 0) - (a.lastOnline || a.lastSeenAt || 0)
+      );
+      renderAdminAccountsList();
+    }
+  } catch (err) {
+    console.warn('[Admin] Cloud user list failed:', err?.message || err);
+  }
+}
+
 function setAdminModalOpen(open) {
   if (open && !authSession.isAdmin) {
     showToast('Accesso negato: pannello riservato all\'amministratore verificato.', '#ef4444');
@@ -1431,7 +1518,7 @@ function setAdminModalOpen(open) {
     adminEditingCode = '';
     adminConfirmDeleteCode = '';
     if ($('admin-edit-box')) $('admin-edit-box').style.display = 'none';
-    net?.send({ type: 'ADMIN_LIST_ACCOUNTS' });
+    refreshAdminAccountsList();
   }
 }
 
@@ -1463,8 +1550,11 @@ function renderAdminAccountsList() {
 
   const filtered = adminAccountsCache.filter((a) => {
     if (!q) return true;
+    const alias = String(adminAliases[a.code] || '').toLowerCase();
     return (
       String(a.name || '').toLowerCase().includes(q) ||
+      alias.includes(q) ||
+      String(a.email || '').toLowerCase().includes(q) ||
       String(a.code || '').toLowerCase().includes(q) ||
       String(a.username || '').toLowerCase().includes(q)
     );
@@ -1480,24 +1570,79 @@ function renderAdminAccountsList() {
   }
 
   for (const acc of filtered) {
-    const isMe = acc.code === profile.code;
+    const isMe = String(acc.code || '').toLowerCase() === String(profile.code || '').toLowerCase();
     const row = document.createElement('div');
     row.className = 'admin-acc-row' + (acc.online ? ' online' : '');
 
     const info = document.createElement('div');
     info.className = 'admin-acc-info';
+    const customAlias = adminAliases[acc.code] || '';
     const nameEl = document.createElement('div');
     nameEl.className = 'admin-acc-name';
-    nameEl.textContent = `${acc.online ? '🟢' : '⚫'} ${acc.name}${acc.isAdmin ? ' 👑' : ''}${isMe ? ' (Tu)' : ''}`;
+    nameEl.textContent = `${acc.online ? '🟢' : '⚫'} ${customAlias ? `${customAlias} (${acc.name})` : acc.name}${acc.isAdmin || isCloudAdminEmail(acc.email) ? ' 👑' : ''}${isMe ? ' (Tu)' : ''}`;
     const metaEl = document.createElement('div');
     metaEl.className = 'admin-acc-meta';
     const nightsTxt = acc.clearedNights?.length ? `Notti ${acc.clearedNights.join(',')}` : 'Nessuna notte';
-    metaEl.textContent = `ID: ${acc.code} · ${acc.authType || 'account'}${acc.username ? ` (@${acc.username})` : ''} · Skin: ${acc.skin} · ${nightsTxt}${acc.inGame ? ' · IN PARTITA' : ''}`;
+    const lastTxt = acc.online ? 'Online ora' : `Ultimo accesso: ${formatLastSeen(acc.lastOnline || acc.lastSeenAt)}`;
+    const emailTxt = acc.email ? `📧 ${acc.email} · ` : '';
+    metaEl.textContent = `${emailTxt}Nick: ${acc.name}${acc.username ? ` (@${acc.username})` : ''} · ${lastTxt} · Skin: ${acc.skin} · ${nightsTxt}${acc.inGame ? ' · IN PARTITA' : ''}`;
     info.appendChild(nameEl);
     info.appendChild(metaEl);
 
     const actions = document.createElement('div');
     actions.className = 'admin-acc-actions';
+
+    if (!isMe) {
+      const invBtn = document.createElement('button');
+      invBtn.type = 'button';
+      invBtn.className = 'btn-green';
+      invBtn.style.cssText = 'padding:5px 9px; font-size:0.72rem;';
+      invBtn.textContent = '📨 Invita';
+      invBtn.title = 'Invita nella tua lobby (anche se non è amico o è offline)';
+      invBtn.onclick = async () => {
+        const myRoom = lobbyRoomId || profile.code;
+        net?.send({ type: 'INVITE', toCode: acc.code, toName: acc.name, silentIfOffline: true });
+        if (authSession.firebaseUser?.uid) {
+          const res = await sendCloudInvite({
+            fromUid: authSession.firebaseUser.uid,
+            fromName: profile.name,
+            toUid: acc.uid || acc.code,
+            roomId: myRoom,
+            isAdminInvite: true,
+            mode: roomSettings.mode || 'survival',
+          });
+          if (res.ok) {
+            showToast(`👑 Invito Admin inviato a ${customAlias || acc.name}!`, '#4ade80');
+            return;
+          }
+        }
+        showToast(`👑 Invito inviato a ${customAlias || acc.name}!`, '#38bdf8');
+      };
+      actions.appendChild(invBtn);
+
+      const aliasBtn = document.createElement('button');
+      aliasBtn.type = 'button';
+      aliasBtn.className = 'btn-dark';
+      aliasBtn.style.cssText = 'padding:5px 9px; font-size:0.72rem; color:#fde047; border-color:rgba(245,197,24,0.45);';
+      aliasBtn.textContent = customAlias ? '🏷️ Modifica Alias' : '🏷️ Alias';
+      aliasBtn.title = 'Imposta un nickname visibile SOLO a te (Admin)';
+      aliasBtn.onclick = async () => {
+        const next = window.prompt(
+          `Imposta un nickname personalizzato per "${acc.name}" (visibile SOLO a te come Admin; lascia vuoto per rimuoverlo):`,
+          customAlias
+        );
+        if (next === null) return;
+        const trimmed = String(next).trim().slice(0, 32);
+        if (trimmed) adminAliases[acc.code] = trimmed;
+        else delete adminAliases[acc.code];
+        adminAliases = await saveAdminAliases(authSession.firebaseUser?.uid, adminAliases);
+        renderAdminAccountsList();
+        renderSocialUI();
+        renderLobbyState();
+        showToast(trimmed ? `🏷️ Alias "${trimmed}" salvato (visibile solo a te).` : '🏷️ Alias rimosso.', '#f5c518');
+      };
+      actions.appendChild(aliasBtn);
+    }
 
     if (!isMe && acc.online && acc.roomId && !acc.inGame) {
       const joinBtn = document.createElement('button');
@@ -1529,7 +1674,7 @@ function renderAdminAccountsList() {
         ? 'padding:5px 9px; font-size:0.72rem; font-weight:800;'
         : 'padding:5px 9px; font-size:0.72rem; color:#fca5a5; border-color:rgba(239,68,68,0.45);';
       delBtn.textContent = confirming ? '⚠️ Conferma Elimina' : '🗑️ Elimina';
-      delBtn.onclick = () => {
+      delBtn.onclick = async () => {
         if (adminConfirmDeleteCode !== acc.code) {
           adminConfirmDeleteCode = acc.code;
           renderAdminAccountsList();
@@ -1541,6 +1686,11 @@ function renderAdminAccountsList() {
           adminEditingCode = '';
         }
         net?.send({ type: 'ADMIN_DELETE_ACCOUNT', targetCode: acc.code });
+        if (acc.source === 'firestore' || acc.uid) {
+          await adminDeleteCloudUser(acc.uid || acc.code);
+          adminAccountsCache = adminAccountsCache.filter((x) => x.code !== acc.code);
+          renderAdminAccountsList();
+        }
       };
       actions.appendChild(delBtn);
     }
@@ -1675,10 +1825,10 @@ async function sendFriendRequestAction(targetQuery, targetCode = '') {
         await refreshCloudSocial(true);
         if (res.autoAccepted) {
           showToast(`🤝 Tu e ${res.targetName} ora siete amici!`, '#4ade80');
-          net?.send({ type: 'FRIEND_ACCEPT', fromCode: res.targetUid });
+          net?.send({ type: 'FRIEND_ACCEPT', fromCode: res.targetUid, silentIfOffline: true });
         } else {
-          showToast(`Richiesta di amicizia inviata a ${res.targetName}!`, '#38bdf8');
-          net?.send({ type: 'FRIEND_REQUEST', toCode: res.targetUid, toName: res.targetName });
+          showToast(`📨 Richiesta di amicizia inviata a ${res.targetName}! (La riceverà anche se è offline)`, '#38bdf8');
+          net?.send({ type: 'FRIEND_REQUEST', toCode: res.targetUid, toName: res.targetName, silentIfOffline: true });
         }
         return;
       }
@@ -1846,15 +1996,17 @@ function renderSocialUI() {
     } else {
       friends.forEach((f) => {
         const dot = f.online ? (f.inGame ? 'dot-ingame' : 'dot-online') : 'dot-offline';
-        const sub = f.online ? (f.inGame ? 'In Partita' : 'Online · In Lobby') : 'Offline';
-        const inMyRoom = lobbyMembers.some((m) => m.code === f.code);
-        const canInvite = f.online && !f.inGame && !inMyRoom && lobbyRoomState === 'lobby' && lobbyMembers.length < 8;
+        const lastSeenPart = !f.online && f.lastOnline ? ` · ${formatLastSeen(f.lastOnline)}` : '';
+        const sub = f.online ? (f.inGame ? 'In Partita' : 'Online · In Lobby') : `Offline${lastSeenPart}`;
+        const displayFriendName = getAdminDisplayName(f.code, f.name);
+        const inMyRoom = lobbyMembers.some((m) => String(m.code || '').toLowerCase() === String(f.code || '').toLowerCase());
+        const canInvite = (f.online || authSession.isAdmin) && !f.inGame && !inMyRoom && lobbyRoomState === 'lobby' && lobbyMembers.length < 8;
         const canJoin = f.online && !f.inGame && !inMyRoom;
         const row = document.createElement('div');
-        row.className = 'friend-row';
+        row.className = 'friend-row' + (f.online ? '' : ' friend-offline');
         row.innerHTML = `
           <div class="friend-info">
-            <span class="friend-name"><span class="${dot}"></span> ${escapeHtml(f.name)}</span>
+            <span class="friend-name"><span class="${dot}"></span> ${escapeHtml(displayFriendName)}</span>
             <span class="friend-sub">${inMyRoom ? 'Nella tua squadra' : sub}</span>
           </div>
           <div class="friend-actions">
@@ -1865,8 +2017,19 @@ function renderSocialUI() {
         `;
         const inv = row.querySelector('.act-inv');
         if (inv) {
-          inv.onclick = () => {
-            net?.send({ type: 'INVITE', toName: f.name, toCode: f.code });
+          inv.onclick = async () => {
+            net?.send({ type: 'INVITE', toName: f.name, toCode: f.code, silentIfOffline: true });
+            if (authSession.firebaseUser?.uid) {
+              await sendCloudInvite({
+                fromUid: authSession.firebaseUser.uid,
+                fromName: profile.name,
+                toUid: f.uid || f.code,
+                roomId: lobbyRoomId || profile.code,
+                isAdminInvite: !!authSession.isAdmin,
+                mode: roomSettings.mode || 'survival',
+              });
+            }
+            showToast(`📨 Invito inviato a ${displayFriendName}!`, '#38bdf8');
           };
         }
         const jn = row.querySelector('.act-join');
@@ -2378,7 +2541,7 @@ function startRacingMatch(initState, hostFlag = false) {
   racingMode.start({ initState, localCode: profile.code, isSimHost, quality: profile.quality });
   const botCount = Array.isArray(initState?.activeRaceEntities) ? initState.activeRaceEntities.length : 0;
   const ffTxt = initState?.friendlyFire !== false ? 'Scontri ON (Puoi spingere le auto!)' : 'Scontri OFF (Modalità Ghost)';
-  const diffLabel = (RACE_DIFFICULTIES[initState?.raceDifficulty] || RACE_DIFFICULTIES.normal).label;
+  const diffLabel = (RACE_DIFFICULTIES[initState?.difficulty || initState?.raceDifficulty] || RACE_DIFFICULTIES.normal).label;
   addRaceFeed(`🏁 CALVANICO GP · ${diffLabel} · ${botCount} Bot · ${ffTxt} · Usa [E / Click] per Oggetti!`, '#f5c518');
 }
 
@@ -4013,6 +4176,14 @@ function returnToLobbyUI() {
   $('draft-screen').style.display = 'none';
   $('match-loading-screen').style.display = 'none';
 
+  // Clear stale local inMatch flag immediately when returning to lobby so "[IN PARTITA]" never sticks!
+  const meMember = lobbyMembers.find((m) => String(m.code || '').toLowerCase() === String(profile.code || '').toLowerCase());
+  if (meMember) meMember.inMatch = false;
+  if (isHost || !lobbyMembers.some((m) => m.inMatch)) {
+    lobbyRoomState = 'lobby';
+    for (const m of lobbyMembers) m.inMatch = false;
+  }
+
   if (engine) {
     engine.stopJumpscare();
     engine.hideFirstPersonRig();
@@ -4704,6 +4875,9 @@ function handleNetworkMessage(msg) {
 
   if (msg.type === 'SIM_HOST_CHANGED') {
     isSimHost = msg.simHostCode === profile.code;
+    if (screen === 'race' && racingMode && typeof racingMode.promoteToSimHost === 'function') {
+      racingMode.promoteToSimHost(isSimHost);
+    }
     return;
   }
 
@@ -6778,7 +6952,7 @@ function initInputsAndUI() {
   if ($('open-admin-btn')) $('open-admin-btn').onclick = () => setAdminModalOpen(true);
   if ($('admin-close-btn')) $('admin-close-btn').onclick = () => setAdminModalOpen(false);
   if ($('admin-refresh-btn')) {
-    $('admin-refresh-btn').onclick = () => net?.send({ type: 'ADMIN_LIST_ACCOUNTS' });
+    $('admin-refresh-btn').onclick = () => refreshAdminAccountsList();
   }
   if ($('admin-panel-modal')) {
     $('admin-panel-modal').onclick = (e) => {
@@ -6811,7 +6985,7 @@ function initInputsAndUI() {
     };
   }
   if ($('admin-edit-save-btn')) {
-    $('admin-edit-save-btn').onclick = () => {
+    $('admin-edit-save-btn').onclick = async () => {
       if (!adminEditingCode) return;
       const clearedNights = [];
       document.querySelectorAll('.admin-night-chk:checked').forEach((chk) => {
@@ -6820,14 +6994,29 @@ function initInputsAndUI() {
       });
       const existingAcc = adminAccountsCache.find((a) => a.code === adminEditingCode);
       const nextCar = { ...(existingAcc?.carConfig || DEFAULT_CAR_CONFIG), paint: $('admin-edit-paint')?.value || 'crimson' };
+      const nextName = $('admin-edit-name')?.value?.trim() || undefined;
+      const nextSkin = $('admin-edit-skin')?.value || undefined;
       net?.send({
         type: 'ADMIN_UPDATE_ACCOUNT',
         targetCode: adminEditingCode,
-        name: $('admin-edit-name')?.value?.trim() || undefined,
-        skin: $('admin-edit-skin')?.value || undefined,
+        name: nextName,
+        skin: nextSkin,
         clearedNights,
         carConfig: nextCar,
       });
+      if (existingAcc && (existingAcc.source === 'firestore' || existingAcc.uid)) {
+        const res = await adminUpdateCloudUser(existingAcc.uid || existingAcc.code, {
+          displayName: nextName,
+          skin: nextSkin,
+          clearedNights,
+        });
+        if (res.ok) {
+          showToast('✅ Profilo aggiornato su Cloud!', '#4ade80');
+          if ($('admin-edit-box')) $('admin-edit-box').style.display = 'none';
+          adminEditingCode = '';
+          refreshAdminAccountsList();
+        }
+      }
     };
   }
 
@@ -6844,7 +7033,7 @@ function initInputsAndUI() {
   }
   if ($('race-exit-btn')) {
     $('race-exit-btn').onclick = () => {
-      if (isHost) net?.send({ type: 'RETURN_LOBBY' });
+      net?.send({ type: isHost ? 'RETURN_LOBBY' : 'LEAVE_MATCH_TO_LOBBY' });
       returnToLobbyUI();
     };
   }
@@ -6860,20 +7049,20 @@ function initInputsAndUI() {
   }
   if ($('race-garage-btn')) {
     $('race-garage-btn').onclick = () => {
-      if (isHost) net?.send({ type: 'RETURN_LOBBY' });
+      net?.send({ type: isHost ? 'RETURN_LOBBY' : 'LEAVE_MATCH_TO_LOBBY' });
       returnToLobbyUI();
       setLobbyNavTab('garage');
     };
   }
   if ($('race-lobby-btn')) {
     $('race-lobby-btn').onclick = () => {
-      if (isHost) net?.send({ type: 'RETURN_LOBBY' });
+      net?.send({ type: isHost ? 'RETURN_LOBBY' : 'LEAVE_MATCH_TO_LOBBY' });
       returnToLobbyUI();
     };
   }
   if ($('race-back-lobby-btn')) {
     $('race-back-lobby-btn').onclick = () => {
-      if (isHost) net?.send({ type: 'RETURN_LOBBY' });
+      net?.send({ type: isHost ? 'RETURN_LOBBY' : 'LEAVE_MATCH_TO_LOBBY' });
       returnToLobbyUI();
     };
   }
@@ -7552,13 +7741,22 @@ async function applyUnifiedServerAccount(acc, sessionToken, fbUser = null, autoR
     try {
       const fallback = loadProfile(acc.accountId);
       cloudMerged = await ensureCloudProfile(fbUser, { ...fallback, name: acc.name });
-      if (cloudMerged) authSession.nickSlug = cloudMerged.nickSlug || '';
+      if (cloudMerged) {
+        authSession.nickSlug = cloudMerged.nickSlug || '';
+        if (cloudMerged.adminAliases && typeof cloudMerged.adminAliases === 'object') {
+          adminAliases = { ...loadLocalAdminAliases(), ...cloudMerged.adminAliases };
+        }
+      }
       cloudSocialState = await loadCloudSocialGraph(fbUser.uid, true);
     } catch {
-      cloudSocialState = { friends: [], incomingRequests: [], outgoingRequests: [] };
+      // Keep existing cloudSocialState if transient error occurs instead of wiping friends!
+      if (!Array.isArray(cloudSocialState?.friends)) {
+        cloudSocialState = { friends: [], incomingRequests: [], outgoingRequests: [] };
+      }
     }
-  } else {
-    cloudSocialState = { friends: [], incomingRequests: [], outgoingRequests: [] };
+  }
+  if (isCloudAdminEmail(authSession.email || fbUser?.email)) {
+    authSession.isAdmin = true;
   }
 
   hydrateProfileFromAccount(acc.accountId, {
@@ -7927,6 +8125,9 @@ async function boot() {
   initFirebaseCloud(async (fbUser) => {
     if (!fbUser) return;
     authSession.firebaseUser = fbUser;
+    if (isCloudAdminEmail(fbUser.email)) {
+      authSession.isAdmin = true;
+    }
     await serverRestoredPromise;
     // Skip auto-login if user is actively in Step 2 of Google signup password setup!
     if (authSession.pendingGoogleSetup) return;
@@ -7936,8 +8137,61 @@ async function boot() {
       } catch (err) {
         console.warn('[FirebaseCloud] Auto-restore failed:', err?.message || err);
       }
-    } else if (net && authSession.hasGoogle) {
-      net.getFirebaseIdToken = getCurrentFirebaseIdToken;
+    } else {
+      if (net && authSession.hasGoogle) {
+        net.getFirebaseIdToken = getCurrentFirebaseIdToken;
+      }
+      // Fix reload race condition: always hydrate cloud profile, admin aliases & friends once fbUser is ready!
+      try {
+        const cloudMerged = await ensureCloudProfile(fbUser, profile);
+        if (cloudMerged?.adminAliases) {
+          adminAliases = { ...loadLocalAdminAliases(), ...cloudMerged.adminAliases };
+        }
+        await refreshCloudSocial(true);
+      } catch {}
+      updateAccountMetaUI();
+    }
+
+    // Start cloud presence heartbeat & cloud invite/friend auto-refresh
+    if (!cloudPresenceInterval) {
+      updateCloudPresence(fbUser.uid, true);
+      cloudPresenceInterval = setInterval(() => {
+        if (authSession.firebaseUser?.uid) {
+          updateCloudPresence(authSession.firebaseUser.uid, true);
+        }
+      }, 45000);
+      window.addEventListener('beforeunload', () => {
+        if (authSession.firebaseUser?.uid) updateCloudPresence(authSession.firebaseUser.uid, false);
+      });
+    }
+    if (!cloudSocialPollInterval) {
+      cloudSocialPollInterval = setInterval(async () => {
+        const uid = authSession.firebaseUser?.uid;
+        if (!uid) return;
+        try {
+          if (screen === 'lobby' || optionDrawerOpen) {
+            await refreshCloudSocial(true);
+          }
+          const cloudInvites = await pollCloudInvites(uid);
+          for (const inv of cloudInvites) {
+            if (seenCloudInviteIds.has(inv.id)) continue;
+            seenCloudInviteIds.add(inv.id);
+            deleteCloudInvite(inv.id);
+            if (!wsSocialState.pendingInvites) wsSocialState.pendingInvites = [];
+            if (!wsSocialState.pendingInvites.some((x) => x.roomId === inv.roomId)) {
+              wsSocialState.pendingInvites.push({
+                fromCode: inv.fromCode,
+                fromName: inv.isAdminInvite ? `👑 ${inv.fromName} (Admin)` : inv.fromName,
+                roomId: inv.roomId,
+                ts: inv.createdAt || Date.now(),
+              });
+            }
+            applyMergedSocialState();
+            playFriendNotify();
+            showToast(`📨 ${inv.isAdminInvite ? '👑 ADMIN ' : ''}${inv.fromName} ti ha invitato in lobby!`, '#4ade80');
+          }
+        } catch {}
+      }, 15000);
     }
   }).then(() => {
     // Never hide #login-google-btn so Google login is always accessible and can retry on click!

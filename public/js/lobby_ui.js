@@ -650,13 +650,15 @@ export function renderLiveryUI({
 
     list.forEach((liv) => {
       const card = document.createElement('button');
-      card.className = 'livery-card' + (equippedLivId === liv.id ? ' active' : '') + (liv.animated ? ' is-anim' : '');
+      const catCls = liv.category ? ` liv-cat-${liv.category}` : '';
+      card.className = 'livery-card' + catCls + (equippedLivId === liv.id ? ' active' : '') + (liv.animated ? ' is-anim' : '');
       const swBg = liv.swatch || liv.preview || 'linear-gradient(135deg,#334155,#0f172a)';
       const catObj = LIVERY_CATEGORIES.find((c) => c.id === liv.category);
       const catLabel = liv.id === 'default' ? 'Base' : (catObj ? catObj.label : liv.category);
       card.innerHTML = `
-        <div class="livery-swatch" style="background:${swBg};">
-          ${liv.animated ? '<span class="livery-anim-tag">ANIM</span>' : ''}
+        <div class="livery-swatch${catCls}" style="--sw-bg:${swBg}; background:${swBg};">
+          <span class="livery-swatch-overlay"></span>
+          ${liv.animated ? '<span class="livery-anim-tag">✦ ANIM</span>' : ''}
         </div>
         <div class="livery-name">${escapeHtml(liv.name)}</div>
         <div class="livery-cat-sub">${escapeHtml(catLabel)}</div>

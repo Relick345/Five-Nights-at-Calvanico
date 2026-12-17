@@ -930,14 +930,21 @@ export class CalvanicoEngine {
       const isBackRow = i >= frontCount;
       const rowIdx = isBackRow ? i - frontCount : i;
       const rowTotal = isBackRow ? backCount : frontCount;
-      const spacing = total > 4 ? 1.48 : 1.65;
+      const spacing = total > 4 ? 1.92 : 2.25;
       const startX = -((rowTotal - 1) * spacing) / 2;
       const px = startX + rowIdx * spacing;
       const pz = isBackRow
-        ? -0.45 + Math.abs(rowIdx - (rowTotal - 1) / 2) * -0.22
-        : 1.05 + Math.abs(rowIdx - (rowTotal - 1) / 2) * -0.28;
+        ? -0.65 + Math.abs(rowIdx - (rowTotal - 1) / 2) * -0.22
+        : 1.15 + Math.abs(rowIdx - (rowTotal - 1) / 2) * -0.28;
       av.position.set(px, 0.02, pz);
-      av.rotation.y = px * -0.075;
+      av.rotation.y = px * -0.065;
+      // Prevent 3D nameplate overlap horizontally & vertically between front and back rows!
+      av.traverse((ch) => {
+        if (ch.isSprite && ch.position.y > 2.2) {
+          ch.scale.set(1.62, 0.40, 1);
+          ch.position.y = isBackRow ? 2.84 : 2.48;
+        }
+      });
       av.userData.baseRotY = av.rotation.y;
       av.userData.memberCode = m.code;
       av.userData.memberName = m.name;
@@ -1227,9 +1234,9 @@ export class CalvanicoEngine {
     this.clearGameWorld();
     const TEX = this.TEX;
 
-    // Dedicated SpotLight pool for teammates so you clearly see where teammates illuminate walls & halls!
+    // Dedicated SpotLight pool for teammates (smart scaling for potato/low so GPU light loops stay fast!)
     this.teammateSpotPool = [];
-    const spotPoolCount = this.qualityLevel === 'low' || this.isSoftwareGl ? 2 : 4;
+    const spotPoolCount = this.qualityLevel === 'potato' ? 1 : (this.qualityLevel === 'low' || this.isSoftwareGl ? 2 : 4);
     for (let i = 0; i < spotPoolCount; i++) {
       const sp = new THREE.SpotLight(0xfff5e4, 0, 34, Math.PI / 4.0, 0.44, 1.2);
       sp.castShadow = false;
@@ -1396,8 +1403,10 @@ export class CalvanicoEngine {
       }
     }
 
-    // Dynamic Corridor Light Pool (2 in low/perf mode, 4 in medium, 6 in high)
-    const poolCount = this.qualityLevel === 'low' || this.isSoftwareGl ? 2 : this.qualityLevel === 'medium' ? 4 : 6;
+    // Dynamic Corridor Light Pool (1 in potato, 2 in low/perf, 4 in medium, 6 in high)
+    const poolCount = this.qualityLevel === 'potato'
+      ? 1
+      : (this.qualityLevel === 'low' || this.isSoftwareGl ? 2 : this.qualityLevel === 'medium' ? 4 : 6);
     for (let i = 0; i < poolCount; i++) {
       const pl = new THREE.PointLight(0x7aa8ff, 12, 18, 1.42);
       pl.position.set(6, 3.3, 6);
@@ -1793,46 +1802,67 @@ export class CalvanicoEngine {
     const isPotato = valid === 'potato';
     const isLow = valid === 'low' || this.isSoftwareGl;
 
+    // Preserve original IBL envMap so toggling back to medium/high restores it cleanly
+    if (this._savedEnvMap === undefined && this.scene.environment) {
+      this._savedEnvMap = this.scene.environment;
+    }
+
     if (isPotato) {
-      // Ultra-lightweight mode engineered for very weak / old integrated GPUs ("PC Scrauso")
-      this.renderer.setPixelRatio(0.65);
+      // "PC Scrauso" — keeps image sharp (0.85 DPR) while cutting expensive GPU work:
+      // disables IBL cubemap lookups, shadow maps, post-processing, dust, and tightens frustum culling!
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.85));
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
-      this.camera.far = 180;
+      this.scene.environment = null;
+      this.camera.far = this.gameGroup?.visible ? 68 : 260;
       this.camera.updateProjectionMatrix();
       if (this.corridorDust) this.corridorDust.visible = false;
+      if (this.lobbyDust) this.lobbyDust.visible = false;
       if (this.flashlight) this.flashlight.castShadow = false;
     } else if (isLow) {
-      // High-FPS performance mode: crisp 0.80 scale, zero shadow maps, zero post-processing, trimmed far plane
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.82));
+      // "Prestazioni" — crisp native-ish 0.95 DPR, zero shadows/post-FX/IBL overhead, tighter frustum culling
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.95));
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
-      this.camera.far = 240;
+      this.scene.environment = null;
+      this.camera.far = this.gameGroup?.visible ? 92 : 320;
       this.camera.updateProjectionMatrix();
       if (this.corridorDust) this.corridorDust.visible = false;
+      if (this.lobbyDust) this.lobbyDust.visible = false;
       if (this.flashlight) this.flashlight.castShadow = false;
     } else if (valid === 'medium') {
-      // Balanced crisp 1.0 pixel ratio without expensive shadow/bloom passes
+      // Balanced crisp 1.0 pixel ratio with IBL enabled, without expensive shadow/bloom passes
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
+      if (this._savedEnvMap) this.scene.environment = this._savedEnvMap;
       this.camera.far = 480;
       this.camera.updateProjectionMatrix();
       if (this.corridorDust) this.corridorDust.visible = true;
+      if (this.lobbyDust) this.lobbyDust.visible = true;
       if (this.flashlight) this.flashlight.castShadow = false;
     } else {
       // High quality — capped at 1.25 DPR & 512px shadow map so it stays smooth even on laptops
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
       this.renderer.shadowMap.enabled = true;
       this.useComposer = !!this.composer;
+      if (this._savedEnvMap) this.scene.environment = this._savedEnvMap;
       if (this.bloomPass) this.bloomPass.enabled = true;
       this.camera.far = 620;
       this.camera.updateProjectionMatrix();
       if (this.corridorDust) this.corridorDust.visible = true;
+      if (this.lobbyDust) this.lobbyDust.visible = true;
       if (this.flashlight) {
         this.flashlight.castShadow = !this.isSoftwareGl;
         this.flashlight.shadow.mapSize.set(512, 512);
       }
+    }
+    // Disable lobby shadow casters on potato/low/medium so lobby stays 60fps
+    if (this.lobbyGroup) {
+      const castLobbyShadows = valid === 'high' && !this.isSoftwareGl;
+      this.lobbyGroup.traverse((ch) => {
+        if (ch.isLight && 'castShadow' in ch) ch.castShadow = castLobbyShadows;
+      });
     }
     this.onResize();
   }
@@ -2106,8 +2136,9 @@ export class CalvanicoEngine {
       mat = new THREE.MeshLambertMaterial({ color });
       this._shardMatCache.set(color, mat);
     }
-    const maxP = this.qualityLevel === 'low' ? 28 : this.qualityLevel === 'medium' ? 54 : 88;
-    const spawnCount = this.qualityLevel === 'low' ? Math.min(7, count) : this.qualityLevel === 'medium' ? Math.min(11, count) : Math.min(16, count);
+    const isLowPerf = this.qualityLevel === 'potato' || this.qualityLevel === 'low';
+    const maxP = this.qualityLevel === 'potato' ? 16 : this.qualityLevel === 'low' ? 28 : this.qualityLevel === 'medium' ? 54 : 88;
+    const spawnCount = this.qualityLevel === 'potato' ? Math.min(4, count) : isLowPerf ? Math.min(7, count) : this.qualityLevel === 'medium' ? Math.min(11, count) : Math.min(16, count);
     for (let i = 0; i < spawnCount; i++) {
       const m = new THREE.Mesh(this._shardGeo, mat);
       m.position.set(x, Math.max(0.25, y), z);
@@ -2143,7 +2174,7 @@ export class CalvanicoEngine {
       this.fxLight.intensity = 62;
       this.fxLightUntil = performance.now() + 580;
     }
-    this.spawnImpactBurst(x, 0.85, z, color, this.qualityLevel === 'low' ? 8 : 16);
+    this.spawnImpactBurst(x, 0.85, z, color, (this.qualityLevel === 'potato' || this.qualityLevel === 'low') ? 6 : 16);
   }
 
   spawnBloodDecal(x, y, z, orientation = 'floor', scale = 1.0, isOil = false) {
@@ -2163,7 +2194,7 @@ export class CalvanicoEngine {
     mesh.scale.set(scale, scale, 1);
     this.gameGroup.add(mesh);
     this.bloodDecals.push(mesh);
-    const maxDecals = this.qualityLevel === 'low' ? 16 : this.qualityLevel === 'medium' ? 30 : 48;
+    const maxDecals = this.qualityLevel === 'potato' ? 10 : this.qualityLevel === 'low' ? 16 : this.qualityLevel === 'medium' ? 30 : 48;
     while (this.bloodDecals.length > maxDecals) {
       const old = this.bloodDecals.shift();
       this.gameGroup.remove(old);
@@ -2177,7 +2208,7 @@ export class CalvanicoEngine {
       mat = new THREE.MeshBasicMaterial({ color });
       this._dropMatCache.set(color, mat);
     }
-    const spawnCount = this.qualityLevel === 'low' ? Math.min(6, count) : Math.min(12, count);
+    const spawnCount = this.qualityLevel === 'potato' ? Math.min(4, count) : this.qualityLevel === 'low' ? Math.min(6, count) : Math.min(12, count);
     for (let i = 0; i < spawnCount; i++) {
       const m = new THREE.Mesh(this._dropGeo, mat);
       m.position.set(x, y, z);
@@ -2366,8 +2397,14 @@ export class CalvanicoEngine {
       this.scene.fog.density += (targetFog - this.scene.fog.density) * Math.min(1, dt * 2.2);
     }
 
+    // Throttle corridor fixture flicker updates on potato/low (every 3rd/2nd frame) to cut CPU overhead
+    this._visFrame = (this._visFrame || 0) + 1;
+    const skipFixtureFrame =
+      (this.qualityLevel === 'potato' && this._visFrame % 3 !== 0) ||
+      (this.qualityLevel === 'low' && this._visFrame % 2 !== 0);
+
     // Update fixture visuals + physical vibration/flicker whenever their sector's Fuse is repaired!
-    for (const spot of this.corridorLightSpots) {
+    if (!skipFixtureFrame) for (const spot of this.corridorLightSpots) {
       const sectorFuse = spot.sectorIdx >= 0 ? fuseArr[spot.sectorIdx] : null;
       const isPowered = spot.alwaysOn || (sectorFuse && sectorFuse.fixed) || allFusesFixed;
 

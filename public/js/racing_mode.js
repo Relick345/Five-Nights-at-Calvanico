@@ -27,6 +27,7 @@ import {
   updateRaceEngineAudio,
   stopRaceEngineAudio,
 } from './audio.js';
+import { createUnthrottledTicker } from './network.js';
 
 const ITEM_POOL = [
   'manhole',
@@ -295,7 +296,30 @@ export class CalvanicoRacingMode {
     this.countdownStartAt = performance.now();
     this.raceStartedAt = this.countdownStartAt + 3400;
     this.lastCountdownStage = -1;
+    this.lastAmbushAt = this.raceStartedAt + 3500;
     this.world.setStartLightsState(0);
+
+    // Unthrottled background network ticker prevents freeze/desync if either tab is backgrounded!
+    if (this._netTicker) {
+      try { this._netTicker.stop(); } catch {}
+      this._netTicker = null;
+    }
+    this._netTicker = createUnthrottledTicker(() => {
+      if (!this.active) return;
+      const now = performance.now();
+      if (this.isSimHost) {
+        if (now - this.lastHostBroadcastAt >= 50) {
+          this.lastHostBroadcastAt = now;
+          this._broadcastRaceTick(now);
+        }
+      } else {
+        const meNow = this._getLocalRacer();
+        if (meNow && now - this.lastClientSendAt >= 50) {
+          this.lastClientSendAt = now;
+          this._sendLocalRaceState(meNow, now);
+        }
+      }
+    }, 55);
 
     const me = this.racers.get(this.localCode);
     if (me) {
@@ -314,8 +338,16 @@ export class CalvanicoRacingMode {
     return totalGrid;
   }
 
+  promoteToSimHost(flag = true) {
+    this.isSimHost = !!flag;
+  }
+
   stop() {
     this.active = false;
+    if (this._netTicker) {
+      try { this._netTicker.stop(); } catch {}
+      this._netTicker = null;
+    }
     stopRaceEngineAudio();
     if (this.world && this.world.group) {
       this.engine.scene.remove(this.world.group);
@@ -441,6 +473,8 @@ export class CalvanicoRacingMode {
           }
           rec.targetX = r.x;
           rec.targetZ = r.z;
+          rec.targetY = r.h ?? 0;
+          rec.targetPitch = r.p ?? 0;
           rec.targetYaw = r.y;
           rec.speed = r.sp ?? rec.speed;
           rec.drifting = !!r.dr;
@@ -498,11 +532,18 @@ export class CalvanicoRacingMode {
       if (r && !r.isAI) {
         r.targetX = msg.x;
         r.targetZ = msg.z;
+        r.targetY = msg.h ?? 0;
+        r.targetPitch = msg.p ?? 0;
         r.targetYaw = msg.yaw;
-        r.x = msg.x;
-        r.z = msg.z;
-        r.yaw = msg.yaw;
+        // Snap if far (>18m), otherwise let host update loop interpolate smoothly so dropped packets never freeze!
+        if (Math.hypot((msg.x || 0) - r.x, (msg.z || 0) - r.z) > 18) {
+          r.x = msg.x;
+          r.z = msg.z;
+          r.y = msg.h ?? 0;
+          r.yaw = msg.yaw;
+        }
         r.speed = msg.speed || 0;
+        r.lastRemoteStateAt = now;
         r.drifting = !!msg.drifting;
         r.lap = msg.lap || r.lap;
         r.progress = msg.progress ?? r.progress;
@@ -853,12 +894,78 @@ export class CalvanicoRacingMode {
       racer.vzBump = (racer.vzBump || 0) + nz * 2.2;
     }
 
-    // Gently deflect heading along wall tangent so nose doesn't stick into guardrail
+    // Gently deflect heading along wall tangent so nose doesn't stick into guardrail.
+    // For AI, ALWAYS align forward along track tangent so an AI never gets pinned backwards!
     const tangDot = fx * road.sample.tx + fz * road.sample.tz;
-    const alignYaw = tangDot >= 0 ? road.sample.yaw : wrapAngle(road.sample.yaw + Math.PI);
+    const alignYaw = (racer.isAI || tangDot >= 0) ? road.sample.yaw : wrapAngle(road.sample.yaw + Math.PI);
     const diff = wrapAngle(alignYaw - racer.yaw);
-    racer.yaw = wrapAngle(racer.yaw + diff * Math.min(0.45, dt * 6.5));
+    racer.yaw = wrapAngle(racer.yaw + diff * Math.min(0.55, dt * (racer.isAI ? 9.0 : 6.5)));
     return true;
+  }
+
+  _stepJumpPhysics(racer, dt, now, isLocal = false) {
+    const jumps = this.world?.jumps || [];
+    let onRampHeight = 0;
+    let rampSlopePitch = 0;
+    let hitLaunchLip = null;
+
+    for (const j of jumps) {
+      const dx = racer.x - j.x;
+      const dz = racer.z - j.z;
+      const along = dx * j.tx + dz * j.tz; // positive = forward toward launch lip
+      const across = dx * j.rx + dz * j.rz;
+      if (Math.abs(across) <= j.halfW && Math.abs(along) <= j.halfL) {
+        const frac = Math.max(0, Math.min(1, (along + j.halfL) / (j.halfL * 2)));
+        onRampHeight = Math.max(onRampHeight, frac * j.height);
+        rampSlopePitch = 0.24;
+        if (frac > 0.78 && racer.speed > 14) {
+          hitLaunchLip = j;
+        }
+      }
+    }
+
+    racer.y = racer.y || 0;
+    racer.vy = racer.vy || 0;
+    racer.pitch = racer.pitch || 0;
+
+    if (hitLaunchLip && racer.y <= onRampHeight + 0.45 && racer.vy <= 2) {
+      const spdFactor = Math.max(0.65, Math.min(1.45, racer.speed / 38));
+      racer.vy = (hitLaunchLip.launchVy || 14) * spdFactor;
+      racer.y = Math.max(racer.y, onRampHeight + 0.15);
+      racer.wasAirborne = true;
+      racer.airTime = 0;
+      if (isLocal) {
+        playRaceBoost();
+      }
+    } else if (racer.y > onRampHeight + 0.05 || racer.vy > 0) {
+      racer.vy -= 27.5 * dt;
+      racer.y += racer.vy * dt;
+      racer.airTime = (racer.airTime || 0) + dt;
+      if (racer.y <= onRampHeight) {
+        racer.y = onRampHeight;
+        const bigJump = racer.wasAirborne && (racer.airTime || 0) > 0.42;
+        racer.vy = 0;
+        racer.wasAirborne = false;
+        racer.airTime = 0;
+        if (bigJump) {
+          // Stunt landing mini-turbo!
+          racer.boostUntil = Math.max(racer.boostUntil || 0, now + 1150);
+          racer.nitro = Math.min(100, (racer.nitro || 0) + 16);
+          if (isLocal) {
+            playRaceBoost();
+            this.onFeed('🚀 SUPER SALTO! +Turbo & +Nitro all\'atterraggio!', '#38bdf8');
+          }
+        }
+      }
+    } else {
+      racer.y = onRampHeight;
+      racer.vy = 0;
+    }
+
+    const targetPitch = racer.y > onRampHeight + 0.15
+      ? Math.max(-0.28, Math.min(0.32, racer.vy * 0.022))
+      : rampSlopePitch;
+    racer.pitch += (targetPitch - racer.pitch) * Math.min(1, dt * 10);
   }
 
   // =========================================================
@@ -992,28 +1099,58 @@ export class CalvanicoRacingMode {
       }
     }
 
-    // 3. Authoritative Host Simulation vs Client Interpolation
-    if (this.isSimHost && this.phase === 'racing') {
-      this._stepAllAIDrivers(clampedDt, now);
-      this._resolveCarCollisions(clampedDt, now);
-      this._stepHazardsHost(clampedDt, now);
-      this._updateStandings();
-      this._checkRaceCompletion(now);
+    // 3. Authoritative Host Simulation vs Client Interpolation (interpolate during countdown too!)
+    const lerpK = 1 - Math.exp(-14 * clampedDt);
+    if (this.isSimHost) {
+      // Smoothly interpolate remote human players on Host so dropped packets never freeze!
+      for (const r of this.racers.values()) {
+        if (r.isAI || r.id === this.localCode) continue;
+        if (typeof r.targetX === 'number' && typeof r.targetZ === 'number') {
+          r.x += (r.targetX - r.x) * lerpK;
+          r.z += (r.targetZ - r.z) * lerpK;
+          r.y = (r.y || 0) + ((r.targetY || 0) - (r.y || 0)) * lerpK;
+          r.pitch = (r.pitch || 0) + ((r.targetPitch || 0) - (r.pitch || 0)) * lerpK;
+          r.yaw = wrapAngle(r.yaw + wrapAngle((r.targetYaw ?? r.yaw) - r.yaw) * lerpK);
+        }
+      }
+      if (this.phase === 'racing') {
+        this._stepAllAIDrivers(clampedDt, now);
+        this._resolveCarCollisions(clampedDt, now);
+        // Re-clamp AI onto track after car-to-car bumps so no AI is ever pushed into a wall trap!
+        for (const ai of this.racers.values()) {
+          if (!ai.isAI || ai.finished) continue;
+          const cl = this.world.findClosestSample(ai.x, ai.z, ai.lastSampleIdx);
+          const aiRoad = {
+            sample: cl.sample,
+            lateral: cl.lateral,
+            maxLat: this.world.roadWidth * 0.5 + 1.35,
+            mainIdx: cl.idx,
+          };
+          this._applyHardWallContainment(ai, aiRoad, clampedDt, now, false);
+        }
+        this._stepAmbushersHost(now);
+        this._stepHazardsHost(clampedDt, now);
+        this._updateStandings();
+        this._checkRaceCompletion(now);
+      }
 
       if (now - this.lastHostBroadcastAt >= 55) {
         this.lastHostBroadcastAt = now;
         this._broadcastRaceTick(now);
       }
-    } else if (!this.isSimHost && this.phase === 'racing') {
-      const lerpK = 1 - Math.exp(-13 * clampedDt);
+    } else {
       for (const r of this.racers.values()) {
         if (r.id === this.localCode) continue;
         r.x += (r.targetX - r.x) * lerpK;
         r.z += (r.targetZ - r.z) * lerpK;
-        r.yaw += wrapAngle(r.targetYaw - r.yaw) * lerpK;
+        r.y = (r.y || 0) + ((r.targetY || 0) - (r.y || 0)) * lerpK;
+        r.pitch = (r.pitch || 0) + ((r.targetPitch || 0) - (r.pitch || 0)) * lerpK;
+        r.yaw = wrapAngle(r.yaw + wrapAngle(r.targetYaw - r.yaw) * lerpK);
       }
-      this._resolveCarCollisions(clampedDt, now);
-      this._updateStandings();
+      if (this.phase === 'racing') {
+        this._resolveCarCollisions(clampedDt, now);
+        this._updateStandings();
+      }
 
       if (me && now - this.lastClientSendAt >= 55) {
         this.lastClientSendAt = now;
@@ -1021,7 +1158,7 @@ export class CalvanicoRacingMode {
       }
     }
 
-    // 4. Update 3D Car Meshes (wheel spin, steer, roll, flames, sparks, nameplates)
+    // 4. Update 3D Car Meshes (wheel spin, steer, roll, pitch/jumps, flames, sparks, nameplates)
     const isPotato = this.engine.qualityLevel === 'potato';
     for (const r of this.racers.values()) {
       const m = this.racerMeshes.get(r.id);
@@ -1030,7 +1167,9 @@ export class CalvanicoRacingMode {
       const invuln = now < r.invulnUntil;
       m.visible = !invuln || Math.floor(now / 90) % 2 === 0;
       m.position.set(r.x, r.y || 0, r.z);
+      m.rotation.order = 'YXZ';
       m.rotation.y = spinningOut ? r.yaw + (r.spinUntil - now) * 0.012 : r.yaw;
+      m.rotation.x = r.pitch || 0;
 
       const u = m.userData;
       if (u) {
@@ -1135,6 +1274,8 @@ export class CalvanicoRacingMode {
       type: 'RACE_STATE',
       x: Math.round(me.x * 100) / 100,
       z: Math.round(me.z * 100) / 100,
+      h: Math.round((me.y || 0) * 100) / 100,
+      p: Math.round((me.pitch || 0) * 100) / 100,
       yaw: Math.round(me.yaw * 1000) / 1000,
       speed: Math.round(me.speed * 10) / 10,
       drifting: me.drifting,
@@ -1280,6 +1421,7 @@ export class CalvanicoRacingMode {
     // Hard Guardrail Containment on BOTH main road & shortcut branches (bounce, never instant 0!)
     const road = this.world.findClosestRoad(me.x, me.z, me.lastSampleIdx);
     this._applyHardWallContainment(me, road, dt, now, true);
+    this._stepJumpPhysics(me, dt, now, true);
 
     // Wrong-Way Directional Detection (live rotating arrow until straightened!)
     const dot = fx * road.sample.tx + fz * road.sample.tz;
@@ -1382,74 +1524,108 @@ export class CalvanicoRacingMode {
 
       const closest = this.world.findClosestSample(ai.x, ai.z, ai.lastSampleIdx);
       const N = this.world.sampleCount;
-      // Two-point curvature lookahead: detect sharp corners ahead and brake cleanly BEFORE entering!
-      const nearIdx = (closest.idx + 7) % N;
-      const farIdx = (closest.idx + 20) % N;
-      const nearS = this.world.samples[nearIdx];
-      const farS = this.world.samples[farIdx];
-      const upcomingTurn = Math.abs(wrapAngle(farS.yaw - nearS.yaw));
+      const turnSkill = this.diffSpec.aiTurnSkill || 0.95;
+      const errRate = this.diffSpec.aiErrorRate ?? 0.06;
 
-      const lookAheadSteps = Math.max(6, Math.min(15, Math.round(ai.speed * 0.24)));
+      // Multi-point curvature lookahead: detect sharp corners early and brake smoothly BEFORE entering!
+      const s4 = this.world.samples[(closest.idx + 4) % N];
+      const s10 = this.world.samples[(closest.idx + 10) % N];
+      const s18 = this.world.samples[(closest.idx + 18) % N];
+      const turnNear = Math.abs(wrapAngle(s10.yaw - closest.sample.yaw));
+      const turnFar = Math.abs(wrapAngle(s18.yaw - s4.yaw));
+      const upcomingTurn = Math.max(turnNear, turnFar * 0.9);
+
+      // Shorter lookahead in tight corners so AI never cuts across the inside guardrail!
+      const baseLook = upcomingTurn > 0.55 ? 5 : Math.round(ai.speed * 0.19);
+      const lookAheadSteps = Math.max(4, Math.min(13, baseLook));
       const lookIdx = (closest.idx + lookAheadSteps) % N;
       const tgtS = this.world.samples[lookIdx];
 
-      // Pull racing line cleanly toward road center on sharp corners so AI NEVER scrapes or jams into corner walls!
-      const curveCentering = Math.max(0.15, 1 - upcomingTurn * 1.45);
+      // Center racing line on corners & pull away from walls proactively
+      const wallProximity = Math.abs(closest.lateral) / Math.max(4, this.world.roadWidth * 0.5);
+      const curveCentering = Math.max(0.08, (1 - upcomingTurn * 1.55) * (wallProximity > 0.68 ? 0.25 : 1));
       const clampedLane = Math.max(-halfSafeLane, Math.min(halfSafeLane, ai.laneTarget)) * curveCentering;
-      const tx = targetBoxX !== null && upcomingTurn < 0.35 ? targetBoxX : tgtS.x + tgtS.rx * clampedLane;
-      const tz = targetBoxZ !== null && upcomingTurn < 0.35 ? targetBoxZ : tgtS.z + tgtS.rz * clampedLane;
+      const tx = targetBoxX !== null && upcomingTurn < 0.30 && wallProximity < 0.6 ? targetBoxX : tgtS.x + tgtS.rx * clampedLane;
+      const tz = targetBoxZ !== null && upcomingTurn < 0.30 && wallProximity < 0.6 ? targetBoxZ : tgtS.z + tgtS.rz * clampedLane;
 
-      const desiredYaw = Math.atan2(-(tx - ai.x), -(tz - ai.z));
+      // Occasional mild human-like line wander on lower difficulties
+      const wander = errRate > 0 ? Math.sin(now * 0.0017 + (ai.aiSeed || 1)) * errRate * 0.22 : 0;
+      const desiredYaw = Math.atan2(-(tx - ai.x), -(tz - ai.z)) + wander;
       const yawErr = wrapAngle(desiredYaw - ai.yaw);
-      ai.steer = Math.max(-1, Math.min(1, yawErr * 3.1));
-      ai.drifting = (Math.abs(yawErr) > 0.34 || upcomingTurn > 0.45) && ai.speed > 24;
+      ai.steer = Math.max(-1, Math.min(1, yawErr * (3.2 * turnSkill)));
+      ai.drifting = (Math.abs(yawErr) > 0.34 || upcomingTurn > 0.45) && ai.speed > 22;
       if (ai.drifting) ai.nitro = Math.min(100, ai.nitro + dt * 18);
 
-      // Predictive corner braking so AI hugs corners smoothly at high speed without slamming barriers
-      const turnSeverity = Math.max(Math.abs(yawErr), upcomingTurn * 0.85);
-      const cornerFactor = Math.max(0.46, 1 - turnSeverity * 0.52);
+      // Predictive corner braking scaled by corner sharpness (prevents slamming outer barriers!)
+      const turnSeverity = Math.max(Math.abs(yawErr) * 1.1, upcomingTurn * 0.95);
+      const cornerFactor = Math.max(0.34, 1 - turnSeverity * 0.58);
 
       // Fair difficulty-scaled pace & gentle rubber-banding
       const progGap = leaderProg - ai.progress;
-      const rubber = Math.max(0.86, Math.min(this.diffSpec.rubberBandMax || 1.08, 1.0 + progGap * 0.28));
-      const baseCruise = 45.0 * (this.diffSpec.aiSpeedMult || 0.96) * ai.skill * rubber * cornerFactor;
-      const targetSpeed = isSpin ? 10 : baseCruise * (isBoost ? 1.22 : 1.0);
+      const rubber = Math.max(0.84, Math.min(this.diffSpec.rubberBandMax || 1.08, 1.0 + progGap * 0.28));
+      const baseCruise = 45.5 * (this.diffSpec.aiSpeedMult || 0.94) * ai.skill * rubber * cornerFactor;
+      let targetSpeed = isSpin ? 10 : baseCruise * (isBoost ? 1.24 : 1.0);
 
-      // Progressive AI acceleration & responsive corner steering
-      const accelRate = targetSpeed > ai.speed ? 16.0 : 28.0;
+      // Active reverse-and-recover maneuver if AI is currently recovering from a wall jam
+      if ((ai.recoverUntil || 0) > now) {
+        const toCenterYaw = Math.atan2(-(closest.sample.x - ai.x), -(closest.sample.z - ai.z));
+        ai.yaw = wrapAngle(ai.yaw + wrapAngle(closest.sample.yaw - ai.yaw) * Math.min(1, dt * 8.5));
+        ai.x += (closest.sample.x - ai.x) * Math.min(1, dt * 3.8);
+        ai.z += (closest.sample.z - ai.z) * Math.min(1, dt * 3.8);
+        targetSpeed = 20;
+        void toCenterYaw;
+      }
+
+      // Progressive AI acceleration & responsive difficulty-scaled steering
+      const accelRate = targetSpeed > ai.speed ? 17.5 : 32.0;
       ai.speed += Math.sign(targetSpeed - ai.speed) * Math.min(Math.abs(targetSpeed - ai.speed), accelRate * dt);
-      ai.yaw = wrapAngle(ai.yaw + ai.steer * 3.35 * dt);
+      const turnRate = Math.min(4.8, 3.45 * turnSkill);
+      ai.yaw = wrapAngle(ai.yaw + ai.steer * turnRate * dt);
 
       ai.x += -Math.sin(ai.yaw) * ai.speed * dt;
       ai.z += -Math.cos(ai.yaw) * ai.speed * dt;
 
-      // STRICT road containment + smart anti-stuck recovery so AI NEVER gets trapped in any corner!
-      const road = this.world.findClosestRoad(ai.x, ai.z, closest.idx);
-      const hitWall = this._applyHardWallContainment(ai, road, dt, now, false);
-      const progDelta = Math.abs(ai.progress - (ai.lastProgressSnap ?? ai.progress));
-      ai.lastProgressSnap = ai.progress;
-      const isSlowOrStuck = !isSpin && (Math.abs(ai.speed) < 7.5 || (hitWall && progDelta < 0.00018));
-      if (isSlowOrStuck) {
-        ai.stuckTimer = (ai.stuckTimer || 0) + dt;
-        // Gently pull back toward track centerline and align heading
-        const pull = Math.min(1, dt * 4.5);
-        ai.x += (road.sample.x - ai.x) * pull;
-        ai.z += (road.sample.z - ai.z) * pull;
-        ai.yaw = wrapAngle(ai.yaw + wrapAngle(road.sample.yaw - ai.yaw) * Math.min(1, dt * 7));
-        ai.speed = Math.max(ai.speed, 14);
-        if (ai.stuckTimer > 1.65) {
-          // Clean instant unstuck onto centerline spline!
-          const recS = this.world.samples[(closest.idx + 3) % N];
-          ai.x = recS.x;
-          ai.z = recS.z;
-          ai.yaw = recS.yaw;
-          ai.speed = 22;
-          ai.vxBump = 0;
-          ai.vzBump = 0;
-          ai.stuckTimer = 0;
+      // Keep AI containment aligned with the MAIN spline so branch fork mouths NEVER trap an AI!
+      const mainRoad = {
+        sample: closest.sample,
+        lateral: closest.lateral,
+        maxLat: this.world.roadWidth * 0.5 + 1.35,
+        mainIdx: closest.idx,
+      };
+      const hitWall = this._applyHardWallContainment(ai, mainRoad, dt, now, false);
+      this._stepJumpPhysics(ai, dt, now, false);
+
+      // True distance-based anti-stuck detector (never resets prematurely from small nudges!)
+      if (!ai._stuckAnchorAt) {
+        ai._stuckAnchorAt = now;
+        ai._stuckAnchorX = ai.x;
+        ai._stuckAnchorZ = ai.z;
+      }
+      if (now - ai._stuckAnchorAt >= 350) {
+        const moved = Math.hypot(ai.x - ai._stuckAnchorX, ai.z - ai._stuckAnchorZ);
+        ai._stuckAnchorAt = now;
+        ai._stuckAnchorX = ai.x;
+        ai._stuckAnchorZ = ai.z;
+        if (!isSpin && (moved < 2.2 || (hitWall && moved < 3.6))) {
+          ai.stuckTimer = (ai.stuckTimer || 0) + 0.35;
+          if (ai.stuckTimer >= 0.7 && ai.stuckTimer < 1.65) {
+            ai.recoverUntil = now + 550;
+          } else if (ai.stuckTimer >= 1.65) {
+            const recS = this.world.samples[(closest.idx + 4) % N];
+            ai.x = recS.x;
+            ai.z = recS.z;
+            ai.y = 0;
+            ai.vy = 0;
+            ai.yaw = recS.yaw;
+            ai.speed = 24;
+            ai.vxBump = 0;
+            ai.vzBump = 0;
+            ai.stuckTimer = 0;
+            ai.recoverUntil = 0;
+          }
+        } else {
+          ai.stuckTimer = Math.max(0, (ai.stuckTimer || 0) - 0.35);
         }
-      } else {
-        ai.stuckTimer = Math.max(0, (ai.stuckTimer || 0) - dt * 2);
       }
 
       // AI Boost Pads
@@ -1471,7 +1647,7 @@ export class CalvanicoRacingMode {
         }
       }
 
-      this._updateRacerTrackProgress(ai, road.mainIdx, now);
+      this._updateRacerTrackProgress(ai, mainRoad.mainIdx, now);
 
       // AI uses Nitro on straightaways when charged
       if (!isSpin && ai.nitro >= 65 && Math.abs(yawErr) < 0.14 && now > ai.aiNitroUntil) {
@@ -1516,9 +1692,56 @@ export class CalvanicoRacingMode {
 
         if (shouldUse) {
           const itemId = ai.items.shift();
-          ai.aiNextUseAt = now + 3200 + Math.random() * 2600;
+          const baseCd = this.diffSpec.aiActionCooldownMs || 9000;
+          ai.aiNextUseAt = now + baseCd * (0.72 + Math.random() * 0.45);
           this._executeItemAction(ai, itemId, now);
         }
+      }
+    }
+  }
+
+  _stepAmbushersHost(now) {
+    const ambushers = this.world?.ambushers || [];
+    if (ambushers.length === 0) return;
+    const cd = this.diffSpec.ambushCooldownMs || 11000;
+    if (now - (this.lastAmbushAt || 0) < cd) return;
+    const maxH = this.diffSpec.maxHazards || 4;
+    if (this.hazards.length >= maxH) return;
+
+    for (const amb of ambushers) {
+      let target = null;
+      let bestD = 42;
+      for (const r of this.racers.values()) {
+        if (r.finished) continue;
+        const d = Math.hypot(r.x - amb.x, r.z - amb.z);
+        if (d < bestD) {
+          bestD = d;
+          target = r;
+        }
+      }
+      if (target) {
+        this.lastAmbushAt = now;
+        const id = `amb_${Date.now()}_${Math.floor(Math.random() * 999)}`;
+        const ang = Math.atan2(target.x - amb.x, target.z - amb.z);
+        const speed = 34;
+        const mesh = createManholeProjectileMesh();
+        mesh.position.set(amb.x, 1.4, amb.z);
+        this.world.group.add(mesh);
+        this.hazardMeshes.set(id, mesh);
+        this.hazards.push({
+          id,
+          kind: 'manhole',
+          ownerId: 'ambusher',
+          x: amb.x,
+          y: 1.4,
+          z: amb.z,
+          vx: Math.sin(ang) * speed,
+          vy: 5.5,
+          vz: Math.cos(ang) * speed,
+          expiresAt: now + 3600,
+        });
+        this.onFeed(`⚠️ ${amb.name || 'Animatronic'} ha lanciato un tombino in pista!`, '#f97316');
+        break;
       }
     }
   }
@@ -1773,6 +1996,8 @@ export class CalvanicoRacingMode {
         id: r.id,
         x: Math.round(r.x * 100) / 100,
         z: Math.round(r.z * 100) / 100,
+        h: Math.round((r.y || 0) * 100) / 100,
+        p: Math.round((r.pitch || 0) * 100) / 100,
         y: Math.round(r.yaw * 1000) / 1000,
         sp: Math.round(r.speed * 10) / 10,
         dr: r.drifting ? 1 : 0,

@@ -3824,12 +3824,16 @@ export function getLiveryMaterial(liveryId, TEX) {
 
   const tex = TEX && TEX.liveries ? TEX.liveries[spec.pattern] || TEX.liveries[spec.id] || null : null;
   const fallbackColor = spec.color ?? spec.baseColor ?? 0xffffff;
+  const isCarbon = spec.category === 'carbon';
+  const isGold = spec.category === 'gold';
   const mat = new THREE.MeshStandardMaterial({
     color: tex ? 0xffffff : fallbackColor,
     map: tex,
-    metalness: spec.metalness ?? 0.55,
-    roughness: spec.roughness ?? 0.3,
-    envMapIntensity: 1.35,
+    bumpMap: tex,
+    bumpScale: isCarbon ? 0.045 : isGold ? 0.032 : 0.022,
+    metalness: Math.min(0.98, (spec.metalness ?? 0.55) + (isGold ? 0.12 : 0.05)),
+    roughness: Math.max(0.08, (spec.roughness ?? 0.3) - (isGold ? 0.06 : 0.03)),
+    envMapIntensity: isGold ? 1.85 : 1.55,
     emissive: new THREE.Color(spec.emissive || 0x000000),
     emissiveMap: spec.animated || spec.category === 'neon' || spec.id === 'gold_damascus' ? tex : null,
     emissiveIntensity: spec.emissiveIntensity || 0,
@@ -3889,7 +3893,9 @@ export function applyLiveryToViewmodel(vmObj, liveryId, TEX) {
     if (!livMat) {
       obj.material = orig;
     } else if (!orig.isMeshBasicMaterial) {
-      obj.material = livMat;
+      // Preserve dark matte rubber grips/triggers (roughness >= 0.88 & very dark) for realistic 2-tone weapon contrast!
+      const isDarkGrip = orig.roughness >= 0.88 && orig.color && (orig.color.r + orig.color.g + orig.color.b) < 0.22;
+      obj.material = isDarkGrip ? orig : livMat;
     }
   });
 }

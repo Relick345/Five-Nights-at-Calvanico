@@ -1148,6 +1148,7 @@ export class CalvanicoRacingWorld {
     }
 
     this.boostPads = [];
+    this.jumps = [];
     this.itemBoxes = [];
     this.ambushers = [];
     this.startLights = [];
@@ -1176,6 +1177,8 @@ export class CalvanicoRacingWorld {
     this._buildBranchRibbons();
     this._buildStartGantry();
     this._buildBoostPads();
+    this._buildJumpRamps();
+    this._buildThemeLandmarks();
     this._buildItemBoxes();
     this._buildTracksideAmbushers();
   }
@@ -1867,6 +1870,172 @@ export class CalvanicoRacingWorld {
       this.group.add(pad);
       this.boostPads.push({ x: px, z: pz, radius: 3.6, mesh: pad });
     });
+  }
+
+  _buildJumpRamps() {
+    const jumpList = this.trackDef.jumpT || [];
+    if (jumpList.length === 0) return;
+
+    const rampW = Math.min(11.5, this.roadWidth * 0.48);
+    const rampL = 13.0;
+    const rampH = 2.35;
+
+    // Build custom wedge BufferGeometry (sloping up from +Z back entry to -Z front launch lip)
+    const hw = rampW * 0.5;
+    const hl = rampL * 0.5;
+    const wedgeGeo = new THREE.BufferGeometry();
+    const verts = new Float32Array([
+      // Top inclined deck (+Z y=0.05 -> -Z y=rampH)
+      -hw, 0.05,  hl,   hw, 0.05,  hl,   hw, rampH, -hl,
+      -hw, 0.05,  hl,   hw, rampH, -hl, -hw, rampH, -hl,
+      // Front vertical drop wall (-Z)
+      -hw, 0.0,  -hl,  -hw, rampH, -hl,  hw, rampH, -hl,
+      -hw, 0.0,  -hl,   hw, rampH, -hl,  hw, 0.0,  -hl,
+      // Left side triangle
+      -hw, 0.0,   hl,  -hw, 0.0,  -hl,  -hw, rampH, -hl,
+      // Right side triangle
+       hw, 0.0,   hl,   hw, rampH, -hl,  hw, 0.0,  -hl,
+    ]);
+    wedgeGeo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+    wedgeGeo.computeVertexNormals();
+
+    const deckMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.45,
+      metalness: 0.4,
+      emissive: this.trackDef.accentHex || 0xf59e0b,
+      emissiveIntensity: 0.18,
+    });
+    const railMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+    const lipMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const lipGeo = new THREE.BoxGeometry(rampW + 0.3, 0.24, 0.65);
+    const chevGeo = new THREE.PlaneGeometry(rampW * 0.58, 0.85);
+    const railGeo = new THREE.BoxGeometry(0.28, 0.35, Math.hypot(rampL, rampH));
+    const slopeAngle = Math.atan2(rampH, rampL);
+
+    jumpList.forEach((t, idx) => {
+      const s = this.sampleAt(t);
+      const lat = idx % 2 === 0 ? 0 : (idx % 4 === 1 ? -2.2 : 2.2);
+      const px = s.x + s.rx * lat;
+      const pz = s.z + s.rz * lat;
+
+      const g = new THREE.Group();
+      g.position.set(px, 0.03, pz);
+      g.rotation.y = s.yaw;
+
+      const wedge = new THREE.Mesh(wedgeGeo, deckMat);
+      g.add(wedge);
+
+      // Glowing launch lip at the crest
+      const lip = new THREE.Mesh(lipGeo, lipMat);
+      lip.position.set(0, rampH - 0.05, -hl + 0.25);
+      g.add(lip);
+
+      // Side neon rails along slope
+      for (const side of [-1, 1]) {
+        const rail = new THREE.Mesh(railGeo, railMat);
+        rail.position.set(side * (hw + 0.06), rampH * 0.5 + 0.12, 0);
+        rail.rotation.x = slopeAngle;
+        g.add(rail);
+      }
+
+      // Glowing boost chevrons on the inclined surface
+      for (let c = -1; c <= 1; c++) {
+        const zLocal = c * 3.4;
+        const frac = (hl - zLocal) / rampL;
+        const chev = new THREE.Mesh(chevGeo, railMat);
+        chev.position.set(0, 0.09 + frac * rampH, zLocal);
+        chev.rotation.x = -Math.PI / 2 + slopeAngle;
+        g.add(chev);
+      }
+
+      this.group.add(g);
+      this.jumps.push({
+        x: px,
+        z: pz,
+        tx: s.tx,
+        tz: s.tz,
+        rx: s.rx,
+        rz: s.rz,
+        yaw: s.yaw,
+        halfW: hw + 0.7,
+        halfL: hl + 0.5,
+        height: rampH,
+        launchVy: 13.5 + (this.trackDef.level || 1) * 0.85,
+      });
+    });
+  }
+
+  _buildThemeLandmarks() {
+    if (this.perfTier === 'potato') return;
+    const theme = this.trackDef.theme || 'school';
+    const accent = this.trackDef.accentHex || 0x38bdf8;
+    const count = this.perfTier === 'low' ? 6 : 12;
+
+    if (theme === 'autodromo' || theme === 'neon_nightmare') {
+      // Overhead glowing neon racing arches across the track!
+      const archMat = new THREE.MeshBasicMaterial({ color: accent });
+      const pillarGeo = new THREE.BoxGeometry(0.9, 11, 0.9);
+      const beamGeo = new THREE.BoxGeometry(this.roadWidth + 6.5, 0.85, 0.9);
+      for (let i = 1; i <= count; i++) {
+        const t = (i / (count + 1)) % 1;
+        const s = this.sampleAt(t);
+        const g = new THREE.Group();
+        g.position.set(s.x, 0, s.z);
+        g.rotation.y = s.yaw;
+        const hw = this.roadWidth * 0.5 + 2.8;
+        const lp = new THREE.Mesh(pillarGeo, archMat);
+        lp.position.set(-hw, 5.5, 0);
+        const rp = new THREE.Mesh(pillarGeo, archMat);
+        rp.position.set(hw, 5.5, 0);
+        const bm = new THREE.Mesh(beamGeo, archMat);
+        bm.position.set(0, 10.8, 0);
+        g.add(lp, rp, bm);
+        this.group.add(g);
+      }
+    } else if (theme === 'coastal') {
+      // Coastal lighthouse towers & warm cliffside beacons
+      const towerMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+      const stripeMat = new THREE.MeshLambertMaterial({ color: 0xea580c });
+      const lampMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+      const cylGeo = new THREE.CylinderGeometry(2.2, 3.6, 22, 8);
+      const bandGeo = new THREE.CylinderGeometry(2.7, 3.1, 4.5, 8);
+      const bulbGeo = new THREE.SphereGeometry(2.0, 8, 8);
+      for (let i = 0; i < Math.min(5, count); i++) {
+        const s = this.sampleAt((i + 0.35) / 5);
+        const side = i % 2 === 0 ? 1 : -1;
+        const dist = this.roadWidth * 0.5 + 28;
+        const g = new THREE.Group();
+        g.position.set(s.x + s.rx * side * dist, 0, s.z + s.rz * side * dist);
+        const body = new THREE.Mesh(cylGeo, towerMat);
+        body.position.y = 11;
+        const band = new THREE.Mesh(bandGeo, stripeMat);
+        band.position.y = 13;
+        const lamp = new THREE.Mesh(bulbGeo, lampMat);
+        lamp.position.y = 23.2;
+        g.add(body, band, lamp);
+        this.group.add(g);
+      }
+    } else if (theme === 'village') {
+      // Warm medieval stone lanterns lining the nocturnal village road
+      const postMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+      const glowMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+      const postGeo = new THREE.CylinderGeometry(0.25, 0.32, 7.5, 6);
+      const lanGeo = new THREE.BoxGeometry(0.95, 1.1, 0.95);
+      for (let i = 0; i < count; i++) {
+        const s = this.sampleAt((i + 0.15) / count);
+        const side = i % 2 === 0 ? 1 : -1;
+        const dist = this.roadWidth * 0.5 + 3.2;
+        const g = new THREE.Group();
+        g.position.set(s.x + s.rx * side * dist, 0, s.z + s.rz * side * dist);
+        const p = new THREE.Mesh(postGeo, postMat);
+        p.position.y = 3.75;
+        const l = new THREE.Mesh(lanGeo, glowMat);
+        l.position.y = 7.8;
+        g.add(p, l);
+        this.group.add(g);
+      }
+    }
   }
 
   _buildItemBoxes() {

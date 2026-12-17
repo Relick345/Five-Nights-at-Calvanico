@@ -989,6 +989,7 @@ export class VantaCarConfigurator {
       <button type="button" class="vc-mc" data-mat="${idx}">
         <div class="vc-mc-title">
           <span class="vc-mc-num">${m.num}</span> ${m.line1}<br />${m.line2}
+          ${m.pro ? `<div class="vc-mc-stats"><span class="vc-mc-pro">▲ ${m.pro}</span><span class="vc-mc-con">▼ ${m.con || ''}</span></div>` : ''}
         </div>
         <div class="vc-mc-swatch">
           <span class="vc-sw-l"></span>
