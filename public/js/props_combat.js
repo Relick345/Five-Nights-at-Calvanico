@@ -116,9 +116,14 @@ export function hostProcessWeaponAction({
   sendFriendlyFireHit,
   onSyncWorld,
   onTeamChanged,
+  chargeFrac = 0,
 }) {
   const def = WEAPONS[weaponId];
   if (!def || !p || !p.alive || p.downed || p.hiding) return { hitCount: 0, koName: null };
+  const chargeT = def.chargeable ? Math.max(0, Math.min(1, chargeFrac)) : 0;
+  const chargeDmgMult = chargeT > 0 ? 1 + chargeT * ((def.chargeDamageMult || 1) - 1) : 1;
+  const chargeKbMult = chargeT > 0 ? 1 + chargeT * ((def.chargeKnockbackMult || 1) - 1) : 1;
+  const isHeavyCharge = chargeT >= 0.92;
 
   // Noise alert only for distant patrolling entities (never overrides entities already close/struck)
   if (def.noiseRange && def.noiseRange > 14 && !def.isDecoy) {
@@ -362,23 +367,30 @@ export function hostProcessWeaponAction({
       if (dot < 0.22) continue;
       if (!hasLineOfSight(ox, oz, ent.x, ent.z, gameState.doors)) continue;
 
-      const kb = def.knockback || 5.0;
+      const kb = (def.knockback || 5.0) * chargeKbMult;
       const res = damageEntity(
         ent,
-        def.damage,
+        Math.round(def.damage * chargeDmgMult),
         def.stunSec ?? 0,
         (vx / Math.max(0.2, dist)) * kb,
         (vz / Math.max(0.2, dist)) * kb,
         gameState.doors
       );
       hitCount++;
-      broadcastBlood(ent.x, 1.3, ent.z, true, 1.25);
+      broadcastBlood(ent.x, 1.3, ent.z, true, isHeavyCharge ? 1.6 : 1.25);
       if (res.ko) {
         koName = ent.name;
-        emitEvent(`${def.icon} ${p.name} ha steso ${ent.name} con ${def.shortName}! (KO 15s)`, '#facc15');
+        emitEvent(
+          isHeavyCharge
+            ? `💥 ${p.name} ha SFONDATO ${ent.name} con un colpo CARICO di ${def.shortName}! (KO 15s)`
+            : `${def.icon} ${p.name} ha steso ${ent.name} con ${def.shortName}! (KO 15s)`,
+          '#facc15'
+        );
       } else if (res.damageStunned) {
         damageStunned = true;
         emitEvent(`⚡ ${p.name} ha STORDITO ${ent.name} a forza di danni!`, '#38bdf8');
+      } else if (isHeavyCharge) {
+        emitEvent(`💥 ${p.name} ha caricato un colpo pesante con ${def.shortName}!`, '#fb923c');
       }
     }
 
@@ -395,7 +407,7 @@ export function hostProcessWeaponAction({
             applyFriendlyFireDamage({
               attacker: p,
               victim: mate,
-              rawDamage: def.damage * (def.ffMult || 0.4),
+              rawDamage: def.damage * chargeDmgMult * (def.ffMult || 0.4),
               weaponName: def.name,
               now,
               roomSettings,

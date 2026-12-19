@@ -1946,7 +1946,19 @@ export class CalvanicoEngine {
   updateWeaponViewmodels(
     now,
     dt,
-    { weaponId, flashOn, battery, hasAmmo, reloadPct = 0, bobX = 0, bobY = 0, swayX = 0, swayY = 0, visible = true }
+    {
+      weaponId,
+      flashOn,
+      battery,
+      hasAmmo,
+      reloadPct = 0,
+      chargePct = 0,
+      bobX = 0,
+      bobY = 0,
+      swayX = 0,
+      swayY = 0,
+      visible = true,
+    }
   ) {
     this.weaponRecoil = Math.max(0, this.weaponRecoil - dt * 4.8);
     this.meleeSwing = Math.max(0, this.meleeSwing - dt * 4.5);
@@ -2052,6 +2064,15 @@ export class CalvanicoEngine {
       vm.group.position.z += dip * 0.06;
       vm.group.rotation.x += dip * 0.52;
       vm.group.rotation.z += dip * 0.14;
+    }
+
+    // Charged heavy melee wind-up: weapon pulls back & glows hotter the longer it's held
+    if (chargePct > 0) {
+      const cp = Math.min(1, chargePct);
+      vm.group.position.z += cp * 0.1;
+      vm.group.position.y -= cp * 0.05;
+      vm.group.rotation.x -= cp * 0.24;
+      vm.group.rotation.z += Math.sin(now * 0.03) * cp * 0.03;
     }
 
     // Smooth First-Person Weapon Inspect Choreography ([I] key) to admire weapon & custom livery!

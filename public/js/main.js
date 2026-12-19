@@ -921,6 +921,7 @@ let activeSlot = 0;
 let localAmmo = {};
 let localMag = {};
 let reloadState = {};
+let meleeChargeStart = 0;
 let weaponCooldowns = {};
 let pingCooldownUntil = 0;
 let inLocker = false;
@@ -940,6 +941,7 @@ function refreshHotbar(now = performance.now()) {
     (idx) => {
       if (idx >= 0 && idx < activeLoadout.length) {
         activeSlot = idx;
+        meleeChargeStart = 0;
         refreshHotbar(performance.now());
       }
     },
@@ -4241,7 +4243,7 @@ function getLookDir() {
   };
 }
 
-function fireCurrentWeaponOrThrow() {
+function fireCurrentWeaponOrThrow(chargeFrac = 0) {
   if (screen !== 'game' || !localPlayer.alive || localPlayer.downed || inLocker || tabletOpen || ingameMenuOpen) return;
   const now = performance.now();
 
@@ -4332,6 +4334,7 @@ function fireCurrentWeaponOrThrow() {
       sendFriendlyFireHit: hostSendFriendlyFireHit,
       onSyncWorld: hostSyncWorld,
       onTeamChanged: () => renderTeamHUD($('team-status'), hostState.players, profile.code),
+      chargeFrac,
     });
     if (res.koName && hostState.stats) {
       hostState.stats.entityKOs++;
@@ -4346,7 +4349,7 @@ function fireCurrentWeaponOrThrow() {
     } else if (def.isEmp) {
       net.send({ type: 'USE_EMP', ox: localPlayer.x, oz: localPlayer.z });
     } else {
-      net.send({ type: 'WEAPON_FIRE', weaponId, ox: localPlayer.x, oz: localPlayer.z, dx, dz });
+      net.send({ type: 'WEAPON_FIRE', weaponId, ox: localPlayer.x, oz: localPlayer.z, dx, dz, chargeFrac });
     }
   }
 }
@@ -5364,6 +5367,7 @@ function handleNetworkMessage(msg) {
       sendFriendlyFireHit: hostSendFriendlyFireHit,
       onSyncWorld: hostSyncWorld,
       onTeamChanged: () => renderTeamHUD($('team-status'), hostState.players, profile.code),
+      chargeFrac: msg.chargeFrac || 0,
     });
     if (res.koName && hostState.stats) hostState.stats.entityKOs++;
     else if (res.damageStunned) playDamageStun();
@@ -5821,12 +5825,17 @@ function animate(now) {
   const activeReloadPct = activeReload
     ? Math.max(0, Math.min(1, 1 - (activeReload.until - now) / (activeReload.dur * 1000)))
     : 0;
+  const activeChargePct =
+    meleeChargeStart > 0 && activeWDef?.chargeable
+      ? Math.min(1, (now - meleeChargeStart) / ((activeWDef.chargeTime || 1.0) * 1000))
+      : 0;
   engine.updateWeaponViewmodels(now, dt, {
     weaponId: activeWId,
     flashOn: flOn,
     battery: localPlayer.battery,
     hasAmmo: activeWDef?.melee || (activeWDef?.magSize ? (localMag[activeWId] || 0) > 0 : (localAmmo[activeWId] || 0) > 0),
     reloadPct: activeReloadPct,
+    chargePct: activeChargePct,
     bobX: moving ? Math.cos(now * 0.008) * 0.012 : 0,
     bobY: moving ? Math.sin(now * 0.016) * 0.012 : 0,
     visible: localPlayer.alive && !localPlayer.downed && !inLocker && !tabletOpen && now > jumpscareEndAt,
@@ -7593,7 +7602,13 @@ function initInputsAndUI() {
     }
     if (e.button === 0) {
       mouseDown = true;
-      fireCurrentWeaponOrThrow();
+      const curDef = WEAPONS[activeLoadout[activeSlot]];
+      if (curDef && curDef.chargeable && !localPlayer.heldPropId && (weaponCooldowns[curDef.id] || 0) <= performance.now()) {
+        meleeChargeStart = performance.now();
+        playTone(160, 0.1, 'sine', 0.06);
+      } else {
+        fireCurrentWeaponOrThrow();
+      }
     }
   });
 
@@ -7602,12 +7617,23 @@ function initInputsAndUI() {
       liveryDragActive = false;
       if (engine) engine.liveryUserDragging = false;
     }
-    if (e.button === 0) mouseDown = false;
+    if (e.button === 0) {
+      mouseDown = false;
+      if (meleeChargeStart > 0) {
+        const def = WEAPONS[activeLoadout[activeSlot]];
+        const heldSec = (performance.now() - meleeChargeStart) / 1000;
+        meleeChargeStart = 0;
+        if (def && def.chargeable) {
+          fireCurrentWeaponOrThrow(Math.min(1, heldSec / (def.chargeTime || 1.0)));
+        }
+      }
+    }
   });
 
   window.addEventListener('wheel', (e) => {
     if (screen !== 'game' || !pointerLocked || tabletOpen || ingameMenuOpen) return;
     activeSlot = (activeSlot + (e.deltaY > 0 ? 1 : -1) + activeLoadout.length) % activeLoadout.length;
+    meleeChargeStart = 0;
     refreshHotbar(performance.now());
   });
 
@@ -7703,6 +7729,7 @@ function initInputsAndUI() {
       const idx = parseInt(e.code.slice(-1), 10) - 1;
       if (idx < activeLoadout.length) {
         activeSlot = idx;
+        meleeChargeStart = 0;
         refreshHotbar(performance.now());
       }
     } else if (e.code === 'KeyI') {

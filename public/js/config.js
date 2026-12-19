@@ -323,6 +323,10 @@ export const WEAPONS = {
     melee: true,
     noiseRange: 11,
     ffMult: 0.36,
+    chargeable: true,
+    chargeTime: 1.1,
+    chargeDamageMult: 2.2,
+    chargeKnockbackMult: 1.9,
   },
   crowbar: {
     id: 'crowbar',
@@ -340,6 +344,10 @@ export const WEAPONS = {
     melee: true,
     noiseRange: 11,
     ffMult: 0.36,
+    chargeable: true,
+    chargeTime: 0.95,
+    chargeDamageMult: 2.0,
+    chargeKnockbackMult: 1.7,
   },
 
   // --- UTILITY (category: 'utility') ---
