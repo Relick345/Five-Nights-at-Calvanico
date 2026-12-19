@@ -844,12 +844,56 @@ button:active {
 }
 
 .toast {
-  background: rgba(12, 12, 22, 0.95);
+  background: linear-gradient(160deg, rgba(16, 20, 32, 0.95), rgba(8, 10, 18, 0.97));
   border: 1px solid #475569;
+  border-left: 3px solid var(--toast-accent, #f5c518);
   padding: 9px 16px;
   border-radius: 8px;
   font-size: 0.88rem;
   text-align: center;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+  opacity: 0;
+  transform: translateY(14px) scale(0.96);
+  animation: toastIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.toast.leaving {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.96);
+}
+
+@keyframes toastIn {
+  from { opacity: 0; transform: translateY(14px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Kill/Event feed entries (top-right combat log) */
+.feed-item {
+  background: linear-gradient(90deg, rgba(10, 12, 20, 0.88), rgba(10, 12, 20, 0.72));
+  border-left: 4px solid currentColor;
+  padding: 6px 11px;
+  border-radius: 6px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  backdrop-filter: blur(4px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  transform: translateX(26px);
+  animation: feedIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  transition: opacity 0.35s ease, transform 0.35s ease;
+  max-width: 310px;
+}
+
+.feed-item.leaving {
+  opacity: 0;
+  transform: translateX(18px);
+}
+
+@keyframes feedIn {
+  from { opacity: 0; transform: translateX(26px); }
+  to { opacity: 1; transform: translateX(0); }
 }
 
 /* HUD In-Game */
@@ -865,11 +909,14 @@ button:active {
   position: absolute;
   top: 14px;
   left: 14px;
-  background: rgba(4, 6, 12, 0.86);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(165deg, rgba(10, 13, 22, 0.88), rgba(5, 6, 11, 0.92));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-top: 2px solid rgba(248, 113, 113, 0.55);
   padding: 11px 14px;
   border-radius: 10px;
   min-width: 248px;
+  backdrop-filter: blur(7px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 #objectives h3 {
@@ -908,13 +955,19 @@ button:active {
   position: absolute;
   top: 14px;
   right: 14px;
-  background: rgba(4, 10, 14, 0.9);
+  background: linear-gradient(165deg, rgba(6, 14, 20, 0.92), rgba(4, 8, 13, 0.94));
   border: 2px solid #1e3a5f;
   border-radius: 10px;
   padding: 6px;
   pointer-events: auto;
   cursor: pointer;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(7px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(56, 189, 248, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: box-shadow 0.2s ease;
+}
+
+#minimap-wrap:hover {
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65), 0 0 14px rgba(56, 189, 248, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 #minimap-header {
@@ -943,23 +996,17 @@ button:active {
   align-items: flex-end;
 }
 
-.feed-msg {
-  background: rgba(4, 6, 12, 0.88);
-  padding: 7px 11px;
-  border-radius: 6px;
-  font-size: 0.82rem;
-  border-left: 4px solid #aaa;
-}
-
 #bars {
   position: absolute;
   bottom: 16px;
   left: 16px;
   width: 248px;
-  background: rgba(4, 6, 12, 0.86);
+  background: linear-gradient(165deg, rgba(10, 13, 22, 0.88), rgba(5, 6, 11, 0.92));
   padding: 10px 13px;
   border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(7px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .bar-label {
@@ -970,34 +1017,47 @@ button:active {
 }
 .bar-bg {
   width: 100%;
-  height: 7px;
-  background: #1f2430;
-  border-radius: 4px;
+  height: 8px;
+  background: rgba(0, 0, 0, 0.45);
+  border-radius: 5px;
   overflow: hidden;
   margin-bottom: 7px;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.6);
 }
 .bar-fill {
   height: 100%;
-  transition: width 0.08s linear;
+  transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease;
 }
 #hp-fill {
   background: linear-gradient(90deg, #dc2626, #ef4444);
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.55);
   width: 100%;
+}
+#hp-fill.low-hp {
+  animation: hpLowPulse 0.85s ease-in-out infinite;
+}
+@keyframes hpLowPulse {
+  0%, 100% { box-shadow: 0 0 6px rgba(239, 68, 68, 0.55); filter: brightness(1); }
+  50% { box-shadow: 0 0 16px rgba(239, 68, 68, 0.95); filter: brightness(1.35); }
 }
 #noise-fill {
   background: #22c55e;
+  box-shadow: 0 0 5px rgba(34, 197, 94, 0.5);
   width: 0%;
 }
 #stamina-fill {
   background: #38bdf8;
+  box-shadow: 0 0 5px rgba(56, 189, 248, 0.5);
   width: 100%;
 }
 #battery-fill {
   background: #facc15;
+  box-shadow: 0 0 5px rgba(250, 204, 21, 0.5);
   width: 100%;
 }
 #breath-fill {
   background: #a855f7;
+  box-shadow: 0 0 5px rgba(168, 85, 247, 0.5);
   width: 100%;
 }
 
@@ -1198,12 +1258,78 @@ button:active {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 7px;
-  height: 7px;
-  background: rgba(255, 255, 255, 0.9);
-  border: 1px solid rgba(0, 0, 0, 0.6);
-  border-radius: 50%;
+  width: 22px;
+  height: 22px;
   transform: translate(-50%, -50%);
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#crosshair.firing {
+  transform: translate(-50%, -50%) scale(1.38);
+}
+
+#crosshair .ch-dot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3.5px;
+  height: 3.5px;
+  background: #f5c518;
+  border-radius: 50%;
+  box-shadow: 0 0 5px rgba(245, 197, 24, 0.9);
+  transform: translate(-50%, -50%);
+}
+
+#crosshair .ch-tick {
+  position: absolute;
+  background: rgba(245, 197, 24, 0.92);
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.75);
+  border-radius: 1px;
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.12s;
+}
+
+#crosshair.firing .ch-tick {
+  opacity: 0.55;
+}
+
+#crosshair .ch-t,
+#crosshair .ch-b {
+  left: 50%;
+  width: 2px;
+  height: 7px;
+  transform: translateX(-50%);
+}
+#crosshair .ch-t {
+  top: 0;
+}
+#crosshair .ch-b {
+  bottom: 0;
+}
+#crosshair.firing .ch-t {
+  transform: translateX(-50%) translateY(-3px);
+}
+#crosshair.firing .ch-b {
+  transform: translateX(-50%) translateY(3px);
+}
+
+#crosshair .ch-l,
+#crosshair .ch-r {
+  top: 50%;
+  width: 7px;
+  height: 2px;
+  transform: translateY(-50%);
+}
+#crosshair .ch-l {
+  left: 0;
+}
+#crosshair .ch-r {
+  right: 0;
+}
+#crosshair.firing .ch-l {
+  transform: translateY(-50%) translateX(-3px);
+}
+#crosshair.firing .ch-r {
+  transform: translateY(-50%) translateX(3px);
 }
 
 #hitmarker {

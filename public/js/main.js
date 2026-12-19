@@ -977,6 +977,15 @@ const keysPressed = {};
 // =========================================================
 // UI HELPERS (TOAST, FEED, AUDIO)
 // =========================================================
+let crosshairPulseTimer = null;
+function pulseCrosshair() {
+  const ch = $('crosshair');
+  if (!ch) return;
+  ch.classList.add('firing');
+  clearTimeout(crosshairPulseTimer);
+  crosshairPulseTimer = setTimeout(() => ch.classList.remove('firing'), 120);
+}
+
 function showToast(msg, color = '#f5c518') {
   const box = $('toast-box');
   if (!box) return;
@@ -985,7 +994,10 @@ function showToast(msg, color = '#f5c518') {
   el.style.borderLeftColor = color;
   el.textContent = msg;
   box.appendChild(el);
-  setTimeout(() => el.remove(), 4200);
+  setTimeout(() => {
+    el.classList.add('leaving');
+    setTimeout(() => el.remove(), 240);
+  }, 4000);
 }
 
 function addFeed(msg, color = '#e2e8f0') {
@@ -997,7 +1009,10 @@ function addFeed(msg, color = '#e2e8f0') {
   el.textContent = msg;
   feed.appendChild(el);
   while (feed.children.length > 5) feed.firstChild.remove();
-  setTimeout(() => el.remove(), 6000);
+  setTimeout(() => {
+    el.classList.add('leaving');
+    setTimeout(() => el.remove(), 360);
+  }, 5700);
 }
 
 function addChatLine(sender, text, isSystem = false, msgId = null) {
@@ -4289,6 +4304,7 @@ function fireCurrentWeaponOrThrow(chargeFrac = 0) {
   if (weaponId === 'shotgun' || weaponId === 'double_barrel' || weaponId === 'rpg') {
     screenShake = Math.max(screenShake, weaponId === 'rpg' ? 0.65 : 0.32);
   }
+  pulseCrosshair();
   refreshHotbar(now);
 
   const dir = getLookDir();
@@ -5900,6 +5916,7 @@ function animate(now) {
   if (hc.hp !== hpRound) {
     hc.hp = hpRound;
     $('hp-fill').style.width = `${hpRound}%`;
+    $('hp-fill').classList.toggle('low-hp', hpRound > 0 && hpRound <= 30);
     $('hp-txt').textContent = `${hpRound} HP`;
   }
   const totalAdrHud = (localPlayer.selfRevives || 0) + (localAmmo.adrenaline || 0);
