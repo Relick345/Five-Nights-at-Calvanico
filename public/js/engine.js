@@ -1943,7 +1943,11 @@ export class CalvanicoEngine {
     }
   }
 
-  updateWeaponViewmodels(now, dt, { weaponId, flashOn, battery, hasAmmo, bobX = 0, bobY = 0, swayX = 0, swayY = 0, visible = true }) {
+  updateWeaponViewmodels(
+    now,
+    dt,
+    { weaponId, flashOn, battery, hasAmmo, reloadPct = 0, bobX = 0, bobY = 0, swayX = 0, swayY = 0, visible = true }
+  ) {
     this.weaponRecoil = Math.max(0, this.weaponRecoil - dt * 4.8);
     this.meleeSwing = Math.max(0, this.meleeSwing - dt * 4.5);
     this.shotgunPump = Math.max(0, this.shotgunPump - dt * 1.48);
@@ -2039,6 +2043,15 @@ export class CalvanicoEngine {
       // Consumable items (energy_drink, adrenaline, medkit_bag, battery_pack, ammo_pouch)
       vm.group.position.set(0.28 + bobX + swayX, -0.24 + bobY + swayY + rKickZ * 0.6, -0.45 + rKickZ);
       vm.group.rotation.set(0.15 + rKickPitch, -0.2, 0.1);
+    }
+
+    // Reload choreography: weapon dips down & tilts while the magazine/cylinder is swapped
+    if (reloadPct > 0 && reloadPct < 1) {
+      const dip = Math.sin(Math.min(1, reloadPct) * Math.PI);
+      vm.group.position.y -= dip * 0.17;
+      vm.group.position.z += dip * 0.06;
+      vm.group.rotation.x += dip * 0.52;
+      vm.group.rotation.z += dip * 0.14;
     }
 
     // Smooth First-Person Weapon Inspect Choreography ([I] key) to admire weapon & custom livery!

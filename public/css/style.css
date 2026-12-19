@@ -1090,6 +1090,31 @@ button:active {
   color: #fb923c;
 }
 
+.hc-ammo.reload {
+  color: #fde047;
+  animation: reloadPulse 0.6s ease-in-out infinite;
+}
+
+@keyframes reloadPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+.hotbar-cube.reloading {
+  border-color: rgba(253, 224, 71, 0.65);
+}
+
+.hc-reload-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 4px;
+  border-radius: 0 0 8px 8px;
+  background: linear-gradient(90deg, #facc15, #fde047);
+  box-shadow: 0 0 8px rgba(253, 224, 71, 0.8);
+  transition: width 0.08s linear;
+}
+
 .hc-svg {
   width: 50px;
   height: 32px;

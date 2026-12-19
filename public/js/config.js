@@ -160,6 +160,8 @@ export const WEAPONS = {
     ammoPerCrate: 4,
     noiseRange: 38,
     ffMult: 0.36,
+    magSize: 7,
+    reloadTime: 2.4,
   },
   double_barrel: {
     id: 'double_barrel',
@@ -180,6 +182,8 @@ export const WEAPONS = {
     ammoPerCrate: 3,
     noiseRange: 44,
     ffMult: 0.35,
+    magSize: 2,
+    reloadTime: 2.1,
   },
   auto_shotgun: {
     id: 'auto_shotgun',
@@ -201,6 +205,8 @@ export const WEAPONS = {
     rapid: true,
     noiseRange: 36,
     ffMult: 0.32,
+    magSize: 8,
+    reloadTime: 2.7,
   },
   rpg: {
     id: 'rpg',
@@ -222,6 +228,8 @@ export const WEAPONS = {
     isRocket: true,
     noiseRange: 54,
     ffMult: 0.34,
+    magSize: 1,
+    reloadTime: 3.1,
   },
   smg: {
     id: 'smg',
@@ -242,6 +250,8 @@ export const WEAPONS = {
     rapid: true,
     noiseRange: 32,
     ffMult: 0.38,
+    magSize: 34,
+    reloadTime: 1.7,
   },
   bow: {
     id: 'bow',
@@ -351,6 +361,8 @@ export const WEAPONS = {
     ammoPerCrate: 3,
     noiseRange: 18,
     ffMult: 0.25,
+    magSize: 1,
+    reloadTime: 1.3,
   },
   flashbang: {
     id: 'flashbang',

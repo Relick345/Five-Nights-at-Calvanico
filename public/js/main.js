@@ -919,6 +919,8 @@ const localPlayer = {
 let activeLoadout = getLoadoutArray(profile.loadoutCfg);
 let activeSlot = 0;
 let localAmmo = {};
+let localMag = {};
+let reloadState = {};
 let weaponCooldowns = {};
 let pingCooldownUntil = 0;
 let inLocker = false;
@@ -928,12 +930,22 @@ let tabletOpen = false;
 let pointerLocked = false;
 
 function refreshHotbar(now = performance.now()) {
-  renderWeaponHotbar($('weapon-hotbar'), activeLoadout, activeSlot, localAmmo, weaponCooldowns, now, (idx) => {
-    if (idx >= 0 && idx < activeLoadout.length) {
-      activeSlot = idx;
-      refreshHotbar(performance.now());
-    }
-  });
+  renderWeaponHotbar(
+    $('weapon-hotbar'),
+    activeLoadout,
+    activeSlot,
+    localAmmo,
+    weaponCooldowns,
+    now,
+    (idx) => {
+      if (idx >= 0 && idx < activeLoadout.length) {
+        activeSlot = idx;
+        refreshHotbar(performance.now());
+      }
+    },
+    localMag,
+    reloadState
+  );
 }
 
 function safeRequestPointerLock() {
@@ -2773,6 +2785,16 @@ function prepareGameWorld(initState, spectateOnly = false) {
   activeLoadout = getLoadoutArray(profile.loadoutCfg);
   activeSlot = 0;
   localAmmo = buildStartAmmoMap(activeLoadout, roomSettings.night, roomSettings.difficulty);
+  localMag = {};
+  reloadState = {};
+  for (const id of activeLoadout) {
+    const wDef = WEAPONS[id];
+    if (wDef && wDef.magSize) {
+      const take = Math.min(wDef.magSize, localAmmo[id] || 0);
+      localMag[id] = take;
+      localAmmo[id] = Math.max(0, (localAmmo[id] || 0) - take);
+    }
+  }
   weaponCooldowns = {};
   pingCooldownUntil = 0;
   bloodFlash = 0;
@@ -4233,15 +4255,32 @@ function fireCurrentWeaponOrThrow() {
   const def = WEAPONS[weaponId];
   if (!def) return;
   if ((weaponCooldowns[weaponId] || 0) > now) return;
+  if (reloadState[weaponId]) return; // can't fire while reloading
 
-  if (!def.melee && (localAmmo[weaponId] || 0) <= 0) {
+  const hasMagSys = !!def.magSize;
+
+  if (hasMagSys && (localMag[weaponId] || 0) <= 0) {
+    if ((localAmmo[weaponId] || 0) > 0) {
+      triggerReload(weaponId);
+    } else {
+      playTone(180, 0.08, 'square', 0.12);
+      addFeed(`❌ ${def.shortName} scarico! Trova casse munizioni o usa la Cintura Munizioni.`, '#f87171');
+    }
+    return;
+  }
+
+  if (!hasMagSys && !def.melee && (localAmmo[weaponId] || 0) <= 0) {
     playTone(180, 0.08, 'square', 0.12);
     addFeed(`❌ ${def.shortName} scarico! Trova casse munizioni o usa la Cintura Munizioni.`, '#f87171');
     return;
   }
 
   weaponCooldowns[weaponId] = now + (def.cooldown || 0.7) * 1000;
-  if (!def.melee) localAmmo[weaponId] = Math.max(0, (localAmmo[weaponId] || 0) - 1);
+  if (hasMagSys) {
+    localMag[weaponId] = Math.max(0, (localMag[weaponId] || 0) - 1);
+  } else if (!def.melee) {
+    localAmmo[weaponId] = Math.max(0, (localAmmo[weaponId] || 0) - 1);
+  }
 
   engine?.triggerWeaponRecoil(weaponId);
   playWeaponSound(weaponId);
@@ -4310,6 +4349,34 @@ function fireCurrentWeaponOrThrow() {
       net.send({ type: 'WEAPON_FIRE', weaponId, ox: localPlayer.x, oz: localPlayer.z, dx, dz });
     }
   }
+}
+
+function triggerReload(weaponId) {
+  const def = WEAPONS[weaponId];
+  if (!def || !def.magSize || reloadState[weaponId]) return;
+  if ((localMag[weaponId] || 0) >= def.magSize) return;
+  if ((localAmmo[weaponId] || 0) <= 0) {
+    playTone(180, 0.08, 'square', 0.12);
+    addFeed(`❌ Nessuna riserva per ricaricare ${def.shortName}!`, '#f87171');
+    return;
+  }
+  const dur = def.reloadTime || 2.0;
+  reloadState[weaponId] = { until: performance.now() + dur * 1000, dur };
+  playTone(210, 0.09, 'triangle', 0.1);
+  playTone(340, 0.08, 'triangle', 0.09);
+  refreshHotbar(performance.now());
+}
+
+function completeReload(weaponId) {
+  const def = WEAPONS[weaponId];
+  delete reloadState[weaponId];
+  if (!def) return;
+  const needed = Math.max(0, def.magSize - (localMag[weaponId] || 0));
+  const take = Math.min(needed, localAmmo[weaponId] || 0);
+  localMag[weaponId] = (localMag[weaponId] || 0) + take;
+  localAmmo[weaponId] = Math.max(0, (localAmmo[weaponId] || 0) - take);
+  playTone(460, 0.07, 'square', 0.1);
+  refreshHotbar(performance.now());
 }
 
 function triggerThrowHeldProp() {
@@ -5418,6 +5485,15 @@ function animate(now) {
     if (hm) hm.style.display = 'none';
   }
 
+  // Complete any weapon reload in progress
+  for (const wId of Object.keys(reloadState)) {
+    if (now >= reloadState[wId].until) {
+      completeReload(wId);
+    } else if (wId === activeLoadout[activeSlot]) {
+      refreshHotbar(now);
+    }
+  }
+
   // Rapid fire (SMG & Auto Shotgun) while holding mouse button
   if (mouseDown && pointerLocked && !ingameMenuOpen && !localPlayer.heldPropId) {
     const curW = WEAPONS[activeLoadout[activeSlot]];
@@ -5739,12 +5815,18 @@ function animate(now) {
       : 0;
   }
   const activeWId = activeLoadout[activeSlot];
+  const activeWDef = WEAPONS[activeWId];
   engine.setActiveWeapon(activeWId);
+  const activeReload = reloadState[activeWId];
+  const activeReloadPct = activeReload
+    ? Math.max(0, Math.min(1, 1 - (activeReload.until - now) / (activeReload.dur * 1000)))
+    : 0;
   engine.updateWeaponViewmodels(now, dt, {
     weaponId: activeWId,
     flashOn: flOn,
     battery: localPlayer.battery,
-    hasAmmo: WEAPONS[activeWId]?.melee || (localAmmo[activeWId] || 0) > 0,
+    hasAmmo: activeWDef?.melee || (activeWDef?.magSize ? (localMag[activeWId] || 0) > 0 : (localAmmo[activeWId] || 0) > 0),
+    reloadPct: activeReloadPct,
     bobX: moving ? Math.cos(now * 0.008) * 0.012 : 0,
     bobY: moving ? Math.sin(now * 0.016) * 0.012 : 0,
     visible: localPlayer.alive && !localPlayer.downed && !inLocker && !tabletOpen && now > jumpscareEndAt,
@@ -7649,6 +7731,7 @@ function initInputsAndUI() {
     } else if (e.code === 'KeyR') {
       if (tabletOpen) triggerCCTVLure();
       else if (localPlayer.heldPropId) triggerThrowHeldProp();
+      else if (localPlayer.alive && !localPlayer.downed && !inLocker) triggerReload(activeLoadout[activeSlot]);
     } else if (e.code === 'Tab' || e.code === 'KeyM') {
       e.preventDefault();
       if (!localPlayer.alive || localPlayer.downed || inLocker) return;

@@ -471,7 +471,17 @@ export function renderObjectivesHUD(containerEl, gameKeys, gameDoors, gameFuses)
   containerEl.innerHTML = rows.join('');
 }
 
-export function renderWeaponHotbar(containerEl, loadoutIds, activeIndex, ammoMap, cooldowns, now, onSelectSlot = null) {
+export function renderWeaponHotbar(
+  containerEl,
+  loadoutIds,
+  activeIndex,
+  ammoMap,
+  cooldowns,
+  now,
+  onSelectSlot = null,
+  magMap = null,
+  reloadMap = null
+) {
   if (!containerEl) return;
   containerEl.innerHTML = '';
   loadoutIds.forEach((id, idx) => {
@@ -479,17 +489,33 @@ export function renderWeaponHotbar(containerEl, loadoutIds, activeIndex, ammoMap
     if (!def) return;
     const active = idx === activeIndex;
     const am = ammoMap[id];
-    const isEmpty = !def.melee && (am ?? 0) <= 0;
-    const ammoStr = def.melee ? '∞' : `${am ?? 0}`;
+    const hasMagSys = !!def.magSize;
+    const magVal = hasMagSys ? magMap?.[id] ?? 0 : null;
+    const reload = reloadMap ? reloadMap[id] : null;
+    const isEmpty = !def.melee && (hasMagSys ? magVal <= 0 && (am ?? 0) <= 0 : (am ?? 0) <= 0);
     const cdRem = Math.max(0, ((cooldowns[id] || 0) - now) / 1000);
+    let ammoStr;
+    let reloadPct = 0;
+    if (reload) {
+      reloadPct = Math.max(0, Math.min(1, 1 - (reload.until - now) / (reload.dur * 1000)));
+      ammoStr = `RIC ${Math.round(reloadPct * 100)}%`;
+    } else if (def.melee) {
+      ammoStr = '∞';
+    } else if (hasMagSys) {
+      ammoStr = `${magVal}/${am ?? 0}`;
+    } else {
+      ammoStr = `${am ?? 0}`;
+    }
     const slot = document.createElement('div');
-    slot.className = 'hotbar-cube' + (active ? ' active' : '') + (isEmpty ? ' empty' : '');
+    slot.className =
+      'hotbar-cube' + (active ? ' active' : '') + (isEmpty ? ' empty' : '') + (reload ? ' reloading' : '');
     slot.title = `${def.name} (${def.role})`;
     slot.innerHTML = `
       <span class="hc-key">${idx + 1}</span>
-      <span class="hc-ammo${cdRem > 0.15 ? ' cd' : ''}">${cdRem > 0.15 ? `${cdRem.toFixed(1)}s` : ammoStr}</span>
+      <span class="hc-ammo${cdRem > 0.15 && !reload ? ' cd' : ''}${reload ? ' reload' : ''}">${cdRem > 0.15 && !reload ? `${cdRem.toFixed(1)}s` : ammoStr}</span>
       <div class="hc-svg">${getWeaponSvg(id)}</div>
       <div class="hc-name">${escapeHtml(def.shortName)}</div>
+      ${reload ? `<div class="hc-reload-bar" style="width:${(reloadPct * 100).toFixed(1)}%"></div>` : ''}
     `;
     if (typeof onSelectSlot === 'function') {
       slot.onclick = (e) => {
