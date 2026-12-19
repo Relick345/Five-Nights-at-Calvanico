@@ -307,6 +307,7 @@ button:active {
   display: none;
   justify-content: space-between;
   padding: 16px;
+  animation: lobbyPanelFadeIn 0.22s ease-out;
 }
 
 .lobby-panel {
@@ -1990,6 +1991,22 @@ button:active {
   display: none;
   padding: 14px;
   pointer-events: auto;
+  animation: sidePanelSlideIn 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes sidePanelSlideIn {
+  from { opacity: 0; transform: translateX(32px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes lobbyPanelFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes modalPopIn {
+  from { opacity: 0; transform: translateY(18px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 .locker-box {
@@ -2865,6 +2882,7 @@ button:active {
   padding: 14px;
   background: rgba(5, 8, 15, 0.86);
   pointer-events: auto;
+  animation: lobbyPanelFadeIn 0.18s ease-out;
 }
 
 .arsenal-container {
@@ -2879,6 +2897,7 @@ button:active {
   border-radius: 12px;
   padding: 16px 20px;
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.92);
+  animation: modalPopIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .arsenal-header {
@@ -2929,6 +2948,7 @@ button:active {
   display: none;
   padding: 14px;
   pointer-events: auto;
+  animation: sidePanelSlideIn 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .livery-slot-tabs {
