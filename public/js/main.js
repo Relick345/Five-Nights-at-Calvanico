@@ -1181,9 +1181,8 @@ function showHorrorEventBanner(text, variant = 'danger', durationMs = 3000) {
   const el = $('horror-event-banner');
   if (!el || screen !== 'game') return;
   el.textContent = text;
-  el.classList.remove('warn', 'broken');
-  if (variant === 'warn') el.classList.add('warn');
-  else if (variant === 'broken') el.classList.add('broken');
+  el.classList.remove('hev-warn', 'hev-danger', 'hev-broken', 'hev-ambush');
+  el.classList.add(`hev-${variant}`);
   el.style.display = 'block';
   clearTimeout(horrorBannerTimer);
   horrorBannerTimer = setTimeout(() => {
@@ -2506,13 +2505,16 @@ function addRaceFeed(msg, color = '#f5c518') {
   const feed = $('race-feed');
   if (!feed) return;
   const el = document.createElement('div');
-  el.className = 'race-feed-item';
+  el.className = 'race-feed-line';
   el.style.borderLeftColor = color;
   el.style.color = color;
   el.textContent = msg;
   feed.appendChild(el);
   while (feed.children.length > 5) feed.firstChild.remove();
-  setTimeout(() => el.remove(), 5000);
+  setTimeout(() => {
+    el.classList.add('leaving');
+    setTimeout(() => el.remove(), 360);
+  }, 4700);
 }
 
 function showRacePodium(payload = []) {
@@ -4069,7 +4071,7 @@ function updateTeammateMarkers() {
     const sqCol = getSquadColorHex(p);
     el.style.display = 'flex';
     el.style.transform = `translate3d(${Math.round(proj.x)}px, ${Math.round(proj.y)}px, 0) translate(-50%, -100%)`;
-    el.classList.toggle('is-downed', !!p.downed);
+    el.classList.toggle('downed', !!p.downed);
     const sig = `${p.name}|${sqCol}|${p.downed ? 1 : 0}|${Math.round(p.hp ?? 100)}|${dist}`;
     if (el.dataset.sig !== sig) {
       el.dataset.sig = sig;
