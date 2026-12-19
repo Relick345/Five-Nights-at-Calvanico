@@ -935,7 +935,7 @@ export const ENTITIES = {
 export const ENTITY_ORDER = ['gaudieri', 'votozero', 'ziobenni', 'neko', 'diva'];
 
 // =========================================================
-// 5 NOTTI PROGRESSIVE (MAPPA PIÙ GRANDE + PIÙ OBIETTIVI + PIÙ COLPI)
+// 6 NOTTI PROGRESSIVE (MAPPA PIÙ GRANDE + PIÙ OBIETTIVI + PIÙ COLPI)
 // Legenda tile:
 // # = Muro, . = Pavimento, P = Spawn Giocatori, V = Condotto Aria (accovacciato)
 // a = Vicoletto Stretto (passano giocatori & normali, NON passa Zio Benni Gigante!)
@@ -985,6 +985,15 @@ export const DIFFICULTIES = [
     speedMult: 1.2,
     batteryDrainMult: 1.25,
     ammoScale: 1.85,
+    defaultEntities: ['gaudieri', 'votozero', 'ziobenni', 'neko', 'diva'],
+  },
+  {
+    night: 6,
+    label: 'Notte 6 — Istituto Devastato (30x30)',
+    mapSizeLabel: '30x30 · 4 Chiavi · 3 Quadri',
+    speedMult: 1.3,
+    batteryDrainMult: 1.35,
+    ammoScale: 2.1,
     defaultEntities: ['gaudieri', 'votozero', 'ziobenni', 'neko', 'diva'],
   },
 ];
@@ -1101,6 +1110,38 @@ export const NIGHT_MAPS = {
     '#.....#........#.........#',
     '#........................#',
     '############E#############',
+  ],
+  6: [
+    '##############################',
+    '#.....#......................#',
+    '#FP...#.............##########',
+    '#.....#.............#.......##',
+    '#.....#.............#.......##',
+    '#.....#.............R...1...##',
+    '###.###.............#.......##',
+    '#.............V.....#.......##',
+    '###########.........##########',
+    '##........#..................#',
+    '##...2....#..................#',
+    '##........#..................#',
+    '##........#..................#',
+    '#####B#####...........V......#',
+    '#............................#',
+    '#............................#',
+    '#.........####aa####..F......#',
+    '#..........4........####G#####',
+    '#...................#F......##',
+    '#...................#.......##',
+    '#.........####aa#####...3...##',
+    '#..............V....#.......##',
+    '#...................#.......##',
+    '#...................#.......##',
+    '#...................##########',
+    '#............................#',
+    '#............................#',
+    '#............................#',
+    '#............................#',
+    '##############E###############',
   ],
 };
 
@@ -1877,7 +1918,7 @@ function buildDynamicLayoutForMap(rawMap, night) {
 }
 
 export function setActiveNightMap(night = 3) {
-  const n = Math.max(1, Math.min(5, parseInt(night, 10) || 1));
+  const n = Math.max(1, Math.min(6, parseInt(night, 10) || 1));
   ACTIVE_NIGHT = n;
   RAW_MAP = NIGHT_MAPS[n] || NIGHT_MAPS[3];
   MAP_ROWS = RAW_MAP.length;

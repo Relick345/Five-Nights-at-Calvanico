@@ -312,8 +312,8 @@ async function testMapAndAStar() {
     `Hard difficulty must reduce scaled 8-player supplies (${countSupplies(eightPlayerHard)} vs ${countSupplies(eightPlayerNormal)})`
   );
 
-  const expectedDims = { 1: 16, 2: 18, 3: 20, 4: 22, 5: 26 };
-  for (let n = 1; n <= 5; n++) {
+  const expectedDims = { 1: 16, 2: 18, 3: 20, 4: 22, 5: 26, 6: 30 };
+  for (let n = 1; n <= 6; n++) {
     const info = cfg.setActiveNightMap(n);
     assert.strictEqual(info.rows, expectedDims[n], `Night ${n} rows mismatch`);
     assert.strictEqual(info.cols, expectedDims[n], `Night ${n} cols mismatch`);
@@ -630,7 +630,7 @@ async function testMapAndAStar() {
     assert.strictEqual(extState.entities[0].yaw, 0.5, 'Frozen animatronic must stay locked in place without spinning');
   }
 
-  console.log('✓ Sound lure, 20-item armory, Night 1-5 maps, zone furniture, throwable physics, Giant Zio Benni & AI tests passed');
+  console.log('✓ Sound lure, 20-item armory, Night 1-6 maps, zone furniture, throwable physics, Giant Zio Benni & AI tests passed');
 }
 
 async function testMultiplayerServer() {

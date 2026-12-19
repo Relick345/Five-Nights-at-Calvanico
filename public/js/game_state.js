@@ -103,7 +103,7 @@ function pickScaledSpots(spots, combinedMult, extraPool, seedOffset = 0, usedSet
 }
 
 export function createInitialGameState(lobbyMembers, roomSettings) {
-  const night = Math.max(1, Math.min(5, parseInt(roomSettings.night, 10) || 1));
+  const night = Math.max(1, Math.min(6, parseInt(roomSettings.night, 10) || 1));
   setActiveNightMap(night);
 
   const diffDef = GAME_DIFFICULTIES[roomSettings.difficulty] || GAME_DIFFICULTIES.normal;
