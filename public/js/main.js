@@ -2546,8 +2546,8 @@ function showRacePodium(payload = []) {
       const cls = rank === 1 ? 'p1' : rank === 2 ? 'p2' : rank === 3 ? 'p3' : '';
       const isMe = r.id === profile.code;
       const timeTxt = r.finished ? `${Number(r.finishTime || 0).toFixed(1)}s` : 'DNF';
-      return `<div class="race-podium-row ${cls}" style="${isMe ? 'outline:1px solid #f5c518;' : ''}">
-        <div class="race-podium-rank">#${rank}</div>
+      return `<div class="race-podium-row ${cls}${isMe ? ' is-me' : ''}">
+        <div class="race-podium-rank">${rank <= 3 ? ['🥇', '🥈', '🥉'][rank - 1] : `#${rank}`}</div>
         <div class="race-podium-name">${r.isAI ? '🤖 ' : '🏎️ '}${escapeHtml(r.name || 'Pilota')}${isMe ? ' (Tu)' : ''}</div>
         <div class="race-podium-time">${timeTxt}</div>
       </div>`;

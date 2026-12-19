@@ -2972,6 +2972,14 @@ button:active {
   flex-shrink: 0;
 }
 
+.lwb-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
 .lwb-svg svg {
   width: 100%;
   height: 100%;
@@ -3269,6 +3277,25 @@ button:active {
   font-family: var(--font-mono);
   font-size: 0.66rem;
   color: #94a3b8;
+}
+
+.tm-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.tm-name {
+  font-weight: 800;
+}
+
+.tm-meta {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: #cbd5e1;
+  opacity: 0.85;
 }
 
 @media (max-width: 920px) {
@@ -5263,14 +5290,57 @@ button:active {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   padding: 10px 14px;
   background: #1d181a;
   border-left: 3px solid #342c2c;
+  border-radius: 6px;
+  transition: transform 0.15s ease;
 }
 
 .race-podium-row.is-me {
   background: rgba(196, 42, 42, 0.22);
   border-left-color: #c42a2a;
+  transform: translateX(2px);
+}
+
+.race-podium-row.p1 {
+  background: linear-gradient(90deg, rgba(250, 204, 21, 0.22), rgba(29, 24, 26, 0.9));
+  border-left-color: #facc15;
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.22);
+}
+.race-podium-row.p2 {
+  background: linear-gradient(90deg, rgba(203, 213, 225, 0.18), rgba(29, 24, 26, 0.9));
+  border-left-color: #cbd5e1;
+}
+.race-podium-row.p3 {
+  background: linear-gradient(90deg, rgba(217, 119, 6, 0.2), rgba(29, 24, 26, 0.9));
+  border-left-color: #d97706;
+}
+
+.race-podium-rank {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 800;
+  min-width: 34px;
+}
+
+.race-podium-name {
+  flex: 1;
+  font-weight: 700;
+  font-size: 0.92rem;
+  color: #f8fafc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.race-podium-time {
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #94a3b8;
+  flex-shrink: 0;
 }
 
 .race-podium-actions {
