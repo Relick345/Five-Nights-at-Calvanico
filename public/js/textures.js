@@ -1,5 +1,15 @@
 import * as THREE from 'three';
 
+// Small deterministic PRNG so procedural grime/noise detail is stable frame-to-frame
+// (same texture every reload) instead of relying on Math.random().
+function seededRand(seed) {
+  let s = seed >>> 0;
+  return function () {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
 function makeCanvasTex(width, height, drawFn, { repeat = null, srgb = true } = {}) {
   const c = document.createElement('canvas');
   c.width = width;
@@ -95,17 +105,59 @@ export async function createAllTextures(onProgress) {
   const TEX = {};
 
   TEX.floor = makeCanvasTex(512, 512, (ctx) => {
+    const rnd = seededRand(1337);
     for (let y = 0; y < 8; y++) {
       for (let x = 0; x < 8; x++) {
         const even = (x + y) % 2 === 0;
-        ctx.fillStyle = even ? '#12121b' : '#b7b0bc';
+        const jitter = Math.floor(rnd() * 10) - 5;
+        const baseCol = even
+          ? [18 + jitter, 18 + jitter, 27 + jitter]
+          : [183 + jitter, 176 + jitter, 188 + jitter];
+        ctx.fillStyle = `rgb(${baseCol[0]},${baseCol[1]},${baseCol[2]})`;
         ctx.fillRect(x * 64, y * 64, 64, 64);
-        ctx.fillStyle = even ? 'rgba(0,0,0,0.34)' : 'rgba(55,45,38,0.20)';
+
+        // Subtle directional gradient per tile for a worn, polished look
+        const grad = ctx.createLinearGradient(x * 64, y * 64, x * 64, y * 64 + 64);
+        grad.addColorStop(0, even ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.10)');
+        grad.addColorStop(1, 'rgba(0,0,0,0.10)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(x * 64, y * 64, 64, 64);
+
+        ctx.fillStyle = even ? 'rgba(0,0,0,0.26)' : 'rgba(55,45,38,0.16)';
         ctx.fillRect(x * 64 + ((x * 13) % 18), y * 64 + ((y * 17) % 18), 40, 36);
-        ctx.strokeStyle = '#060609';
+
+        // Scattered micro scuffs/scratches per tile
+        for (let i = 0; i < 5; i++) {
+          const sx = x * 64 + rnd() * 54 + 5;
+          const sy = y * 64 + rnd() * 54 + 5;
+          const len = 3 + rnd() * 8;
+          const ang = rnd() * Math.PI;
+          ctx.strokeStyle = even ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.08)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx + Math.cos(ang) * len, sy + Math.sin(ang) * len);
+          ctx.stroke();
+        }
+
+        // Inset AO near the grout for a real depth cue
+        const ao = ctx.createLinearGradient(x * 64, y * 64, x * 64 + 6, y * 64);
+        ao.addColorStop(0, 'rgba(0,0,0,0.30)');
+        ao.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = ao;
+        ctx.fillRect(x * 64, y * 64, 6, 64);
+        ctx.fillRect(x * 64, y * 64, 64, 6);
+
+        ctx.strokeStyle = '#06060a';
         ctx.lineWidth = 3;
         ctx.strokeRect(x * 64, y * 64, 64, 64);
       }
+    }
+    // Fine overall speckle noise so the base colors never read as flat fills
+    for (let i = 0; i < 2200; i++) {
+      const v = rnd();
+      ctx.fillStyle = v > 0.5 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.035)';
+      ctx.fillRect(rnd() * 512, rnd() * 512, 2, 2);
     }
   }, { repeat: [20, 20], srgb: true });
 
@@ -128,27 +180,66 @@ export async function createAllTextures(onProgress) {
 
   // Calvanico institutional brick + dark wainscoting
   TEX.wall = makeCanvasTex(512, 512, (ctx) => {
+    const rnd = seededRand(4242);
     ctx.fillStyle = '#3c2520';
     ctx.fillRect(0, 0, 512, 260);
     for (let row = 0; row < 10; row++) {
       const offset = (row % 2) * 32;
       for (let col = -1; col < 9; col++) {
-        const shade = 52 + ((row * 17 + col * 31) % 22);
-        ctx.fillStyle = `rgb(${shade + 22}, ${shade - 4}, ${shade - 10})`;
-        ctx.fillRect(col * 64 + offset + 3, row * 26 + 3, 58, 20);
+        const shade = 52 + ((row * 17 + col * 31) % 22) + Math.floor(rnd() * 10) - 5;
+        const bx = col * 64 + offset + 3;
+        const by = row * 26 + 3;
+        // Per-brick vertical gradient for a real bevel instead of a flat color chip
+        const grad = ctx.createLinearGradient(bx, by, bx, by + 20);
+        grad.addColorStop(0, `rgb(${shade + 32}, ${shade + 6}, ${shade})`);
+        grad.addColorStop(0.5, `rgb(${shade + 22}, ${shade - 4}, ${shade - 10})`);
+        grad.addColorStop(1, `rgb(${shade + 8}, ${shade - 14}, ${shade - 18})`);
+        ctx.fillStyle = grad;
+        ctx.fillRect(bx, by, 58, 20);
+        // Occasional brick-face speckle for mortar grime / chipped paint
+        for (let i = 0; i < 4; i++) {
+          if (rnd() < 0.5) continue;
+          ctx.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.18)' : 'rgba(255,230,210,0.05)';
+          ctx.fillRect(bx + rnd() * 50, by + rnd() * 16, 2 + rnd() * 3, 2 + rnd() * 3);
+        }
       }
+    }
+    // Vertical dirt/damp streaks running down from the brick band
+    for (let i = 0; i < 6; i++) {
+      const sx = 20 + rnd() * 472;
+      const streak = ctx.createLinearGradient(sx, 0, sx, 260);
+      streak.addColorStop(0, 'rgba(10,8,8,0)');
+      streak.addColorStop(0.6, 'rgba(10,8,8,0.10)');
+      streak.addColorStop(1, 'rgba(10,8,8,0.22)');
+      ctx.fillStyle = streak;
+      ctx.fillRect(sx, 0, 4 + rnd() * 10, 260);
     }
     for (let x = 0; x < 16; x++) {
       for (let y = 0; y < 2; y++) {
-        ctx.fillStyle = (x + y) % 2 === 0 ? '#111116' : '#d8d4dc';
+        const jitter = Math.floor(rnd() * 14) - 7;
+        const base = (x + y) % 2 === 0 ? [17 + jitter, 17 + jitter, 22 + jitter] : [216 + jitter, 212 + jitter, 220 + jitter];
+        ctx.fillStyle = `rgb(${base[0]},${base[1]},${base[2]})`;
         ctx.fillRect(x * 32, 268 + y * 22, 32, 22);
       }
     }
     ctx.fillStyle = '#8b1616';
     ctx.fillRect(0, 260, 512, 8);
     ctx.fillRect(0, 312, 512, 8);
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    ctx.fillRect(0, 260, 512, 1);
+    ctx.fillRect(0, 312, 512, 1);
+
     ctx.fillStyle = '#18161f';
     ctx.fillRect(0, 320, 512, 192);
+    // Wainscoting panel shading (subtle per-panel gradient instead of a flat fill)
+    for (let x = 0; x < 512; x += 64) {
+      const pgrad = ctx.createLinearGradient(x, 320, x + 64, 320);
+      pgrad.addColorStop(0, 'rgba(255,255,255,0.03)');
+      pgrad.addColorStop(0.5, 'rgba(0,0,0,0)');
+      pgrad.addColorStop(1, 'rgba(0,0,0,0.10)');
+      ctx.fillStyle = pgrad;
+      ctx.fillRect(x, 320, 64, 192);
+    }
     ctx.strokeStyle = '#09080c';
     ctx.lineWidth = 4;
     for (let x = 0; x < 512; x += 64) ctx.strokeRect(x, 320, 64, 192);
@@ -156,6 +247,12 @@ export async function createAllTextures(onProgress) {
       ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.02)';
       ctx.fillRect((i * 73) % 512, (i * 41) % 512, 5, 5);
     }
+    // Gentle top-of-wall AO so the brick band doesn't float against the ceiling
+    const topAo = ctx.createLinearGradient(0, 0, 0, 24);
+    topAo.addColorStop(0, 'rgba(0,0,0,0.38)');
+    topAo.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = topAo;
+    ctx.fillRect(0, 0, 512, 24);
   }, { repeat: [1, 1], srgb: true });
 
   TEX.grimeBump = makeCanvasTex(128, 128, (ctx) => {
@@ -170,6 +267,7 @@ export async function createAllTextures(onProgress) {
 
   // Endoskeleton brushed steel texture with panel seams & bolts
   TEX.brushedSteel = makeCanvasTex(256, 256, (ctx) => {
+    const rnd = seededRand(9001);
     ctx.fillStyle = '#363c48';
     ctx.fillRect(0, 0, 256, 256);
     for (let y = 0; y < 256; y += 2) {
@@ -177,16 +275,52 @@ export async function createAllTextures(onProgress) {
       ctx.fillStyle = `rgba(${v},${v + 5},${v + 12},0.35)`;
       ctx.fillRect(0, y, 256, 1);
     }
+    // Diagonal brushed-metal highlight sweep (reads as a real specular pass)
+    const sweep = ctx.createLinearGradient(0, 0, 256, 256);
+    sweep.addColorStop(0, 'rgba(255,255,255,0.10)');
+    sweep.addColorStop(0.35, 'rgba(255,255,255,0.02)');
+    sweep.addColorStop(0.55, 'rgba(0,0,0,0.05)');
+    sweep.addColorStop(1, 'rgba(0,0,0,0.12)');
+    ctx.fillStyle = sweep;
+    ctx.fillRect(0, 0, 256, 256);
+    // Fine scratches, random angle, like real brushed steel catching light
+    for (let i = 0; i < 70; i++) {
+      const sx = rnd() * 256;
+      const sy = rnd() * 256;
+      const len = 10 + rnd() * 50;
+      ctx.strokeStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.08)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + len, sy + len * 0.08);
+      ctx.stroke();
+    }
     ctx.strokeStyle = '#181c24';
     ctx.lineWidth = 3;
     ctx.strokeRect(8, 8, 240, 112);
     ctx.strokeRect(8, 136, 240, 112);
+    // Rust/grime speckle hugging the panel seams
+    for (const seamY of [8, 120, 136, 248]) {
+      for (let i = 0; i < 18; i++) {
+        const sx = 8 + rnd() * 240;
+        ctx.fillStyle = rnd() < 0.6 ? 'rgba(90,55,30,0.18)' : 'rgba(0,0,0,0.15)';
+        ctx.beginPath();
+        ctx.arc(sx, seamY + (rnd() * 4 - 2), 1 + rnd() * 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
     ctx.fillStyle = '#14171f';
     for (const bx of [22, 234]) {
       for (const by of [22, 106, 150, 234]) {
         ctx.beginPath();
         ctx.arc(bx, by, 5, 0, Math.PI * 2);
         ctx.fill();
+        // Bolt specular highlight so bolts read as domed metal, not flat dots
+        ctx.fillStyle = 'rgba(255,255,255,0.35)';
+        ctx.beginPath();
+        ctx.arc(bx - 1.4, by - 1.4, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#14171f';
       }
     }
   }, { repeat: [1, 1], srgb: true });
@@ -528,12 +662,29 @@ export async function createAllTextures(onProgress) {
   }, { srgb: true });
 
   TEX.ceiling = makeCanvasTex(256, 256, (ctx) => {
+    const rnd = seededRand(5577);
     ctx.fillStyle = '#12131c';
     ctx.fillRect(0, 0, 256, 256);
     for (let y = 0; y < 4; y++) {
       for (let x = 0; x < 4; x++) {
-        ctx.fillStyle = (x + y) % 2 === 0 ? '#181a24' : '#141620';
-        ctx.fillRect(x * 64 + 2, y * 64 + 2, 60, 60);
+        const jitter = Math.floor(rnd() * 8) - 4;
+        const base = (x + y) % 2 === 0 ? [24 + jitter, 26 + jitter, 36 + jitter] : [20 + jitter, 22 + jitter, 32 + jitter];
+        const px = x * 64 + 2;
+        const py = y * 64 + 2;
+        // Recessed panel look: dark inset border, lighter raised center
+        ctx.fillStyle = `rgb(${base[0]},${base[1]},${base[2]})`;
+        ctx.fillRect(px, py, 60, 60);
+        const bevel = ctx.createRadialGradient(px + 30, py + 24, 6, px + 30, py + 30, 42);
+        bevel.addColorStop(0, 'rgba(255,255,255,0.05)');
+        bevel.addColorStop(0.75, 'rgba(0,0,0,0)');
+        bevel.addColorStop(1, 'rgba(0,0,0,0.30)');
+        ctx.fillStyle = bevel;
+        ctx.fillRect(px, py, 60, 60);
+        // Light grime speckle per panel
+        for (let i = 0; i < 6; i++) {
+          ctx.fillStyle = 'rgba(0,0,0,0.18)';
+          ctx.fillRect(px + rnd() * 54, py + rnd() * 54, 2, 2);
+        }
         ctx.strokeStyle = '#090a10';
         ctx.lineWidth = 3;
         ctx.strokeRect(x * 64, y * 64, 64, 64);
