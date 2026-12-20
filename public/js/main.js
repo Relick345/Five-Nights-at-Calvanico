@@ -2925,6 +2925,14 @@ function prepareGameWorld(initState, spectateOnly = false) {
   if ($('option-drawer')) $('option-drawer').classList.remove('open');
   if ($('option-drawer-backdrop')) $('option-drawer-backdrop').style.display = 'none';
 
+  {
+    const hintEl = $('controls-hint');
+    if (hintEl) {
+      hintEl.classList.remove('hint-faded');
+      clearTimeout(hintEl._fadeTimer);
+      hintEl._fadeTimer = setTimeout(() => hintEl.classList.add('hint-faded'), 22000);
+    }
+  }
   activeLoadout = getLoadoutArray(profile.loadoutCfg);
   activeSlot = 0;
   localAmmo = buildStartAmmoMap(activeLoadout, roomSettings.night, roomSettings.difficulty);
@@ -2933,9 +2941,10 @@ function prepareGameWorld(initState, spectateOnly = false) {
   for (const id of activeLoadout) {
     const wDef = WEAPONS[id];
     if (wDef && wDef.magSize) {
-      const take = Math.min(wDef.magSize, localAmmo[id] || 0);
-      localMag[id] = take;
-      localAmmo[id] = Math.max(0, (localAmmo[id] || 0) - take);
+      // Start with a full magazine in the gun plus about half the starting ammo in reserve;
+      // after that the reserve only grows from ammo boxes.
+      localMag[id] = wDef.magSize;
+      localAmmo[id] = Math.ceil((localAmmo[id] || 0) * 0.5);
     }
   }
   weaponCooldowns = {};
@@ -3967,16 +3976,25 @@ function applyFriendlyFireHitLocal(info) {
   showToast(`⚠️ FUOCO AMICO da ${info.attackerName} (${info.weaponName}) -${info.damage} HP!`, '#f97316');
 }
 
+let ammoHudFlashUntil = 0;
+let ammoHudLastKey = '';
 function refillAllLocalAmmo() {
+  const gained = [];
   for (const id of activeLoadout) {
     const def = WEAPONS[id];
     if (!def || def.melee) continue;
     const cap = getWeaponMaxAmmo(id, roomSettings.night);
-    const add = def.ammoPerCrate || 2;
-    localAmmo[id] = Math.min(cap, (localAmmo[id] || 0) + add);
+    const add = Math.max(def.ammoPerCrate || 2, def.magSize || 0);
+    const before = localAmmo[id] || 0;
+    localAmmo[id] = Math.min(cap, before + add);
+    if (localAmmo[id] > before) gained.push(`+${localAmmo[id] - before} ${def.shortName || def.name || id}`);
   }
   playAmmoPickup();
-  addFeed('🎒 Munizioni & Utility ricaricate!', '#facc15');
+  ammoHudFlashUntil = performance.now() + 900;
+  addFeed(
+    gained.length ? `📦 Cassa munizioni: ${gained.join(' · ')} (riserva)` : '📦 Riserva già piena!',
+    '#facc15'
+  );
   refreshHotbar(performance.now());
 }
 
@@ -4609,13 +4627,79 @@ function fireCurrentWeaponOrThrow(chargeFrac = 0) {
   }
 }
 
+// Fortnite-style ammo panel: rounds in the magazine (big) / rounds in reserve, reload progress,
+// and clear hints for "press R" and "find an ammo box".
+function updateAmmoHUD(now = performance.now()) {
+  const box = $('ammo-hud');
+  if (!box) return;
+  const wId = activeLoadout[activeSlot];
+  const def = WEAPONS[wId];
+  const show = screen === 'game' && localPlayer.alive && !localPlayer.downed && !inLocker && !tabletOpen && !!def;
+  if (!show) {
+    if (box.style.display !== 'none') box.style.display = 'none';
+    ammoHudLastKey = '';
+    return;
+  }
+  if (box.style.display !== 'flex') box.style.display = 'flex';
+  const rl = reloadState[wId];
+  const rlPct = rl ? Math.max(0, Math.min(1, 1 - (rl.until - now) / (rl.dur * 1000))) : 0;
+  const mag = def.magSize ? localMag[wId] || 0 : null;
+  const reserve = def.melee ? null : localAmmo[wId] || 0;
+  const flashing = now < ammoHudFlashUntil;
+  const key = `${wId}|${mag}|${reserve}|${rl ? Math.round(rlPct * 40) : -1}|${flashing}`;
+  if (key === ammoHudLastKey) return;
+  ammoHudLastKey = key;
+
+  let state = 'ok';
+  let hint = '';
+  if (def.melee) {
+    hint = 'Corpo a corpo';
+  } else if (rl) {
+    state = 'reload';
+    hint = `RICARICA... ${Math.round(rlPct * 100)}%`;
+  } else if (def.magSize) {
+    if (mag <= 0 && reserve <= 0) {
+      state = 'empty';
+      hint = '📦 Cerca una cassa munizioni!';
+    } else if (mag <= Math.max(1, Math.floor(def.magSize * 0.25)) && reserve > 0) {
+      state = 'low';
+      hint = '[R] Ricarica';
+    } else if (reserve <= 0) {
+      state = 'low';
+      hint = 'Ultimo caricatore · cerca una cassa 📦';
+    }
+  } else if (reserve <= 0) {
+    state = 'empty';
+    hint = '📦 Cerca una cassa munizioni!';
+  }
+
+  const name = def.shortName || def.name || wId;
+  let main;
+  if (def.melee) {
+    main = `<span class="ammo-mag">∞</span>`;
+  } else if (def.magSize) {
+    const pips = def.magSize <= 12
+      ? `<div class="ammo-pips">${Array.from({ length: def.magSize }, (_, i) => `<i class="${i < mag ? 'on' : ''}"></i>`).join('')}</div>`
+      : `<div class="ammo-strip"><i style="width:${Math.round((mag / def.magSize) * 100)}%"></i></div>`;
+    main = `<span class="ammo-mag">${mag}</span><span class="ammo-sep">/</span><span class="ammo-res">${reserve}</span>${pips}`;
+  } else {
+    main = `<span class="ammo-mag">${reserve}</span>`;
+  }
+  box.className = `ammo-${state}${flashing ? ' ammo-flash' : ''}`;
+  box.innerHTML =
+    `<div class="ammo-name">${name}${def.magSize ? '<small>IN CANNA / RISERVA</small>' : ''}</div>` +
+    `<div class="ammo-main">${main}</div>` +
+    (rl ? `<div class="ammo-reload"><i style="width:${Math.round(rlPct * 100)}%"></i></div>` : '') +
+    (hint ? `<div class="ammo-hint">${hint}</div>` : '');
+}
+
 function triggerReload(weaponId) {
   const def = WEAPONS[weaponId];
   if (!def || !def.magSize || reloadState[weaponId]) return;
   if ((localMag[weaponId] || 0) >= def.magSize) return;
   if ((localAmmo[weaponId] || 0) <= 0) {
     playTone(180, 0.08, 'square', 0.12);
-    addFeed(`❌ Nessuna riserva per ricaricare ${def.shortName}!`, '#f87171');
+    addFeed(`❌ Nessuna riserva per ${def.shortName}: trova una cassa munizioni 📦`, '#f87171');
     return;
   }
   const dur = def.reloadTime || 2.0;
@@ -5748,14 +5832,29 @@ function animate(now) {
     if (hm) hm.style.display = 'none';
   }
 
-  // Complete any weapon reload in progress
+  // Complete any weapon reload in progress (swapping weapon cancels it, like a real shooter)
   for (const wId of Object.keys(reloadState)) {
-    if (now >= reloadState[wId].until) {
+    if (wId !== activeLoadout[activeSlot]) {
+      delete reloadState[wId];
+      refreshHotbar(now);
+    } else if (now >= reloadState[wId].until) {
       completeReload(wId);
-    } else if (wId === activeLoadout[activeSlot]) {
+    } else {
       refreshHotbar(now);
     }
   }
+  // Auto-reload: empty magazine + rounds in reserve -> reload once the shot cooldown is over
+  {
+    const aw = activeLoadout[activeSlot];
+    const ad = WEAPONS[aw];
+    if (
+      ad && ad.magSize && !reloadState[aw] && (localMag[aw] || 0) <= 0 && (localAmmo[aw] || 0) > 0 &&
+      (weaponCooldowns[aw] || 0) <= now && localPlayer.alive && !localPlayer.downed && !inLocker && !mouseDown
+    ) {
+      triggerReload(aw);
+    }
+  }
+  updateAmmoHUD(now);
 
   // Rapid fire (SMG & Auto Shotgun) while holding mouse button
   if (mouseDown && pointerLocked && !ingameMenuOpen && !localPlayer.heldPropId) {
