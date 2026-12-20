@@ -3705,6 +3705,8 @@ export function computeBikeStats(cfg) {
     Math.min(1.36, engineObj.boostMult + (exhaustObj.boostBonus || 0))
   );
   const topSpeedKmh = Math.round(326 * speedMult);
+  const exhaustHpBonus = Math.round(((exhaustObj.speedBonus || 0) * 260) + ((exhaustObj.accelBonus || 0) * 180) + ((exhaustObj.boostBonus || 0) * 90));
+  const totalHp = Math.max(150, Math.round((engineObj.hp || 210) + exhaustHpBonus));
 
   return {
     config: safe,
@@ -3714,7 +3716,8 @@ export function computeBikeStats(cfg) {
     tiresObj,
     suspObj,
     exhaustObj,
-    hp: engineObj.hp,
+    hp: totalHp,
+    baseHp: engineObj.hp,
     topSpeedKmh,
     maxSpeedKmh: topSpeedKmh,
     accel: accelMult * 9.0,

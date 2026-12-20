@@ -1839,6 +1839,25 @@ function createCalvanicoServer(options = {}) {
       return;
     }
 
+    // Public Spotify PKCE Client ID (public OAuth identifier only — NEVER exposes Client Secret)
+    if (
+      (reqUrl.pathname === '/spotify-config.json' || reqUrl.pathname === '/public/spotify-config.json') &&
+      req.method === 'GET'
+    ) {
+      let clientId = String(process.env.SPOTIFY_CLIENT_ID || '').trim();
+      if (!clientId) {
+        try {
+          const cfgPath = path.join(PUBLIC_DIR, 'spotify-config.json');
+          if (fs.existsSync(cfgPath)) {
+            const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+            clientId = String(parsed?.clientId || '').trim();
+          }
+        } catch {}
+      }
+      sendHttpJson(res, 200, { clientId });
+      return;
+    }
+
     // =========================================================
     // SPOTIFY 3P OAUTH 2.0 + PKCE (S256) & WEB API PROXY ROUTES
     // Tokens are strictly kept server-side in bounded memory (never sent to client or Firestore).

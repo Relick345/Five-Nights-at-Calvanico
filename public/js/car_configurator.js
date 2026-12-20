@@ -1198,9 +1198,43 @@ export class VantaCarConfigurator {
         </header>
 
         <div class="vc-bike-center">
-          <button type="button" class="vc-bike-arrow left" id="vc-bike-prev" title="Colore precedente">‹</button>
+          <!-- Always-visible Total Performance Telemetry Dock for Moto GP (matches Auto GT) -->
+          <aside id="vc-bike-stats-panel" class="vc-stats-panel vc-bike-stats-panel" aria-label="Prestazioni totali moto">
+            <div class="vc-sp-head">
+              <span class="vc-sp-kicker">PRESTAZIONI TOTALI MOTO</span>
+              <span id="vc-bsp-setup" class="vc-sp-setup">V4 Factory · Slick GP</span>
+            </div>
+            <div class="vc-sp-grid">
+              <div class="vc-sp-row">
+                <div class="vc-sp-lbl"><span>Potenza Tot.</span><span class="vc-sp-num"><strong id="vc-bsp-v-hp">218 CV</strong><em id="vc-bsp-d-hp" class="vc-sp-delta"></em></span></div>
+                <div class="vc-sp-bar"><i id="vc-bsp-b-hp" style="width:72%"></i></div>
+              </div>
+              <div class="vc-sp-row">
+                <div class="vc-sp-lbl"><span>Velocità Max</span><span class="vc-sp-num"><strong id="vc-bsp-v-speed">329 km/h</strong><em id="vc-bsp-d-speed" class="vc-sp-delta"></em></span></div>
+                <div class="vc-sp-bar"><i id="vc-bsp-b-speed" style="width:74%"></i></div>
+              </div>
+              <div class="vc-sp-row">
+                <div class="vc-sp-lbl"><span>Acceleraz.</span><span class="vc-sp-num"><strong id="vc-bsp-v-accel">99</strong><em id="vc-bsp-d-accel" class="vc-sp-delta"></em></span></div>
+                <div class="vc-sp-bar"><i id="vc-bsp-b-accel" style="width:76%"></i></div>
+              </div>
+              <div class="vc-sp-row">
+                <div class="vc-sp-lbl"><span>Grip Curva</span><span class="vc-sp-num"><strong id="vc-bsp-v-grip">94%</strong><em id="vc-bsp-d-grip" class="vc-sp-delta"></em></span></div>
+                <div class="vc-sp-bar"><i id="vc-bsp-b-grip" style="width:78%"></i></div>
+              </div>
+              <div class="vc-sp-row">
+                <div class="vc-sp-lbl"><span>Piega Max</span><span class="vc-sp-num"><strong id="vc-bsp-v-lean">56°</strong><em id="vc-bsp-d-lean" class="vc-sp-delta"></em></span></div>
+                <div class="vc-sp-bar"><i id="vc-bsp-b-lean" style="width:72%"></i></div>
+              </div>
+              <div class="vc-sp-row">
+                <div class="vc-sp-lbl"><span>Nitro</span><span class="vc-sp-num"><strong id="vc-bsp-v-boost">106%</strong><em id="vc-bsp-d-boost" class="vc-sp-delta"></em></span></div>
+                <div class="vc-sp-bar"><i id="vc-bsp-b-boost" style="width:70%"></i></div>
+              </div>
+            </div>
+          </aside>
+
+          <button type="button" class="vc-bike-arrow left is-prev" id="vc-bike-prev" title="Colore precedente">‹</button>
           <div class="vc-bike-canvas-wrap" id="vc-bike-canvas-wrap" title="Trascina per ruotare la Superbike 3D"></div>
-          <button type="button" class="vc-bike-arrow right" id="vc-bike-next" title="Colore successivo">›</button>
+          <button type="button" class="vc-bike-arrow right is-next" id="vc-bike-next" title="Colore successivo">›</button>
 
           <aside class="vc-bike-drawer" id="vc-bike-drawer">
             <div class="vc-bd-head">
@@ -1212,12 +1246,12 @@ export class VantaCarConfigurator {
         </div>
 
         <footer class="vc-bike-specbar" id="vc-bike-specbar">
-          <div class="vc-bsp-item"><span class="vc-bsp-l">VELOCITÀ MAX</span><strong class="vc-bsp-v" id="vc-bm-speed">329 km/h</strong></div>
-          <div class="vc-bsp-item"><span class="vc-bsp-l">POTENZA</span><strong class="vc-bsp-v" id="vc-bm-hp">218 CV</strong></div>
-          <div class="vc-bsp-item"><span class="vc-bsp-l">ACCELERAZIONE</span><strong class="vc-bsp-v" id="vc-bm-accel">99 / 120</strong></div>
-          <div class="vc-bsp-item"><span class="vc-bsp-l">GRIP CURVA</span><strong class="vc-bsp-v" id="vc-bm-grip">94%</strong></div>
-          <div class="vc-bsp-item"><span class="vc-bsp-l">PIEGA MAX</span><strong class="vc-bsp-v" id="vc-bm-lean">56°</strong></div>
-          <div class="vc-bsp-item"><span class="vc-bsp-l">BOOST NITRO</span><strong class="vc-bsp-v" id="vc-bm-boost">106%</strong></div>
+          <div class="vc-bspec-cell vc-bsp-item"><span class="vc-bspec-label vc-bsp-l">POTENZA TOTALE</span><strong class="vc-bspec-val vc-bsp-v" id="vc-bm-hp">218 CV</strong><div class="vc-bspec-bar"><i id="vc-bm-bar-hp" style="width:72%"></i></div></div>
+          <div class="vc-bspec-cell vc-bsp-item"><span class="vc-bspec-label vc-bsp-l">VELOCITÀ MAX</span><strong class="vc-bspec-val vc-bsp-v" id="vc-bm-speed">329 km/h</strong><div class="vc-bspec-bar"><i id="vc-bm-bar-speed" style="width:74%"></i></div></div>
+          <div class="vc-bspec-cell vc-bsp-item"><span class="vc-bspec-label vc-bsp-l">ACCELERAZIONE</span><strong class="vc-bspec-val vc-bsp-v" id="vc-bm-accel">99 / 120</strong><div class="vc-bspec-bar"><i id="vc-bm-bar-accel" style="width:76%"></i></div></div>
+          <div class="vc-bspec-cell vc-bsp-item"><span class="vc-bspec-label vc-bsp-l">GRIP CURVA</span><strong class="vc-bspec-val vc-bsp-v" id="vc-bm-grip">94%</strong><div class="vc-bspec-bar"><i id="vc-bm-bar-grip" style="width:78%"></i></div></div>
+          <div class="vc-bspec-cell vc-bsp-item"><span class="vc-bspec-label vc-bsp-l">PIEGA MAX</span><strong class="vc-bspec-val vc-bsp-v" id="vc-bm-lean">56°</strong><div class="vc-bspec-bar"><i id="vc-bm-bar-lean" style="width:72%"></i></div></div>
+          <div class="vc-bspec-cell vc-bsp-item"><span class="vc-bspec-label vc-bsp-l">BOOST NITRO</span><strong class="vc-bspec-val vc-bsp-v" id="vc-bm-boost">106%</strong><div class="vc-bspec-bar"><i id="vc-bm-bar-boost" style="width:70%"></i></div></div>
         </footer>
       </section>
     `;
@@ -2476,6 +2510,114 @@ export class VantaCarConfigurator {
     }
   }
 
+  _renderBikeStatsPanel(previewOverride = null) {
+    const stage = this.elBikeStage;
+    if (!stage) return;
+    const base = computeBikeStats(this.bikeCfg);
+    const preview = previewOverride
+      ? computeBikeStats({ ...this.bikeCfg, ...previewOverride })
+      : base;
+
+    const setupEl = stage.querySelector('#vc-bsp-setup');
+    if (setupEl) {
+      setupEl.textContent = `${preview.engineObj.name} · ${preview.tiresObj.name}`;
+    }
+
+    const baseAccel = Math.round(base.accel * 10);
+    const prevAccel = Math.round(preview.accel * 10);
+    const baseGrip = Math.round(base.grip * 100);
+    const prevGrip = Math.round(preview.grip * 100);
+    const baseLean = Math.round((base.leanMaxRad || 0.48) * 114);
+    const prevLean = Math.round((preview.leanMaxRad || 0.48) * 114);
+    const baseBoost = Math.round(base.boostMult * 100);
+    const prevBoost = Math.round(preview.boostMult * 100);
+
+    const rows = [
+      {
+        key: 'hp',
+        cur: base.hp,
+        nxt: preview.hp,
+        txt: `${preview.hp} CV`,
+        pct: Math.max(14, Math.min(100, Math.round(((preview.hp - 165) / 145) * 100))),
+        unit: ' CV',
+      },
+      {
+        key: 'speed',
+        cur: base.topSpeedKmh,
+        nxt: preview.topSpeedKmh,
+        txt: `${preview.topSpeedKmh} km/h`,
+        pct: Math.max(14, Math.min(100, Math.round(((preview.topSpeedKmh - 275) / 135) * 100))),
+        unit: '',
+      },
+      {
+        key: 'accel',
+        cur: baseAccel,
+        nxt: prevAccel,
+        txt: String(prevAccel),
+        pct: Math.max(14, Math.min(100, Math.round(((preview.accelMult - 0.85) / 0.52) * 100))),
+        unit: '',
+      },
+      {
+        key: 'grip',
+        cur: baseGrip,
+        nxt: prevGrip,
+        txt: `${prevGrip}%`,
+        pct: Math.max(14, Math.min(100, Math.round(((preview.gripMult - 0.86) / 0.55) * 100))),
+        unit: '%',
+      },
+      {
+        key: 'lean',
+        cur: baseLean,
+        nxt: prevLean,
+        txt: `${prevLean}°`,
+        pct: Math.max(14, Math.min(100, Math.round(((prevLean - 38) / 30) * 100))),
+        unit: '°',
+      },
+      {
+        key: 'boost',
+        cur: baseBoost,
+        nxt: prevBoost,
+        txt: `${prevBoost}%`,
+        pct: Math.max(14, Math.min(100, Math.round(((preview.boostMult - 0.88) / 0.48) * 100))),
+        unit: '%',
+      },
+    ];
+
+    for (const r of rows) {
+      const vEl = stage.querySelector(`#vc-bsp-v-${r.key}`);
+      const dEl = stage.querySelector(`#vc-bsp-d-${r.key}`);
+      const bEl = stage.querySelector(`#vc-bsp-b-${r.key}`);
+      if (vEl) vEl.textContent = r.txt;
+      if (bEl) bEl.style.width = `${r.pct}%`;
+      if (dEl) {
+        const diff = r.nxt - r.cur;
+        if (diff > 0) {
+          dEl.textContent = `+${diff}${r.unit}`;
+          dEl.className = 'vc-sp-delta pos';
+        } else if (diff < 0) {
+          dEl.textContent = `${diff}${r.unit}`;
+          dEl.className = 'vc-sp-delta neg';
+        } else {
+          dEl.textContent = '';
+          dEl.className = 'vc-sp-delta';
+        }
+      }
+      const footBar = stage.querySelector(`#vc-bm-bar-${r.key}`);
+      if (footBar) footBar.style.width = `${r.pct}%`;
+    }
+
+    const setT = (id, v) => {
+      const el = stage.querySelector(id);
+      if (el) el.textContent = v;
+    };
+    setT('#vc-bm-hp', `${preview.hp} CV`);
+    setT('#vc-bm-speed', `${preview.topSpeedKmh} km/h`);
+    setT('#vc-bm-accel', `${prevAccel} / 120`);
+    setT('#vc-bm-grip', `${prevGrip}%`);
+    setT('#vc-bm-lean', `${prevLean}°`);
+    setT('#vc-bm-boost', `${prevBoost}%`);
+  }
+
   _renderBikeShowroomUI() {
     const stats = computeBikeStats(this.bikeCfg);
     const paint = stats.paintObj;
@@ -2486,23 +2628,19 @@ export class VantaCarConfigurator {
     const wm = stage.querySelector('#vc-bike-wordmark');
     if (wm) wm.textContent = paint.modelName || 'CALVANICO GP';
 
+    this._renderBikeStatsPanel(null);
+
     const setT = (id, v) => {
       const el = stage.querySelector(id);
       if (el) el.textContent = v;
     };
-    setT('#vc-bm-speed', `${stats.topSpeedKmh} km/h`);
-    setT('#vc-bm-hp', `${stats.hp} CV`);
-    setT('#vc-bm-accel', `${Math.round(stats.accel * 10)} / 120`);
-    setT('#vc-bm-grip', `${Math.round(stats.grip * 100)}%`);
-    setT('#vc-bm-lean', `${Math.round((stats.leanMaxRad || 0.48) * 114)}°`);
-    setT('#vc-bm-boost', `${Math.round(stats.boostMult * 100)}%`);
 
     const catalogMap = {
       paint: { kicker: 'VERNICIATURA SATINATA', title: paint.name, list: BIKE_PAINTS, field: 'paint' },
-      engine: { kicker: 'MOTORE · VELOCITÀ & SCATTO', title: stats.engineObj.name, list: BIKE_ENGINES, field: 'engine' },
+      engine: { kicker: 'MOTORE · VELOCITÀ & POTENZA', title: stats.engineObj.name, list: BIKE_ENGINES, field: 'engine' },
       tires: { kicker: 'RUOTE & GOMME DA GARA', title: stats.tiresObj.name, list: BIKE_TIRES, field: 'tires' },
       suspension: { kicker: 'CICLISTICA · GRIP & PIEGA', title: stats.suspObj.name, list: BIKE_SUSPENSIONS, field: 'suspension' },
-      exhaust: { kicker: 'SCARICO · ACCELERAZIONE & NITRO', title: stats.exhaustObj.name, list: BIKE_EXHAUSTS, field: 'exhaust' },
+      exhaust: { kicker: 'SCARICO · POTENZA & NITRO', title: stats.exhaustObj.name, list: BIKE_EXHAUSTS, field: 'exhaust' },
     };
     const active = catalogMap[this.bikeStep] || catalogMap.paint;
     setT('#vc-bd-kicker', active.kicker);
@@ -2517,7 +2655,7 @@ export class VantaCarConfigurator {
           ? `<span class="vc-bd-swatch" style="background:${item.dot};"></span>`
           : `<span class="vc-bd-num">${item.num || ''}</span>`;
         return `
-          <button type="button" class="vc-bd-card${isSel ? ' selected' : ''}" data-field="${active.field}" data-val="${item.id}">
+          <button type="button" class="vc-bd-card${isSel ? ' selected is-selected' : ''}" data-field="${active.field}" data-val="${item.id}">
             <div class="vc-bd-card-top">
               ${swatch}
               <strong>${item.name}</strong>
@@ -2530,9 +2668,15 @@ export class VantaCarConfigurator {
       .join('');
 
     listEl.querySelectorAll('.vc-bd-card').forEach((btn) => {
+      const field = btn.dataset.field;
+      const val = btn.dataset.val;
+      btn.addEventListener('pointerenter', () => {
+        if (field && val) this._renderBikeStatsPanel({ [field]: val });
+      });
+      btn.addEventListener('pointerleave', () => {
+        this._renderBikeStatsPanel(null);
+      });
       btn.addEventListener('click', () => {
-        const field = btn.dataset.field;
-        const val = btn.dataset.val;
         if (!field || !val || this.bikeCfg[field] === val) return;
         this.bikeCfg = sanitizeBikeConfig({ ...this.bikeCfg, [field]: val });
         this._rebuildBikeMesh();

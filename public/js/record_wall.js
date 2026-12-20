@@ -11,6 +11,32 @@ const STORAGE_KEY = 'fnac_lobby_music_v1';
 const CUSTOM_LRC_KEY = 'fnac_custom_lrc_v1';
 const RADIO_PREFS_KEY = 'fnac_radio_prefs_v1';
 const SPOTIFY_PREFS_KEY = 'fnac_spotify_prefs_v1';
+const SPOTIFY_PKCE_SESSION_KEY = 'fnac_spotify_pkce_session_v1';
+const SPOTIFY_PKCE_PENDING_KEY = 'fnac_spotify_pkce_pending_v1';
+const SPOTIFY_PKCE_CALLBACK_KEY = 'fnac_spotify_pkce_callback_v1';
+const SPOTIFY_SCOPES = 'user-read-private user-read-email playlist-read-private playlist-read-collaborative user-library-read';
+
+function spBase64Url(bytes) {
+  let str = '';
+  for (let i = 0; i < bytes.length; i++) str += String.fromCharCode(bytes[i]);
+  return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function spRandomToken(byteLen = 32) {
+  const arr = new Uint8Array(byteLen);
+  crypto.getRandomValues(arr);
+  return spBase64Url(arr);
+}
+
+async function spSha256Challenge(verifier) {
+  const data = new TextEncoder().encode(verifier);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return spBase64Url(new Uint8Array(digest));
+}
+
+function getSpotifyPkceRedirectUri() {
+  return new URL('./spotify-callback.html', window.location.href).href;
+}
 
 function makeSpotifySleeveDataUrl() {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
@@ -3279,25 +3305,188 @@ export class RecordWallManager {
     } catch {}
   }
 
+  _loadPkceSession() {
+    try {
+      const raw = sessionStorage.getItem(SPOTIFY_PKCE_SESSION_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.accessToken === 'string' && parsed.accessToken) return parsed;
+    } catch {}
+    return null;
+  }
+
+  _savePkceSession(sess) {
+    try {
+      if (sess) sessionStorage.setItem(SPOTIFY_PKCE_SESSION_KEY, JSON.stringify(sess));
+      else sessionStorage.removeItem(SPOTIFY_PKCE_SESSION_KEY);
+    } catch {}
+  }
+
+  async _resolveSpotifyClientId() {
+    if (this._spotifyClientId) return this._spotifyClientId;
+    try {
+      const res = await fetch('./spotify-config.json', { cache: 'no-store' });
+      if (res.ok) {
+        const cfg = await res.json();
+        const cid = String(cfg?.clientId || '').trim();
+        if (cid) {
+          this._spotifyClientId = cid;
+          return cid;
+        }
+      }
+    } catch {}
+    return '';
+  }
+
+  async _exchangeSpotifyPkceCode(code, state) {
+    let pending = this._pkcePending;
+    if (!pending) {
+      try {
+        const raw = sessionStorage.getItem(SPOTIFY_PKCE_PENDING_KEY);
+        if (raw) pending = JSON.parse(raw);
+      } catch {}
+    }
+    this._pkcePending = null;
+    try {
+      sessionStorage.removeItem(SPOTIFY_PKCE_PENDING_KEY);
+    } catch {}
+    if (!pending || !pending.state || pending.state !== state || !pending.codeVerifier) {
+      throw new Error('Stato OAuth Spotify non valido o scaduto. Riprova.');
+    }
+    if (Date.now() - (pending.ts || 0) > 10 * 60 * 1000) {
+      throw new Error('Sessione autorizzazione Spotify scaduta. Riprova.');
+    }
+    const clientId = pending.clientId || (await this._resolveSpotifyClientId());
+    if (!clientId) throw new Error('Spotify Client ID mancante.');
+
+    const body = new URLSearchParams({
+      client_id: clientId,
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: pending.redirectUri || getSpotifyPkceRedirectUri(),
+      code_verifier: pending.codeVerifier,
+    });
+    const res = await fetch('https://accounts.spotify.com/api/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.access_token) {
+      throw new Error(data?.error_description || data?.error || 'Scambio token Spotify fallito.');
+    }
+    const expiresAt = Date.now() + (Number(data.expires_in) || 3600) * 1000;
+    let user = null;
+    try {
+      const meRes = await fetch('https://api.spotify.com/v1/me', {
+        headers: { Authorization: `Bearer ${data.access_token}` },
+      });
+      if (meRes.ok) {
+        const me = await meRes.json();
+        user = {
+          id: me?.id || '',
+          displayName: me?.display_name || me?.id || 'Utente Spotify',
+          product: me?.product || 'free',
+        };
+      }
+    } catch {}
+    const sess = {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token || '',
+      expiresAt,
+      user,
+    };
+    this._savePkceSession(sess);
+    return sess;
+  }
+
+  async _getValidSpotifyToken() {
+    let sess = this._loadPkceSession();
+    if (!sess) return null;
+    if (Date.now() < (sess.expiresAt || 0) - 60000) {
+      return sess.accessToken;
+    }
+    const clientId = await this._resolveSpotifyClientId();
+    if (!sess.refreshToken || !clientId) {
+      this._savePkceSession(null);
+      return null;
+    }
+    try {
+      const res = await fetch('https://accounts.spotify.com/api/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          refresh_token: sess.refreshToken,
+          client_id: clientId,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.access_token) {
+        this._savePkceSession(null);
+        return null;
+      }
+      sess = {
+        ...sess,
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token || sess.refreshToken,
+        expiresAt: Date.now() + (Number(data.expires_in) || 3600) * 1000,
+      };
+      this._savePkceSession(sess);
+      return sess.accessToken;
+    } catch {
+      return null;
+    }
+  }
+
+  async _consumePendingRedirectCallbackIfAny() {
+    try {
+      const raw = sessionStorage.getItem(SPOTIFY_PKCE_CALLBACK_KEY);
+      if (!raw) return false;
+      sessionStorage.removeItem(SPOTIFY_PKCE_CALLBACK_KEY);
+      const cb = JSON.parse(raw);
+      if (!cb || Date.now() - (cb.ts || 0) > 5 * 60 * 1000) return false;
+      if (cb.type === 'SPOTIFY_PKCE_CODE' && cb.code && cb.state) {
+        await this._exchangeSpotifyPkceCode(cb.code, cb.state);
+        return true;
+      }
+      if (cb.type === 'SPOTIFY_AUTH_ERROR' && cb.error) {
+        this.spotifyState.error = `Spotify: ${cb.error}`;
+      }
+    } catch (err) {
+      this.spotifyState.error = err?.message || 'Errore completamento login Spotify.';
+    }
+    return false;
+  }
+
   async refreshSpotifyStatus(loadPlaylistsIfConnected = false) {
     this._bindSpotifyPanelButtons();
-    try {
-      const res = await fetch('/api/spotify/status', { credentials: 'include' });
-      const data = await res.json();
-      this.spotifyState.checked = true;
-      this.spotifyState.configured = data?.configured !== false;
-      this.spotifyState.connected = Boolean(data?.connected);
-      this.spotifyState.user = data?.user || null;
-      this.spotifyState.callbackUrl = data?.callbackUrl || '';
+    await this._consumePendingRedirectCallbackIfAny();
+    const clientId = await this._resolveSpotifyClientId();
+    const callbackUrl = getSpotifyPkceRedirectUri();
+    this.spotifyState.checked = true;
+    this.spotifyState.configured = Boolean(clientId);
+    this.spotifyState.callbackUrl = callbackUrl;
+
+    const token = await this._getValidSpotifyToken();
+    const sess = this._loadPkceSession();
+    if (token && sess) {
+      this.spotifyState.connected = true;
+      this.spotifyState.user = sess.user || { displayName: 'Utente Spotify' };
       this.spotifyState.error = '';
       this._renderSpotifyPanel();
       this._syncRadioDrawerUI();
-      if (this.spotifyState.connected && loadPlaylistsIfConnected && this.spotifyState.playlists.length === 0) {
+      if (loadPlaylistsIfConnected && this.spotifyState.playlists.length === 0) {
         await this.loadSpotifyPlaylists();
       }
-    } catch {
-      this.spotifyState.error = 'Server Spotify non raggiungibile.';
+    } else {
+      this.spotifyState.connected = false;
+      this.spotifyState.user = null;
+      if (!clientId && !this.spotifyState.error) {
+        this.spotifyState.error = '';
+      }
       this._renderSpotifyPanel();
+      this._syncRadioDrawerUI();
     }
   }
 
@@ -3319,18 +3508,39 @@ export class RecordWallManager {
 
   async connectSpotify() {
     try {
-      const res = await fetch('/api/spotify/auth-url', { credentials: 'include' });
-      const data = await res.json();
-      if (!data?.configured) {
+      const clientId = await this._resolveSpotifyClientId();
+      const redirectUri = getSpotifyPkceRedirectUri();
+      this.spotifyState.callbackUrl = redirectUri;
+      if (!clientId) {
         this.spotifyState.configured = false;
-        this.spotifyState.callbackUrl = data?.callbackUrl || '';
-        this.spotifyState.error = 'Configura SPOTIFY_CLIENT_ID e SPOTIFY_CLIENT_SECRET nelle impostazioni Secrets.';
+        this.spotifyState.error =
+          'Inserisci il tuo Spotify Client ID in AI Studio Secrets (SPOTIFY_CLIENT_ID) o in public/spotify-config.json (per GitHub Pages). Non serve nessun Client Secret!';
         this._renderSpotifyPanel();
-        this._showWallToast('Credenziali Spotify non ancora configurate nel server.');
+        this._showWallToast('Configura il Spotify Client ID (senza Client Secret).');
         return;
       }
-      if (!data?.url) return;
-      const popup = window.open(data.url, 'fnc_spotify_oauth', 'width=520,height=700,noopener=no');
+
+      const state = spRandomToken(24);
+      const codeVerifier = spRandomToken(48);
+      const codeChallenge = await spSha256Challenge(codeVerifier);
+      const pending = { state, codeVerifier, redirectUri, clientId, ts: Date.now() };
+      this._pkcePending = pending;
+      try {
+        sessionStorage.setItem(SPOTIFY_PKCE_PENDING_KEY, JSON.stringify(pending));
+      } catch {}
+
+      const params = new URLSearchParams({
+        response_type: 'code',
+        client_id: clientId,
+        scope: SPOTIFY_SCOPES,
+        redirect_uri: redirectUri,
+        state,
+        code_challenge_method: 'S256',
+        code_challenge: codeChallenge,
+        show_dialog: 'true',
+      });
+      const authUrl = `https://accounts.spotify.com/authorize?${params.toString()}`;
+      const popup = window.open(authUrl, 'fnc_spotify_oauth', 'width=520,height=700');
       if (!popup) {
         this._showWallToast('Popup bloccato dal browser: consenti i popup per collegare Spotify.');
         return;
@@ -3356,11 +3566,20 @@ export class RecordWallManager {
           this._showWallToast(errText);
         }
       };
-      this._spotifyMsgListener = (ev) => {
+
+      this._spotifyMsgListener = async (ev) => {
         if (ev.origin !== window.location.origin) return;
         if (ev.source !== popup) return;
-        if (ev.data?.type === 'SPOTIFY_AUTH_SUCCESS') finish(true);
-        else if (ev.data?.type === 'SPOTIFY_AUTH_ERROR') finish(false, ev.data?.error || 'Accesso Spotify annullato.');
+        if (ev.data?.type === 'SPOTIFY_PKCE_CODE' && ev.data?.code && ev.data?.state) {
+          try {
+            await this._exchangeSpotifyPkceCode(ev.data.code, ev.data.state);
+            await finish(true);
+          } catch (err) {
+            await finish(false, err?.message || 'Scambio token Spotify fallito.');
+          }
+        } else if (ev.data?.type === 'SPOTIFY_AUTH_ERROR') {
+          await finish(false, ev.data?.error || 'Accesso Spotify annullato.');
+        }
       };
       window.addEventListener('message', this._spotifyMsgListener);
       const pollTimer = setInterval(async () => {
@@ -3376,8 +3595,11 @@ export class RecordWallManager {
   }
 
   async disconnectSpotify() {
+    this._savePkceSession(null);
+    this._pkcePending = null;
     try {
-      await fetch('/api/spotify/logout', { method: 'POST', credentials: 'include' });
+      sessionStorage.removeItem(SPOTIFY_PKCE_PENDING_KEY);
+      sessionStorage.removeItem(SPOTIFY_PKCE_CALLBACK_KEY);
     } catch {}
     this.spotifyState.connected = false;
     this.spotifyState.user = null;
@@ -3390,18 +3612,42 @@ export class RecordWallManager {
   }
 
   async loadSpotifyPlaylists() {
+    const token = await this._getValidSpotifyToken();
+    if (!token) {
+      this.spotifyState.connected = false;
+      this._renderSpotifyPanel();
+      return;
+    }
     this.spotifyState.loading = true;
     this._renderSpotifyPanel();
     try {
-      const res = await fetch('/api/spotify/playlists', { credentials: 'include' });
+      const res = await fetch('https://api.spotify.com/v1/me/playlists?limit=30', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 401) {
+        await this.disconnectSpotify();
+        return;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      if (data?.ok && Array.isArray(data.playlists)) {
-        this.spotifyState.playlists = data.playlists;
-        const preferred =
-          data.playlists.find((p) => p.id === this.spotifyPrefs.lastPlaylistId) || data.playlists[0];
-        if (preferred) {
-          await this.loadSpotifyPlaylistTracks(preferred.id, preferred.name);
-        }
+      const items = Array.isArray(data?.items) ? data.items : [];
+      const playlists = [
+        { id: '__liked__', name: 'Brani che ti piacciono', trackCount: null, cover: null, isLiked: true },
+        ...items
+          .filter((p) => p && p.id)
+          .map((p) => ({
+            id: String(p.id),
+            name: String(p.name || 'Playlist').slice(0, 80),
+            trackCount: Number(p.tracks?.total) || 0,
+            cover: p.images?.[0]?.url || null,
+            isLiked: false,
+          })),
+      ];
+      this.spotifyState.playlists = playlists;
+      const preferred =
+        playlists.find((p) => p.id === this.spotifyPrefs.lastPlaylistId) || playlists[0];
+      if (preferred) {
+        await this.loadSpotifyPlaylistTracks(preferred.id, preferred.name);
       }
     } catch {
       this.spotifyState.error = 'Impossibile leggere le playlist Spotify.';
@@ -3411,6 +3657,12 @@ export class RecordWallManager {
   }
 
   async loadSpotifyPlaylistTracks(playlistId, playlistName = '') {
+    const token = await this._getValidSpotifyToken();
+    if (!token) {
+      this.spotifyState.connected = false;
+      this._renderSpotifyPanel();
+      return;
+    }
     this.spotifyState.activePlaylistId = playlistId;
     this.spotifyPrefs.lastPlaylistId = playlistId;
     if (playlistName) this.spotifyPrefs.lastPlaylistName = playlistName;
@@ -3418,13 +3670,35 @@ export class RecordWallManager {
     this.spotifyState.loading = true;
     this._renderSpotifyPanel();
     try {
-      const res = await fetch(`/api/spotify/playlists/${encodeURIComponent(playlistId)}/tracks`, {
-        credentials: 'include',
+      const apiUrl =
+        playlistId === '__liked__'
+          ? 'https://api.spotify.com/v1/me/tracks?limit=40'
+          : `https://api.spotify.com/v1/playlists/${encodeURIComponent(playlistId)}/tracks?limit=40`;
+      const res = await fetch(apiUrl, {
+        headers: { Authorization: `Bearer ${token}` },
       });
-      const data = await res.json();
-      if (data?.ok && Array.isArray(data.tracks)) {
-        this.spotifyState.tracks = data.tracks;
+      if (res.status === 401) {
+        await this.disconnectSpotify();
+        return;
       }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const rawItems = Array.isArray(data?.items) ? data.items : [];
+      this.spotifyState.tracks = rawItems
+        .map((it) => it?.track)
+        .filter((t) => t && t.id && t.name)
+        .map((t) => ({
+          id: String(t.id),
+          title: String(t.name).slice(0, 90),
+          artist: Array.isArray(t.artists)
+            ? t.artists.map((a) => a?.name).filter(Boolean).join(', ').slice(0, 90)
+            : 'Spotify',
+          cover: t.album?.images?.[1]?.url || t.album?.images?.[0]?.url || null,
+          durationMs: Number(t.duration_ms) || 0,
+          previewUrl: typeof t.preview_url === 'string' && t.preview_url.startsWith('https://') ? t.preview_url : null,
+          externalUrl: typeof t.external_urls?.spotify === 'string' ? t.external_urls.spotify : null,
+          uri: typeof t.uri === 'string' ? t.uri : null,
+        }));
     } catch {
       this.spotifyState.error = 'Impossibile caricare i brani della playlist.';
     }
@@ -3534,7 +3808,7 @@ export class RecordWallManager {
         }
       }
     } else {
-      lbl.textContent = this.spotifyState.configured ? 'Spotify · Non connesso' : 'Spotify · Configura Secrets';
+      lbl.textContent = this.spotifyState.configured ? 'Spotify · Non connesso (PKCE)' : 'Spotify · Client ID mancante';
       if (connectBtn) connectBtn.style.display = 'inline-flex';
       if (logoutBtn) logoutBtn.style.display = 'none';
       emptyEl.style.display = 'flex';
@@ -3542,9 +3816,12 @@ export class RecordWallManager {
       const errHtml = this.spotifyState.error
         ? `<div class="rw-sp-err">${escapeHtml(this.spotifyState.error)}</div>`
         : '';
+      const cbHint = !this.spotifyState.configured && this.spotifyState.callbackUrl
+        ? `<div class="rw-sp-cb-hint">Redirect URI: <code>${escapeHtml(this.spotifyState.callbackUrl)}</code></div>`
+        : '';
       emptyEl.innerHTML = `<h3>Collega il tuo account Spotify</h3>
-        <p>Sfoglia le tue playlist, i Brani che ti piacciono e ascoltali dal Muro dei Dischi o dalla Radio In-Game.</p>
-        ${errHtml}`;
+        <p>Sfoglia le tue playlist, i Brani che ti piacciono e ascoltali dal Muro dei Dischi o dalla Radio In-Game (modalità PKCE diretta senza server).</p>
+        ${errHtml}${cbHint}`;
     }
   }
 

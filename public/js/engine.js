@@ -23,7 +23,7 @@ import {
   getSquadColorHex,
   isVentNorthSouth,
 } from './config.js';
-import { createVantaCarMesh } from './racing_engine.js';
+import { createVantaCarMesh, createSuperbikeMesh } from './racing_engine.js';
 import {
   applyLiveryToViewmodel,
   buildBlenderGuard,
@@ -558,17 +558,26 @@ export class CalvanicoEngine {
     }
   }
 
-  setLobbyCarShowcase(visible, carConfig = null) {
+  setLobbyCarShowcase(visible, carConfig = null, vehicleType = 'car', bikeConfig = null) {
     this.showLobbyCar = !!visible;
-    if (carConfig && this.lobbyCarGroup) {
-      while (this.lobbyCarGroup.children.length > 0) {
-        this.lobbyCarGroup.remove(this.lobbyCarGroup.children[0]);
+    const isBike = vehicleType === 'bike';
+    if ((carConfig || bikeConfig) && this.lobbyCarGroup) {
+      const sig = isBike
+        ? `bike:${JSON.stringify(bikeConfig || {})}`
+        : `car:${JSON.stringify(carConfig || {})}`;
+      if (this._lobbyVehicleSig !== sig || !this.lobbyCarMesh) {
+        this._lobbyVehicleSig = sig;
+        while (this.lobbyCarGroup.children.length > 0) {
+          this.lobbyCarGroup.remove(this.lobbyCarGroup.children[0]);
+        }
+        const vehicle = isBike
+          ? createSuperbikeMesh(bikeConfig, { scale: 1.05, showroomClean: true })
+          : createVantaCarMesh(carConfig, { scale: 0.72 });
+        vehicle.position.set(0, 0.04, -2.55);
+        vehicle.rotation.y = isBike ? Math.PI * 0.28 : Math.PI * 0.22;
+        this.lobbyCarGroup.add(vehicle);
+        this.lobbyCarMesh = vehicle;
       }
-      const car = createVantaCarMesh(carConfig, { scale: 0.72 });
-      car.position.set(0, 0.04, -2.55);
-      car.rotation.y = Math.PI * 0.22;
-      this.lobbyCarGroup.add(car);
-      this.lobbyCarMesh = car;
     }
     this._syncLobbyViewVisibility();
   }

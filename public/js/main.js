@@ -2104,7 +2104,12 @@ function setLobbyNavTab(tab) {
 
   if (engine) {
     engine.setLobbyViewMode(valid, valid === 'locker' ? lockerAngle : null);
-    engine.setLobbyCarShowcase(screen === 'lobby' && valid === 'lobby' && roomSettings.mode === 'racing', profile.carConfig);
+    engine.setLobbyCarShowcase(
+      screen === 'lobby' && valid === 'lobby' && roomSettings.mode === 'racing',
+      profile.carConfig,
+      profile.vehicleType,
+      profile.bikeConfig
+    );
   }
   if (valid === 'locker') refreshSkinAndLockerUI();
   else if (valid === 'arsenal') refreshArsenalUI();
@@ -2769,7 +2774,12 @@ function renderLobbyState() {
   if (engine && screen === 'lobby') {
     engine.rebuildLobbyAvatars(lobbyMembers, profile.code);
     engine.setLobbyViewMode(lobbyNavTab, lobbyNavTab === 'locker' ? lockerAngle : null);
-    engine.setLobbyCarShowcase(lobbyNavTab === 'lobby' && isRacingMode, profile.carConfig);
+    engine.setLobbyCarShowcase(
+      lobbyNavTab === 'lobby' && isRacingMode,
+      profile.carConfig,
+      profile.vehicleType,
+      profile.bikeConfig
+    );
   }
 }
 
@@ -9551,6 +9561,14 @@ async function boot() {
         profile.bikeConfig = sanitizeBikeConfig(vehicleState?.bikeConfig || profile.bikeConfig);
         saveProfile();
         renderVantaLobbySummary();
+        if (engine) {
+          engine.setLobbyCarShowcase(
+            screen === 'lobby' && lobbyNavTab === 'lobby' && roomSettings.mode === 'racing',
+            profile.carConfig,
+            profile.vehicleType,
+            profile.bikeConfig
+          );
+        }
         net?.send({
           type: 'UPDATE_CAR_CONFIG',
           carConfig: profile.carConfig,
