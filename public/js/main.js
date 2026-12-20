@@ -2522,6 +2522,27 @@ function addRaceFeed(msg, color = '#f5c518') {
   }, 4700);
 }
 
+const PODIUM_CONFETTI_COLORS = ['#facc15', '#c42a2a', '#38bdf8', '#4ade80', '#f8fafc', '#d97706'];
+function spawnPodiumConfetti() {
+  const host = $('race-podium-confetti');
+  if (!host) return;
+  host.innerHTML = '';
+  const pieceCount = 70;
+  for (let i = 0; i < pieceCount; i++) {
+    const piece = document.createElement('div');
+    piece.className = 'podium-confetti-piece';
+    piece.style.left = `${Math.random() * 100}%`;
+    piece.style.background = PODIUM_CONFETTI_COLORS[i % PODIUM_CONFETTI_COLORS.length];
+    piece.style.animationDuration = `${2.2 + Math.random() * 1.8}s`;
+    piece.style.animationDelay = `${Math.random() * 1.4}s`;
+    piece.style.borderRadius = Math.random() < 0.5 ? '50%' : '1px';
+    host.appendChild(piece);
+  }
+  setTimeout(() => {
+    if (host.isConnected) host.innerHTML = '';
+  }, 5600);
+}
+
 function showRacePodium(payload = []) {
   const modal = $('race-podium-screen');
   const list = $('race-podium-list');
@@ -2562,6 +2583,7 @@ function showRacePodium(payload = []) {
   if ($('race-rematch-btn')) $('race-rematch-btn').style.display = isHost ? 'inline-block' : 'none';
   if ($('race-replay-btn')) $('race-replay-btn').style.display = isHost ? 'inline-block' : 'none';
   modal.style.display = 'flex';
+  spawnPodiumConfetti();
 }
 
 function startRacingMatch(initState, hostFlag = false) {
@@ -3085,7 +3107,20 @@ function startHostSimulationLoops() {
 
     const nightDef = DIFFICULTIES.find((d) => d.night === hostState.night) || DIFFICULTIES[0];
     const diffDef = GAME_DIFFICULTIES[hostState.difficulty] || GAME_DIFFICULTIES.normal;
-    const totalSpeedMult = (nightDef.speedMult || 1) * (diffDef.enemySpeedMult || 1);
+
+    // Progressive in-match escalation: the Professors grow steadily more aggressive
+    // the longer the night drags on, just like the classic formula — capped at +22%.
+    const matchElapsedMin = Math.max(0, (Date.now() - (hostState.startedAt || Date.now())) / 60000);
+    const escalationMult = 1 + Math.min(0.22, matchElapsedMin * 0.028);
+    if (!hostState.escalationWarned1 && matchElapsedMin >= 3) {
+      hostState.escalationWarned1 = true;
+      hostEmitEvent('⚠️ I Professori iniziano a muoversi più in fretta...', '#f97316');
+    }
+    if (!hostState.escalationWarned2 && matchElapsedMin >= 6.5) {
+      hostState.escalationWarned2 = true;
+      hostEmitEvent('🔴 ALLERTA MASSIMA: i Professori sono scatenati!', '#dc2626');
+    }
+    const totalSpeedMult = (nightDef.speedMult || 1) * (diffDef.enemySpeedMult || 1) * escalationMult;
 
     // Decrement invulnerability timers (cinematic ambush grace & spawn protection)
     for (const p of Object.values(hostState.players)) {
@@ -3343,6 +3378,7 @@ function startHostSimulationLoops() {
       for (const b of hostState.batteries) {
         if (!b.taken && Math.hypot(p.x - b.x, p.z - b.z) < 2.15) {
           b.taken = true;
+          b.takenAt = now;
           worldDirty = true;
           if (p.code === profile.code) {
             localPlayer.battery = Math.min(100, localPlayer.battery + 45);
@@ -3356,6 +3392,7 @@ function startHostSimulationLoops() {
       for (const c of hostState.coffees) {
         if (!c.taken && Math.hypot(p.x - c.x, p.z - c.z) < 2.15) {
           c.taken = true;
+          c.takenAt = now;
           worldDirty = true;
           p.speedBoostUntil = Math.max(now, p.speedBoostUntil || 0) + 8000;
           if (p.code === profile.code) {
@@ -3371,6 +3408,7 @@ function startHostSimulationLoops() {
       for (const a of hostState.ammos) {
         if (!a.taken && Math.hypot(p.x - a.x, p.z - a.z) < 2.15) {
           a.taken = true;
+          a.takenAt = now;
           worldDirty = true;
           if (p.code === profile.code) {
             refillAllLocalAmmo();
@@ -3382,6 +3420,7 @@ function startHostSimulationLoops() {
       for (const m of hostState.medkits) {
         if (!m.taken && Math.hypot(p.x - m.x, p.z - m.z) < 2.15) {
           m.taken = true;
+          m.takenAt = now;
           worldDirty = true;
           p.hp = Math.min(100, (p.hp ?? 100) + 60);
           if (isSameCode(p.code, profile.code)) {
@@ -3392,6 +3431,37 @@ function startHostSimulationLoops() {
             net.send({ type: 'GIVE_MEDKIT', targetCode: p.code, hp: p.hp, selfRevives: p.selfRevives ?? 0 });
           }
         }
+      }
+    }
+
+    // Supply respawn: batteries/coffees/ammo crates/medkits reappear after a cooldown
+    const RESPAWN_MS = { battery: 75000, coffee: 70000, ammo: 95000, medkit: 110000 };
+    for (const b of hostState.batteries) {
+      if (b.taken && now - (b.takenAt || 0) > RESPAWN_MS.battery) {
+        b.taken = false;
+        b.takenAt = 0;
+        worldDirty = true;
+      }
+    }
+    for (const c of hostState.coffees) {
+      if (c.taken && now - (c.takenAt || 0) > RESPAWN_MS.coffee) {
+        c.taken = false;
+        c.takenAt = 0;
+        worldDirty = true;
+      }
+    }
+    for (const a of hostState.ammos) {
+      if (a.taken && now - (a.takenAt || 0) > RESPAWN_MS.ammo) {
+        a.taken = false;
+        a.takenAt = 0;
+        worldDirty = true;
+      }
+    }
+    for (const m of hostState.medkits) {
+      if (m.taken && now - (m.takenAt || 0) > RESPAWN_MS.medkit) {
+        m.taken = false;
+        m.takenAt = 0;
+        worldDirty = true;
       }
     }
 
@@ -4615,6 +4685,7 @@ function hostHandleInteract(playerCode, kind, id) {
     if (!c) return;
     c.taken = true;
     const now = performance.now();
+    c.takenAt = now;
     p.speedBoostUntil = Math.max(now, p.speedBoostUntil || 0) + 8000;
     if (p.code === profile.code) {
       localPlayer.speedBoostUntil = p.speedBoostUntil;
@@ -4631,6 +4702,7 @@ function hostHandleInteract(playerCode, kind, id) {
     const b = (hostState.batteries || []).find((x) => x.id === id && !x.taken);
     if (!b) return;
     b.taken = true;
+    b.takenAt = performance.now();
     if (p.code === profile.code) {
       localPlayer.battery = Math.min(100, localPlayer.battery + 45);
       playTone(760, 0.1, 'sine', 0.15);
@@ -4645,6 +4717,7 @@ function hostHandleInteract(playerCode, kind, id) {
     const a = (hostState.ammos || []).find((x) => x.id === id && !x.taken);
     if (!a) return;
     a.taken = true;
+    a.takenAt = performance.now();
     if (p.code === profile.code) {
       refillAllLocalAmmo();
     } else {
@@ -4657,6 +4730,7 @@ function hostHandleInteract(playerCode, kind, id) {
     const m = (hostState.medkits || []).find((x) => x.id === id && !x.taken);
     if (!m) return;
     m.taken = true;
+    m.takenAt = performance.now();
     p.hp = Math.min(100, (p.hp ?? 100) + 60);
     if (isSameCode(p.code, profile.code)) {
       localPlayer.hp = p.hp;

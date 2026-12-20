@@ -1610,6 +1610,12 @@ export class CalvanicoRacingMode {
       if (r.progress > leaderProg) leaderProg = r.progress;
     }
 
+    // Progressive difficulty: the race gets tenser lap after lap, Mario-Kart style —
+    // AI drivers push harder and fire items more often as the leader nears the finish.
+    const raceProgressFrac = this.totalLaps > 0 ? Math.max(0, Math.min(1, leaderProg / this.totalLaps)) : 0;
+    const lapDifficultyMult = 1 + raceProgressFrac * 0.16;
+    const lapItemCooldownMult = 1 - raceProgressFrac * 0.35;
+
     const halfSafeLane = Math.max(4, this.world.roadWidth * 0.5 - 3.0);
 
     for (const ai of this.racers.values()) {
@@ -1775,7 +1781,7 @@ export class CalvanicoRacingMode {
       // Fair difficulty-scaled pace & gentle rubber-banding
       const progGap = leaderProg - ai.progress;
       const rubber = Math.max(0.84, Math.min(this.diffSpec.rubberBandMax || 1.08, 1.0 + progGap * 0.28));
-      const baseCruise = 45.5 * (this.diffSpec.aiSpeedMult || 0.94) * ai.skill * rubber * cornerFactor;
+      const baseCruise = 45.5 * (this.diffSpec.aiSpeedMult || 0.94) * ai.skill * rubber * cornerFactor * lapDifficultyMult;
       let targetSpeed = isSpin ? 10 : baseCruise * (isBoost ? 1.24 : 1.0);
 
       // Active reverse-and-recover maneuver if AI is currently recovering from a wall jam
@@ -1904,7 +1910,7 @@ export class CalvanicoRacingMode {
 
         if (shouldUse) {
           const itemId = ai.items.shift();
-          const baseCd = this.diffSpec.aiActionCooldownMs || 9000;
+          const baseCd = (this.diffSpec.aiActionCooldownMs || 9000) * lapItemCooldownMult;
           ai.aiNextUseAt = now + baseCd * (0.72 + Math.random() * 0.45);
           this._executeItemAction(ai, itemId, now);
         }

@@ -5284,7 +5284,66 @@ button:active {
   border: 1px solid rgba(196, 42, 42, 0.55);
   padding: 28px 30px;
   color: #f0ece9;
+  position: relative;
+  z-index: 2;
   animation: modalPopIn 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.race-podium-confetti {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.podium-confetti-piece {
+  position: absolute;
+  top: -24px;
+  width: 9px;
+  height: 14px;
+  opacity: 0.95;
+  animation-name: podiumConfettiFall;
+  animation-timing-function: cubic-bezier(0.4, 0.1, 0.6, 0.9);
+  animation-iteration-count: 1;
+  animation-fill-mode: forwards;
+}
+
+@keyframes podiumConfettiFall {
+  0% {
+    transform: translateY(0) rotate(0deg);
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(108vh) rotate(620deg);
+    opacity: 0;
+  }
+}
+
+.race-podium-row.p1 .race-podium-rank {
+  display: inline-block;
+  animation: podiumRankBounce 0.85s ease-in-out infinite;
+}
+.race-podium-row.p2 .race-podium-rank,
+.race-podium-row.p3 .race-podium-rank {
+  display: inline-block;
+  animation: podiumRankBounce 0.95s ease-in-out infinite;
+  animation-delay: 0.15s;
+}
+
+@keyframes podiumRankBounce {
+  0%, 100% {
+    transform: translateY(0) scale(1);
+  }
+  40% {
+    transform: translateY(-5px) scale(1.12);
+  }
+  60% {
+    transform: translateY(1px) scale(0.97);
+  }
 }
 
 .race-podium-kicker {
