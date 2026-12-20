@@ -4,6 +4,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   CCTV_CAMERAS,
@@ -180,7 +181,7 @@ export class CalvanicoEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     document.body.appendChild(this.renderer.domElement);
 
     try {
@@ -219,6 +220,13 @@ export class CalvanicoEngine {
         this.composer.addPass(this.bloomPass);
         this.cinemaPass = new ShaderPass(HorrorCinematicShader);
         this.composer.addPass(this.cinemaPass);
+        // SMAA instead of MSAA: the canvas itself is created with antialias:false
+        // for GPU headroom, so this is what actually removes jaggies on "high" quality.
+        this.smaaPass = new SMAAPass(
+          window.innerWidth * this.renderer.getPixelRatio(),
+          window.innerHeight * this.renderer.getPixelRatio()
+        );
+        this.composer.addPass(this.smaaPass);
         this.composer.addPass(new OutputPass());
       } catch {
         this.useComposer = false;

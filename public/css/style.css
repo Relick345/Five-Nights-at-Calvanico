@@ -1842,6 +1842,7 @@ button:active {
   flex-direction: column;
   gap: 20px;
   box-shadow: 0 28px 80px rgba(0, 0, 0, 0.92);
+  animation: modalPopIn 0.3s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .end-card.is-win {
@@ -5283,6 +5284,7 @@ button:active {
   border: 1px solid rgba(196, 42, 42, 0.55);
   padding: 28px 30px;
   color: #f0ece9;
+  animation: modalPopIn 0.3s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .race-podium-kicker {
