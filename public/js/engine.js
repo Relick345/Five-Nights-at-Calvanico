@@ -12,6 +12,7 @@ import {
   CHARGE_STATION,
   ENTITY_ORDER,
   FURNITURE_SPOTS,
+  DECOR_SPOTS,
   LOCKERS,
   MAP_COLS,
   MAP_ROWS,
@@ -64,6 +65,9 @@ import {
   createPottedPlant,
   createRPGViewmodel,
   createRestaurantCounter,
+  createKitchenIsland,
+  createStoveRange,
+  createKitchenFridge,
   createSMGViewmodel,
   createSchoolDesk,
   createSecurityCameraProp,
@@ -1541,9 +1545,28 @@ export class CalvanicoEngine {
         this.gameGroup.add(createChalkboard(TEX, fs.x, fs.z, rot));
       } else if (fKind === 'cabinet') {
         this.gameGroup.add(createFilingCabinet(fs.x, fs.z, rot));
+      } else if (fKind === 'kitchen_island') {
+        this.gameGroup.add(createKitchenIsland(TEX, fs.x, fs.z, rot));
+      } else if (fKind === 'stove_range') {
+        this.gameGroup.add(createStoveRange(TEX, fs.x, fs.z, rot));
+      } else if (fKind === 'fridge') {
+        this.gameGroup.add(createKitchenFridge(TEX, fs.x, fs.z, rot));
       } else if (fKind === 'party_chairs') {
         this.gameGroup.add(createAreaRug(fs.x, fs.z, rot, 2.5, 2.0, 0x1e3a5f));
       }
+    }
+
+    // Static decor: same models as throwables but not interactive (over the per-night prop budget)
+    for (const d of DECOR_SPOTS || []) {
+      const m = createThrowablePropMesh(d.type, TEX);
+      if (m.userData && m.userData.ring) {
+        m.remove(m.userData.ring);
+        m.userData.ring = null;
+      }
+      m.position.set(d.x, d.y || 0, d.z);
+      m.rotation.y = d.ry || 0;
+      m.userData.staticDecor = true;
+      this.gameGroup.add(m);
     }
 
     // Ambient eerie blood puddles spread dynamically across map

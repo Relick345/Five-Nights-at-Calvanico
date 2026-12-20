@@ -4043,3 +4043,129 @@ export function createWeaponViewmodelById(id) {
 }
 
 
+
+// =========================================================
+// PROFESSIONAL KITCHEN (Istituto Alberghiero) — shared materials, low draw-call
+// =========================================================
+let _kitchenMats = null;
+function getKitchenMats(TEX) {
+  if (_kitchenMats) return _kitchenMats;
+  const steelMap = TEX?.brushedSteel || null;
+  _kitchenMats = {
+    steel: new THREE.MeshStandardMaterial({ color: 0xc9d1d9, map: steelMap, metalness: 0.82, roughness: 0.34 }),
+    steelDark: new THREE.MeshStandardMaterial({ color: 0x7b8591, map: steelMap, metalness: 0.78, roughness: 0.42 }),
+    black: new THREE.MeshStandardMaterial({ color: 0x15171b, metalness: 0.3, roughness: 0.55 }),
+    burner: new THREE.MeshStandardMaterial({ color: 0x3a3f46, metalness: 0.6, roughness: 0.5 }),
+    glass: new THREE.MeshStandardMaterial({ color: 0x111827, metalness: 0.2, roughness: 0.08, transparent: true, opacity: 0.78 }),
+    handle: new THREE.MeshStandardMaterial({ color: 0xe5e7eb, metalness: 0.95, roughness: 0.18 }),
+    knob: new THREE.MeshStandardMaterial({ color: 0x0f0f10, roughness: 0.4 }),
+    ember: new THREE.MeshStandardMaterial({ color: 0x2a0b05, emissive: 0xff4a1a, emissiveIntensity: 0.55, roughness: 0.6 }),
+    copper: new THREE.MeshStandardMaterial({ color: 0xb8643a, metalness: 0.85, roughness: 0.3 }),
+    board: new THREE.MeshStandardMaterial({ color: 0xc89a62, map: TEX?.wood || null, roughness: 0.6 }),
+    led: new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
+  };
+  return _kitchenMats;
+}
+
+function kBox(w, h, d, mat, x, y, z, cast = true) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  m.castShadow = cast;
+  m.receiveShadow = true;
+  return m;
+}
+
+// Freestanding stainless prep island (work top y = 0.95) with an undershelf of pots
+export function createKitchenIsland(TEX, x, z, rotY = 0) {
+  const M = getKitchenMats(TEX);
+  const g = new THREE.Group();
+  g.add(kBox(2.4, 0.06, 1.1, M.steel, 0, 0.92, 0));
+  g.add(kBox(2.3, 0.04, 1.0, M.steelDark, 0, 0.26, 0, false));
+  for (const sx of [-1.12, 1.12]) {
+    for (const sz of [-0.47, 0.47]) g.add(kBox(0.06, 0.9, 0.06, M.steel, sx, 0.45, sz));
+  }
+  // splash rail on the working side
+  g.add(kBox(2.4, 0.12, 0.03, M.steel, 0, 1.0, -0.54, false));
+  // pots on the undershelf
+  const potGeo = new THREE.CylinderGeometry(0.2, 0.18, 0.24, 14);
+  for (const px of [-0.7, 0.05, 0.75]) {
+    const pot = new THREE.Mesh(potGeo, px > 0.5 ? M.copper : M.steelDark);
+    pot.position.set(px, 0.4, 0.05);
+    g.add(pot);
+  }
+  // cutting board at the far end of the top (keeps the centre free for props/supplies)
+  g.add(kBox(0.48, 0.03, 0.34, M.board, -0.86, 0.965, -0.24, false));
+  g.position.set(x, 0, z);
+  g.rotation.y = rotY;
+  return g;
+}
+
+// Wall gas range: 4 burners, oven with glowing window, extractor hood above
+export function createStoveRange(TEX, x, z, rotY = 0) {
+  const M = getKitchenMats(TEX);
+  const g = new THREE.Group();
+  g.add(kBox(1.8, 0.88, 0.82, M.steel, 0, 0.44, 0));
+  g.add(kBox(1.8, 0.05, 0.82, M.black, 0, 0.905, 0, false));
+  const ringGeo = new THREE.TorusGeometry(0.15, 0.022, 6, 18);
+  const capGeo = new THREE.CylinderGeometry(0.06, 0.06, 0.03, 10);
+  for (const bx of [-0.45, 0.45]) {
+    for (const bz of [-0.18, 0.2]) {
+      const ring = new THREE.Mesh(ringGeo, M.burner);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(bx, 0.94, bz);
+      const cap = new THREE.Mesh(capGeo, M.burner);
+      cap.position.set(bx, 0.945, bz);
+      g.add(ring, cap);
+    }
+  }
+  // oven door + window with a dim ember glow
+  g.add(kBox(1.5, 0.5, 0.03, M.steelDark, 0, 0.4, 0.42, false));
+  g.add(kBox(1.0, 0.24, 0.02, M.ember, 0, 0.42, 0.44, false));
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1.2, 8), M.handle);
+  handle.rotation.z = Math.PI / 2;
+  handle.position.set(0, 0.7, 0.47);
+  g.add(handle);
+  const knobGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.04, 10);
+  for (let i = 0; i < 4; i++) {
+    const k = new THREE.Mesh(knobGeo, M.knob);
+    k.rotation.x = Math.PI / 2;
+    k.position.set(-0.6 + i * 0.4, 0.8, 0.43);
+    g.add(k);
+  }
+  // extractor hood (trapezoid body + duct up to the ceiling)
+  const hood = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 1.05, 0.46, 4, 1), M.steel);
+  hood.rotation.y = Math.PI / 4;
+  hood.scale.set(1.15, 1, 0.62);
+  hood.position.set(0, 2.25, -0.05);
+  hood.castShadow = true;
+  g.add(hood);
+  g.add(kBox(0.42, 1.0, 0.36, M.steelDark, 0, 2.95, -0.18, false));
+  // pan resting on a burner
+  const pan = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.19, 0.06, 16), M.black);
+  pan.position.set(0.45, 0.98, 0.2);
+  g.add(pan);
+  g.add(kBox(0.32, 0.03, 0.04, M.black, 0.79, 0.99, 0.2, false));
+  g.position.set(x, 0, z);
+  g.rotation.y = rotY;
+  return g;
+}
+
+// Tall double-door stainless fridge with temperature display
+export function createKitchenFridge(TEX, x, z, rotY = 0) {
+  const M = getKitchenMats(TEX);
+  const g = new THREE.Group();
+  g.add(kBox(1.12, 2.05, 0.78, M.steel, 0, 1.025, 0));
+  g.add(kBox(0.005, 1.86, 0.01, M.black, 0, 1.08, 0.395, false));
+  const hGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.9, 8);
+  for (const hx of [-0.06, 0.06]) {
+    const h = new THREE.Mesh(hGeo, M.handle);
+    h.position.set(hx, 1.25, 0.43);
+    g.add(h);
+  }
+  g.add(kBox(0.2, 0.08, 0.01, M.black, -0.3, 1.78, 0.395, false));
+  g.add(kBox(0.12, 0.04, 0.012, M.led, -0.3, 1.78, 0.401, false));
+  g.add(kBox(1.12, 0.1, 0.72, M.black, 0, 0.05, 0.02, false));
+  g.position.set(x, 0, z);
+  g.rotation.y = rotY;
+  return g;
+}

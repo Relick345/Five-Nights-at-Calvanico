@@ -325,6 +325,11 @@ async function testMapAndAStar() {
     `Hard difficulty must reduce scaled 8-player supplies (${countSupplies(eightPlayerHard)} vs ${countSupplies(eightPlayerNormal)})`
   );
 
+  const findAllTilesIn = (m, ch) => {
+    const out = [];
+    m.forEach((row, r) => [...row].forEach((c, col) => c === ch && out.push([col, r])));
+    return out;
+  };
   const expectedDims = { 1: 16, 2: 18, 3: 20, 4: 22, 5: 26, 6: 30 };
   for (let n = 1; n <= 6; n++) {
     const info = cfg.setActiveNightMap(n);
@@ -384,6 +389,61 @@ async function testMapAndAStar() {
       assert.ok(hit && hit.type === 'coffee', `Night ${n} must return coffee interactable on [E]`);
     }
   }
+  // Every night must be WINNABLE: walking from 'P' and opening each door only with a key already
+  // collected, all keys AND all fuses must be reachable (Night 6 once hid keys behind their own doors).
+  for (let n = 1; n <= 6; n++) {
+    const m = cfg.NIGHT_MAPS[n];
+    const find = (ch) => {
+      for (let r = 0; r < m.length; r++) {
+        const c = m[r].indexOf(ch);
+        if (c >= 0) return [c, r];
+      }
+      return null;
+    };
+    const st = gs.createInitialGameState([{ code: 'W', name: 'W', skin: 'guard' }], { night: n, difficulty: 'normal', activeEntities: ['gaudieri'] });
+    const doorOfKey = {};
+    for (const d of Object.values(st.doors)) if (d.keyId) doorOfKey[d.keyId] = d.id;
+    const opened = new Set();
+    let reach = new Set();
+    for (let guard = 0; guard < 8; guard++) {
+      const start = find('P');
+      reach = new Set([start.join(',')]);
+      const q = [start];
+      while (q.length) {
+        const [x, y] = q.shift();
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const ch = m[y + dy]?.[x + dx];
+          if (!ch || ch === '#') continue;
+          if ('RBGE'.includes(ch) && !opened.has(ch)) continue;
+          const k = `${x + dx},${y + dy}`;
+          if (reach.has(k)) continue;
+          reach.add(k);
+          q.push([x + dx, y + dy]);
+        }
+      }
+      let changed = false;
+      for (const k of Object.values(st.keys)) {
+        if (reach.has(`${k.col},${k.row}`) && doorOfKey[k.id] && !opened.has(doorOfKey[k.id])) {
+          opened.add(doorOfKey[k.id]);
+          changed = true;
+        }
+      }
+      if (!changed) break;
+    }
+    for (const k of Object.values(st.keys)) {
+      assert.ok(reach.has(`${k.col},${k.row}`), `Night ${n}: key ${k.id} at (${k.col},${k.row}) is unreachable`);
+    }
+    for (const ft of findAllTilesIn(m, 'F')) {
+      assert.ok(reach.has(`${ft[0]},${ft[1]}`), `Night ${n}: fuse at (${ft[0]},${ft[1]}) is unreachable`);
+    }
+    assert.ok(opened.has('E'), `Night ${n}: exit gate can never be opened`);
+    cfg.setActiveNightMap(n);
+    for (const id of cfg.ENTITY_ORDER) {
+      const t = cfg.ENTITIES[id].spawnTile;
+      assert.strictEqual(m[t.row][t.col], '.', `Night ${n}: ${id} must spawn on an open floor tile`);
+    }
+  }
+
   // Verify Giant Zio Benni cannot walk through narrow alley ('a') while normal entities can
   cfg.setActiveNightMap(3);
   const alley = cfg.findAllTiles('a')[0];

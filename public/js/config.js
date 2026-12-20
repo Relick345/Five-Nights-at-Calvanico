@@ -1024,7 +1024,7 @@ export const DIFFICULTIES = [
   },
   {
     night: 6,
-    label: 'Notte 6 — Istituto Devastato (30x30)',
+    label: 'Notte 6 — Istituto Alberghiero (30x30)',
     mapSizeLabel: '30x30 · 4 Chiavi · 3 Quadri',
     speedMult: 1.3,
     batteryDrainMult: 1.35,
@@ -1146,37 +1146,40 @@ export const NIGHT_MAPS = {
     '#........................#',
     '############E#############',
   ],
+  // Night 6 — Istituto Alberghiero Calvanico (hotel & cooking school):
+  // classroom → red key → professional kitchen → blue key → pastry lab → green key →
+  // exit hall + banquet room → gold key. All 3 fuses are reachable before the exit.
   6: [
     '##############################',
-    '#.....#......................#',
-    '#FP...#.............##########',
-    '#.....#.............#.......##',
-    '#.....#.............#.......##',
-    '#.....#.............R...1...##',
-    '###.###.............#.......##',
-    '#.............V.....#.......##',
-    '###########.........##########',
-    '##........#..................#',
-    '##...2....#..................#',
-    '##........#..................#',
-    '##........#..................#',
-    '#####B#####...........V......#',
+    '#....#........#.......#......#',
+    '#.P..V....1...#.......V......#',
+    '#F...#........#.......#......#',
+    '#....#........#.......#......#',
+    '###.#####.#######...#####.####',
     '#............................#',
+    '######..#############R########',
+    '#............#...............#',
+    '#............#...............#',
+    '#............#...............#',
+    '#............#.......2.......#',
+    '#............#...............#',
+    '#............#...............#',
+    '####.####a####################',
     '#............................#',
-    '#.........####aa####..F......#',
-    '#..........4........####G#####',
-    '#...................#F......##',
-    '#...................#.......##',
-    '#.........####aa#####...3...##',
-    '#..............V....#.......##',
-    '#...................#.......##',
-    '#...................#.......##',
-    '#...................##########',
+    '####.#########B#########.#####',
+    '#........#.........#.........#',
+    '#F.......#.........#.........#',
+    '#........#....3....#........F#',
+    '#........#.........#.........#',
+    '#........#.........#.........#',
+    '########################G#####',
+    '#.............#..............#',
+    '#.............#..............#',
+    '#.............a..............#',
+    '#.....4.......#..............#',
+    '#.............#..............#',
     '#............................#',
-    '#............................#',
-    '#............................#',
-    '#............................#',
-    '##############E###############',
+    '####################E#########',
   ],
 };
 
@@ -1192,6 +1195,7 @@ export let COFFEE_SPOTS = [];
 export let AMMO_SPOTS = [];
 export let MEDKIT_SPOTS = [];
 export let THROWABLE_SPOTS = [];
+export let DECOR_SPOTS = []; // static (non-interactive) copies of throwable models
 export let FURNITURE_SPOTS = [];
 export let SURFACE_SUPPLY_POOL = [];
 export let CCTV_CAMERAS = [];
@@ -1206,6 +1210,34 @@ function localToWorld(cx, cz, ry, lx, lz) {
     z: cz - lx * s + lz * c,
   };
 }
+
+// Explicit room plans: every room gets a purpose and is furnished for it.
+// (Nights without a plan use the classic zone boxes below, mapped to themes.)
+const NIGHT_ROOM_PLANS = {
+  6: [
+    { name: 'UFFICIO', theme: 'office', c1: 1, c2: 4, r1: 1, r2: 4 },
+    { name: 'AULA TEORIA', theme: 'classroom', c1: 6, c2: 13, r1: 1, r2: 4, cam: true },
+    { name: 'RECEPTION', theme: 'atrium', c1: 15, c2: 21, r1: 1, r2: 4, cam: true },
+    { name: 'SPOGLIATOI', theme: 'lockers', c1: 23, c2: 28, r1: 1, r2: 4 },
+    { name: 'RISTORANTE DIDATTICO', theme: 'restaurant', c1: 1, c2: 12, r1: 8, r2: 13, cam: true },
+    { name: 'CUCINA PROFESSIONALE', theme: 'kitchen', c1: 14, c2: 28, r1: 8, r2: 13, cam: true },
+    { name: 'DISPENSA', theme: 'pantry', c1: 1, c2: 8, r1: 17, r2: 21 },
+    { name: 'PASTICCERIA', theme: 'pastry', c1: 10, c2: 18, r1: 17, r2: 21, cam: true },
+    { name: 'SALA DEGUSTAZIONE', theme: 'restaurant', c1: 20, c2: 28, r1: 17, r2: 21 },
+    { name: 'SALA BANCHETTI', theme: 'banquet', c1: 1, c2: 13, r1: 23, r2: 28 },
+    { name: 'HALL USCITA', theme: 'exit_hall', c1: 15, c2: 28, r1: 23, r2: 28, cam: true },
+  ],
+};
+// Classic zone names (Nights 1-5) → furnishing theme for the interior pass
+const ZONE_THEMES = {
+  UFFICIO: 'office',
+  'ATRIO NORD': 'atrium',
+  'LAB SCIENZE': 'lab',
+  'AULA VOTO=0': 'classroom',
+  'SALA FESTE ZIO BENNI': 'restaurant',
+  'ALA SUD': 'cafeteria',
+  CORRIDOIO: 'corridor',
+};
 
 function buildDynamicLayoutForMap(rawMap, night) {
   const rows = rawMap.length;
@@ -1264,6 +1296,15 @@ function buildDynamicLayoutForMap(rawMap, night) {
     { name: 'ALA SUD', col: Math.floor(cols * 0.5), row: rows - 4, c1: 1, c2: cols - 2, r1: Math.floor(rows * 0.69), r2: rows - 2 },
     { name: 'USCITA', col: Math.floor(cols * 0.5), row: rows - 1.4, c1: Math.floor(cols * 0.4), c2: Math.floor(cols * 0.6), r1: rows - 1, r2: rows - 1 },
   ];
+  const roomPlan = NIGHT_ROOM_PLANS[night] || null;
+  if (roomPlan) {
+    zones.length = 0;
+    for (const z of roomPlan) zones.push({ ...z, col: (z.c1 + z.c2) / 2, row: (z.r1 + z.r2) / 2 });
+  }
+  const themeOfZone = (name) => {
+    const z = zones.find((zz) => zz.name === name);
+    return (z && z.theme) || ZONE_THEMES[name] || 'corridor';
+  };
 
   const getZoneForTile = (col, row) => {
     for (const z of zones) {
@@ -1294,8 +1335,42 @@ function buildDynamicLayoutForMap(rawMap, night) {
   claimWallFace(2, 1, 'N');
   claimWallFace(3, 1, 'N');
 
-  const safeOpenTiles = openTiles.filter((t) => !(t.row <= 3 && t.col <= 3) && !isNearChoke(t.col, t.row));
-  const safeWallFaces = wallFaces.filter((w) => !(w.row <= 3 && w.col <= 3) && !isNearChoke(w.col, w.row));
+  // 1-tile-wide doorways/passages (walls on both opposite sides) must stay completely clear
+  // (also openings up to 3 tiles wide cut through a wall line, e.g. double doors or an arch)
+  const openRun = (c, r, dc, dr) => {
+    let n = 0;
+    for (let k = 1; k <= 3; k++) {
+      const ch = rawMap[r + dr * k]?.[c + dc * k];
+      if (!ch || ch === '#') break;
+      n++;
+    }
+    return n;
+  };
+  const isPassageTile = (c, r) => {
+    const isWall = (cc, rr) => (rawMap[rr]?.[cc] ?? '#') === '#';
+    if ((isWall(c, r - 1) && isWall(c, r + 1)) || (isWall(c - 1, r) && isWall(c + 1, r))) return true;
+    // Opening cut through a wall line: the open run across is ≤ 3 tiles, walls cap both ends,
+    // and the space continues past those caps on either side (a wall line, not a small room).
+    const gapAcross = (ax, ay, bx, by) => {
+      const neg = openRun(c, r, -ax, -ay);
+      const pos = openRun(c, r, ax, ay);
+      if (1 + neg + pos > 3) return false;
+      const e1 = [c - ax * (neg + 1), r - ay * (neg + 1)];
+      const e2 = [c + ax * (pos + 1), r + ay * (pos + 1)];
+      if (!isWall(...e1) || !isWall(...e2)) return false;
+      return [e1, e2].some(([ex, ey]) => !isWall(ex + bx, ey + by) || !isWall(ex - bx, ey - by));
+    };
+    if (!isWall(c, r - 1) && !isWall(c, r + 1) && gapAcross(1, 0, 0, 1)) return true;
+    if (!isWall(c - 1, r) && !isWall(c + 1, r) && gapAcross(0, 1, 1, 0)) return true;
+    return false;
+  };
+
+  const safeOpenTiles = openTiles.filter(
+    (t) => !(t.row <= 3 && t.col <= 3) && !isNearChoke(t.col, t.row) && !isPassageTile(t.col, t.row)
+  );
+  const safeWallFaces = wallFaces.filter(
+    (w) => !(w.row <= 3 && w.col <= 3) && !isNearChoke(w.col, w.row) && !isPassageTile(w.col, w.row)
+  );
 
   // 1) LOCKERS along clean corridor/room walls
   const lockerCount = Math.min(12, 6 + night);
@@ -1399,6 +1474,15 @@ function buildDynamicLayoutForMap(rawMap, night) {
     } else if (kind === 'cabinet') {
       // Filing cabinet top y = 1.48
       addSurface(x, z, ry, 0, 0.02, 1.48, 'cabinet', zone);
+    } else if (kind === 'kitchen_island') {
+      // Stainless work top y = 0.95 (cutting board sits at the -x end)
+      addSurface(x, z, ry, -0.1, 0.18, 0.95, 'counter', zone);
+      addSurface(x, z, ry, 0.72, 0.1, 0.95, 'counter', zone);
+      addFloorAccent(x, z, ry, 1.5, 0.2, 'trashbin', zone, 0);
+    } else if (kind === 'stove_range') {
+      addSurface(x, z, ry, -0.45, 0.2, 0.95, 'counter', zone);
+    } else if (kind === 'fridge') {
+      addSurface(x, z, ry, 0, 0.0, 2.06, 'cabinet', zone);
     } else if (kind === 'vending') {
       addFloorAccent(x, z, ry, 0.85, 0.15, 'trashbin', zone, 0);
     } else if (kind === 'arcade') {
@@ -1678,6 +1762,136 @@ function buildDynamicLayoutForMap(rawMap, night) {
     });
   }
 
+  // =========================================================================
+  // THEMED ROOM PASS — fill every room with furniture that makes sense for it,
+  // on a 2-tile grid so there is always a 4m aisle between pieces.
+  // =========================================================================
+  const WALL_SETS = {
+    classroom: ['bookshelf', 'cabinet', 'bookshelf', 'plant'],
+    lab: ['storage_shelf', 'cabinet', 'storage_shelf'],
+    restaurant: ['dining_booth', 'plant', 'dining_booth', 'vending', 'dining_booth'],
+    cafeteria: ['dining_booth', 'vending', 'dining_booth', 'plant'],
+    banquet: ['dining_booth', 'plant', 'dining_booth', 'restaurant_counter'],
+    kitchen: ['stove_range', 'fridge', 'stove_range', 'storage_shelf', 'stove_range', 'fridge'],
+    pastry: ['fridge', 'storage_shelf', 'stove_range', 'storage_shelf'],
+    pantry: ['storage_shelf', 'storage_shelf', 'fridge', 'storage_shelf'],
+    lockers: ['cabinet', 'hall_bench', 'cabinet', 'plant'],
+    atrium: ['hall_bench', 'plant', 'vending', 'hall_bench', 'bookshelf'],
+    exit_hall: ['hall_bench', 'plant', 'vending', 'hall_bench'],
+  };
+  const WALL_DEPTH = { hall_bench: 1.62, plant: 1.5, restaurant_counter: 1.44, bookshelf: 1.66, chalkboard: 1.88, stove_range: 1.55, fridge: 1.58, dining_booth: 1.4 };
+  const CENTER_PIECE = {
+    classroom: () => 'desk_chair',
+    lab: () => 'lab_bench',
+    restaurant: (i) => (i % 3 === 0 ? 'rug_table' : 'party_table'),
+    cafeteria: () => 'party_table',
+    banquet: (i) => (i % 4 === 0 ? 'rug_table' : 'party_table'),
+    kitchen: () => 'kitchen_island',
+    pastry: () => 'kitchen_island',
+    pantry: () => 'storage_shelf',
+    lockers: () => 'hall_bench',
+    atrium: (i) => (i % 2 === 0 ? 'hall_bench' : 'plant'),
+    exit_hall: (i) => (i % 3 === 0 ? 'plant' : 'hall_bench'),
+    corridor: (i) => (i % 2 === 0 ? 'plant' : 'hall_bench'),
+  };
+  const furnitureNear = (x, z, d) => furniture.some((f) => Math.hypot(f.x - x, f.z - z) < d);
+  const isOpenAt = (c, r) => r > 0 && r < rows - 1 && c > 0 && c < cols - 1 && rawMap[r][c] !== '#';
+
+  for (const zone of zones) {
+    const theme = themeOfZone(zone.name);
+    if (theme === 'office' || zone.name === 'USCITA') continue;
+    const inZone = (t) => getZoneForTile(t.col, t.row) === zone.name;
+
+    // a) Wall fixtures (only for planned rooms: classic rooms already got theirs above)
+    if (roomPlan && WALL_SETS[theme]) {
+      const zWalls = safeWallFaces.filter((w) => inZone(w) && isFreeWallFace(w.col, w.row, w.dir));
+      if (theme === 'classroom') {
+        const north = zWalls.filter((w) => w.dir === 'N').sort((a, b) => a.col - b.col);
+        if (north.length) {
+          const mid = north[Math.floor(north.length / 2)];
+          placeWallFixture(mid, 'chalkboard', zone.name, 1.88);
+          if (isFreeFloor(mid.col, mid.row)) {
+            claimFloor(mid.col, mid.row);
+            addFurniture('teacher_desk', (mid.col + 0.5) * TILE_SIZE, (mid.row + 0.5) * TILE_SIZE - 0.1, 0, zone.name);
+          }
+        }
+      }
+      if (theme === 'restaurant' || theme === 'banquet') {
+        const north = zWalls.filter((w) => w.dir === 'N' && isFreeWallFace(w.col, w.row, w.dir));
+        if (north.length) placeWallFixture(north[Math.floor(north.length / 2)], 'restaurant_counter', zone.name, 1.44);
+      }
+      const set = WALL_SETS[theme];
+      const picks = pickSpread(zWalls.filter((w) => isFreeWallFace(w.col, w.row, w.dir)), Math.ceil(zWalls.length * 0.55), night * 7 + zone.c1, 1.9);
+      picks.forEach((w, i) => {
+        if (!isFreeWallFace(w.col, w.row, w.dir)) return;
+        const k = set[i % set.length];
+        placeWallFixture(w, k, zone.name, WALL_DEPTH[k] || 1.56);
+      });
+      const ext = zWalls.find((w) => isFreeWallFace(w.col, w.row, w.dir));
+      if (ext && (theme === 'kitchen' || theme === 'pastry' || theme === 'banquet')) placeExtinguisherWallSlot(ext, zone.name);
+    }
+
+    // b) Room interior on a 2-tile grid (aisles stay free); corridors only in wide halls
+    const pieceFn = CENTER_PIECE[theme];
+    if (!pieceFn) continue;
+    const floor = safeOpenTiles.filter((t) => {
+      if (!inZone(t) || !isFreeFloor(t.col, t.row)) return false;
+      let openN = 0;
+      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (isOpenAt(t.col + dc, t.row + dr)) openN++;
+      if (openN < 3) return false; // never in a 1-tile-wide passage
+      if (theme === 'corridor') {
+        // wide hall only: full 3x3 open block around the tile
+        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) if (!isOpenAt(t.col + dc, t.row + dr)) return false;
+        for (const [dc, dr] of [[2, 0], [-2, 0], [0, 2], [0, -2]]) if (!isOpenAt(t.col + dc, t.row + dr)) return false;
+      }
+      return true;
+    });
+    if (!floor.length) continue;
+    const minC = Math.min(...floor.map((t) => t.col));
+    const minR = Math.min(...floor.map((t) => t.row));
+    const maxC = Math.max(...floor.map((t) => t.col));
+    const maxR = Math.max(...floor.map((t) => t.row));
+    const wide = maxC - minC >= maxR - minR;
+    // Dense themes: every tile except a 4m aisle every 3rd row/column (real restaurant/kitchen
+    // spacing). Sparse themes (halls, lockers, corridors): one piece every 2nd/3rd tile.
+    const dense = ['restaurant', 'banquet', 'cafeteria', 'kitchen', 'pastry', 'classroom', 'pantry', 'lab'].includes(theme);
+    const step = theme === 'corridor' ? 3 : dense ? 3 : 2;
+    let best = [];
+    for (let oc = 0; oc < step; oc++) {
+      for (let orr = 0; orr < step; orr++) {
+        const sel = dense
+          ? floor.filter((t) => (t.col - minC) % 3 !== oc && (t.row - minR) % 3 !== orr)
+          : floor.filter((t) => (t.col - minC) % step === oc && (t.row - minR) % step === orr);
+        if (sel.length > best.length) best = sel;
+      }
+    }
+    const cap = theme === 'corridor' ? 2 + Math.floor(night / 2) : 64;
+    let placed = 0;
+    best.forEach((t, i) => {
+      if (placed >= cap) return;
+      const cx = (t.col + 0.5) * TILE_SIZE;
+      const cz = (t.row + 0.5) * TILE_SIZE;
+      if (furnitureNear(cx, cz, dense ? 2.3 : 2.6)) return;
+      claimFloor(t.col, t.row);
+      const kind = pieceFn(i);
+      if (kind === 'desk_chair') {
+        // two student desks per tile, all facing the board (north)
+        addFurniture('desk_chair', cx - 0.8, cz, 0, zone.name);
+        addFurniture('desk_chair', cx + 0.8, cz, 0, zone.name);
+      } else if (kind === 'storage_shelf' && theme === 'pantry') {
+        // back-to-back shelving aisle
+        const ry = wide ? 0 : Math.PI / 2;
+        const off = localToWorld(cx, cz, ry, 0, 0.42);
+        const off2 = localToWorld(cx, cz, ry, 0, -0.42);
+        addFurniture('storage_shelf', off.x, off.z, ry, zone.name);
+        addFurniture('storage_shelf', off2.x, off2.z, ry + Math.PI, zone.name);
+      } else {
+        addFurniture(kind, cx, cz, wide ? 0 : Math.PI / 2, zone.name);
+      }
+      placed++;
+    });
+  }
+
   // Guarantee at least 1 wall medkit slot even on compact Night 1
   if (medkitWallSlots.length === 0) {
     const anyWall = safeWallFaces.find((w) => isFreeWallFace(w.col, w.row, w.dir));
@@ -1834,6 +2048,27 @@ function buildDynamicLayoutForMap(rawMap, night) {
     }
   });
 
+  // Interactive-prop budget: every throwable is a synced, physics-driven object with its own
+  // meshes, so dense furnished rooms would flood low-end PCs and the network. Keep an evenly
+  // spread subset interactive and turn the rest into static decor (rendered, merged, never synced).
+  const decor = [];
+  const propBudget = Math.min(throwables.length, 150 + night * 15);
+  if (throwables.length > propBudget) {
+    const kept = [];
+    let acc = 0;
+    throwables.forEach((t) => {
+      acc += propBudget / throwables.length;
+      if (acc >= 1 - 1e-9) {
+        acc -= 1;
+        kept.push(t);
+      } else {
+        decor.push({ type: t.type, x: t.x, y: t.y, z: t.z, ry: t.ry, zone: t.zone });
+      }
+    });
+    throwables.length = 0;
+    kept.forEach((t, i) => throwables.push({ ...t, id: `prop_${i}` }));
+  }
+
   // Remaining unused tabletops/shelves + safe wall-side ledges for dynamic 2–8 player extra supply scaling
   const supplyPool = [
     ...surfaceSlots.filter((s) => !s.used).map((s) => ({ x: s.x, y: s.y, z: s.z, ry: s.ry, surface: s.kind })),
@@ -1922,14 +2157,19 @@ function buildDynamicLayoutForMap(rawMap, night) {
     };
   };
 
-  const cctvs = [
+  const plannedCams = roomPlan ? roomPlan.filter((z) => z.cam).slice(0, 6) : null;
+  const cctvs = plannedCams
+    ? plannedCams.map((z, i) =>
+        makeCamAt(i, `CAM-0${i + 1} ${z.name}`, Math.round((z.c1 + z.c2) / 2), Math.round((z.r1 + z.r2) / 2))
+      )
+    : [
     makeCamAt(0, 'CAM-01 ATRIO NORD', Math.floor(cols * 0.36), 1),
     makeCamAt(1, 'CAM-02 LAB SCIENZE', cols - 2, 2),
     makeCamAt(2, 'CAM-03 SALA FESTE', Math.floor(cols * 0.78), 7),
     makeCamAt(3, 'CAM-04 CORRIDOIO CENTRALE', Math.floor(cols * 0.5), 10),
     makeCamAt(4, 'CAM-05 ALA SUD', Math.floor(cols * 0.22), Math.max(11, rows - 5)),
     makeCamAt(5, 'CAM-06 USCITA CALVANICO', Math.floor(cols * 0.5), rows - 2),
-  ];
+      ];
 
   // =========================================================================
   // CEILING VENT AMBUSH SPOTS (for smart Animatronic drop-down jumpscares!)
@@ -1949,7 +2189,7 @@ function buildDynamicLayoutForMap(rawMap, night) {
     zone: getZoneForTile(t.col, t.row),
   }));
 
-  return { zones, lockers, bats, coffees, ammos, medkits, throwables, furniture, supplyPool, cctvs, ceilingVents };
+  return { zones, lockers, bats, coffees, ammos, medkits, throwables, decor, furniture, supplyPool, cctvs, ceilingVents };
 }
 
 export function setActiveNightMap(night = 3) {
@@ -1967,17 +2207,51 @@ export function setActiveNightMap(night = 3) {
   AMMO_SPOTS = built.ammos;
   MEDKIT_SPOTS = built.medkits;
   THROWABLE_SPOTS = built.throwables;
+  DECOR_SPOTS = built.decor || [];
   FURNITURE_SPOTS = built.furniture;
   SURFACE_SUPPLY_POOL = built.supplyPool;
   CCTV_CAMERAS = built.cctvs;
   CEILING_VENT_SPOTS = built.ceilingVents || [];
   CHARGE_STATION = { x: 6.0, z: 4.42 };
 
-  // Update entity spawn tiles cleanly to valid bottom-half open tiles on any map size
+  // Entity spawn tiles: open tiles the Professors can actually roam from (reachable from the
+  // player spawn with every key door still shut — never trapped inside a locked room), and in
+  // the far half of the map by walking distance.
+  const pTile = (() => {
+    for (let r = 0; r < MAP_ROWS; r++) {
+      const c = RAW_MAP[r].indexOf('P');
+      if (c >= 0) return { col: c, row: r };
+    }
+    return { col: 1, row: 1 };
+  })();
+  const dist = new Map([[`${pTile.col},${pTile.row}`, 0]]);
+  const bfs = [pTile];
+  while (bfs.length) {
+    const cur = bfs.shift();
+    const d0 = dist.get(`${cur.col},${cur.row}`);
+    for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nc = cur.col + dc;
+      const nr = cur.row + dr;
+      const ch = RAW_MAP[nr]?.[nc];
+      if (!ch || ch === '#' || ch === 'V' || 'RBGE'.includes(ch)) continue;
+      const k = `${nc},${nr}`;
+      if (dist.has(k)) continue;
+      dist.set(k, d0 + 1);
+      bfs.push({ col: nc, row: nr });
+    }
+  }
+  const maxDist = Math.max(1, ...dist.values());
   const spawnCandidates = [];
-  for (let r = Math.floor(MAP_ROWS * 0.55); r < MAP_ROWS - 1; r++) {
-    for (let c = 1; c < MAP_COLS - 1; c++) {
-      if (RAW_MAP[r][c] === '.') spawnCandidates.push({ col: c, row: r });
+  for (const [k, d] of dist) {
+    const [c, r] = k.split(',').map(Number);
+    if (RAW_MAP[r][c] === '.' && d >= maxDist * 0.45 && !(c <= 4 && r <= 4)) spawnCandidates.push({ col: c, row: r, d });
+  }
+  spawnCandidates.sort((a, b) => a.row - b.row || a.col - b.col);
+  if (spawnCandidates.length === 0) {
+    for (let r = Math.floor(MAP_ROWS * 0.55); r < MAP_ROWS - 1; r++) {
+      for (let c = 1; c < MAP_COLS - 1; c++) {
+        if (RAW_MAP[r][c] === '.') spawnCandidates.push({ col: c, row: r });
+      }
     }
   }
   const fallbackTile = spawnCandidates[Math.floor(spawnCandidates.length / 2)] || { col: 8, row: MAP_ROWS - 3 };
