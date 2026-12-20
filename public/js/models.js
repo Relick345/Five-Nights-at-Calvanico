@@ -1489,6 +1489,15 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
   eyeGlintR.position.x = 0.076;
   headGroup.add(eyeGlintL, eyeGlintR);
 
+  // Real glowing-eyes point light (not just an emissive dot) so a chasing animatronic
+  // actually casts colored light on nearby walls/floor in the dark — classic jump-scare tension.
+  let eyeGlowLight = null;
+  if (withLight && entityId !== 'diva') {
+    eyeGlowLight = new THREE.PointLight(spec.accentColor, 0, 5.8, 1.6);
+    eyeGlowLight.position.set(0, 0.305, 0.32);
+    headGroup.add(eyeGlowLight);
+  }
+
   // Capelli & Accessori 3D distintivi fedeli alle foto caricate
   const hairDark = new THREE.MeshStandardMaterial({ color: 0x181210, roughness: 0.85 });
   const hairAuburn = new THREE.MeshStandardMaterial({ color: 0x7a250e, roughness: 0.74 });
@@ -1496,7 +1505,6 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
   const hairGrey = new THREE.MeshStandardMaterial({ color: 0x7e8086, roughness: 0.82 });
   const hairBlonde = new THREE.MeshStandardMaterial({ color: 0xe2dcd0, roughness: 0.62 });
 
-  let eyeGlowLight = null;
   if (entityId === 'gaudieri') {
     const hair = new THREE.Mesh(
       new THREE.SphereGeometry(0.27, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.44),
@@ -1818,7 +1826,9 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
 
   const setCombatState = ({ chasing = false, hitFlash = 0, ko = false, trapped = false, frozen = false, lured = false } = {}) => {
     if (entityId !== 'diva') {
-      eyeGlintMat.opacity = ko ? 0.0 : frozen ? 0.35 : chasing ? 0.92 : lured ? 0.55 : 0.18;
+      const glintOpacity = ko ? 0.0 : frozen ? 0.35 : chasing ? 0.92 : lured ? 0.55 : 0.18;
+      eyeGlintMat.opacity = glintOpacity;
+      if (eyeGlowLight) eyeGlowLight.intensity = glintOpacity * 4.8;
     }
     if (hitFlash > 0.02) {
       shirtMat.emissive.setHex(0xff2222);
