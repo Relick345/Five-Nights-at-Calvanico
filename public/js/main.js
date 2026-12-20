@@ -922,6 +922,8 @@ let localAmmo = {};
 let localMag = {};
 let reloadState = {};
 let meleeChargeStart = 0;
+let moveVelX = 0;
+let moveVelZ = 0;
 let weaponCooldowns = {};
 let pingCooldownUntil = 0;
 let inLocker = false;
@@ -5553,6 +5555,10 @@ function animate(now) {
     }
     if (boosted && !localPlayer.downed && !localPlayer.crouching) speed *= 1.15;
 
+    // Smooth accel/decel toward the target velocity instead of snapping to full
+    // speed instantly — gives movement real weight without feeling sluggish.
+    let targetVelX = 0;
+    let targetVelZ = 0;
     if (mag > 0) {
       moving = true;
       f /= mag;
@@ -5561,16 +5567,36 @@ function animate(now) {
       const fz = -Math.cos(localPlayer.yaw);
       const rx = Math.cos(localPlayer.yaw);
       const rz = -Math.sin(localPlayer.yaw);
-      const nx = localPlayer.x + (fx * f + rx * s) * speed * dt;
-      const nz = localPlayer.z + (fz * f + rz * s) * speed * dt;
+      targetVelX = (fx * f + rx * s) * speed;
+      targetVelZ = (fz * f + rz * s) * speed;
+    }
+    const smoothRate = mag > 0 ? 14 : 9; // faster to spin up than to coast down
+    const smoothT = 1 - Math.exp(-smoothRate * dt);
+    moveVelX += (targetVelX - moveVelX) * smoothT;
+    moveVelZ += (targetVelZ - moveVelZ) * smoothT;
+    if (Math.hypot(moveVelX, moveVelZ) < 0.03) {
+      moveVelX = 0;
+      moveVelZ = 0;
+    }
+
+    if (moveVelX !== 0 || moveVelZ !== 0) {
+      const nx = localPlayer.x + moveVelX * dt;
+      const nz = localPlayer.z + moveVelZ * dt;
       const canCrouch = localPlayer.crouching || localPlayer.downed;
       if (!isSolidAt(nx, localPlayer.z, canCrouch)) localPlayer.x = nx;
+      else moveVelX = 0;
       if (!isSolidAt(localPlayer.x, nz, canCrouch)) localPlayer.z = nz;
+      else moveVelZ = 0;
+    }
+    if (mag > 0) {
       localPlayer.noise = localPlayer.downed ? 12 : localPlayer.crouching ? 18 : speed > 6 ? 88 : 42;
       updateZoneLabel();
     } else {
       localPlayer.noise = Math.max(0, localPlayer.noise - 60 * dt);
     }
+  } else {
+    moveVelX = 0;
+    moveVelZ = 0;
   }
 
   // Battery Drain (Scaled by Difficulty & Night!)
