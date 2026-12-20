@@ -10,31 +10,33 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css?v=20261220b" />
+  <link rel="stylesheet" href="./css/style.css?v=20261220i" />
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./js/ai.js": "./js/ai.js?v=20261220b",
-        "./js/audio.js": "./js/audio.js?v=20261220b",
-        "./js/car_configurator.js": "./js/car_configurator.js?v=20261220b",
-        "./js/cctv.js": "./js/cctv.js?v=20261220b",
-        "./js/config.js": "./js/config.js?v=20261220b",
-        "./js/engine.js": "./js/engine.js?v=20261220b",
-        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261220b",
-        "./js/game_state.js": "./js/game_state.js?v=20261220b",
-        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261220b",
-        "./js/minimap.js": "./js/minimap.js?v=20261220b",
-        "./js/models.js": "./js/models.js?v=20261220b",
-        "./js/podium3d.js": "./js/podium3d.js?v=20261220b",
-        "./js/network.js": "./js/network.js?v=20261220b",
-        "./js/props_combat.js": "./js/props_combat.js?v=20261220b",
-        "./js/racing_engine.js": "./js/racing_engine.js?v=20261220b",
-        "./js/racing_mode.js": "./js/racing_mode.js?v=20261220b",
-        "./js/textures.js": "./js/textures.js?v=20261220b",
-        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261220b"
+        "./js/ai.js": "./js/ai.js?v=20261220c",
+        "./js/audio.js": "./js/audio.js?v=20261220d",
+        "./js/car_configurator.js": "./js/car_configurator.js?v=20261220c",
+        "./js/cctv.js": "./js/cctv.js?v=20261220c",
+        "./js/config.js": "./js/config.js?v=20261220c",
+        "./js/engine.js": "./js/engine.js?v=20261220c",
+        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261220e",
+        "./js/game_state.js": "./js/game_state.js?v=20261220c",
+        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261220c",
+        "./js/minimap.js": "./js/minimap.js?v=20261220c",
+        "./js/models.js": "./js/models.js?v=20261220c",
+        "./js/podium3d.js": "./js/podium3d.js?v=20261220c",
+        "./js/network.js": "./js/network.js?v=20261220e",
+        "./js/props_combat.js": "./js/props_combat.js?v=20261220c",
+        "./js/racing_engine.js": "./js/racing_engine.js?v=20261220c",
+        "./js/racing_mode.js": "./js/racing_mode.js?v=20261220e",
+        "./js/record_wall.js": "./js/record_wall.js?v=20261220i",
+        "./js/textures.js": "./js/textures.js?v=20261220c",
+        "./js/ui_customizer.js": "./js/ui_customizer.js?v=20261220i",
+        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261220c"
       }
     }
   </script>
@@ -300,6 +302,14 @@
     </nav>
 
     <div class="nav-right">
+      <button type="button" id="open-record-wall-btn" class="nav-music-btn" title="Apri Muro dei Dischi · Musica Lobby">
+        <span class="nav-music-disc" aria-hidden="true"></span>
+        <span class="nav-music-lbl">Musica</span>
+      </button>
+      <button type="button" id="open-ui-studio-btn" class="nav-studio-btn" title="Personalizza Tema, Layout Lobby &amp; Testi Spicetify">
+        <span aria-hidden="true">✦</span>
+        <span>Stile</span>
+      </button>
       <button id="open-admin-btn" class="nav-admin-btn" style="display:none;" title="Pannello Amministratore Verificato">
         👑 ADMIN
       </button>
@@ -315,7 +325,7 @@
   <!-- 4. Clean Lobby 3D View (ONLY Squadra, Chat Squadra & Roster Calvanico!) -->
   <div id="lobby-ui" style="display:none;">
     <div class="lobby-panel" id="left-panel">
-      <div class="panel-box">
+      <div class="panel-box" id="lobby-squad-box" data-lobby-block="squad">
         <h3>
           <span>Squadra (<span id="squad-count" class="mono-num">1</span>/8)</span>
           <span style="font-size:0.64rem; color:#94a3b8;">Max 8 giocatori</span>
@@ -332,7 +342,7 @@
         <button class="btn-red" id="leave-lobby-btn" style="width:100%; display:none; margin-top:7px; padding:8px; font-size:0.8rem;">🚪 Esci dalla Squadra</button>
       </div>
 
-      <div class="panel-box">
+      <div class="panel-box" id="lobby-chat-box" data-lobby-block="chat">
         <h3>Chat Squadra</h3>
         <div id="chat-log"></div>
         <div style="display:flex; gap:6px;">
@@ -343,7 +353,7 @@
     </div>
 
     <div class="lobby-panel" id="right-panel">
-      <div class="panel-box mode-selector-box">
+      <div class="panel-box mode-selector-box" id="lobby-mode-box" data-lobby-block="mode">
         <h3>
           <span>Modalità Squadra</span>
           <span id="mode-host-tag" style="font-size:0.65rem; color:#94a3b8;">Scelta Host</span>
@@ -362,7 +372,7 @@
         </div>
       </div>
 
-      <div class="panel-box" id="survival-roster-box">
+      <div class="panel-box" id="survival-roster-box" data-lobby-block="roster">
         <h3>
           <span>Roster Calvanico</span>
           <span style="font-size:0.68rem; color:#94a3b8;">Click per attivare</span>
@@ -370,7 +380,7 @@
         <div id="roster-grid" class="roster-grid"></div>
       </div>
 
-      <div class="panel-box" id="racing-bot-roster-box" style="display:none;">
+      <div class="panel-box" id="racing-bot-roster-box" data-lobby-block="roster" style="display:none;">
         <h3>
           <span>Bot Prof GP (<span id="race-bots-count" class="mono-num">2</span>/5)</span>
           <div style="display:flex; gap:5px;">
@@ -384,7 +394,7 @@
         <div id="race-roster-grid" class="roster-grid"></div>
       </div>
 
-      <div class="panel-box vanta-lobby-card" id="vanta-lobby-card" style="display:none;">
+      <div class="panel-box vanta-lobby-card" id="vanta-lobby-card" data-lobby-block="preset" style="display:none;">
         <h3>
           <span>La tua Auto GP</span>
           <button id="quick-open-garage-btn" class="btn-red" style="padding:4px 10px; font-size:0.7rem;">Garage →</button>
@@ -398,13 +408,15 @@
         </div>
       </div>
 
-      <div class="panel-box compact-loadout-card" id="survival-preset-box">
+      <div class="panel-box compact-loadout-card" id="survival-preset-box" data-lobby-block="preset">
         <h3>
           <span>Preset Attivo</span>
           <button id="quick-edit-arsenal-btn" class="btn-dark" style="padding:3px 9px; font-size:0.68rem;">Modifica</button>
         </h3>
         <div id="lobby-preset-summary" class="preset-mini-summary"></div>
       </div>
+
+      <div class="panel-box lobby-lyrics-card sp-lyrics-surface" id="lobby-lyrics-card" data-lobby-block="lyrics"></div>
     </div>
   </div>
 
@@ -552,10 +564,11 @@
         <span class="drawer-title">MENU OPTION</span>
         <span id="ping-badge" class="mono-num" style="font-size:0.74rem; color:#4ade80;">-- ms</span>
       </div>
-      <div style="display:flex; gap:6px; align-items:center;">
-        <button id="drawer-tab-social" class="drawer-mode-btn active" title="Amici &amp; Social">👥 Social</button>
-        <button id="drawer-tab-menu" class="drawer-mode-btn" title="Profilo, Impostazioni &amp; Uscita">⋯ Menu</button>
-        <button id="close-option-drawer-btn" class="btn-dark" style="padding:5px 10px; font-size:0.8rem;">✕</button>
+      <div style="display:flex; gap:5px; align-items:center;">
+        <button id="drawer-tab-social" class="drawer-mode-btn active" title="Amici &amp; Social">Social</button>
+        <button id="drawer-tab-customize" class="drawer-mode-btn" title="Personalizza Tema, Layout Lobby &amp; Testi Spicetify">✦ Stile</button>
+        <button id="drawer-tab-menu" class="drawer-mode-btn" title="Profilo, Impostazioni &amp; Uscita">Menu</button>
+        <button id="close-option-drawer-btn" class="btn-dark drawer-close-btn" aria-label="Chiudi menu">✕</button>
       </div>
     </div>
 
@@ -615,6 +628,9 @@
         </div>
       </div>
     </div>
+
+    <!-- Personalizza Pane (Tema UI, Layout Lobby, Barra Top & Testi Spicetify) -->
+    <div id="drawer-pane-customize" class="drawer-pane uic-pane" style="display:none;"></div>
 
     <!-- ⋯ Menu Pane (Profilo Operatore, Audio, Grafica, Schermo Intero, Torna in Lobby, Esci Squadra) -->
     <div id="drawer-pane-menu" class="drawer-pane" style="display:none;">
@@ -1215,6 +1231,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js?v=20261220b"></script>
+  <script type="module" src="./js/main.js?v=20261220i"></script>
 </body>
 </html>

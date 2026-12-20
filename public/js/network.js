@@ -479,6 +479,7 @@ export class CalvanicoNetwork {
       }
       if (ws.readyState !== WebSocket.OPEN) return;
       const rejoinRoomId = !this.isHost && this.roomId && this.roomId !== this.code ? this.roomId : undefined;
+      this._pendingMatchResync = Boolean(rejoinRoomId && this.roomState === 'playing');
       ws.send(
         JSON.stringify({
           type: 'REGISTER',
@@ -527,6 +528,12 @@ export class CalvanicoNetwork {
         this.roomState = msg.state || 'lobby';
         this.members = msg.members || [];
         if (msg.settings) this.settings = { ...this.settings, ...msg.settings };
+        if (this._pendingMatchResync && this.roomState === 'playing' && !this.isHost) {
+          this._pendingMatchResync = false;
+          this._sendWs({ type: 'RESYNC_REQUEST' });
+        } else if (this.roomState !== 'playing') {
+          this._pendingMatchResync = false;
+        }
       } else if (msg.type === 'START_GAME') {
         this.roomState = 'playing';
       } else if (msg.type === 'RETURN_LOBBY') {

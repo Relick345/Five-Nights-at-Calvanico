@@ -1,0 +1,3079 @@
+// ============================================================================
+// Five Nights at Calvanico — Record Wall & Fortnite-Style Lobby Music Manager
+// ============================================================================
+// Uses direct external streaming (zero heavy audio bundled in repo).
+// In the Lobby: plays punchy chorus/highlight snippets with smooth fades.
+// In the Record Wall: plays the full track from 0:00 with full seek controls.
+
+import { extractCoverColorsAsync, computeLyricsPalette } from './ui_customizer.js';
+
+const STORAGE_KEY = 'fnac_lobby_music_v1';
+const CUSTOM_LRC_KEY = 'fnac_custom_lrc_v1';
+
+// Word-by-word synchronized LRC for fnac_original (Five Nights at Calvanico — Club Groove)
+const FNAC_ORIGINAL_LRC = `[ti:Five Nights at Calvanico (Club Groove)]
+[ar:The Living Tombstone - Five Nights at Calvanico]
+[by:Qoder]
+
+[00:00.76]Cinque [00:01.36]notti [00:01.96]dentro [00:02.36]a [00:02.56]Calvanico
+[00:03.50]Vado [00:03.80]da [00:04.04]Freddy [00:04.30]per [00:04.56]la [00:04.80]pizza
+[00:05.00]Ma [00:05.20]qui [00:05.54]c'è [00:05.68]il [00:05.88]panico
+[00:06.24]Perché [00:06.58]in [00:06.88]questi [00:07.12]corridoi
+[00:08.20]Stretti [00:08.50]e [00:08.74]bui
+[00:09.26]C'è [00:09.36]Gaudieri [00:09.80]come [00:10.14]Bonnie
+[00:10.42]E [00:10.62]sembra [00:10.90]proprio [00:11.24]lui
+[00:11.44]Cinque [00:12.26]notti [00:13.20]con [00:13.44]le [00:13.66]scienze [00:13.98]intorno
+[00:14.65]Gli [00:15.32]orchi [00:15.60]ti [00:15.88]fissano [00:16.22]a [00:16.46]mezzogiorno
+[00:17.80]Gaudieri [00:18.36]promette [00:18.78]un [00:18.92]bel [00:19.06]più [00:19.26]sul [00:19.58]registro
+[00:20.24]Ma [00:20.42]non [00:20.64]lo [00:20.86]mette [00:21.08]mai [00:21.42]questo [00:21.76]brutto [00:22.46]mostro
+[00:23.12]Guarda [00:23.90]a [00:23.98]Russo [00:24.32]di [00:24.50]scienze [00:25.00]che [00:25.28]passa
+[00:25.72]Sembra [00:26.18]stralunato [00:26.86]con [00:27.12]la [00:27.34]vista [00:27.74]bassa
+[00:28.04]Perché [00:29.00]da [00:29.26]zio [00:29.56]Ben [00:29.78]ne [00:29.96]ha [00:30.04]appena [00:30.44]mangiato
+[00:31.46]Eppure [00:31.98]Chiodo [00:32.42]non [00:32.54]ha [00:32.68]ancora [00:33.10]spiegato
+[00:33.98]Mano [00:34.48]sulla [00:34.66]faccia [00:35.06]e [00:35.14]dorme [00:35.40]Chiodo [00:35.68]in [00:35.82]cattedra
+[00:36.54]Chiedi [00:36.90]a [00:37.04]Lorenzo [00:37.48]Brancux [00:37.94]se [00:38.10]sta [00:38.24]in [00:38.62]quest'algebra
+[00:39.48]Ma [00:39.84]tu [00:40.06]sei [00:40.18]sempre [00:40.52]stato [00:40.72]in [00:41.00]questa [00:41.18]classe [00:41.46]qua
+[00:41.92]Se [00:42.24]non [00:42.42]capisci [00:42.88]niente, [00:43.40]se [00:43.52]ciao, [00:44.10]ti [00:44.34]fa!
+[00:47.32]Five [00:47.90]Nights [00:48.48]at [00:48.74]Calvanico
+[00:52.74]Five [00:53.32]Nights [00:53.90]at [00:54.16]Calvanico
+[00:57.70]Five [00:58.54]Nights [00:59.38]at [00:59.64]Calvanico
+[01:02.64]Five [01:03.96]Nights [01:04.84]at [01:05.06]Calvanico
+[01:07.02]Gaudieri, [01:08.74]Bonnie [01:09.44]Blue, [01:10.52]Sweetie [01:11.04]Fox [01:11.24]e [01:11.52]tante [01:12.10]più
+[01:12.42]Girano [01:12.86]intorno [01:13.32]a [01:13.56]Russo [01:13.88]e [01:14.00]Chiodo [01:14.38]come [01:15.14]pianeti [01:15.90]attorno [01:16.22]al [01:16.44]sole
+[01:18.20]Gaudieri, [01:19.70]Bonnie [01:20.38]Blue, [01:21.26]Sweetie [01:21.86]Fox [01:22.16]e [01:22.38]tante [01:22.94]più
+[01:23.30]Promette [01:24.12]un'annotazione [01:24.82]positiva [01:25.82]ma [01:26.22]resta [01:26.56]solo [01:26.78]un [01:26.98]sogno [01:27.24]che [01:27.48]non [01:27.72]arriva
+[01:30.46]Five [01:31.34]Nights [01:32.14]at [01:32.42]Calvanico
+[01:35.28]Five [01:36.68]Nights [01:37.54]at [01:37.80]Calvanico
+[01:41.30]Five [01:42.18]Nights [01:43.02]at [01:43.26]Calvanico
+[01:46.28]Five [01:47.68]Nights [01:48.44]at [01:48.72]Calvanico
+[01:49.42]Questo [01:50.46]è [01:50.60]un [01:50.74]avvertimento [01:51.40]per [01:51.62]gli [01:51.82]studenti [01:52.28]futuri
+[01:53.48]Con [01:53.86]Chiodo [01:54.18]che [01:54.34]si [01:54.56]addormenta [01:55.24]contro [01:55.62]i [01:55.86]muri
+[01:56.34]A [01:56.60]quelli [01:56.88]di [01:57.12]quarta [01:57.46]invece [01:57.84]dico [01:58.42]piano
+[01:58.90]Che [01:59.28]anche [01:59.54]i [01:59.66]prof [01:59.76]non [01:59.98]sanno [02:00.26]dove [02:00.52]andiamo
+[02:01.16]Gaudieri [02:01.62]da [02:01.82]Calvanico
+[02:02.58]Ride [02:03.00]sul [02:03.22]divano, [02:04.04]ride [02:04.34]sul [02:04.62]divano
+[02:14.40]Five [02:15.06]Nights [02:15.72]at [02:16.00]Calvanico
+[02:19.42]Five [02:20.38]Nights [02:21.20]at [02:21.50]Calvanico
+[02:24.42]Five [02:25.78]Nights [02:26.68]at [02:26.86]Calvanico
+[02:30.42]Five [02:31.28]Nights [02:32.08]at [02:32.34]Calvanico
+[02:57.42]Five [02:58.82]Nights [02:58.83]at [02:58.84]Calvanico`;
+
+// Word-by-word synchronized LRC for fnac_talkbox (Five Nights — Clean Base + Talk Box Vocal)
+const FNAC_TALKBOX_LRC = `[ti:Five Nights (Clean Base + Talk Box Vocal)]
+[ar:The Living Tombstone - Five Nights at Calvanico]
+[by:Qoder]
+
+[00:11.20]Cinque [00:12.04]notti [00:12.42]a [00:12.56]Calvanico
+[00:14.02]Da [00:14.18]Freddy [00:14.66]prendo [00:15.20]la [00:15.48]pizza
+[00:16.26]Corridoi [00:17.70]stretti [00:18.12]e [00:18.34]bui
+[00:18.98]Gaudieri [00:19.40]come [00:19.89]Bonnie, [00:20.38]sembra [00:21.04]lui
+[00:22.50]Cinque [00:23.34]notti [00:23.80]qua [00:24.06]dentro
+[00:25.34]E [00:25.46]qui [00:25.98]c'è [00:26.16]sempre [00:26.62]il [00:26.98]panico
+[00:27.62]Perché [00:28.14]in [00:28.40]questi [00:28.92]stretti [00:29.74]corridoi
+[00:30.88]E [00:31.22]sembra [00:31.78]proprio [00:32.32]lui, [00:32.80]sì
+[00:33.28]Gaudieri, [00:34.00]Ga, [00:34.72]Bonnie [00:35.44]Blue, [00:35.98]Fox, [00:36.46]Sweetie [00:36.84]Fox [00:37.08]e [00:37.54]tante [00:38.14]più
+[00:38.50]Un [00:38.88]più [00:39.04]sul [00:39.40]registro
+[00:40.46]Ma [00:40.60]non [00:40.88]arriva [00:41.44]mai
+[00:42.12]Solo [00:42.24]un [00:42.52]sogno [00:43.24]che [00:43.74]non [00:44.30]arriva
+[00:46.34]Avvertimento, [00:47.10]che [00:47.48]anche [00:47.80]i [00:48.12]prof [00:48.32]non [00:48.76]sanno [00:49.38]dove [00:49.92]andiamo
+[00:51.22]Unisciti [00:52.14]a [00:52.36]noi
+[00:52.66]O [00:53.00]resta [00:53.29]e [00:53.58]difendi
+[00:54.14]D'altronde [00:54.80]hai [00:55.08]solo [00:55.68]questo
+[00:56.20]Five [00:56.88]Nights [00:57.32]at [00:57.54]Calvanico
+[00:59.20]È [00:59.34]qui [00:59.72]dove [01:00.12]vuoi [01:00.64]star
+[01:01.74]Non [01:02.78]ti [01:03.20]capisco
+[01:05.02]Perché [01:05.20]ci [01:05.58]vuoi [01:06.02]restar
+[01:07.72]Five [01:08.12]Nights [01:08.62]at [01:08.80]Calvanico
+[01:10.50]È [01:10.64]qui [01:11.02]dove [01:11.38]vuoi [01:11.92]star
+[01:13.18]Non [01:14.10]ti [01:14.54]capisco
+[01:16.22]Perché [01:16.52]ci [01:16.90]vuoi [01:17.20]restar
+[01:18.90]Five [01:19.44]Nights [01:19.90]at [01:20.10]Calvanico
+[01:23.04]Ride [01:23.96]sul [01:24.34]divano
+[01:30.20]Notti, [01:31.12]scienze [01:31.62]intorno
+[01:32.88]Gli [01:32.96]orchi [01:33.22]fissan [01:34.04]mezzogiorno
+[01:35.80]Gaudieri [01:36.50]promette [01:37.20]un [01:37.80]più
+[01:38.40]Ma [01:38.50]non [01:38.74]lo [01:38.96]mette [01:39.82]quel [01:40.12]mostro
+[01:41.24]Gaudieri [01:42.00]gira [01:42.28]intorno [01:42.82]a [01:43.18]Russo [01:43.50]e [01:43.70]Chiodo
+[01:44.26]Come [01:44.60]pianeti [01:45.12]attorno [01:45.64]al [01:45.94]sole
+[01:46.44]Non [01:46.90]ha [01:47.12]mangiato [01:48.00]da [01:48.36]zio [01:48.80]Ben
+[01:49.24]Chiodo [01:50.00]non [01:50.18]ha [01:50.50]ancora [01:51.08]spiegato
+[01:53.58]Mano [01:54.00]sulla [01:54.28]faccia
+[01:54.54]E [01:54.80]Chiodo [01:55.25]dorme [01:55.69]in [01:56.14]cattedra
+[01:56.82]Chiedi [01:57.26]a [01:57.70]Brancux [01:58.14]se [01:58.48]sta [01:58.78]in [01:59.28]quest'algebra
+[02:00.46]Tu [02:00.90]sei [02:01.20]qua [02:01.48]dentro
+[02:02.36]Sei [02:02.48]sempre [02:02.86]stato [02:03.24]in [02:03.58]questa [02:03.86]classe
+[02:04.38]Se [02:04.90]non [02:05.30]capisci [02:05.72]niente
+[02:06.14]Niente: [02:06.94]sei [02:07.06]ciao, [02:07.36]ti [02:07.66]fa, [02:08.20]non [02:08.26]ti [02:08.58]salverà
+[02:10.22]Unisciti [02:11.20]a [02:11.46]noi
+[02:11.72]O [02:12.04]resta [02:12.33]e [02:12.62]difendi
+[02:13.30]Dove [02:13.92]andiamo? [02:14.70]Non [02:15.22]lo [02:15.52]sa
+[02:15.54]Five [02:16.00]Nights [02:16.38]at [02:16.64]Calvanico
+[02:18.26]È [02:18.40]qui [02:18.76]dove [02:19.16]vuoi [02:19.68]star
+[02:21.38]Non [02:21.84]ti [02:22.32]capisco
+[02:24.08]Perché [02:24.28]ci [02:24.68]vuoi [02:25.10]restar
+[02:26.74]Five [02:27.20]Nights [02:27.66]at [02:27.88]Calvanico
+[02:29.56]È [02:29.72]qui [02:30.06]dove [02:30.46]vuoi [02:30.98]star
+[02:32.40]Non [02:33.16]ti [02:33.62]capisco
+[02:35.26]Perché [02:35.58]ci [02:35.92]vuoi [02:36.30]restar
+[02:37.96]Five [02:38.52]Nights [02:38.94]at [02:39.16]Calvanico
+[02:41.24]Gaudieri [02:41.98]da [02:42.18]Calvanico
+[02:45.92]Ride [02:47.32]sul [02:47.92]divano`;
+
+// Synchronized LRC for fnaf1_original (Five Nights at Freddy's 1 — The Living Tombstone)
+// Note: fnaf1_original MP3 has 5.80s of YouTube intro before digital silence (-112dB at 5.79s), so trimmed and offset by +5.8s.
+const FNAF1_ORIGINAL_LRC = `[ar:The Living Tombstone]
+[al:Five Nights at Freddy's]
+[ti:Five Nights at Freddy's]
+[length:02:45.83]
+
+[00:09.61] We're waiting every night to finally roam and invite
+[00:14.09] Newcomers to play with us
+[00:16.15] For many years we've been all alone
+[00:18.92] We're forced to be still
+[00:20.32] And play the same songs we've known since that day
+[00:23.04] An imposter took our life away
+[00:25.48] Now we're stuck here to decay
+[00:28.04] Please let us get in, don't lock us away
+[00:30.58] We're not like what you're thinking
+[00:32.94] We're poor little souls who have lost all control
+[00:35.24] And we're forced here to take that role
+[00:37.49] We've been all alone, stuck in our little zone, since 1987
+[00:42.19] Join us, be our friend or just be stuck and defend
+[00:44.45] After all, you only got
+[00:45.74] Five Nights at Freddy's
+[00:48.71] Is this where you want to be?
+[00:50.53] I just don't get it
+[00:53.56] Why do you want to stay?
+[00:54.85] Five Nights at Freddy's
+[00:57.95] Is this where you want to be?
+[00:59.70] I just don't get it
+[01:02.96] Why do you want to stay?
+[01:04.10] Five Nights at Freddy's, oh
+[01:11.49] ♪
+[01:24.19] We're really quite surprised
+[01:25.96] We get to see you another night
+[01:28.38] You should have looked for another job
+[01:30.67] You should have said to this place, "Goodbye"
+[01:33.52] It's like there's so much more
+[01:35.22] Maybe you've been in this place before
+[01:37.77] We remember a face like yours
+[01:39.96] You seem acquainted with those doors
+[01:42.64] Please let us get in, don't lock us away
+[01:45.06] We're not like what you're thinking
+[01:47.31] We're poor little souls who have lost all control
+[01:49.76] And we're forced here to take that role
+[01:52.08] We've been all alone, stuck in our little zone, since 1987
+[01:56.66] Join us, be our friend or just be stuck and defend
+[01:59.05] After all, you only got
+[02:00.33] Five Nights at Freddy's
+[02:03.24] Is this where you want to be?
+[02:05.00] I just don't get it
+[02:08.19] Why do you want to stay?
+[02:09.35] Five Nights at Freddy's
+[02:12.59] Is this where you want to be?
+[02:14.33] I just don't get it
+[02:17.48] Why do you want to stay?
+[02:18.81] Five Nights at Freddy's, oh
+[02:24.16]`;
+
+function distributeWords(text, start, end) {
+  const rawWords = String(text || '').trim().split(/\s+/).filter(Boolean);
+  if (!rawWords.length) return [];
+  const dur = Math.max(0.25, end - start);
+  const weights = rawWords.map((w) => {
+    const cleanLen = w.replace(/[^a-zA-Z0-9À-ÿ]/g, '').length;
+    return Math.max(1.2, cleanLen + (/[,.!?]$/.test(w) ? 1.4 : 0));
+  });
+  const totalW = weights.reduce((a, b) => a + b, 0) || 1;
+  let cursor = start;
+  return rawWords.map((w, i) => {
+    const span = dur * (weights[i] / totalW);
+    const t = cursor;
+    cursor += span;
+    return { w, t, end: cursor };
+  });
+}
+
+function parseTimestamp(minStr, secStr, fracStr = '') {
+  const m = Number(minStr) || 0;
+  const s = Number(secStr) || 0;
+  let frac = 0;
+  if (fracStr) {
+    const norm = fracStr.length === 1 ? fracStr + '00' : fracStr.length === 2 ? fracStr + '0' : fracStr.slice(0, 3);
+    frac = (Number(norm) || 0) / 1000;
+  }
+  return Math.max(0, m * 60 + s + frac);
+}
+
+function parseLrc(rawText, extraOffsetSec = 0) {
+  const text = String(rawText || '').replace(/\r/g, '');
+  let offsetSec = Number.isFinite(extraOffsetSec) ? extraOffsetSec : 0;
+  const offsetMatch = text.match(/\[offset:\s*([+-]?\d+)\s*\]/i);
+  if (offsetMatch) offsetSec += (Number(offsetMatch[1]) || 0) / 1000;
+
+  const entries = [];
+  let hasExactWords = false;
+
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    // Match leading consecutive [mm:ss.xx] tags to distinguish repeated-line LRC from inline word-by-word [mm:ss.xx] LRC
+    const leadMatch = line.match(/^(?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\])+/);
+    if (!leadMatch) continue;
+
+    const leadBlock = leadMatch[0];
+    const rest = line.slice(leadBlock.length);
+    const inlineBracketRe = /\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/;
+
+    if (inlineBracketRe.test(rest)) {
+      // Inline bracket word-by-word Enhanced LRC: [00:11.20]Cinque [00:12.04]notti ...
+      const segRe = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]\s*([^\[]*)/g;
+      const wordMatches = [];
+      let sm;
+      while ((sm = segRe.exec(line)) !== null) {
+        const wt = Math.max(0, parseTimestamp(sm[1], sm[2], sm[3]) + offsetSec);
+        const chunk = (sm[4] || '').trim();
+        if (chunk) {
+          chunk.split(/\s+/).filter(Boolean).forEach((w) => {
+            wordMatches.push({ w, t: wt, end: wt + 0.35 });
+          });
+        }
+      }
+      if (wordMatches.length) {
+        hasExactWords = true;
+        const cleanText = wordMatches.map((x) => x.w).join(' ');
+        for (let i = 0; i < wordMatches.length - 1; i++) {
+          wordMatches[i].end = Math.max(wordMatches[i].t + 0.01, wordMatches[i + 1].t);
+        }
+        entries.push({
+          start: wordMatches[0].t,
+          text: cleanText,
+          words: wordMatches,
+          exactWords: true,
+        });
+      }
+      continue;
+    }
+
+    const tagRe = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+    const times = [];
+    let m;
+    while ((m = tagRe.exec(leadBlock)) !== null) {
+      times.push(Math.max(0, parseTimestamp(m[1], m[2], m[3]) + offsetSec));
+    }
+    if (!times.length) continue;
+
+    const content = rest.trim();
+    if (!content) continue;
+
+    // Enhanced LRC angle-bracket word tags: <mm:ss.xx> word
+    const wordTagRe = /<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>\s*([^<]*)/g;
+    const wordMatches = [];
+    let wm;
+    while ((wm = wordTagRe.exec(content)) !== null) {
+      const wt = Math.max(0, parseTimestamp(wm[1], wm[2], wm[3]) + offsetSec);
+      const chunk = (wm[4] || '').trim();
+      if (chunk) {
+        chunk.split(/\s+/).filter(Boolean).forEach((w) => {
+          wordMatches.push({ w, t: wt, end: wt + 0.35 });
+        });
+      }
+    }
+
+    if (wordMatches.length) {
+      hasExactWords = true;
+      const cleanText = wordMatches.map((x) => x.w).join(' ');
+      for (let i = 0; i < wordMatches.length - 1; i++) {
+        wordMatches[i].end = Math.max(wordMatches[i].t + 0.01, wordMatches[i + 1].t);
+      }
+      entries.push({
+        start: Math.min(times[0], wordMatches[0].t),
+        text: cleanText,
+        words: wordMatches,
+        exactWords: true,
+      });
+    } else {
+      times.forEach((t) => {
+        entries.push({
+          start: t,
+          text: content,
+          words: null,
+          exactWords: false,
+        });
+      });
+    }
+  }
+
+  entries.sort((a, b) => a.start - b.start);
+  const lines = entries.map((e, i) => {
+    const nextStart = entries[i + 1]?.start;
+    const end = nextStart != null && nextStart > e.start
+      ? Math.min(e.start + 12, nextStart)
+      : e.start + Math.max(2.2, Math.min(6, e.text.length * 0.085));
+    const words = e.words
+      ? e.words.map((w, wi) => ({
+          w: w.w,
+          t: w.t,
+          end: wi === e.words.length - 1 ? Math.max(w.t + 0.2, end) : w.end,
+        }))
+      : distributeWords(e.text, e.start, end);
+    return { text: e.text, start: e.start, end, words };
+  });
+
+  return { lines, isExactWords: hasExactWords };
+}
+
+const FNAC_ORIGINAL_PARSED = parseLrc(FNAC_ORIGINAL_LRC);
+const FNAF1_ORIGINAL_PARSED = parseLrc(FNAF1_ORIGINAL_LRC, 5.8);
+const FNAC_TALKBOX_PARSED = parseLrc(FNAC_TALKBOX_LRC);
+
+function loadCustomLrcMap() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_LRC_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveCustomLrcMap(map) {
+  try {
+    localStorage.setItem(CUSTOM_LRC_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+export const RECORD_TRACKS = [
+  {
+    id: 'fnac_original',
+    empty: false,
+    title: 'Five Nights at Calvanico',
+    shortTitle: 'FNC · Sigla',
+    subtitle: 'Sigla Originale · Club Groove',
+    artist: 'instantShare77',
+    year: 2026,
+    tag: 'SIGLA ORIGINALE',
+    genre: 'Synth-Rock · Club Groove',
+    cover: './assets/logo.png',
+    audioUrl: 'https://media.flowmusic.app/clips/66165e34-6583-48ea-b57d-3764e756575c.m4a',
+    pageUrl: 'https://www.flowmusic.app/song/66165e34-6583-48ea-b57d-3764e756575c',
+    color: '#b91c1c',
+    labelColor: '#dc2626',
+    spineLabel: 'Sigla',
+    dark: true,
+    // Relative chorus/highlight windows cycled while chilling in the Lobby
+    highlights: [
+      { startPct: 0.24, durationSec: 26 },
+      { startPct: 0.50, durationSec: 28 },
+      { startPct: 0.72, durationSec: 24 },
+    ],
+    lyrics: FNAC_ORIGINAL_PARSED.lines,
+    lyricsSource: 'lrc',
+    lyricsExactWords: FNAC_ORIGINAL_PARSED.isExactWords,
+  },
+  {
+    id: 'fnaf1_original',
+    empty: false,
+    title: "Five Nights at Freddy's 1",
+    shortTitle: 'FNAF 1',
+    subtitle: 'File Caricato',
+    artist: 'The Living Tombstone',
+    year: 2014,
+    tag: 'AUDIO CARICATO',
+    genre: 'Electronic · Horror Synth',
+    cover: './assets/logo.png',
+    audioUrl: './assets/aistudio/test_69ce63a5_69ce63a5.mp3',
+    pageUrl: null,
+    trimStartSec: 5.8,
+    color: '#5b21b6',
+    labelColor: '#7c3aed',
+    spineLabel: 'Base',
+    dark: true,
+    highlights: [
+      { startPct: 0.29, durationSec: 26 },
+      { startPct: 0.71, durationSec: 25 },
+    ],
+    lyrics: FNAF1_ORIGINAL_PARSED.lines,
+    lyricsSource: 'lrc',
+    lyricsExactWords: FNAF1_ORIGINAL_PARSED.isExactWords,
+  },
+  {
+    id: 'fnac_talkbox',
+    empty: false,
+    title: 'Five Nights (Clean Base + Talk Box Vocal)',
+    shortTitle: 'Talk Box',
+    subtitle: 'Clean Base + Talk Box Vocal',
+    artist: 'instantShare77',
+    year: 2026,
+    tag: 'TALK BOX VOCAL',
+    genre: 'Clean Base · Talk Box Vocal',
+    cover: './assets/logo.png',
+    audioUrl: 'https://media.flowmusic.app/clips/943ac597-e290-4112-b2d6-17ee9c62450f.m4a',
+    pageUrl: 'https://www.flowmusic.app/song/943ac597-e290-4112-b2d6-17ee9c62450f',
+    color: '#b45309',
+    labelColor: '#f59e0b',
+    spineLabel: 'Talk Box',
+    dark: true,
+    highlights: [
+      { startPct: 0.25, durationSec: 26 },
+      { startPct: 0.52, durationSec: 26 },
+      { startPct: 0.74, durationSec: 24 },
+    ],
+    lyrics: FNAC_TALKBOX_PARSED.lines,
+    lyricsSource: 'lrc',
+    lyricsExactWords: FNAC_TALKBOX_PARSED.isExactWords,
+  },
+  // Empty chunky placeholder slots waiting for future tracks
+  ...Array.from({ length: 7 }, (_, idx) => {
+    const palette = [
+      '#242731',
+      '#1e2430',
+      '#2a2226',
+      '#1f2624',
+      '#252231',
+      '#272522',
+      '#1f222c',
+    ];
+    return {
+      id: `empty_${idx + 1}`,
+      empty: true,
+      slotNumber: idx + 4,
+      title: `Slot ${String(idx + 4).padStart(2, '0')}`,
+      shortTitle: 'VUOTO',
+      spineLabel: 'Vuoto',
+      subtitle: 'In arrivo prossimamente',
+      artist: '—',
+      year: '—',
+      tag: 'VUOTO',
+      genre: 'Nessuna traccia assegnata',
+      cover: null,
+      audioUrl: null,
+      pageUrl: null,
+      color: palette[idx % palette.length],
+      labelColor: '#3f3f46',
+      dark: true,
+      highlights: [],
+    };
+  }),
+];
+
+const PLAYABLE_TRACKS = RECORD_TRACKS.filter((t) => !t.empty && t.audioUrl);
+
+function loadPrefs() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { mode: 'track', trackId: 'fnac_original', volume: 0.62 };
+    const parsed = JSON.parse(raw);
+    const mode = ['track', 'shuffle', 'classic', 'off'].includes(parsed?.mode)
+      ? parsed.mode
+      : 'track';
+    const trackExists = PLAYABLE_TRACKS.some((t) => t.id === parsed?.trackId);
+    const trackId = trackExists ? parsed.trackId : PLAYABLE_TRACKS[0].id;
+    const volume =
+      typeof parsed?.volume === 'number' && Number.isFinite(parsed.volume)
+        ? Math.max(0.05, Math.min(1, parsed.volume))
+        : 0.62;
+    return { mode, trackId, volume };
+  } catch {
+    return { mode: 'track', trackId: 'fnac_original', volume: 0.62 };
+  }
+}
+
+function savePrefs(prefs) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+  } catch {}
+}
+
+function fmtTime(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const s = Math.floor(sec);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function makeEmptySleeveDataUrl(slotNumber) {
+  const label = String(slotNumber).padStart(2, '0');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
+    <rect width="400" height="400" fill="#181b24"/>
+    <rect x="20" y="20" width="360" height="360" rx="14" fill="none" stroke="#475569" stroke-width="3" stroke-dasharray="12 10"/>
+    <circle cx="200" cy="182" r="76" fill="none" stroke="#334155" stroke-width="2" stroke-dasharray="6 6"/>
+    <circle cx="200" cy="182" r="22" fill="#0f172a" stroke="#475569" stroke-width="2"/>
+    <text x="200" y="305" text-anchor="middle" font-family="Plus Jakarta Sans,sans-serif" font-weight="800" font-size="24" letter-spacing="4" fill="#94a3b8">SLOT ${label}</text>
+    <text x="200" y="336" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="13" letter-spacing="2" fill="#64748b">IN ARRIVO</text>
+  </svg>`;
+  return 'data:image/svg+xml,' + encodeURIComponent(svg);
+}
+
+export class RecordWallManager {
+  constructor({ onExternalAudioChange, isMutedFn, onPrefsChange, uiCustomizer, onOpenStudio } = {}) {
+    this.onExternalAudioChange = typeof onExternalAudioChange === 'function' ? onExternalAudioChange : () => {};
+    this.isMutedFn = typeof isMutedFn === 'function' ? isMutedFn : () => false;
+    this.onPrefsChange = typeof onPrefsChange === 'function' ? onPrefsChange : () => {};
+    this.uiCustomizer = uiCustomizer || null;
+    this.onOpenStudio = typeof onOpenStudio === 'function' ? onOpenStudio : () => {};
+
+    this.prefs = loadPrefs();
+    this.isOpen = false;
+    this.screen = 'splash';
+    this.lobbyVisible = false;
+    this.muted = !!this.isMutedFn();
+
+    // Wall UI state
+    this.focusIdx = 0;
+    this.openIdx = -1;
+    this.wallPlaying = false;
+    this.wallFreshStart = true;
+    this.wallMode = 'full';
+    this.lyricsOpen = false;
+    this.activeLyricIdx = -1;
+    this.activeWordIdx = -1;
+    this.customLrcMap = loadCustomLrcMap();
+    this._resolvedLyrics = { lines: [], source: 'none', isExactWords: false };
+    this._liveRafId = 0;
+    this._userScrolledUntil = 0;
+    this._lyricLineEls = [];
+    this._lyricWordEls = [];
+    this._wallBounceEl = null;
+    this._wallUnderlineEl = null;
+    this.drag = null;
+
+    // Lobby Lyrics Quadrant + Floating Mini-Bar state
+    this._lobbyCard = null;
+    this._lobbyFloat = null;
+    this._lobbyTrackIdRendered = null;
+    this._lobbyResolvedLyrics = { lines: [], source: 'none', isExactWords: false };
+    this._lobbyLineEls = [];
+    this._lobbyWordEls = [];
+    this._lobbyActiveLineIdx = -1;
+    this._lobbyActiveWordIdx = -1;
+    this._lobbyUserScrolledUntil = 0;
+    this._lobbyBounceEl = null;
+    this._lobbyUnderlineEl = null;
+    this.lobbyFreePlay = false;
+    this.lobbyUserPaused = false;
+
+    // Real Web Audio API Analyser state
+    this._audioCtx = null;
+    this._analyser = null;
+    this._mediaSrc = null;
+    this._freqBuf = null;
+    this._corsBlockedUrls = new Set();
+    this._smoothedBands = [0.12, 0.12, 0.12, 0.12, 0.12];
+    this._smoothedBass = 0;
+
+    // Lobby highlight playback state
+    this.currentLobbyTrackId = this.prefs.trackId;
+    this.highlightIdx = 0;
+    this.highlightEndAt = 0;
+    this.fadeTimer = 0;
+    this.highlightCheckTimer = 0;
+    this.audioError = false;
+    this.needsUnlock = false;
+    this.isFadingOutForLobbyJump = false;
+    this.pausedForDance = false;
+    this._danceResumeTimer = 0;
+
+    // Single HTML5 audio element with CORS enabled for real FFT analysis
+    this.audio = new Audio();
+    this.audio.crossOrigin = 'anonymous';
+    this.audio.preload = 'metadata';
+    this.audio.volume = 0;
+    this.activeUrl = '';
+    this.pendingSeekSec = null;
+
+    // DOM refs
+    this.overlay = null;
+    this.room = null;
+    this.shelf = null;
+    this.trackEl = null;
+    this.row = null;
+    this.sleeve = null;
+    this.disc = null;
+    this.tip = null;
+    this.spines = [];
+    this.covers = [];
+
+    this._bindAudioEvents();
+    this._bindUnlockGesture();
+    this._mountUI();
+    this._mountLobbyLyricsWidget();
+    this._syncNavButton();
+
+    if (this.uiCustomizer) {
+      this.uiCustomizer.subscribe(() => {
+        this._applyStudioPreferences();
+      });
+      this._applyStudioPreferences();
+    }
+  }
+
+  _getLyricsStudioConfig() {
+    if (this.uiCustomizer) {
+      const st = this.uiCustomizer.getState();
+      return {
+        ...st.lyrics,
+        side: st.blocks?.lyrics?.side || 'right',
+      };
+    }
+    return {
+      enabledInLobby: true,
+      collapsed: false,
+      animation: 'karaoke',
+      background: 'obsidian',
+      textColorMode: 'auto',
+      customColor: '#f5c518',
+      fontSize: 'md',
+      align: 'left',
+      side: 'right',
+    };
+  }
+
+  _ensureAudioAnalyser() {
+    if (this._analyser) {
+      if (this._audioCtx?.state === 'suspended') {
+        this._audioCtx.resume().catch(() => {});
+      }
+      return;
+    }
+    if (this._corsBlockedUrls.has(this.activeUrl)) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      this._audioCtx = new AC();
+      this._analyser = this._audioCtx.createAnalyser();
+      this._analyser.fftSize = 64;
+      this._analyser.smoothingTimeConstant = 0.74;
+      this._mediaSrc = this._audioCtx.createMediaElementSource(this.audio);
+      this._mediaSrc.connect(this._analyser);
+      this._analyser.connect(this._audioCtx.destination);
+      this._freqBuf = new Uint8Array(this._analyser.frequencyBinCount);
+      if (this._audioCtx.state === 'suspended') {
+        this._audioCtx.resume().catch(() => {});
+      }
+    } catch {
+      this._analyser = null;
+    }
+  }
+
+  _sampleAudioBands() {
+    const isPlaying = !this.audio.paused && !this.muted && this.audio.volume > 0.005;
+    let raw = [0.06, 0.06, 0.06, 0.06, 0.06];
+    let hasRealFft = false;
+
+    if (isPlaying && this._analyser && this._freqBuf && !this._corsBlockedUrls.has(this.activeUrl)) {
+      try {
+        this._analyser.getByteFrequencyData(this._freqBuf);
+        let sumAll = 0;
+        for (let i = 0; i < this._freqBuf.length; i++) sumAll += this._freqBuf[i];
+        if (sumAll > 8) {
+          hasRealFft = true;
+          const b = this._freqBuf;
+          // 5 perceptually balanced frequency bands across 32 FFT bins
+          const avg = (s, e) => {
+            let acc = 0;
+            let n = 0;
+            for (let i = s; i <= Math.min(e, b.length - 1); i++) {
+              acc += b[i];
+              n++;
+            }
+            return n ? acc / (n * 255) : 0;
+          };
+          raw = [
+            Math.min(1, avg(0, 2) * 1.05),
+            Math.min(1, avg(3, 6) * 1.15),
+            Math.min(1, avg(7, 12) * 1.28),
+            Math.min(1, avg(13, 20) * 1.45),
+            Math.min(1, avg(21, 31) * 1.65),
+          ];
+        }
+      } catch {}
+    }
+
+    if (isPlaying && !hasRealFft) {
+      // Independent multi-band rhythmic envelope fallback (never uniform)
+      const t = this.audio.currentTime || performance.now() * 0.001;
+      const beat = Math.pow(0.5 + 0.5 * Math.sin(t * Math.PI * 4.1), 2.2);
+      const snare = Math.pow(0.5 + 0.5 * Math.sin(t * Math.PI * 2.05 + 1.55), 3.0);
+      const melody = 0.5 + 0.5 * Math.sin(t * 7.3 + Math.sin(t * 2.1));
+      const hat = 0.5 + 0.5 * Math.sin(t * 16.4 + 0.8);
+      const air = 0.5 + 0.5 * Math.cos(t * 11.7 + 2.1);
+      raw = [
+        0.18 + beat * 0.78,
+        0.2 + snare * 0.64 + beat * 0.16,
+        0.22 + melody * 0.68,
+        0.16 + hat * 0.56 + melody * 0.24,
+        0.14 + air * 0.58 + snare * 0.22,
+      ];
+    }
+
+    const lerp = isPlaying ? 0.34 : 0.16;
+    for (let i = 0; i < 5; i++) {
+      this._smoothedBands[i] += (raw[i] - this._smoothedBands[i]) * lerp;
+    }
+    const targetBass = isPlaying ? Math.min(1, this._smoothedBands[0] * 0.65 + this._smoothedBands[1] * 0.35) : 0;
+    this._smoothedBass += (targetBass - this._smoothedBass) * 0.26;
+    return { bands: this._smoothedBands, bass: this._smoothedBass };
+  }
+
+  _applyEqAndBassVisuals() {
+    const { bands, bass } = this._sampleAudioBands();
+    const wallEq = this._q('#rw-eq');
+    if (wallEq && this.isOpen) {
+      const bars = wallEq.children;
+      for (let i = 0; i < Math.min(bars.length, 5); i++) {
+        bars[i].style.transform = `scaleY(${(0.18 + bands[i] * 0.88).toFixed(3)})`;
+      }
+    }
+    const lobbyEq = this._lobbyCard?.querySelector('.llw-eq');
+    if (lobbyEq && this.lobbyVisible && !this.isOpen) {
+      const bars = lobbyEq.children;
+      for (let i = 0; i < Math.min(bars.length, 5); i++) {
+        bars[i].style.transform = `scaleY(${(0.18 + bands[i] * 0.88).toFixed(3)})`;
+      }
+    }
+    const bassStr = bass.toFixed(3);
+    const wallPanel = this._q('#rw-lyrics-panel');
+    if (wallPanel && this.isOpen) wallPanel.style.setProperty('--rw-bass', bassStr);
+    if (this._lobbyCard && this.lobbyVisible && !this.isOpen) {
+      this._lobbyCard.style.setProperty('--rw-bass', bassStr);
+    }
+  }
+
+  // -------------------------------------------------------
+  // AUDIO ENGINE
+  // -------------------------------------------------------
+  _bindAudioEvents() {
+    this.audio.addEventListener('loadedmetadata', () => {
+      this.audioError = false;
+      this._updatePlayerUI();
+      this._updateLobbyProgressUI();
+      if (this.pendingSeekSec != null) {
+        const target = this._clampSeek(this.pendingSeekSec);
+        this.pendingSeekSec = null;
+        try {
+          this.audio.currentTime = target;
+        } catch {}
+      }
+      if (!this.isOpen && !this.lobbyFreePlay && this._shouldPlayLobbyTrack() && !this.audio.paused) {
+        this._scheduleNextHighlightWindow();
+      }
+    });
+
+    this.audio.addEventListener('timeupdate', () => {
+      this._updateProgressUI();
+      this._updateLobbyProgressUI();
+      // Lobby highlight mode: fade out and jump to the next chorus snippet (skipped when user manually seeked in Lobby)
+      if (!this.isOpen && !this.lobbyFreePlay && this._shouldPlayLobbyTrack() && !this.isFadingOutForLobbyJump) {
+        const now = this.audio.currentTime;
+        if (this.highlightEndAt > 0 && now >= this.highlightEndAt - 2.0) {
+          this._transitionToNextHighlight();
+        }
+      }
+    });
+
+    this.audio.addEventListener('ended', () => {
+      if (this.isOpen) {
+        this.wallPlaying = false;
+        this.room?.classList.remove('is-play');
+        this._updatePlayerUI();
+        this._syncNavButton();
+      } else if (this._shouldPlayLobbyTrack()) {
+        this.lobbyFreePlay = false;
+        this._transitionToNextHighlight(true);
+      }
+    });
+
+    this.audio.addEventListener('error', () => {
+      // If CORS prevented loading an external stream, gracefully retry once without crossOrigin
+      if (this.audio.crossOrigin && this.activeUrl && !this._corsBlockedUrls.has(this.activeUrl)) {
+        this._corsBlockedUrls.add(this.activeUrl);
+        const url = this.activeUrl;
+        const seek = this.pendingSeekSec;
+        this.audio.removeAttribute('crossorigin');
+        this.audio.crossOrigin = null;
+        this.audio.src = url;
+        this.audio.load();
+        if (seek != null) this.pendingSeekSec = seek;
+        if (this.wallPlaying || (!this.isOpen && this._shouldPlayLobbyTrack())) {
+          this.audio.play().catch(() => {});
+        }
+        return;
+      }
+      this.audioError = true;
+      this._updateErrorBanner();
+      this.onExternalAudioChange(false);
+    });
+
+    this.audio.addEventListener('play', () => {
+      this.needsUnlock = false;
+      this._ensureAudioAnalyser();
+      this._startLiveLoop();
+      this._updateUnlockHint();
+      this._notifyExternalActive();
+      this._syncLobbyPlayButtons();
+    });
+
+    this.audio.addEventListener('pause', () => {
+      this._notifyExternalActive();
+      this._syncLobbyPlayButtons();
+      this._applyEqAndBassVisuals();
+    });
+  }
+
+  _bindUnlockGesture() {
+    const unlock = () => {
+      if (this.needsUnlock && this._shouldPlayLobbyTrack() && !this.isOpen) {
+        this._startLobbyHighlight(false);
+      }
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+  }
+
+  _getTrimStart(track) {
+    return Math.max(0, Number(track?.trimStartSec) || 0);
+  }
+
+  _clampSeek(sec, track = null) {
+    const minStart = this._getTrimStart(track || RECORD_TRACKS[this.openIdx] || this._getCurrentLobbyTrack());
+    const d = this.audio.duration;
+    if (!Number.isFinite(d) || d <= 0) return Math.max(minStart, sec);
+    return Math.max(minStart, Math.min(Math.max(minStart, d - 1), sec));
+  }
+
+  _setVolumeSmooth(target, ms = 600, onDone = null) {
+    clearInterval(this.fadeTimer);
+    const clampedTarget = Math.max(0, Math.min(1, this.muted ? 0 : target));
+    const start = this.audio.volume;
+    const delta = clampedTarget - start;
+    if (ms <= 20 || Math.abs(delta) < 0.005) {
+      this.audio.volume = clampedTarget;
+      if (onDone) onDone();
+      return;
+    }
+    const startTs = performance.now();
+    this.fadeTimer = setInterval(() => {
+      const p = Math.min(1, (performance.now() - startTs) / ms);
+      // Smooth ease curve
+      const eased = p * (2 - p);
+      this.audio.volume = Math.max(0, Math.min(1, start + delta * eased));
+      if (p >= 1) {
+        clearInterval(this.fadeTimer);
+        if (onDone) onDone();
+      }
+    }, 30);
+  }
+
+  _loadTrack(track, startSec = null) {
+    if (!track || track.empty || !track.audioUrl) return false;
+    this.audioError = false;
+    this._updateErrorBanner();
+    const needsSrc = this.activeUrl !== track.audioUrl;
+    if (needsSrc) {
+      this.activeUrl = track.audioUrl;
+      if (this._corsBlockedUrls.has(track.audioUrl)) {
+        this.audio.removeAttribute('crossorigin');
+        this.audio.crossOrigin = null;
+      } else if (!this._mediaSrc) {
+        this.audio.crossOrigin = 'anonymous';
+      }
+      this.audio.src = track.audioUrl;
+      this.audio.load();
+    }
+    if (startSec != null) {
+      if (this.audio.readyState >= 1 && Number.isFinite(this.audio.duration) && this.audio.duration > 0) {
+        try {
+          this.audio.currentTime = this._clampSeek(startSec, track);
+          this.pendingSeekSec = null;
+        } catch {
+          this.pendingSeekSec = startSec;
+        }
+      } else {
+        this.pendingSeekSec = startSec;
+      }
+    }
+    return true;
+  }
+
+  _getHighlightSegment(track, index) {
+    const minStart = this._getTrimStart(track);
+    const dur = this.audio.duration;
+    if (!Number.isFinite(dur) || dur <= 0) {
+      // Fallback before metadata arrives (assume ~2:30 track)
+      const list = track.highlights || [];
+      if (!list.length) return { start: minStart, end: minStart };
+      const seg = list[index % list.length];
+      const est = Math.max(minStart, Math.round(150 * seg.startPct));
+      return { start: est, end: est + seg.durationSec };
+    }
+    if (dur - minStart <= 52) {
+      return { start: minStart, end: dur };
+    }
+    const list = track.highlights || [];
+    if (!list.length) {
+      const s = Math.max(minStart, Math.min(20, dur * 0.2));
+      return { start: s, end: Math.min(dur, s + 26) };
+    }
+    const seg = list[index % list.length];
+    const start = Math.max(minStart, Math.min(dur - 14, dur * seg.startPct));
+    const end = Math.min(dur - 1, start + seg.durationSec);
+    return { start, end };
+  }
+
+  _scheduleNextHighlightWindow() {
+    const track = this._getCurrentLobbyTrack();
+    if (!track) return;
+    const seg = this._getHighlightSegment(track, this.highlightIdx);
+    this.highlightEndAt = seg.end;
+  }
+
+  _getCurrentLobbyTrack() {
+    if (this.prefs.mode === 'classic' || this.prefs.mode === 'off') return null;
+    if (this.prefs.mode === 'shuffle') {
+      return PLAYABLE_TRACKS.find((t) => t.id === this.currentLobbyTrackId) || PLAYABLE_TRACKS[0] || null;
+    }
+    return PLAYABLE_TRACKS.find((t) => t.id === this.prefs.trackId) || PLAYABLE_TRACKS[0] || null;
+  }
+
+  _pickRandomTrack(avoidId = null) {
+    if (PLAYABLE_TRACKS.length === 0) return null;
+    if (PLAYABLE_TRACKS.length === 1) return PLAYABLE_TRACKS[0];
+    const pool = PLAYABLE_TRACKS.filter((t) => t.id !== avoidId);
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  _shouldPlayLobbyTrack() {
+    return (
+      !this.muted &&
+      !this.pausedForDance &&
+      !this.lobbyUserPaused &&
+      this.lobbyVisible &&
+      (this.prefs.mode === 'track' || this.prefs.mode === 'shuffle') &&
+      PLAYABLE_TRACKS.length > 0 &&
+      !this.audioError
+    );
+  }
+
+  hasLobbyMusicEnabled() {
+    if (this.muted || this.prefs.mode === 'off') return false;
+    if (this.prefs.mode === 'classic') return true;
+    return PLAYABLE_TRACKS.length > 0 && !this.audioError;
+  }
+
+  pauseForDance(durationSec = 4) {
+    clearTimeout(this._danceResumeTimer);
+    this.pausedForDance = true;
+    if (!this.isOpen) {
+      this._fadeOutAndPause(180);
+    }
+    this._notifyExternalActive();
+    this._syncNavButton();
+    const ms = Math.max(400, Math.round((Number(durationSec) || 4) * 1000));
+    this._danceResumeTimer = setTimeout(() => {
+      this.resumeFromDance();
+    }, ms);
+  }
+
+  resumeFromDance() {
+    clearTimeout(this._danceResumeTimer);
+    this._danceResumeTimer = 0;
+    if (!this.pausedForDance) return;
+    this.pausedForDance = false;
+    if (!this.isOpen && this._shouldPlayLobbyTrack()) {
+      const canResumeInPlace =
+        this.activeUrl &&
+        this.audio.paused &&
+        (!this.highlightEndAt || this.audio.currentTime < this.highlightEndAt - 3);
+      if (canResumeInPlace) {
+        this.audio.volume = 0;
+        const p = this.audio.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            this._setVolumeSmooth(this.prefs.volume, 800);
+            this._syncNavButton();
+            this._notifyExternalActive();
+          }).catch(() => {});
+        } else {
+          this._setVolumeSmooth(this.prefs.volume, 800);
+        }
+      } else {
+        this._startLobbyHighlight(false);
+      }
+    }
+    this._notifyExternalActive();
+    this._syncNavButton();
+  }
+
+  _notifyExternalActive() {
+    const active =
+      !this.muted &&
+      !this.audioError &&
+      ((this.isOpen && this.wallPlaying) ||
+        (this.lobbyVisible && (this.prefs.mode === 'track' || this.prefs.mode === 'shuffle' || this.prefs.mode === 'off')));
+    this.onExternalAudioChange(active);
+  }
+
+  _startLobbyHighlight(pickRandomStart = true) {
+    if (this.isOpen) return;
+    if (!this._shouldPlayLobbyTrack()) {
+      this._fadeOutAndPause(350);
+      this._notifyExternalActive();
+      this._syncLobbyLyricsWidget();
+      return;
+    }
+
+    let track = this._getCurrentLobbyTrack();
+    if (this.prefs.mode === 'shuffle' && pickRandomStart) {
+      track = this._pickRandomTrack(this.currentLobbyTrackId);
+      if (track) this.currentLobbyTrackId = track.id;
+    }
+    if (!track) return;
+
+    this.lobbyFreePlay = false;
+    this.lobbyUserPaused = false;
+
+    if (pickRandomStart && track.highlights?.length) {
+      this.highlightIdx = Math.floor(Math.random() * track.highlights.length);
+    }
+
+    const seg = this._getHighlightSegment(track, this.highlightIdx);
+    this.highlightEndAt = seg.end;
+    this.isFadingOutForLobbyJump = false;
+
+    this._loadTrack(track, seg.start);
+    this.audio.volume = 0;
+    this._syncLobbyLyricsWidget();
+
+    const p = this.audio.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        this.needsUnlock = false;
+        this._setVolumeSmooth(this.prefs.volume, 1100);
+        this._syncNavButton();
+        this._notifyExternalActive();
+        this._syncLobbyPlayButtons();
+      }).catch(() => {
+        this.needsUnlock = true;
+        this._updateUnlockHint();
+        this._syncNavButton();
+        this._notifyExternalActive();
+        this._syncLobbyPlayButtons();
+      });
+    } else {
+      this._setVolumeSmooth(this.prefs.volume, 1100);
+      this._syncNavButton();
+      this._notifyExternalActive();
+      this._syncLobbyPlayButtons();
+    }
+  }
+
+  _transitionToNextHighlight(immediate = false) {
+    if (this.isOpen || !this._shouldPlayLobbyTrack()) return;
+    this.isFadingOutForLobbyJump = true;
+
+    const jump = () => {
+      if (this.isOpen || !this._shouldPlayLobbyTrack()) {
+        this.isFadingOutForLobbyJump = false;
+        return;
+      }
+      let track = this._getCurrentLobbyTrack();
+      if (this.prefs.mode === 'shuffle' && PLAYABLE_TRACKS.length > 1) {
+        track = this._pickRandomTrack(this.currentLobbyTrackId);
+        if (track) this.currentLobbyTrackId = track.id;
+      }
+      if (!track) {
+        this.isFadingOutForLobbyJump = false;
+        return;
+      }
+      this.highlightIdx = (this.highlightIdx + 1) % Math.max(1, track.highlights?.length || 1);
+      const seg = this._getHighlightSegment(track, this.highlightIdx);
+      this.highlightEndAt = seg.end;
+      this._loadTrack(track, seg.start);
+      this.audio.play().catch(() => {});
+      this._setVolumeSmooth(this.prefs.volume, 1100);
+      this.isFadingOutForLobbyJump = false;
+      this._syncLobbyLyricsWidget();
+    };
+
+    if (immediate) jump();
+    else this._setVolumeSmooth(0, 1400, jump);
+  }
+
+  _fadeOutAndPause(ms = 420) {
+    clearTimeout(this.highlightCheckTimer);
+    if (this.audio.paused) return;
+    this._setVolumeSmooth(0, ms, () => {
+      if (this.isOpen && this.wallPlaying) return;
+      if (!this.isOpen && this._shouldPlayLobbyTrack()) return;
+      try {
+        this.audio.pause();
+      } catch {}
+    });
+  }
+
+  // -------------------------------------------------------
+  // EXTERNAL LIFECYCLE HOOKS (called by main.js)
+  // -------------------------------------------------------
+  setScreen(screenName, lobbyTab = 'lobby') {
+    const prevLobby = this.lobbyVisible;
+    this.screen = screenName;
+    this.lobbyVisible = screenName === 'lobby' && lobbyTab !== 'garage';
+
+    if (screenName !== 'lobby' && this.isOpen) {
+      this.close();
+    }
+
+    if (!this.lobbyVisible) {
+      clearTimeout(this._danceResumeTimer);
+      this._danceResumeTimer = 0;
+      this.pausedForDance = false;
+    }
+
+    if (this.lobbyVisible && !prevLobby) {
+      if (this._shouldPlayLobbyTrack()) {
+        this._startLobbyHighlight(true);
+      } else {
+        this._fadeOutAndPause(300);
+      }
+    } else if (!this.lobbyVisible && prevLobby) {
+      this._fadeOutAndPause(450);
+    }
+
+    this._notifyExternalActive();
+    this._syncNavButton();
+    this._syncLobbyLyricsWidget();
+  }
+
+  setMuted(muted) {
+    this.muted = !!muted;
+    if (this.muted) {
+      this._setVolumeSmooth(0, 180, () => {
+        if (this.muted) {
+          try {
+            this.audio.pause();
+          } catch {}
+        }
+      });
+    } else {
+      if (this.isOpen && this.wallPlaying) {
+        this.audio.play().catch(() => {});
+        this._setVolumeSmooth(this.prefs.volume, 300);
+      } else if (this.lobbyVisible && this._shouldPlayLobbyTrack()) {
+        this._startLobbyHighlight(false);
+      }
+    }
+    this._notifyExternalActive();
+    this._syncNavButton();
+  }
+
+  handleEscape() {
+    if (!this.isOpen) return false;
+    if (this.openIdx >= 0) {
+      this.closeRecord();
+    } else {
+      this.close();
+    }
+    return true;
+  }
+
+  _saveAndNotifyPrefs() {
+    savePrefs(this.prefs);
+    try {
+      this.onPrefsChange({ ...this.prefs });
+    } catch {}
+  }
+
+  getPrefs() {
+    return { ...this.prefs };
+  }
+
+  applyCloudPrefs(cloudPrefs) {
+    if (!cloudPrefs || typeof cloudPrefs !== 'object') return;
+    const mode = ['track', 'shuffle', 'classic', 'off'].includes(cloudPrefs.mode) ? cloudPrefs.mode : this.prefs.mode;
+    const trackExists = PLAYABLE_TRACKS.some((t) => t.id === cloudPrefs.trackId);
+    const trackId = trackExists ? cloudPrefs.trackId : this.prefs.trackId;
+    const volume =
+      typeof cloudPrefs.volume === 'number' && Number.isFinite(cloudPrefs.volume)
+        ? Math.max(0.05, Math.min(1, cloudPrefs.volume))
+        : this.prefs.volume;
+
+    const changed =
+      mode !== this.prefs.mode ||
+      trackId !== this.prefs.trackId ||
+      Math.abs(volume - this.prefs.volume) > 0.005;
+
+    this.prefs = { mode, trackId, volume };
+    savePrefs(this.prefs);
+    if (mode === 'track') this.currentLobbyTrackId = trackId;
+
+    const volSlider = this._q('#rw-vol');
+    if (volSlider) volSlider.value = String(Math.round(volume * 100));
+
+    this._updateSelectionUI();
+    this._syncNavButton();
+    if (!this.muted && !this.audio.paused) {
+      this.audio.volume = this.prefs.volume;
+    }
+    if (changed && !this.isOpen && this.lobbyVisible) {
+      if (this._shouldPlayLobbyTrack()) {
+        this._startLobbyHighlight(false);
+      } else {
+        this._fadeOutAndPause(280);
+      }
+    }
+    this._notifyExternalActive();
+    this._syncLobbyLyricsWidget();
+  }
+
+  // -------------------------------------------------------
+  // FORTNITE-STYLE SELECTION MODES
+  // -------------------------------------------------------
+  selectTrackForLobby(trackId) {
+    const track = PLAYABLE_TRACKS.find((t) => t.id === trackId);
+    if (!track) return;
+    this.prefs.mode = 'track';
+    this.prefs.trackId = track.id;
+    this.currentLobbyTrackId = track.id;
+    this._saveAndNotifyPrefs();
+    this._updateSelectionUI();
+    this._syncNavButton();
+    this._notifyExternalActive();
+    this._syncLobbyLyricsWidget();
+    this._showWallToast(`♫ Selezionata per la Lobby: ${track.title}`);
+  }
+
+  toggleShuffleMode() {
+    if (this.prefs.mode === 'shuffle') {
+      this.prefs.mode = 'track';
+    } else {
+      this.prefs.mode = 'shuffle';
+      const picked = this._pickRandomTrack(null);
+      if (picked) this.currentLobbyTrackId = picked.id;
+    }
+    this._saveAndNotifyPrefs();
+    this._updateSelectionUI();
+    this._syncNavButton();
+    this._notifyExternalActive();
+    this._syncLobbyLyricsWidget();
+    this._showWallToast(
+      this.prefs.mode === 'shuffle'
+        ? '⇄ Riproduzione casuale ATTIVA in Lobby'
+        : '♫ Riproduzione casuale disattivata'
+    );
+  }
+
+  setClassicLobbyMode() {
+    this.prefs.mode = this.prefs.mode === 'classic' ? 'track' : 'classic';
+    this._saveAndNotifyPrefs();
+    this._updateSelectionUI();
+    this._syncNavButton();
+    this._notifyExternalActive();
+    this._syncLobbyLyricsWidget();
+    this._showWallToast(
+      this.prefs.mode === 'classic'
+        ? '♪ Musica Lobby: Synth Classico'
+        : '♫ Musica Lobby: Brano selezionato'
+    );
+  }
+
+  setLobbyMusicOff() {
+    this.prefs.mode = this.prefs.mode === 'off' ? 'track' : 'off';
+    this._saveAndNotifyPrefs();
+    this._updateSelectionUI();
+    this._syncNavButton();
+    this._notifyExternalActive();
+    this._syncLobbyLyricsWidget();
+    this._showWallToast(
+      this.prefs.mode === 'off' ? '✕ Musica Lobby disattivata' : '♫ Musica Lobby riattivata'
+    );
+  }
+
+  setVolume(val) {
+    this.prefs.volume = Math.max(0.05, Math.min(1, Number(val) || 0.62));
+    this._saveAndNotifyPrefs();
+    if (!this.muted && !this.audio.paused) {
+      this.audio.volume = this.prefs.volume;
+    }
+  }
+
+  // -------------------------------------------------------
+  // WALL OPEN / CLOSE
+  // -------------------------------------------------------
+  open() {
+    if (this.isOpen) return;
+    clearTimeout(this._danceResumeTimer);
+    this._danceResumeTimer = 0;
+    this.pausedForDance = false;
+    this.isOpen = true;
+    this.overlay.style.display = 'flex';
+    // Re-trigger entrance animation
+    requestAnimationFrame(() => {
+      this.overlay.classList.add('is-visible');
+      this._centerCarousel(false);
+    });
+    this._updateSelectionUI();
+    this._updatePlayerUI();
+    this._updateUnlockHint();
+    this._syncNavButton();
+    this._notifyExternalActive();
+    this._syncLobbyLyricsWidget();
+  }
+
+  close() {
+    if (!this.isOpen) return;
+    this.isOpen = false;
+    this.overlay.classList.remove('is-visible');
+    if (this.wallPlaying) {
+      this.wallPlaying = false;
+      this.room?.classList.remove('is-play');
+    }
+    this.openIdx = -1;
+    this._setLyricsOpen(false);
+    this.room?.classList.remove('is-open', 'is-out');
+    this.spines.forEach((s) => s.classList.remove('out'));
+    setTimeout(() => {
+      if (!this.isOpen) this.overlay.style.display = 'none';
+    }, 240);
+
+    // Return to lobby highlight playback (ritornelli) when leaving the Record Wall
+    if (this.lobbyVisible && this._shouldPlayLobbyTrack()) {
+      this._startLobbyHighlight(true);
+    } else {
+      this._fadeOutAndPause(360);
+    }
+    this._syncNavButton();
+    this._notifyExternalActive();
+    this._syncLobbyLyricsWidget();
+  }
+
+  // -------------------------------------------------------
+  // FULL-SONG PREVIEW INSIDE RECORD WALL
+  // -------------------------------------------------------
+  pullRecord(idx, autoPlay = true) {
+    const track = RECORD_TRACKS[idx];
+    if (!track) return;
+    if (idx === this.openIdx) {
+      this.closeRecord();
+      return;
+    }
+
+    if (this.openIdx >= 0 && this.spines[this.openIdx]) {
+      this.spines[this.openIdx].classList.remove('out');
+    }
+
+    this.stopWallPlayback();
+    this.isFadingOutForLobbyJump = false;
+    this.highlightEndAt = 0;
+    try {
+      clearInterval(this.fadeTimer);
+      this.audio.pause();
+    } catch {}
+    this.wallFreshStart = true;
+    this.openIdx = idx;
+    this.spines[idx]?.classList.add('out');
+    this.tip.classList.remove('on');
+
+    // Fill deck metadata
+    const imgSrc = track.empty ? makeEmptySleeveDataUrl(track.slotNumber) : track.cover;
+    this._q('#rw-sleeve-img').src = imgSrc;
+    this._q('#rw-player-img').src = imgSrc;
+    this._q('#rw-info-tag').textContent = track.empty ? 'SLOT VUOTO · PROSSIMAMENTE' : track.tag;
+    this._q('#rw-info-title').textContent = track.title;
+    this._q('#rw-info-sub').textContent = track.empty
+      ? 'Questo disco è pronto per una futura canzone di Five Nights at Calvanico.'
+      : `${track.subtitle} · ${track.artist}`;
+    this._q('#rw-player-title').textContent = track.title;
+    const resolvedLyrics = this._getResolvedLyrics(track);
+    this._q('#rw-player-sub').textContent = track.empty
+      ? 'Nessun audio caricato'
+      : resolvedLyrics.source === 'lrc'
+        ? 'Ascolto completo · Sincronizzato LRC'
+        : resolvedLyrics.source === 'estimated'
+          ? 'Ascolto completo · Testo sincronizzato'
+          : track.lyricsEmptyTitle === 'Traccia strumentale'
+            ? 'Ascolto completo · Strumentale'
+            : 'Ascolto completo';
+
+    const noteLine = this._q('#rw-note-line');
+    if (noteLine) {
+      noteLine.textContent = track.empty
+        ? 'Aggiungeremo qui nuove canzoni nei prossimi aggiornamenti.'
+        : resolvedLyrics.lines.length
+          ? 'In lobby parte il ritornello · Tocca qualsiasi parola nel testo per saltare al punto.'
+          : 'In lobby parte il ritornello a rotazione · Qui puoi ascoltarla tutta dall\'inizio alla fine.';
+    }
+
+    this.disc.style.setProperty('--rw-lab', track.labelColor);
+    this.room.style.setProperty('--rw-lyrics-bg', track.color || '#1f2937');
+    this.room.classList.toggle('is-empty-track', !!track.empty);
+    this.room.classList.add('is-open');
+    this.room.classList.remove('is-out');
+    this._q('#rw-mode-wall').setAttribute('aria-pressed', 'false');
+    this._q('#rw-mode-shelf').setAttribute('aria-pressed', 'true');
+
+    const linkBtn = this._q('#rw-ext-link');
+    if (linkBtn) {
+      if (track.pageUrl) {
+        linkBtn.href = track.pageUrl;
+        linkBtn.style.display = 'inline-flex';
+      } else {
+        linkBtn.style.display = 'none';
+      }
+    }
+
+    this._renderLyricsForTrack(track);
+    this._applyLyricsVisualStyle(this._q('#rw-lyrics-panel'), track);
+    this._setLyricsOpen(!track.empty && resolvedLyrics.lines.length > 0 && window.innerWidth > 1080);
+
+    this.focusIdx = idx;
+    this._centerCarousel(false);
+    this._updateSelectionUI();
+    this._updatePlayerUI();
+
+    // Animate sleeve rising from its chunky spine slot (adapted from reference record-wall)
+    const spineEl = this.spines[idx];
+    const hasRM = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (spineEl && !hasRM) {
+      const sRect = spineEl.getBoundingClientRect();
+      const dRect = this.sleeve.getBoundingClientRect();
+      if (dRect.width > 0 && dRect.height > 0) {
+        const tx = sRect.left - dRect.left;
+        const ty = sRect.top - dRect.top;
+        const sx = Math.max(0.18, sRect.width / dRect.width);
+        const sy = Math.max(0.28, sRect.height / dRect.height);
+        this.sleeve.getAnimations().forEach((a) => a.cancel());
+        const anim = this.sleeve.animate(
+          [
+            { transform: `translate(${tx}px, ${ty}px) scale(${sx}, ${sy})`, filter: 'brightness(0.7)' },
+            {
+              transform: `translate(${tx * 0.45}px, ${ty * 0.3}px) scale(${Math.max(sx, 0.45)}, ${sy + (1 - sy) * 0.65})`,
+              filter: 'brightness(0.92)',
+              offset: 0.48,
+            },
+            { transform: 'none', filter: 'none' },
+          ],
+          { duration: 640, easing: 'cubic-bezier(.22,.82,.24,1)' }
+        );
+        anim.finished
+          .then(() => {
+            if (this.openIdx === idx) {
+              this.room.classList.add('is-out');
+              if (autoPlay && !track.empty) this.startWallPlayback();
+            }
+          })
+          .catch(() => {});
+        return;
+      }
+    }
+
+    this.room.classList.add('is-out');
+    if (autoPlay && !track.empty) this.startWallPlayback();
+  }
+
+  closeRecord() {
+    if (this.openIdx < 0) return;
+    const prevIdx = this.openIdx;
+    this.stopWallPlayback();
+    this.openIdx = -1;
+    this._setLyricsOpen(false);
+    this.room.classList.remove('is-out');
+
+    const spineEl = this.spines[prevIdx];
+    const hasRM = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (spineEl && !hasRM) {
+      const sRect = spineEl.getBoundingClientRect();
+      const dRect = this.sleeve.getBoundingClientRect();
+      if (dRect.width > 0 && dRect.height > 0) {
+        const tx = sRect.left - dRect.left;
+        const ty = sRect.top - dRect.top;
+        const sx = Math.max(0.18, sRect.width / dRect.width);
+        const sy = Math.max(0.28, sRect.height / dRect.height);
+        this.sleeve.getAnimations().forEach((a) => a.cancel());
+        const anim = this.sleeve.animate(
+          [
+            { transform: 'none', opacity: 1 },
+            { transform: `translate(${tx}px, ${ty}px) scale(${sx}, ${sy})`, opacity: 0.85 },
+          ],
+          { duration: 380, delay: 90, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'both' }
+        );
+        anim.finished
+          .then(() => {
+            anim.cancel();
+            if (this.openIdx < 0) {
+              this.room.classList.remove('is-open');
+              spineEl.classList.remove('out');
+            }
+          })
+          .catch(() => {});
+        this._q('#rw-mode-wall').setAttribute('aria-pressed', 'true');
+        this._q('#rw-mode-shelf').setAttribute('aria-pressed', 'false');
+        return;
+      }
+    }
+
+    this.room.classList.remove('is-open');
+    spineEl?.classList.remove('out');
+    this._q('#rw-mode-wall').setAttribute('aria-pressed', 'true');
+    this._q('#rw-mode-shelf').setAttribute('aria-pressed', 'false');
+  }
+
+  startWallPlayback() {
+    const track = RECORD_TRACKS[this.openIdx];
+    if (!track || track.empty || !track.audioUrl) return;
+    if (this.muted) {
+      this._showWallToast('🔇 Audio di gioco disattivato: riattivalo dal menu Option');
+      return;
+    }
+
+    // Start full song from trimStartSec (e.g. 0:05) or 0:00 the first time a record is opened in the Wall;
+    // subsequent pause/resume keeps the user's current playback position.
+    const minStart = this._getTrimStart(track);
+    const isAtEnd =
+      Number.isFinite(this.audio.duration) &&
+      this.audio.duration > 0 &&
+      this.audio.currentTime >= this.audio.duration - 1.5;
+    const beforeTrim = (this.audio.currentTime || 0) < minStart - 0.1;
+    const seekStart =
+      this.wallFreshStart || this.activeUrl !== track.audioUrl || isAtEnd || beforeTrim
+        ? minStart
+        : null;
+    this.wallFreshStart = false;
+    this.isFadingOutForLobbyJump = false;
+    this.highlightEndAt = 0;
+    this._loadTrack(track, seekStart);
+
+    this.wallPlaying = true;
+    this.room.classList.add('is-play');
+    this._updatePlayerUI();
+    this._startLiveLoop();
+
+    this.audio.play()
+      .then(() => {
+        this._setVolumeSmooth(this.prefs.volume, 450);
+        this._notifyExternalActive();
+        this._syncNavButton();
+      })
+      .catch(() => {
+        this.wallPlaying = false;
+        this._stopLiveLoop();
+        this.room.classList.remove('is-play');
+        this._showWallToast(
+          track.pageUrl
+            ? '⚠️ Impossibile avviare la traccia: prova ad aprire FlowMusic'
+            : '⚠️ Impossibile avviare il file audio'
+        );
+        this._updatePlayerUI();
+      });
+  }
+
+  stopWallPlayback() {
+    if (!this.wallPlaying) return;
+    this.wallPlaying = false;
+    this._stopLiveLoop();
+    this.room?.classList.remove('is-play');
+    this._fadeOutAndPause(260);
+    this._updatePlayerUI();
+    this._syncNavButton();
+    this._notifyExternalActive();
+  }
+
+  toggleWallPlayback() {
+    const track = RECORD_TRACKS[this.openIdx];
+    if (!track || track.empty) return;
+    if (this.wallPlaying) this.stopWallPlayback();
+    else this.startWallPlayback();
+  }
+
+  stepRecord(dir) {
+    if (this.openIdx < 0) return;
+    const next = (this.openIdx + dir + RECORD_TRACKS.length) % RECORD_TRACKS.length;
+    this.pullRecord(next, false);
+  }
+
+  // -------------------------------------------------------
+  // DOM BUILD & EVENTS
+  // -------------------------------------------------------
+  _q(sel) {
+    return this.overlay?.querySelector(sel) || null;
+  }
+
+  _mountUI() {
+    if (document.getElementById('record-wall-overlay')) {
+      this.overlay = document.getElementById('record-wall-overlay');
+      return;
+    }
+
+    const overlay = document.createElement('div');
+    overlay.id = 'record-wall-overlay';
+    overlay.className = 'rw-overlay';
+    overlay.style.display = 'none';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', 'Muro dei Dischi - Musica Lobby');
+
+    overlay.innerHTML = `
+      <div class="rw-room" id="rw-room">
+        <div class="rw-bg-glow"></div>
+
+        <!-- Top Bar -->
+        <div class="rw-head">
+          <div class="rw-brand">
+            <img src="./assets/logo.png" alt="FNC" class="rw-brand-logo" />
+            <div>
+              <strong>MURO DEI DISCHI</strong>
+              <small>Musica Lobby · Five Nights at Calvanico</small>
+            </div>
+          </div>
+
+          <div class="rw-mode-toggle" role="group" aria-label="Vista">
+            <button type="button" id="rw-mode-wall" aria-pressed="true">Parete</button>
+            <button type="button" id="rw-mode-shelf" aria-pressed="false">Disco</button>
+          </div>
+
+          <div class="rw-head-right">
+            <button type="button" id="rw-shuffle-top-btn" class="rw-pill-btn" title="Riproduzione casuale in Lobby (come Fortnite)">
+              ⇄ Casuale
+            </button>
+            <button type="button" id="rw-close-btn" class="rw-close-btn">✕ Lobby</button>
+          </div>
+        </div>
+
+        <!-- Mode Selector Strip (Fortnite-style Lobby Music bar) -->
+        <div class="rw-lobby-bar">
+          <span class="rw-lobby-bar-label">ATTIVO IN LOBBY:</span>
+          <span id="rw-active-label" class="rw-active-label">Five Nights at Calvanico</span>
+          <div class="rw-lobby-bar-actions">
+            <button type="button" id="rw-classic-btn" class="rw-mini-toggle" title="Usa il synth dark-noir originale">Synth Classico</button>
+            <button type="button" id="rw-off-btn" class="rw-mini-toggle" title="Silenzia solo la musica lobby">Off</button>
+          </div>
+        </div>
+
+        <!-- Cover Row Carousel (Idle Wall) -->
+        <div class="rw-row" id="rw-row">
+          <div class="rw-track" id="rw-track"></div>
+        </div>
+
+        <!-- Pulled Record Deck -->
+        <div class="rw-deck" id="rw-deck">
+          <div class="rw-stage-center">
+            <div class="rw-vinyl-wrap">
+              <div class="rw-disc" id="rw-disc" role="button" tabindex="0" aria-label="Riproduci o ferma disco">
+                <span></span>
+              </div>
+              <div class="rw-arm" aria-hidden="true">
+                <i class="rw-arm-pv"></i>
+                <i class="rw-arm-rd"></i>
+                <i class="rw-arm-hd"></i>
+              </div>
+              <div class="rw-sleeve" id="rw-sleeve" role="button" tabindex="0" aria-label="Rimetti il disco sullo scaffale">
+                <img id="rw-sleeve-img" alt="" />
+              </div>
+            </div>
+
+            <div class="rw-info">
+              <small id="rw-info-tag">SIGLA ORIGINALE</small>
+              <h1 id="rw-info-title">Five Nights at Calvanico</h1>
+              <p id="rw-info-sub">Sigla Originale · Club Groove</p>
+
+              <div class="rw-action-row" id="rw-track-actions">
+                <button type="button" id="rw-equip-btn" class="rw-btn-equip">
+                  ♫ Seleziona questa canzone
+                </button>
+                <button type="button" id="rw-shuffle-deck-btn" class="rw-btn-shuffle">
+                  ⇄ Riproduzione casuale
+                </button>
+                <button type="button" id="rw-lyrics-btn" class="rw-btn-shuffle rw-btn-lyrics" style="display:none;">
+                  <svg class="rw-ico-mic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a1 1 0 1 0-2 0 3 3 0 0 1-6 0 1 1 0 1 0-2 0 5 5 0 0 0 4 4.9V19H8a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2h-3v-3.1A5 5 0 0 0 17 11z"/></svg>
+                  Testo
+                </button>
+              </div>
+              <div id="rw-note-line" class="rw-note-line">
+                In lobby parte il ritornello a rotazione · Qui puoi ascoltarla tutta dall'inizio alla fine.
+              </div>
+              <div id="rw-error-banner" class="rw-error-banner" style="display:none;">
+                <span id="rw-error-text">Impossibile caricare la traccia audio.</span>
+                <a id="rw-ext-fallback" href="https://www.flowmusic.app/song/66165e34-6583-48ea-b57d-3764e756575c" target="_blank" rel="noopener noreferrer">Apri su FlowMusic ↗</a>
+              </div>
+            </div>
+
+            <aside class="rw-lyrics-panel sp-lyrics-surface" id="rw-lyrics-panel" aria-label="Testo della canzone" style="display:none;">
+              <div class="sp-lyr-bg" aria-hidden="true">
+                <div class="sp-bg-orb sp-bg-orb-1"></div>
+                <div class="sp-bg-orb sp-bg-orb-2"></div>
+                <div class="sp-bg-orb sp-bg-orb-3"></div>
+                <div class="sp-bg-aurora"></div>
+                <div class="sp-bg-vinyl"></div>
+                <div class="sp-bg-nebula"></div>
+                <div class="sp-bg-scrim"></div>
+              </div>
+              <div class="rw-lyrics-head">
+                <div class="rw-lyrics-head-left">
+                  <span class="rw-lyrics-badge" id="rw-lyrics-badge">Sincronizzazione stimata</span>
+                </div>
+                <div class="rw-lyrics-head-actions">
+                  <button type="button" id="rw-lyrics-studio-btn" class="rw-lrc-btn is-studio" title="Personalizza animazioni, sfondo e colori dei testi">✦ Stile</button>
+                  <button type="button" id="rw-lrc-import-btn" class="rw-lrc-btn" title="Importa file .lrc con timing esatto">Importa .lrc</button>
+                  <button type="button" id="rw-lrc-reset-btn" class="rw-lrc-btn is-reset" title="Rimuovi LRC personalizzato" style="display:none;">Reset</button>
+                  <button type="button" id="rw-lyrics-close" class="rw-lyrics-close" aria-label="Chiudi testo">✕</button>
+                </div>
+              </div>
+              <input type="file" id="rw-lrc-input" accept=".lrc,.txt" hidden />
+              <div class="rw-lyrics-body" id="rw-lyrics-body"></div>
+            </aside>
+          </div>
+
+          <!-- Spotify-style Bottom Player -->
+          <div class="rw-player">
+            <div class="rw-player-left">
+              <img id="rw-player-img" alt="" />
+              <div class="rw-player-track">
+                <b id="rw-player-title">Five Nights at Calvanico</b>
+                <span id="rw-player-sub">Ascolto completo</span>
+              </div>
+            </div>
+            <div class="rw-player-center">
+              <div class="rw-player-btns">
+                <button type="button" id="rw-prev-btn" aria-label="Disco precedente" title="Precedente">
+                  <svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>
+                </button>
+                <button type="button" class="rw-pp" id="rw-pp-btn" aria-label="Play o Pausa" title="Play / Pausa">
+                  <svg class="rw-ico-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                  <svg class="rw-ico-pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+                </button>
+                <button type="button" id="rw-next-btn" aria-label="Disco successivo" title="Successivo">
+                  <svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
+                </button>
+              </div>
+              <div class="rw-progress-row">
+                <span id="rw-time-cur" class="rw-time">0:00</span>
+                <input type="range" id="rw-seek" min="0" max="100" value="0" step="0.1" aria-label="Posizione brano" />
+                <span id="rw-time-dur" class="rw-time">--:--</span>
+              </div>
+            </div>
+            <div class="rw-player-right">
+              <span class="rw-eq" id="rw-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+              <button type="button" id="rw-player-lyrics-btn" class="rw-mic-btn" aria-label="Mostra o nascondi testo" title="Testo">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a1 1 0 1 0-2 0 3 3 0 0 1-6 0 1 1 0 1 0-2 0 5 5 0 0 0 4 4.9V19H8a1 1 0 1 0 0 2h8a1 1 0 1 0 0-2h-3v-3.1A5 5 0 0 0 17 11z"/></svg>
+              </button>
+              <label class="rw-vol-wrap" title="Volume musica lobby">
+                <svg class="rw-ico-vol" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4h4l5 5V5L7 10H3zm13.5 2c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+                <input type="range" id="rw-vol" min="5" max="100" value="${Math.round(this.prefs.volume * 100)}" />
+              </label>
+              <a id="rw-ext-link" class="rw-ext-link" href="#" target="_blank" rel="noopener noreferrer" title="Apri su FlowMusic">↗</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="rw-hint" id="rw-hint">Scegli un disco dallo scaffale per ascoltarlo tutto</div>
+        <div class="rw-unlock-hint" id="rw-unlock-hint" style="display:none;">Tocca un punto qualsiasi per avviare la musica lobby</div>
+
+        <!-- Chunky Vertical Spines Shelf -->
+        <div class="rw-shelf-wrap">
+          <div class="rw-shelf" id="rw-shelf"></div>
+        </div>
+
+        <div class="rw-tip" id="rw-tip"></div>
+        <div class="rw-toast" id="rw-toast"></div>
+      </div>
+    `;
+
+    document.body.appendChild(overlay);
+    this.overlay = overlay;
+    this.room = this._q('#rw-room');
+    this.shelf = this._q('#rw-shelf');
+    this.trackEl = this._q('#rw-track');
+    this.row = this._q('#rw-row');
+    this.sleeve = this._q('#rw-sleeve');
+    this.disc = this._q('#rw-disc');
+    this.tip = this._q('#rw-tip');
+
+    this._buildShelfAndCarousel();
+    this._bindUIEvents();
+    this._updateSelectionUI();
+  }
+
+  _buildShelfAndCarousel() {
+    this.shelf.innerHTML = '';
+    this.trackEl.innerHTML = '';
+    this.spines = [];
+    this.covers = [];
+
+    RECORD_TRACKS.forEach((rec, i) => {
+      // Chunky vertical spine
+      const sp = document.createElement('button');
+      sp.type = 'button';
+      sp.className = 'rw-sp' + (rec.empty ? ' is-empty' : ' is-featured');
+      sp.style.setProperty('--rw-c', rec.color);
+      sp.style.setProperty('--rw-t', rec.dark ? '#f8f1e5' : '#18181b');
+      const h = rec.empty ? 122 + ((i * 19) % 14) : 148;
+      const tilt = rec.empty ? ((i % 3) - 1) * 0.4 : 0;
+      sp.style.setProperty('--rw-h', `${h}px`);
+      sp.style.setProperty('--rw-r', `${tilt}deg`);
+      sp.setAttribute('aria-label', rec.empty ? `${rec.title} - Vuoto` : `${rec.title} - ${rec.subtitle}`);
+      sp.innerHTML = `
+        <span class="rw-sp-text">
+          <strong>${escapeHtml(rec.empty ? rec.title : rec.shortTitle)}</strong>
+          <em>${escapeHtml(rec.spineLabel || (rec.empty ? 'Vuoto' : 'Sigla'))}</em>
+        </span>
+        <i class="rw-sp-dot" aria-hidden="true"></i>
+      `;
+      sp.addEventListener('click', () => this.pullRecord(i, true));
+      sp.addEventListener('pointerenter', () => {
+        const r = sp.getBoundingClientRect();
+        const rr = this.room.getBoundingClientRect();
+        this.tip.innerHTML = rec.empty
+          ? `<b>${escapeHtml(rec.title)}</b><i>Vuoto · In arrivo</i>`
+          : `<b>${escapeHtml(rec.title)}</b><i>${escapeHtml(rec.subtitle)}</i>`;
+        this.tip.style.left = `${r.left + r.width / 2 - rr.left}px`;
+        this.tip.style.top = `${r.top - rr.top - 36}px`;
+        this.tip.classList.add('on');
+      });
+      sp.addEventListener('pointerleave', () => this.tip.classList.remove('on'));
+      this.shelf.appendChild(sp);
+      this.spines.push(sp);
+
+      // Wall cover card
+      const cv = document.createElement('div');
+      cv.className = 'rw-cv' + (rec.empty ? ' is-empty' : ' is-featured');
+      const imgSrc = rec.empty ? makeEmptySleeveDataUrl(rec.slotNumber) : rec.cover;
+      cv.innerHTML = `
+        <img alt="${escapeHtml(rec.title)}" src="${imgSrc}" draggable="false" />
+        ${rec.empty ? '' : '<span class="rw-cv-badge" data-track-badge="' + escapeHtml(rec.id) + '">IN LOBBY</span>'}
+        <div class="rw-cap">
+          <b>${escapeHtml(rec.empty ? 'Vuoto' : rec.artist)}</b>
+          ${escapeHtml(rec.title)}
+          <i>${escapeHtml(rec.empty ? 'Prossimamente' : rec.tag)}</i>
+        </div>
+      `;
+      this.trackEl.appendChild(cv);
+      this.covers.push(cv);
+    });
+  }
+
+  _centerCarousel(anim = true) {
+    if (!this.row || !this.trackEl) return;
+    this.covers.forEach((c, k) => c.classList.toggle('on', k === this.focusIdx));
+    this.trackEl.classList.toggle('anim', anim);
+    const cardStep = 148; // width + gap
+    const w = this.row.clientWidth || window.innerWidth;
+    let x = 0;
+    for (let k = 0; k < this.focusIdx; k++) x += cardStep;
+    x += 26 + 66; // focused margin + half width
+    this.trackEl.style.transform = `translate3d(${w / 2 - x}px, 0, 0)`;
+  }
+
+  _bindUIEvents() {
+    this._q('#rw-close-btn').addEventListener('click', () => this.close());
+    this._q('#rw-mode-wall').addEventListener('click', () => this.closeRecord());
+    this._q('#rw-mode-shelf').addEventListener('click', () => {
+      if (this.openIdx < 0) this.pullRecord(this.focusIdx, false);
+    });
+    this._q('#rw-shuffle-top-btn').addEventListener('click', () => this.toggleShuffleMode());
+    this._q('#rw-classic-btn').addEventListener('click', () => this.setClassicLobbyMode());
+    this._q('#rw-off-btn').addEventListener('click', () => this.setLobbyMusicOff());
+
+    this._q('#rw-equip-btn').addEventListener('click', () => {
+      const rec = RECORD_TRACKS[this.openIdx];
+      if (rec && !rec.empty) this.selectTrackForLobby(rec.id);
+    });
+    this._q('#rw-shuffle-deck-btn').addEventListener('click', () => this.toggleShuffleMode());
+    this._q('#rw-lyrics-btn').addEventListener('click', () => this._setLyricsOpen(!this.lyricsOpen));
+    this._q('#rw-player-lyrics-btn')?.addEventListener('click', () => this._setLyricsOpen(!this.lyricsOpen));
+    this._q('#rw-lyrics-close').addEventListener('click', () => this._setLyricsOpen(false));
+    this._q('#rw-lyrics-studio-btn')?.addEventListener('click', () => this.onOpenStudio('lyrics'));
+
+    const lrcInput = this._q('#rw-lrc-input');
+    this._q('#rw-lrc-import-btn')?.addEventListener('click', () => lrcInput?.click());
+    lrcInput?.addEventListener('change', () => this._handleLrcFileChange(lrcInput));
+    this._q('#rw-lrc-reset-btn')?.addEventListener('click', () => this._resetCustomLrc());
+
+    const lyricsBody = this._q('#rw-lyrics-body');
+    if (lyricsBody) {
+      const pauseAutoScroll = () => {
+        this._userScrolledUntil = performance.now() + 4000;
+      };
+      lyricsBody.addEventListener('wheel', pauseAutoScroll, { passive: true });
+      lyricsBody.addEventListener('touchstart', pauseAutoScroll, { passive: true });
+      lyricsBody.addEventListener('pointerdown', pauseAutoScroll, { passive: true });
+    }
+
+    this.disc.addEventListener('click', () => this.toggleWallPlayback());
+    this.sleeve.addEventListener('click', () => this.closeRecord());
+    this._q('#rw-pp-btn').addEventListener('click', () => this.toggleWallPlayback());
+    this._q('#rw-prev-btn').addEventListener('click', () => this.stepRecord(-1));
+    this._q('#rw-next-btn').addEventListener('click', () => this.stepRecord(1));
+
+    const seek = this._q('#rw-seek');
+    seek.addEventListener('input', () => {
+      const track = RECORD_TRACKS[this.openIdx];
+      if (!track || track.empty || !Number.isFinite(this.audio.duration)) return;
+      const minStart = this._getTrimStart(track);
+      const target = this._clampSeek(minStart + Number(seek.value), track);
+      try {
+        this.audio.currentTime = target;
+      } catch {}
+      this._userScrolledUntil = 0;
+      this._syncLyricsAtTime(target, true);
+      this._updateProgressFill(seek);
+    });
+
+    const vol = this._q('#rw-vol');
+    vol.addEventListener('input', () => {
+      this.setVolume(Number(vol.value) / 100);
+      this._updateProgressFill(vol);
+    });
+    this._updateProgressFill(vol);
+
+    // Carousel drag & click
+    this.row.addEventListener('pointerdown', (e) => {
+      this.drag = { x: e.clientX, f: this.focusIdx, moved: false };
+      try {
+        this.row.setPointerCapture(e.pointerId);
+      } catch {}
+    });
+    this.row.addEventListener('pointermove', (e) => {
+      if (!this.drag) return;
+      const dx = e.clientX - this.drag.x;
+      if (Math.abs(dx) > 6) {
+        this.drag.moved = true;
+        this.row.classList.add('is-drag');
+      }
+      const next = Math.max(0, Math.min(RECORD_TRACKS.length - 1, this.drag.f - Math.round(dx / 148)));
+      if (next !== this.focusIdx) {
+        this.focusIdx = next;
+        this._centerCarousel(true);
+      }
+    });
+    this.row.addEventListener('pointerup', (e) => {
+      this.row.classList.remove('is-drag');
+      if (this.drag && !this.drag.moved) {
+        const el = document.elementFromPoint(e.clientX, e.clientY)?.closest('.rw-cv');
+        if (el) {
+          const k = this.covers.indexOf(el);
+          if (k >= 0) {
+            if (k === this.focusIdx) this.pullRecord(k, true);
+            else {
+              this.focusIdx = k;
+              this._centerCarousel(true);
+            }
+          }
+        }
+      }
+      this.drag = null;
+    });
+    this.row.addEventListener(
+      'wheel',
+      (e) => {
+        const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        if (Math.abs(d) < 10) return;
+        e.preventDefault();
+        if (this.row._wl) return;
+        this.row._wl = setTimeout(() => (this.row._wl = 0), 200);
+        this.focusIdx = Math.max(0, Math.min(RECORD_TRACKS.length - 1, this.focusIdx + (d > 0 ? 1 : -1)));
+        this._centerCarousel(true);
+      },
+      { passive: false }
+    );
+
+    window.addEventListener('resize', () => {
+      if (this.isOpen) this._centerCarousel(false);
+    });
+    window.addEventListener('keydown', (e) => {
+      if (!this.isOpen) return;
+      if (e.code === 'Space' && this.openIdx >= 0) {
+        e.preventDefault();
+        this.toggleWallPlayback();
+      } else if (e.code === 'ArrowRight') {
+        if (this.openIdx >= 0) this.stepRecord(1);
+        else {
+          this.focusIdx = Math.min(RECORD_TRACKS.length - 1, this.focusIdx + 1);
+          this._centerCarousel(true);
+        }
+      } else if (e.code === 'ArrowLeft') {
+        if (this.openIdx >= 0) this.stepRecord(-1);
+        else {
+          this.focusIdx = Math.max(0, this.focusIdx - 1);
+          this._centerCarousel(true);
+        }
+      }
+    });
+  }
+
+  _updateSelectionUI() {
+    if (!this.overlay) return;
+    const isShuffle = this.prefs.mode === 'shuffle';
+    const isClassic = this.prefs.mode === 'classic';
+    const isOff = this.prefs.mode === 'off';
+
+    const topShuffle = this._q('#rw-shuffle-top-btn');
+    if (topShuffle) topShuffle.classList.toggle('is-active', isShuffle);
+
+    const classicBtn = this._q('#rw-classic-btn');
+    if (classicBtn) classicBtn.classList.toggle('is-active', isClassic);
+
+    const offBtn = this._q('#rw-off-btn');
+    if (offBtn) offBtn.classList.toggle('is-active', isOff);
+
+    const activeLabel = this._q('#rw-active-label');
+    if (activeLabel) {
+      if (isOff) activeLabel.textContent = 'Disattivata';
+      else if (isClassic) activeLabel.textContent = 'Synth Classico (Originale)';
+      else if (isShuffle) activeLabel.textContent = '⇄ Riproduzione casuale';
+      else {
+        const eq = PLAYABLE_TRACKS.find((t) => t.id === this.prefs.trackId);
+        activeLabel.textContent = eq ? eq.title : '—';
+      }
+    }
+
+    // Highlight equipped badge on carousel covers & spines
+    RECORD_TRACKS.forEach((rec, i) => {
+      const equipped =
+        !rec.empty &&
+        ((this.prefs.mode === 'track' && this.prefs.trackId === rec.id) ||
+          (this.prefs.mode === 'shuffle' && this.currentLobbyTrackId === rec.id));
+      this.spines[i]?.classList.toggle('is-equipped', equipped);
+      this.covers[i]?.classList.toggle('is-equipped', equipped);
+    });
+
+    // Deck buttons
+    const cur = RECORD_TRACKS[this.openIdx];
+    const equipBtn = this._q('#rw-equip-btn');
+    const deckShuffleBtn = this._q('#rw-shuffle-deck-btn');
+    const actionsRow = this._q('#rw-track-actions');
+    if (actionsRow) actionsRow.style.display = cur && cur.empty ? 'none' : 'flex';
+    if (equipBtn && cur && !cur.empty) {
+      const isThisEquipped = this.prefs.mode === 'track' && this.prefs.trackId === cur.id;
+      equipBtn.classList.toggle('is-active', isThisEquipped);
+      equipBtn.textContent = isThisEquipped
+        ? '✓ In uso in Lobby'
+        : '♫ Seleziona questa canzone';
+    }
+    if (deckShuffleBtn) {
+      deckShuffleBtn.classList.toggle('is-active', isShuffle);
+      deckShuffleBtn.textContent = isShuffle
+        ? '✓ Casuale attivo'
+        : '⇄ Riproduzione casuale';
+    }
+  }
+
+  _updatePlayerUI() {
+    if (!this.overlay) return;
+    const cur = RECORD_TRACKS[this.openIdx];
+    const pp = this._q('#rw-pp-btn');
+    if (pp) pp.disabled = !cur || cur.empty;
+    const seek = this._q('#rw-seek');
+    if (seek) seek.disabled = !cur || cur.empty;
+    this._updateProgressUI();
+    this._updateErrorBanner();
+  }
+
+  _updateProgressFill(inputEl) {
+    if (!inputEl) return;
+    const min = Number(inputEl.min) || 0;
+    const max = Number(inputEl.max) || 100;
+    const val = Number(inputEl.value) || 0;
+    const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+    inputEl.style.setProperty('--rw-prog', `${pct}%`);
+  }
+
+  _updateProgressUI() {
+    if (!this.overlay) return;
+    const seek = this._q('#rw-seek');
+    const curEl = this._q('#rw-time-cur');
+    const durEl = this._q('#rw-time-dur');
+    const rec = RECORD_TRACKS[this.openIdx];
+    if (!rec || rec.empty) {
+      if (seek) {
+        seek.max = '100';
+        seek.value = '0';
+        this._updateProgressFill(seek);
+      }
+      if (curEl) curEl.textContent = '0:00';
+      if (durEl) durEl.textContent = '--:--';
+      return;
+    }
+    const minStart = this._getTrimStart(rec);
+    const dur = this.audio.duration;
+    const rawCur = this.audio.currentTime || 0;
+    const dispCur = Math.max(0, rawCur - minStart);
+    if (Number.isFinite(dur) && dur > 0) {
+      const dispDur = Math.max(0, dur - minStart);
+      if (seek) {
+        seek.max = String(dispDur.toFixed(1));
+        seek.value = String(Math.min(dispDur, dispCur).toFixed(1));
+        this._updateProgressFill(seek);
+      }
+      if (durEl) durEl.textContent = fmtTime(dispDur);
+    } else if (durEl) {
+      durEl.textContent = '--:--';
+    }
+    if (curEl) curEl.textContent = fmtTime(dispCur);
+    this._syncLyricsAtTime(rawCur, false);
+  }
+
+  _getResolvedLyrics(track) {
+    if (!track || track.empty) return { lines: [], source: 'none', isExactWords: false };
+    const customRaw = this.customLrcMap?.[track.id];
+    if (customRaw) {
+      const parsed = parseLrc(customRaw);
+      if (parsed.lines.length) {
+        return { lines: parsed.lines, source: 'lrc', isExactWords: parsed.isExactWords };
+      }
+    }
+    if (Array.isArray(track.lyrics) && track.lyrics.length) {
+      return {
+        lines: track.lyrics,
+        source: track.lyricsSource || 'estimated',
+        isExactWords: Boolean(track.lyricsExactWords),
+      };
+    }
+    return { lines: [], source: 'none', isExactWords: false };
+  }
+
+  _handleLrcFileChange(input) {
+    const file = input?.files?.[0];
+    input.value = '';
+    const rec = RECORD_TRACKS[this.openIdx];
+    if (!file || !rec || rec.empty) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = String(reader.result || '');
+      const parsed = parseLrc(raw);
+      if (!parsed.lines.length) {
+        this._showWallToast('⚠️ Nessun timestamp [mm:ss.xx] valido trovato nel file');
+        return;
+      }
+      this.customLrcMap[rec.id] = raw;
+      saveCustomLrcMap(this.customLrcMap);
+      this._lobbyTrackIdRendered = null;
+      this._renderLyricsForTrack(rec);
+      this._setLyricsOpen(true);
+      this._syncLyricsAtTime(this.audio.currentTime || 0, true);
+      this._syncLobbyLyricsWidget();
+      this._showWallToast(
+        parsed.isExactWords
+          ? `✓ Testo LRC parola-per-parola caricato (${parsed.lines.length} righe)`
+          : `✓ Testo LRC sincronizzato caricato (${parsed.lines.length} righe)`
+      );
+    };
+    reader.onerror = () => this._showWallToast('⚠️ Impossibile leggere il file .lrc');
+    reader.readAsText(file, 'utf-8');
+  }
+
+  _resetCustomLrc() {
+    const rec = RECORD_TRACKS[this.openIdx];
+    if (!rec || !this.customLrcMap?.[rec.id]) return;
+    delete this.customLrcMap[rec.id];
+    saveCustomLrcMap(this.customLrcMap);
+    this._lobbyTrackIdRendered = null;
+    this._renderLyricsForTrack(rec);
+    this._syncLobbyLyricsWidget();
+    this._showWallToast('Testo personalizzato rimosso');
+  }
+
+  _seekAndPlay(rawTargetSec) {
+    const rec = RECORD_TRACKS[this.openIdx];
+    if (!rec || rec.empty) return;
+    const minStart = this._getTrimStart(rec);
+    const target = Math.max(minStart, rawTargetSec);
+    this.wallFreshStart = false;
+    this._userScrolledUntil = 0;
+    this._loadTrack(rec, target);
+    if (!this.wallPlaying) {
+      this.startWallPlayback();
+    } else {
+      try {
+        this.audio.currentTime = this._clampSeek(target, rec);
+      } catch {}
+    }
+    this._syncLyricsAtTime(target, true);
+  }
+
+  // -------------------------------------------------------
+  // LOBBY LYRICS QUADRANT + SIDE-AWARE FLOATING MINI-BAR
+  // -------------------------------------------------------
+  _mountLobbyLyricsWidget() {
+    const card = document.getElementById('lobby-lyrics-card');
+    if (card && !card.dataset.llwMounted) {
+      card.dataset.llwMounted = '1';
+      card.innerHTML = `
+        <div class="sp-lyr-bg" aria-hidden="true">
+          <div class="sp-bg-orb sp-bg-orb-1"></div>
+          <div class="sp-bg-orb sp-bg-orb-2"></div>
+          <div class="sp-bg-orb sp-bg-orb-3"></div>
+          <div class="sp-bg-aurora"></div>
+          <div class="sp-bg-vinyl"></div>
+          <div class="sp-bg-nebula"></div>
+          <div class="sp-bg-scrim"></div>
+        </div>
+        <div class="llw-inner">
+          <div class="llw-head">
+            <img id="llw-cover" class="llw-cover" src="./assets/logo.png" alt="" />
+            <div class="llw-meta">
+              <strong id="llw-title">Five Nights at Calvanico</strong>
+              <span id="llw-sub">Sigla Originale · Lobby</span>
+            </div>
+            <span class="llw-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+            <div class="llw-head-actions">
+              <button type="button" id="llw-style-btn" class="llw-icon-btn is-accent" title="Personalizza testi, animazione e sfondo Spicetify">✦</button>
+              <button type="button" id="llw-collapse-btn" class="llw-icon-btn" title="Riduci a barra fluttuante">−</button>
+              <button type="button" id="llw-hide-btn" class="llw-icon-btn" title="Rimuovi dalla Lobby (riattivabile in Stile)">✕</button>
+            </div>
+          </div>
+
+          <div class="llw-lyrics-body" id="llw-lyrics-body"></div>
+
+          <div class="llw-controls">
+            <div class="llw-btns">
+              <button type="button" id="llw-prev-btn" class="llw-ctrl-btn" aria-label="Brano precedente" title="Brano precedente">
+                <svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>
+              </button>
+              <button type="button" id="llw-pp-btn" class="llw-ctrl-btn is-pp" aria-label="Play o Pausa" title="Play / Pausa">
+                <svg class="rw-ico-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                <svg class="rw-ico-pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+              </button>
+              <button type="button" id="llw-next-btn" class="llw-ctrl-btn" aria-label="Brano successivo" title="Brano successivo">
+                <svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
+              </button>
+            </div>
+            <div class="llw-seek-wrap">
+              <span id="llw-cur" class="llw-time mono-num">0:00</span>
+              <input type="range" id="llw-seek" min="0" max="100" value="0" step="0.1" aria-label="Posizione brano in Lobby" />
+              <span id="llw-dur" class="llw-time mono-num">--:--</span>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const lBody = card.querySelector('#llw-lyrics-body');
+      if (lBody) {
+        const pauseScroll = () => {
+          this._lobbyUserScrolledUntil = performance.now() + 4000;
+        };
+        lBody.addEventListener('wheel', pauseScroll, { passive: true });
+        lBody.addEventListener('touchstart', pauseScroll, { passive: true });
+        lBody.addEventListener('pointerdown', pauseScroll, { passive: true });
+      }
+
+      card.querySelector('#llw-style-btn')?.addEventListener('click', () => this.onOpenStudio('lyrics'));
+      card.querySelector('#llw-collapse-btn')?.addEventListener('click', () => {
+        this.uiCustomizer?.setLyricsCollapsed(true);
+      });
+      card.querySelector('#llw-hide-btn')?.addEventListener('click', () => {
+        this.uiCustomizer?.setLyricsEnabledInLobby(false);
+      });
+      card.querySelector('#llw-prev-btn')?.addEventListener('click', () => this.stepLobbyTrack(-1));
+      card.querySelector('#llw-next-btn')?.addEventListener('click', () => this.stepLobbyTrack(1));
+      card.querySelector('#llw-pp-btn')?.addEventListener('click', () => this.toggleLobbyPlayback());
+
+      const lSeek = card.querySelector('#llw-seek');
+      lSeek?.addEventListener('input', () => {
+        const track = this._getCurrentLobbyTrack();
+        if (!track || track.empty || !Number.isFinite(this.audio.duration)) return;
+        const minStart = this._getTrimStart(track);
+        const target = this._clampSeek(minStart + Number(lSeek.value), track);
+        this.lobbyFreePlay = true;
+        this.highlightEndAt = 0;
+        this._lobbyUserScrolledUntil = 0;
+        try {
+          this.audio.currentTime = target;
+        } catch {}
+        this._updateProgressFill(lSeek);
+        this._syncLobbyLyricsAtTime(target, true);
+      });
+    }
+    this._lobbyCard = card;
+
+    // Floating collapsed mini-bar anchored to the same side as the lyrics block
+    let fl = document.getElementById('lobby-lyrics-floating');
+    if (!fl) {
+      fl = document.createElement('div');
+      fl.id = 'lobby-lyrics-floating';
+      fl.className = 'lobby-lyrics-floating sp-lyrics-surface is-right';
+      fl.style.display = 'none';
+      fl.innerHTML = `
+        <div class="sp-lyr-bg" aria-hidden="true">
+          <div class="sp-bg-orb sp-bg-orb-1"></div>
+          <div class="sp-bg-orb sp-bg-orb-2"></div>
+          <div class="sp-bg-orb sp-bg-orb-3"></div>
+          <div class="sp-bg-aurora"></div>
+          <div class="sp-bg-vinyl"></div>
+          <div class="sp-bg-nebula"></div>
+          <div class="sp-bg-scrim"></div>
+        </div>
+        <div class="llf-inner">
+          <img id="llf-cover" class="llf-cover" src="./assets/logo.png" alt="" />
+          <div class="llf-info">
+            <div id="llf-lyric" class="llf-lyric">Five Nights at Calvanico</div>
+            <div id="llf-track" class="llf-track">Musica Lobby</div>
+          </div>
+          <div class="llf-actions">
+            <button type="button" id="llf-pp-btn" class="llw-ctrl-btn is-pp is-mini" aria-label="Play o Pausa" title="Play / Pausa">
+              <svg class="rw-ico-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+              <svg class="rw-ico-pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+            </button>
+            <button type="button" id="llf-style-btn" class="llw-icon-btn is-accent" title="Personalizza testi">✦</button>
+            <button type="button" id="llf-expand-btn" class="llw-icon-btn" title="Espandi quadrante testi">+</button>
+          </div>
+        </div>
+        <div class="llf-prog-track"><i id="llf-prog-fill"></i></div>
+      `;
+      document.body.appendChild(fl);
+
+      fl.querySelector('#llf-pp-btn')?.addEventListener('click', () => this.toggleLobbyPlayback());
+      fl.querySelector('#llf-style-btn')?.addEventListener('click', () => this.onOpenStudio('lyrics'));
+      fl.querySelector('#llf-expand-btn')?.addEventListener('click', () => {
+        this.uiCustomizer?.setLyricsCollapsed(false);
+      });
+    }
+    this._lobbyFloat = fl;
+    this._syncLobbyLyricsWidget();
+  }
+
+  _applyLyricsVisualStyle(surfaceEl, track) {
+    if (!surfaceEl) return;
+    const cfg = this._getLyricsStudioConfig();
+    surfaceEl.setAttribute('data-lyrics-bg', cfg.background);
+    surfaceEl.setAttribute('data-lyrics-anim', cfg.animation);
+    surfaceEl.setAttribute('data-lyrics-size', cfg.fontSize);
+    surfaceEl.setAttribute('data-lyrics-align', cfg.align);
+
+    const coverUrl = track && !track.empty ? track.cover : './assets/logo.png';
+    const trackColor = track?.color || '#dc2626';
+    const orbs = surfaceEl.querySelectorAll('.sp-bg-orb');
+    orbs.forEach((orb) => {
+      orb.style.backgroundImage = `url("${coverUrl}")`;
+    });
+
+    const applyPal = (coverInfo) => {
+      const pal = computeLyricsPalette({
+        textColorMode: cfg.textColorMode,
+        customColor: cfg.customColor,
+        bgMode: cfg.background,
+        trackColor,
+        coverInfo,
+      });
+      surfaceEl.style.setProperty('--sp-active', pal.activeHex);
+      surfaceEl.style.setProperty('--sp-accent', pal.accentHex);
+      surfaceEl.style.setProperty('--sp-glow', pal.glowRgba);
+      surfaceEl.style.setProperty('--sp-dim', pal.dimColor);
+      surfaceEl.style.setProperty('--sp-past', pal.pastColor);
+      surfaceEl.style.setProperty('--sp-orb1', pal.orb1Hex);
+      surfaceEl.style.setProperty('--sp-orb2', pal.orb2Hex);
+      surfaceEl.style.setProperty('--sp-orb3', pal.orb3Hex);
+    };
+
+    // Immediate sync paint with track fallback color, then refine once image swatch resolves
+    applyPal(null);
+    extractCoverColorsAsync(coverUrl, trackColor).then((info) => {
+      applyPal(info);
+    });
+  }
+
+  _applyStudioPreferences() {
+    const wallTrack = RECORD_TRACKS[this.openIdx] || this._getCurrentLobbyTrack();
+    this._applyLyricsVisualStyle(this._q('#rw-lyrics-panel'), wallTrack);
+    const lobbyTrack = this._getCurrentLobbyTrack() || PLAYABLE_TRACKS[0];
+    this._applyLyricsVisualStyle(this._lobbyCard, lobbyTrack);
+    this._applyLyricsVisualStyle(this._lobbyFloat, lobbyTrack);
+    this._syncLobbyLyricsWidget();
+    // Re-sync indicators immediately when animation style switches
+    if (this.isOpen && this.lyricsOpen) {
+      this._syncLyricsAtTime(this.audio.currentTime || 0, false);
+    }
+    if (this.lobbyVisible && !this.isOpen) {
+      this._syncLobbyLyricsAtTime(this.audio.currentTime || 0, false);
+    }
+  }
+
+  _syncLobbyLyricsWidget() {
+    const cfg = this._getLyricsStudioConfig();
+    const showAny = this.lobbyVisible && !this.isOpen && cfg.enabledInLobby;
+    const isCollapsed = !!cfg.collapsed;
+
+    if (this._lobbyCard) {
+      this._lobbyCard.classList.toggle('ui-block-hidden', !cfg.enabledInLobby || isCollapsed);
+    }
+    if (this._lobbyFloat) {
+      this._lobbyFloat.classList.toggle('is-left', cfg.side === 'left');
+      this._lobbyFloat.classList.toggle('is-right', cfg.side !== 'left');
+      this._lobbyFloat.style.display = showAny && isCollapsed ? 'flex' : 'none';
+    }
+
+    const track = this._getCurrentLobbyTrack();
+    const displayTrack = track || PLAYABLE_TRACKS[0] || null;
+    const modeIsOff = this.prefs.mode === 'off';
+    const modeIsClassic = this.prefs.mode === 'classic';
+
+    if (this._lobbyCard) {
+      const cov = this._lobbyCard.querySelector('#llw-cover');
+      const ttl = this._lobbyCard.querySelector('#llw-title');
+      const sub = this._lobbyCard.querySelector('#llw-sub');
+      if (cov && displayTrack) cov.src = displayTrack.cover || './assets/logo.png';
+      if (ttl) {
+        ttl.textContent = modeIsOff
+          ? 'Musica Lobby OFF'
+          : modeIsClassic
+            ? 'Synth Classico Calvanico'
+            : displayTrack?.title || 'Musica Lobby';
+      }
+      if (sub) {
+        sub.textContent = modeIsOff
+          ? 'Premi Play o apri il Muro dei Dischi'
+          : modeIsClassic
+            ? 'Atmosfera Dark Noir · Strumentale'
+            : `${displayTrack?.artist || 'Calvanico'} · Tocca il testo per saltare`;
+      }
+    }
+    if (this._lobbyFloat) {
+      const fCov = this._lobbyFloat.querySelector('#llf-cover');
+      const fTrk = this._lobbyFloat.querySelector('#llf-track');
+      if (fCov && displayTrack) fCov.src = displayTrack.cover || './assets/logo.png';
+      if (fTrk) {
+        fTrk.textContent = modeIsOff
+          ? 'Musica disattivata'
+          : modeIsClassic
+            ? 'Synth Classico'
+            : displayTrack?.title || 'Musica Lobby';
+      }
+    }
+
+    const renderKey = modeIsOff ? '__off__' : modeIsClassic ? '__classic__' : displayTrack?.id || '__none__';
+    if (renderKey !== this._lobbyTrackIdRendered) {
+      this._lobbyTrackIdRendered = renderKey;
+      this._renderLobbyLyricsForTrack(modeIsOff || modeIsClassic ? null : displayTrack, modeIsOff ? 'off' : modeIsClassic ? 'classic' : 'track');
+      this._applyLyricsVisualStyle(this._lobbyCard, displayTrack);
+      this._applyLyricsVisualStyle(this._lobbyFloat, displayTrack);
+    }
+    this._syncLobbyPlayButtons();
+    this._updateLobbyProgressUI();
+  }
+
+  _renderLobbyLyricsForTrack(track, mode = 'track') {
+    const body = this._lobbyCard?.querySelector('#llw-lyrics-body');
+    const fLyr = this._lobbyFloat?.querySelector('#llf-lyric');
+    this._lobbyActiveLineIdx = -1;
+    this._lobbyActiveWordIdx = -1;
+    this._lobbyLineEls = [];
+    this._lobbyWordEls = [];
+    this._lobbyBounceEl = null;
+    this._lobbyUnderlineEl = null;
+    if (!body) return;
+    body.scrollTop = 0;
+
+    if (mode === 'off' || mode === 'classic' || !track) {
+      this._lobbyResolvedLyrics = { lines: [], source: 'none', isExactWords: false };
+      const msg =
+        mode === 'off'
+          ? 'La musica lobby è spenta. Premi Play per ascoltare subito una sigla.'
+          : 'Synth Classico attivo · Scegli una canzone dal Muro dei Dischi per vedere il testo sincronizzato.';
+      body.innerHTML = `
+        <div class="llw-empty">
+          <p>${escapeHtml(msg)}</p>
+          <button type="button" class="llw-empty-cta" id="llw-open-wall-cta">Apri Muro dei Dischi</button>
+        </div>
+      `;
+      body.querySelector('#llw-open-wall-cta')?.addEventListener('click', () => this.open());
+      if (fLyr) fLyr.textContent = mode === 'off' ? 'Musica Lobby disattivata' : 'Synth Classico attivo';
+      return;
+    }
+
+    const resolved = this._getResolvedLyrics(track);
+    this._lobbyResolvedLyrics = resolved;
+
+    if (!resolved.lines.length) {
+      body.innerHTML = `
+        <div class="llw-empty">
+          <p>${escapeHtml(track.lyricsEmptyTitle || 'Testo non disponibile per questa traccia.')}</p>
+          <button type="button" class="llw-empty-cta" id="llw-open-wall-cta">Apri Muro dei Dischi</button>
+        </div>
+      `;
+      body.querySelector('#llw-open-wall-cta')?.addEventListener('click', () => this.open());
+      if (fLyr) fLyr.textContent = track.title;
+      return;
+    }
+
+    const minStart = this._getTrimStart(track);
+    body.innerHTML =
+      `<span class="sp-bounce-ball" aria-hidden="true"></span><span class="sp-word-underline" aria-hidden="true"></span>` +
+      resolved.lines
+        .map((line, lIdx) => {
+          const wordsHtml = (line.words || [])
+            .map(
+              (wd, wIdx) =>
+                `<span class="rw-word" data-li="${lIdx}" data-wi="${wIdx}" data-time="${wd.t.toFixed(3)}" title="Salta a ${fmtTime(Math.max(0, wd.t - minStart))}">${escapeHtml(wd.w)}</span>`
+            )
+            .join(' ');
+          return `<div class="rw-sp-line is-future" data-line-idx="${lIdx}" data-dist="3" data-time="${line.start.toFixed(3)}">${wordsHtml}</div>`;
+        })
+        .join('');
+
+    this._lobbyBounceEl = body.querySelector('.sp-bounce-ball');
+    this._lobbyUnderlineEl = body.querySelector('.sp-word-underline');
+    this._lobbyLineEls = Array.from(body.querySelectorAll('.rw-sp-line'));
+    this._lobbyWordEls = this._lobbyLineEls.map((el) => Array.from(el.querySelectorAll('.rw-word')));
+
+    body.onclick = (e) => {
+      const wordEl = e.target.closest('.rw-word');
+      if (wordEl) {
+        const t = Number(wordEl.getAttribute('data-time'));
+        if (Number.isFinite(t)) this._seekLobbyAndPlay(t);
+        return;
+      }
+      const lineEl = e.target.closest('.rw-sp-line');
+      if (lineEl) {
+        const t = Number(lineEl.getAttribute('data-time'));
+        if (Number.isFinite(t)) this._seekLobbyAndPlay(t);
+      }
+    };
+
+    if (fLyr) fLyr.textContent = resolved.lines[0]?.text || track.title;
+    this._syncLobbyLyricsAtTime(this.audio.currentTime || 0, true);
+  }
+
+  _seekLobbyAndPlay(rawTargetSec) {
+    let track = this._getCurrentLobbyTrack();
+    if (!track) {
+      const first = PLAYABLE_TRACKS[0];
+      if (!first) return;
+      this.selectTrackForLobby(first.id);
+      track = first;
+    }
+    const minStart = this._getTrimStart(track);
+    const target = Math.max(minStart, rawTargetSec);
+    this.lobbyFreePlay = true;
+    this.lobbyUserPaused = false;
+    this.highlightEndAt = 0;
+    this._lobbyUserScrolledUntil = 0;
+
+    this._loadTrack(track, target);
+    if (this.audio.paused) {
+      this.audio.volume = this.muted ? 0 : this.prefs.volume;
+      this.audio.play()
+        .then(() => {
+          this._setVolumeSmooth(this.prefs.volume, 220);
+          this._syncLobbyPlayButtons();
+          this._syncNavButton();
+          this._notifyExternalActive();
+        })
+        .catch(() => {});
+    } else {
+      try {
+        this.audio.currentTime = this._clampSeek(target, track);
+      } catch {}
+    }
+    this._syncLobbyLyricsAtTime(target, true);
+    this._updateLobbyProgressUI();
+  }
+
+  toggleLobbyPlayback() {
+    if (this.muted) return;
+    if (this.prefs.mode === 'off' || this.prefs.mode === 'classic') {
+      const track = PLAYABLE_TRACKS.find((t) => t.id === this.prefs.trackId) || PLAYABLE_TRACKS[0];
+      if (!track) return;
+      this.selectTrackForLobby(track.id);
+      this._startLobbyHighlight(false);
+      return;
+    }
+    if (!this.audio.paused) {
+      this.lobbyUserPaused = true;
+      this._fadeOutAndPause(180);
+      this._syncLobbyPlayButtons();
+    } else {
+      this.lobbyUserPaused = false;
+      const track = this._getCurrentLobbyTrack();
+      if (!track) return;
+      if (this.activeUrl !== track.audioUrl) {
+        this._startLobbyHighlight(false);
+        return;
+      }
+      this.audio.play()
+        .then(() => {
+          this._setVolumeSmooth(this.prefs.volume, 280);
+          this._syncLobbyPlayButtons();
+          this._syncNavButton();
+        })
+        .catch(() => {});
+    }
+  }
+
+  stepLobbyTrack(dir) {
+    if (!PLAYABLE_TRACKS.length) return;
+    const cur = this._getCurrentLobbyTrack();
+    const curIdx = Math.max(0, PLAYABLE_TRACKS.findIndex((t) => t.id === cur?.id));
+    const nextTrack = PLAYABLE_TRACKS[(curIdx + dir + PLAYABLE_TRACKS.length) % PLAYABLE_TRACKS.length];
+    if (!nextTrack) return;
+    this.prefs.mode = 'track';
+    this.prefs.trackId = nextTrack.id;
+    this.currentLobbyTrackId = nextTrack.id;
+    this.lobbyFreePlay = false;
+    this._saveAndNotifyPrefs();
+    this._updateSelectionUI();
+    this._syncNavButton();
+    this._startLobbyHighlight(true);
+    this._syncLobbyLyricsWidget();
+  }
+
+  _syncLobbyPlayButtons() {
+    const isPlaying = !this.audio.paused && !this.muted && (this.prefs.mode === 'track' || this.prefs.mode === 'shuffle');
+    this._lobbyCard?.classList.toggle('is-play', isPlaying);
+    this._lobbyFloat?.classList.toggle('is-play', isPlaying);
+  }
+
+  _updateLobbyProgressUI() {
+    if (!this.lobbyVisible || this.isOpen) return;
+    const track = this._getCurrentLobbyTrack();
+    const lSeek = this._lobbyCard?.querySelector('#llw-seek');
+    const lCur = this._lobbyCard?.querySelector('#llw-cur');
+    const lDur = this._lobbyCard?.querySelector('#llw-dur');
+    const fFill = this._lobbyFloat?.querySelector('#llf-prog-fill');
+
+    if (!track || track.empty || this.prefs.mode === 'off' || this.prefs.mode === 'classic') {
+      if (lSeek) {
+        lSeek.max = '100';
+        lSeek.value = '0';
+        this._updateProgressFill(lSeek);
+      }
+      if (lCur) lCur.textContent = '0:00';
+      if (lDur) lDur.textContent = '--:--';
+      if (fFill) fFill.style.transform = 'scaleX(0)';
+      return;
+    }
+
+    const minStart = this._getTrimStart(track);
+    const dur = this.audio.duration;
+    const rawCur = this.audio.currentTime || 0;
+    const dispCur = Math.max(0, rawCur - minStart);
+    if (Number.isFinite(dur) && dur > 0) {
+      const dispDur = Math.max(0.1, dur - minStart);
+      if (lSeek) {
+        lSeek.max = String(dispDur.toFixed(1));
+        lSeek.value = String(Math.min(dispDur, dispCur).toFixed(1));
+        this._updateProgressFill(lSeek);
+      }
+      if (lDur) lDur.textContent = fmtTime(dispDur);
+      if (fFill) fFill.style.transform = `scaleX(${Math.max(0, Math.min(1, dispCur / dispDur)).toFixed(4)})`;
+    } else if (lDur) {
+      lDur.textContent = '--:--';
+    }
+    if (lCur) lCur.textContent = fmtTime(dispCur);
+  }
+
+  // -------------------------------------------------------
+  // RECORD WALL LYRICS RENDERING
+  // -------------------------------------------------------
+  _renderLyricsForTrack(track) {
+    const btn = this._q('#rw-lyrics-btn');
+    const playerMic = this._q('#rw-player-lyrics-btn');
+    const body = this._q('#rw-lyrics-body');
+    const badge = this._q('#rw-lyrics-badge');
+    const resetBtn = this._q('#rw-lrc-reset-btn');
+    const playerSub = this._q('#rw-player-sub');
+    const isPlayable = Boolean(track && !track.empty);
+    const resolved = this._getResolvedLyrics(track);
+    this._resolvedLyrics = resolved;
+    this.activeLyricIdx = -1;
+    this.activeWordIdx = -1;
+    this._lyricLineEls = [];
+    this._lyricWordEls = [];
+    this._wallBounceEl = null;
+    this._wallUnderlineEl = null;
+
+    if (btn) btn.style.display = isPlayable ? 'inline-flex' : 'none';
+    if (playerMic) playerMic.disabled = !isPlayable;
+    if (resetBtn) resetBtn.style.display = this.customLrcMap?.[track?.id] ? 'inline-flex' : 'none';
+
+    if (badge) {
+      if (resolved.source === 'lrc') {
+        badge.textContent = resolved.isExactWords ? 'Sincronizzato LRC · Parola' : 'Sincronizzato LRC';
+        badge.classList.add('is-exact');
+      } else if (resolved.source === 'estimated') {
+        badge.textContent = 'Sincronizzazione stimata';
+        badge.classList.remove('is-exact');
+      } else {
+        badge.textContent = track?.lyricsEmptyTitle === 'Traccia strumentale' ? 'Strumentale' : 'Nessun testo';
+        badge.classList.remove('is-exact');
+      }
+    }
+
+    if (playerSub && isPlayable) {
+      playerSub.textContent =
+        resolved.source === 'lrc'
+          ? 'Ascolto completo · Sincronizzato LRC'
+          : resolved.source === 'estimated'
+            ? 'Ascolto completo · Sincronizzazione stimata'
+            : track.lyricsEmptyTitle === 'Traccia strumentale'
+              ? 'Ascolto completo · Strumentale'
+              : 'Ascolto completo';
+    }
+
+    if (!body) return;
+    body.scrollTop = 0;
+
+    if (!isPlayable || !resolved.lines.length) {
+      const title = track?.lyricsEmptyTitle || 'Testo non disponibile';
+      const sub = track?.lyricsEmptySub || 'Carica un file .lrc per sincronizzare il testo parola per parola.';
+      const isInst = title === 'Traccia strumentale';
+      body.innerHTML = `
+        <div class="rw-lyrics-empty">
+          <div class="rw-lyrics-empty-ico" aria-hidden="true">${isInst ? '♫' : '♪'}</div>
+          <h3>${escapeHtml(title)}</h3>
+          <p>${escapeHtml(sub)}</p>
+          ${isPlayable && !isInst ? '<button type="button" class="rw-empty-lrc-cta" id="rw-empty-lrc-cta">Carica file .lrc</button>' : ''}
+        </div>
+      `;
+      this._q('#rw-empty-lrc-cta')?.addEventListener('click', () => this._q('#rw-lrc-input')?.click());
+      return;
+    }
+
+    const minStart = this._getTrimStart(track);
+    body.innerHTML =
+      `<span class="sp-bounce-ball" aria-hidden="true"></span><span class="sp-word-underline" aria-hidden="true"></span>` +
+      resolved.lines
+        .map((line, lIdx) => {
+          const wordsHtml = (line.words || [])
+            .map(
+              (wd, wIdx) =>
+                `<span class="rw-word" data-li="${lIdx}" data-wi="${wIdx}" data-time="${wd.t.toFixed(3)}" title="Salta a ${fmtTime(Math.max(0, wd.t - minStart))}">${escapeHtml(wd.w)}</span>`
+            )
+            .join(' ');
+          return `<div class="rw-sp-line is-future" data-line-idx="${lIdx}" data-dist="3" data-time="${line.start.toFixed(3)}">${wordsHtml}</div>`;
+        })
+        .join('');
+
+    this._wallBounceEl = body.querySelector('.sp-bounce-ball');
+    this._wallUnderlineEl = body.querySelector('.sp-word-underline');
+    this._lyricLineEls = Array.from(body.querySelectorAll('.rw-sp-line'));
+    this._lyricWordEls = this._lyricLineEls.map((el) => Array.from(el.querySelectorAll('.rw-word')));
+
+    body.onclick = (e) => {
+      const wordEl = e.target.closest('.rw-word');
+      if (wordEl) {
+        const t = Number(wordEl.getAttribute('data-time'));
+        if (Number.isFinite(t)) this._seekAndPlay(t);
+        return;
+      }
+      const lineEl = e.target.closest('.rw-sp-line');
+      if (lineEl) {
+        const t = Number(lineEl.getAttribute('data-time'));
+        if (Number.isFinite(t)) this._seekAndPlay(t);
+      }
+    };
+
+    this._syncLyricsAtTime(this.audio.currentTime || 0, true);
+  }
+
+  _setLyricsOpen(open) {
+    const rec = RECORD_TRACKS[this.openIdx];
+    const isPlayable = Boolean(rec && !rec.empty);
+    this.lyricsOpen = Boolean(open && isPlayable);
+    const panel = this._q('#rw-lyrics-panel');
+    const btn = this._q('#rw-lyrics-btn');
+    const playerMic = this._q('#rw-player-lyrics-btn');
+    if (panel) panel.style.display = this.lyricsOpen ? 'flex' : 'none';
+    if (btn) btn.classList.toggle('is-active', this.lyricsOpen);
+    if (playerMic) playerMic.classList.toggle('is-active', this.lyricsOpen);
+    this.room?.classList.toggle('has-lyrics', this.lyricsOpen);
+    if (this.lyricsOpen) {
+      this._userScrolledUntil = 0;
+      this._applyLyricsVisualStyle(panel, rec);
+      this._syncLyricsAtTime(this.audio.currentTime || 0, true);
+      if (this.wallPlaying) this._startLiveLoop();
+    }
+  }
+
+  // -------------------------------------------------------
+  // UNIFIED 60FPS LIVE LOOP (EQ + --rw-bass + Wall & Lobby Lyrics)
+  // -------------------------------------------------------
+  _startLiveLoop() {
+    if (this._liveRafId) return;
+    const tick = () => {
+      const wallActive = this.isOpen && this.wallPlaying;
+      const lobbyActive = this.lobbyVisible && !this.isOpen && !this.audio.paused;
+      if (!wallActive && !lobbyActive) {
+        this._liveRafId = 0;
+        this._applyEqAndBassVisuals();
+        return;
+      }
+
+      this._applyEqAndBassVisuals();
+      const rawCur = this.audio.currentTime || 0;
+
+      if (wallActive) {
+        const rec = RECORD_TRACKS[this.openIdx];
+        if (rec && !rec.empty) {
+          const seek = this._q('#rw-seek');
+          const dur = this.audio.duration;
+          if (seek && Number.isFinite(dur) && dur > 0) {
+            const minStart = this._getTrimStart(rec);
+            const dispCur = Math.max(0, rawCur - minStart);
+            const dispDur = Math.max(0, dur - minStart);
+            seek.value = String(Math.min(dispDur, dispCur).toFixed(1));
+            this._updateProgressFill(seek);
+          }
+          if (this.lyricsOpen) {
+            this._syncLyricsAtTime(rawCur, false);
+          }
+        }
+      } else if (lobbyActive) {
+        const cfg = this._getLyricsStudioConfig();
+        if (cfg.enabledInLobby) {
+          this._updateLobbyProgressUI();
+          this._syncLobbyLyricsAtTime(rawCur, false);
+        }
+      }
+
+      this._liveRafId = requestAnimationFrame(tick);
+    };
+    this._liveRafId = requestAnimationFrame(tick);
+  }
+
+  _stopLiveLoop() {
+    if (this._liveRafId) {
+      cancelAnimationFrame(this._liveRafId);
+      this._liveRafId = 0;
+    }
+    this._applyEqAndBassVisuals();
+  }
+
+  _positionWordMarkers(body, activeWordEl, bounceEl, underlineEl, wordChanged) {
+    if (!body || !activeWordEl) {
+      if (bounceEl) bounceEl.classList.remove('is-visible');
+      if (underlineEl) underlineEl.classList.remove('is-visible');
+      return;
+    }
+    const left = activeWordEl.offsetLeft;
+    const top = activeWordEl.offsetTop;
+    const w = activeWordEl.offsetWidth;
+    const h = activeWordEl.offsetHeight;
+
+    if (bounceEl) {
+      bounceEl.style.left = `${(left + w * 0.5).toFixed(1)}px`;
+      bounceEl.style.top = `${Math.max(2, top - 9).toFixed(1)}px`;
+      bounceEl.classList.add('is-visible');
+      if (wordChanged) {
+        bounceEl.classList.remove('is-hopping');
+        // Force reflow so parabolic hop replays cleanly on every new word
+        void bounceEl.offsetWidth;
+        bounceEl.classList.add('is-hopping');
+      }
+    }
+    if (underlineEl) {
+      underlineEl.style.left = `${left.toFixed(1)}px`;
+      underlineEl.style.top = `${(top + h + 1).toFixed(1)}px`;
+      underlineEl.style.width = `${Math.max(10, w).toFixed(1)}px`;
+      underlineEl.classList.add('is-visible');
+    }
+  }
+
+  _syncLyricsEngine({
+    lines,
+    lineEls,
+    wordEls,
+    body,
+    bounceEl,
+    underlineEl,
+    prevLineIdx,
+    prevWordIdx,
+    userScrolledUntil,
+    curSec,
+    forceScroll,
+    scrollRatio = 0.38,
+  }) {
+    let lineIdx = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (curSec >= lines[i].start) lineIdx = i;
+      else break;
+    }
+
+    const lineChanged = lineIdx !== prevLineIdx;
+    let nextWordIdx = prevWordIdx;
+
+    if (lineChanged || forceScroll) {
+      nextWordIdx = -1;
+      lineEls.forEach((el, i) => {
+        const dist = lineIdx >= 0 ? Math.min(3, Math.abs(i - lineIdx)) : 3;
+        el.setAttribute('data-dist', String(dist));
+        el.classList.toggle('is-past', lineIdx >= 0 && i < lineIdx);
+        el.classList.toggle('is-current', i === lineIdx);
+        el.classList.toggle('is-future', i > lineIdx);
+        if (i !== lineIdx && (i === prevLineIdx || forceScroll)) {
+          const wEls = wordEls[i] || [];
+          const pastLine = lineIdx >= 0 && i < lineIdx;
+          for (let k = 0; k < wEls.length; k++) {
+            wEls[k].classList.toggle('is-sung', pastLine);
+            wEls[k].classList.remove('is-active-word');
+            wEls[k].style.setProperty('--w-prog', pastLine ? '100%' : '0%');
+          }
+        }
+      });
+
+      if (lineIdx >= 0 && (forceScroll || performance.now() > userScrolledUntil) && body) {
+        const activeEl = lineEls[lineIdx];
+        if (activeEl) {
+          const targetTop = Math.max(0, activeEl.offsetTop - body.clientHeight * scrollRatio + activeEl.offsetHeight * 0.5);
+          body.scrollTo({ top: targetTop, behavior: forceScroll ? 'auto' : 'smooth' });
+        }
+      }
+    }
+
+    let activeWordEl = null;
+    if (lineIdx >= 0) {
+      const lineObj = lines[lineIdx];
+      const lineWords = lineObj.words || [];
+      const wEls = wordEls[lineIdx] || [];
+      let activeWi = -1;
+      for (let w = 0; w < lineWords.length; w++) {
+        if (curSec >= lineWords[w].t) activeWi = w;
+        else break;
+      }
+      const wordChanged = lineChanged || activeWi !== nextWordIdx;
+      if (wordChanged) {
+        nextWordIdx = activeWi;
+        for (let w = 0; w < wEls.length; w++) {
+          wEls[w].classList.toggle('is-sung', w < activeWi);
+          wEls[w].classList.toggle('is-active-word', w === activeWi);
+          if (w < activeWi) wEls[w].style.setProperty('--w-prog', '100%');
+          else if (w > activeWi) wEls[w].style.setProperty('--w-prog', '0%');
+        }
+      }
+      if (activeWi >= 0 && wEls[activeWi]) {
+        activeWordEl = wEls[activeWi];
+        const wStart = lineWords[activeWi].t;
+        const wEnd =
+          activeWi + 1 < lineWords.length
+            ? lineWords[activeWi + 1].t
+            : Math.max(wStart + 0.32, lineObj.end || wStart + 0.55);
+        const span = Math.max(0.12, wEnd - wStart);
+        const pct = Math.max(0, Math.min(100, ((curSec - wStart) / span) * 100));
+        activeWordEl.style.setProperty('--w-prog', `${pct.toFixed(1)}%`);
+        this._positionWordMarkers(body, activeWordEl, bounceEl, underlineEl, wordChanged);
+      } else {
+        this._positionWordMarkers(body, null, bounceEl, underlineEl, false);
+      }
+    } else {
+      this._positionWordMarkers(body, null, bounceEl, underlineEl, false);
+    }
+
+    return { lineIdx, wordIdx: nextWordIdx, activeText: lineIdx >= 0 ? lines[lineIdx].text : '' };
+  }
+
+  _syncLyricsAtTime(curSec, forceScroll = false) {
+    if (!this.lyricsOpen || !this._lyricLineEls.length) return;
+    const lines = this._resolvedLyrics?.lines || [];
+    if (!lines.length) return;
+    const res = this._syncLyricsEngine({
+      lines,
+      lineEls: this._lyricLineEls,
+      wordEls: this._lyricWordEls,
+      body: this._q('#rw-lyrics-body'),
+      bounceEl: this._wallBounceEl,
+      underlineEl: this._wallUnderlineEl,
+      prevLineIdx: this.activeLyricIdx,
+      prevWordIdx: this.activeWordIdx,
+      userScrolledUntil: this._userScrolledUntil,
+      curSec,
+      forceScroll,
+      scrollRatio: 0.38,
+    });
+    this.activeLyricIdx = res.lineIdx;
+    this.activeWordIdx = res.wordIdx;
+  }
+
+  _syncLobbyLyricsAtTime(curSec, forceScroll = false) {
+    const lines = this._lobbyResolvedLyrics?.lines || [];
+    if (!lines.length || !this._lobbyLineEls.length) return;
+    const cfg = this._getLyricsStudioConfig();
+    if (!cfg.enabledInLobby) return;
+
+    const body = this._lobbyCard?.querySelector('#llw-lyrics-body');
+    const res = this._syncLyricsEngine({
+      lines,
+      lineEls: this._lobbyLineEls,
+      wordEls: this._lobbyWordEls,
+      body: cfg.collapsed ? null : body,
+      bounceEl: cfg.collapsed ? null : this._lobbyBounceEl,
+      underlineEl: cfg.collapsed ? null : this._lobbyUnderlineEl,
+      prevLineIdx: this._lobbyActiveLineIdx,
+      prevWordIdx: this._lobbyActiveWordIdx,
+      userScrolledUntil: this._lobbyUserScrolledUntil,
+      curSec,
+      forceScroll,
+      scrollRatio: 0.36,
+    });
+    this._lobbyActiveLineIdx = res.lineIdx;
+    this._lobbyActiveWordIdx = res.wordIdx;
+
+    if (res.activeText) {
+      const fLyr = this._lobbyFloat?.querySelector('#llf-lyric');
+      if (fLyr && fLyr.textContent !== res.activeText) {
+        fLyr.textContent = res.activeText;
+      }
+    }
+  }
+
+  _updateErrorBanner() {
+    const el = this._q('#rw-error-banner');
+    if (!el) return;
+    el.style.display = this.audioError ? 'block' : 'none';
+    if (!this.audioError) return;
+    const cur = RECORD_TRACKS[this.openIdx] || this._getCurrentLobbyTrack();
+    const txt = this._q('#rw-error-text');
+    const fb = this._q('#rw-ext-fallback');
+    if (cur?.pageUrl) {
+      if (txt) txt.textContent = 'Impossibile caricare lo stream audio esterno.';
+      if (fb) {
+        fb.href = cur.pageUrl;
+        fb.style.display = 'inline';
+      }
+    } else {
+      if (txt) txt.textContent = 'Impossibile riprodurre questo file audio.';
+      if (fb) fb.style.display = 'none';
+    }
+  }
+
+  _updateUnlockHint() {
+    const el = this._q('#rw-unlock-hint');
+    if (!el) return;
+    el.style.display = this.needsUnlock && !this.isOpen ? 'block' : 'none';
+  }
+
+  _showWallToast(text) {
+    const el = this._q('#rw-toast');
+    if (!el) return;
+    el.textContent = text;
+    el.classList.add('on');
+    clearTimeout(this._toastTimer);
+    this._toastTimer = setTimeout(() => el.classList.remove('on'), 2600);
+  }
+
+  _syncNavButton() {
+    const btn = document.getElementById('open-record-wall-btn');
+    if (!btn) return;
+    const playingNow =
+      !this.muted &&
+      !this.audioError &&
+      ((this.prefs.mode === 'track' || this.prefs.mode === 'shuffle') &&
+        this.lobbyVisible &&
+        !this.audio.paused);
+    btn.classList.toggle('is-playing', playingNow);
+    const label = btn.querySelector('.nav-music-lbl');
+    if (label) {
+      if (this.prefs.mode === 'off' || this.muted) label.textContent = 'Musica OFF';
+      else if (this.prefs.mode === 'shuffle') label.textContent = 'Casuale';
+      else if (this.prefs.mode === 'classic') label.textContent = 'Synth';
+      else label.textContent = 'Musica';
+    }
+  }
+}

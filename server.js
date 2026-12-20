@@ -495,6 +495,50 @@ function sanitizeGroupCleared(gc) {
   return out;
 }
 
+function sanitizeLobbyMusic(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const mode = ['track', 'shuffle', 'classic', 'off'].includes(raw.mode) ? raw.mode : 'track';
+  const trackId = String(raw.trackId || '').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 64);
+  const rawVol = Number(raw.volume);
+  const volume = Number.isFinite(rawVol) ? Math.max(0, Math.min(1, Math.round(rawVol * 100) / 100)) : 0.7;
+  return { mode, trackId, volume };
+}
+
+function sanitizeUserSettings(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out = {};
+  if (typeof raw.qualityAuto === 'boolean') out.qualityAuto = raw.qualityAuto;
+  if (typeof raw.muted === 'boolean') out.muted = raw.muted;
+  if (['survival', 'racing'].includes(raw.preferredMode)) out.preferredMode = raw.preferredMode;
+  if (['easy', 'normal', 'hard', 'nightmare'].includes(raw.preferredDifficulty)) {
+    out.preferredDifficulty = raw.preferredDifficulty;
+  }
+  if (typeof raw.preferredRaceTrack === 'string' && raw.preferredRaceTrack) {
+    out.preferredRaceTrack = raw.preferredRaceTrack.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 32) || 'calvanico_gp';
+  }
+  if (raw.preferredRaceLaps !== undefined) {
+    const laps = parseInt(raw.preferredRaceLaps, 10);
+    if (Number.isFinite(laps)) out.preferredRaceLaps = Math.max(1, Math.min(10, laps));
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeEndlessRecords(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (count >= 24) break;
+    const key = String(k || '').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 32);
+    const num = Number(v);
+    if (key && Number.isFinite(num) && num > 0) {
+      out[key] = Math.round(num * 10) / 10;
+      count++;
+    }
+  }
+  return count > 0 ? out : undefined;
+}
+
 function sanitizeFullProfileData(body = {}, prev = {}) {
   const base = prev && typeof prev === 'object' ? prev : {};
   const src = body && typeof body === 'object' ? body : {};
@@ -523,6 +567,9 @@ function sanitizeFullProfileData(body = {}, prev = {}) {
       : ['potato', 'low', 'medium', 'high'].includes(base.quality)
       ? base.quality
       : undefined,
+    lobbyMusic: src.lobbyMusic ? sanitizeLobbyMusic(src.lobbyMusic) : sanitizeLobbyMusic(base.lobbyMusic),
+    userSettings: src.userSettings ? sanitizeUserSettings(src.userSettings) : sanitizeUserSettings(base.userSettings),
+    endlessRecords: src.endlessRecords ? sanitizeEndlessRecords(src.endlessRecords) : sanitizeEndlessRecords(base.endlessRecords),
     updatedAt: Date.now(),
   };
   return merged;
@@ -555,6 +602,16 @@ function nickKey(str) {
   return normNick(str).toUpperCase();
 }
 
+function nickSlug(str) {
+  const s = String(str || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 24);
+  return s.length >= 2 ? s : '';
+}
+
 function normAccountId(str) {
   const s = String(str || '').trim().slice(0, 128);
   return /^[a-zA-Z0-9_\-]+$/.test(s) ? s : '';
@@ -576,6 +633,7 @@ function createCalvanicoServer(options = {}) {
   // Accounts keyed by immutable accountId (Firebase UID or ACC_...) OR legacy uppercase nickKey
   const accounts = new Map();
   const displayNameIndex = new Map(); // nickKey(displayName) -> account.key
+  const nickSlugIndex = new Map(); // nickSlug(displayName) -> account.key (strict cross-separator uniqueness)
   const usernameIndex = new Map(); // usernameLower -> account.key
   const emailIndex = new Map(); // emailLower -> account.key
   const googleUidIndex = new Map(); // firebaseUid -> account.key
@@ -636,6 +694,8 @@ function createCalvanicoServer(options = {}) {
     if (!acc || !acc.key) return;
     const nk = nickKey(acc.name || acc.key);
     if (nk) displayNameIndex.set(nk, acc.key);
+    const ns = nickSlug(acc.name || acc.key);
+    if (ns) nickSlugIndex.set(ns, acc.key);
     if (acc.usernameLower) usernameIndex.set(acc.usernameLower, acc.key);
     if (acc.emailLower) emailIndex.set(acc.emailLower, acc.key);
     if (acc.googleUid) googleUidIndex.set(acc.googleUid, acc.key);
@@ -644,6 +704,29 @@ function createCalvanicoServer(options = {}) {
         if (typeof h === 'string' && h.length === 64) sessionHashIndex.set(h, acc.key);
       }
     }
+  }
+
+  function releaseAccountNickIndexes(acc) {
+    if (!acc || !acc.key) return;
+    const oldNk = nickKey(acc.name);
+    if (oldNk && displayNameIndex.get(oldNk) === acc.key) displayNameIndex.delete(oldNk);
+    const oldNs = nickSlug(acc.name);
+    if (oldNs && nickSlugIndex.get(oldNs) === acc.key) nickSlugIndex.delete(oldNs);
+  }
+
+  function findNickOwner(rawName) {
+    const nk = nickKey(rawName);
+    if (nk) {
+      const byNk = displayNameIndex.get(nk);
+      if (byNk && accounts.has(byNk)) return byNk;
+      if (accounts.has(nk)) return nk;
+    }
+    const ns = nickSlug(rawName);
+    if (ns) {
+      const byNs = nickSlugIndex.get(ns);
+      if (byNs && accounts.has(byNs)) return byNs;
+    }
+    return null;
   }
 
   function issuePersistentSession(acc) {
@@ -738,13 +821,8 @@ function createCalvanicoServer(options = {}) {
     }
     for (const cand of candidates) {
       if (!cand || cand.length < 2) continue;
-      const nk = nickKey(cand);
-      const owner = displayNameIndex.get(nk);
-      const directAcc = accounts.get(nk);
-      const takenByOther =
-        (owner && owner !== excludeKey && accounts.has(owner)) ||
-        (directAcc && directAcc.key !== excludeKey);
-      if (!takenByOther) return cand;
+      const owner = findNickOwner(cand);
+      if (!owner || owner === excludeKey) return cand;
     }
     return normNick(`Op_${crypto.randomBytes(3).toString('hex')}`);
   }
@@ -760,6 +838,8 @@ function createCalvanicoServer(options = {}) {
     if (accounts.has(nk)) return nk;
     if (clientsByCode.has(nk)) return nk;
     if (displayNameIndex.has(nk)) return displayNameIndex.get(nk);
+    const ns = nickSlug(trimmed);
+    if (ns && nickSlugIndex.has(ns)) return nickSlugIndex.get(ns);
     const ul = trimmed.toLowerCase();
     if (emailIndex.has(ul)) return emailIndex.get(ul);
     if (usernameIndex.has(ul)) return usernameIndex.get(ul);
@@ -919,8 +999,7 @@ function createCalvanicoServer(options = {}) {
         dirty = true;
       }
       if (name && acc.name !== name) {
-        const oldNk = nickKey(acc.name);
-        if (oldNk && displayNameIndex.get(oldNk) === acc.key) displayNameIndex.delete(oldNk);
+        releaseAccountNickIndexes(acc);
         acc.name = name;
         indexAccount(acc);
         dirty = true;
@@ -1232,8 +1311,7 @@ function createCalvanicoServer(options = {}) {
           sendHttpJson(res, 409, { ok: false, error: `Il nome utente "${username}" è già registrato.` });
           return;
         }
-        const dKey = nickKey(displayName);
-        if (displayNameIndex.has(dKey) || accounts.has(dKey)) {
+        if (findNickOwner(displayName)) {
           sendHttpJson(res, 409, { ok: false, error: `Il nickname "${displayName}" è già in uso da un altro account.` });
           return;
         }
@@ -1452,17 +1530,15 @@ function createCalvanicoServer(options = {}) {
         }
 
         const excludeKey = acc ? acc.key : fbUid;
-        const dKey = nickKey(desiredName);
-        const ownerOfNick = displayNameIndex.get(dKey);
-        if ((ownerOfNick && ownerOfNick !== excludeKey && accounts.has(ownerOfNick)) || (accounts.has(dKey) && dKey !== excludeKey)) {
+        const ownerOfNick = findNickOwner(desiredName);
+        if (ownerOfNick && ownerOfNick !== excludeKey) {
           sendHttpJson(res, 409, { ok: false, error: `Il nickname "${desiredName}" è già in uso da un altro account.` });
           return;
         }
 
         if (acc) {
           if (acc.name !== desiredName) {
-            const oldNk = nickKey(acc.name);
-            if (oldNk && displayNameIndex.get(oldNk) === acc.key) displayNameIndex.delete(oldNk);
+            releaseAccountNickIndexes(acc);
             acc.name = desiredName;
           }
           acc.googleUid = fbUid;
@@ -1807,11 +1883,12 @@ function createCalvanicoServer(options = {}) {
   const wss = new WebSocketServer({
     server: httpServer,
     maxPayload: 512 * 1024,
+    perMessageDeflate: false,
   });
 
   function sendJson(ws, payload, droppable = false) {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    if (droppable && ws.bufferedAmount > 24576) return;
+    if (droppable && ws.bufferedAmount > 16384) return;
     try {
       ws.send(JSON.stringify(payload));
     } catch {}
@@ -1824,7 +1901,7 @@ function createCalvanicoServer(options = {}) {
       if (excludeCode && member.code === excludeCode) continue;
       const client = clientsByCode.get(member.code);
       if (client && client.readyState === WebSocket.OPEN) {
-        if (droppable && client.bufferedAmount > 24576) continue;
+        if (droppable && client.bufferedAmount > 16384) continue;
         try {
           client.send(raw);
         } catch {}
@@ -1992,6 +2069,9 @@ function createCalvanicoServer(options = {}) {
   wss.on('connection', (ws, req) => {
     ws.isAlive = true;
     const wsCookies = parseCookies(req);
+    if (ws._socket && typeof ws._socket.setNoDelay === 'function') {
+      try { ws._socket.setNoDelay(true); } catch {}
+    }
     ws._cookieSessionToken = wsCookies[SESSION_COOKIE_NAME] || '';
     ws._meta = {
       code: null,
@@ -2106,9 +2186,9 @@ function createCalvanicoServer(options = {}) {
           clientToken = String(msg.token || requestedAccountId).slice(0, 128);
           immutable = true;
 
-          // Ensure display name isn't actively claimed by another distinct account
-          const ownerOfNick = displayNameIndex.get(nameKey);
-          if (ownerOfNick && ownerOfNick !== key && accounts.has(ownerOfNick)) {
+          // Ensure display name (and canonical slug) isn't actively claimed by another distinct account
+          const ownerOfNick = findNickOwner(name);
+          if (ownerOfNick && ownerOfNick !== key) {
             const ownerAcc = accounts.get(ownerOfNick);
             // If legacy account has same token, migrate cleanly; otherwise reject duplicate display name
             if (!ownerAcc || ownerAcc.token !== clientToken) {
@@ -2125,7 +2205,7 @@ function createCalvanicoServer(options = {}) {
           key = nameKey;
           clientToken = String(msg.token || msg.code || key).slice(0, 64);
           const existingAcc = accounts.get(key);
-          const ownerOfNick = displayNameIndex.get(key);
+          const ownerOfNick = findNickOwner(name);
           if (existingAcc && existingAcc.token !== clientToken) {
             sendJson(ws, {
               type: 'NICK_TAKEN',
@@ -2134,13 +2214,16 @@ function createCalvanicoServer(options = {}) {
             });
             return;
           }
-          if (ownerOfNick && ownerOfNick !== key && accounts.has(ownerOfNick)) {
-            sendJson(ws, {
-              type: 'NICK_TAKEN',
-              name,
-              reason: `Il nickname "${name}" è già in uso da un altro giocatore! Scegline un altro.`,
-            });
-            return;
+          if (ownerOfNick && ownerOfNick !== key) {
+            const ownerAcc = accounts.get(ownerOfNick);
+            if (!ownerAcc || ownerAcc.token !== clientToken) {
+              sendJson(ws, {
+                type: 'NICK_TAKEN',
+                name,
+                reason: `Il nickname "${name}" è già in uso da un altro giocatore! Scegline un altro.`,
+              });
+              return;
+            }
           }
         }
 
@@ -2214,6 +2297,13 @@ function createCalvanicoServer(options = {}) {
         });
         if (joinedRoom) {
           broadcastRoom(room, buildLobbyStatePayload(room));
+          if (joinedRoom.state === 'playing') {
+            const simHostKey = joinedRoom.simHostCode || joinedRoom.hostCode;
+            const hostWs = simHostKey ? clientsByCode.get(simHostKey) : null;
+            if (hostWs && hostWs !== ws && hostWs.readyState === WebSocket.OPEN) {
+              sendJson(hostWs, { type: 'RESYNC_REQUEST', fromCode: key });
+            }
+          }
         } else {
           sendJson(ws, buildLobbyStatePayload(room));
         }
@@ -2252,8 +2342,8 @@ function createCalvanicoServer(options = {}) {
         // IMMUTABLE ACCOUNT PATH: accountId (meta.code) NEVER changes!
         // Friends, pending requests, room membership, and invites stay 100% linked forever!
         if (isImmutableAccount(acc)) {
-          const ownerOfNewNick = displayNameIndex.get(newNickKey);
-          if (ownerOfNewNick && ownerOfNewNick !== oldKey && accounts.has(ownerOfNewNick)) {
+          const ownerOfNewNick = findNickOwner(newName);
+          if (ownerOfNewNick && ownerOfNewNick !== oldKey) {
             sendJson(ws, {
               type: 'NICK_TAKEN',
               name: newName,
@@ -2261,13 +2351,10 @@ function createCalvanicoServer(options = {}) {
             });
             return;
           }
-          const oldNickKey = nickKey(acc.name);
-          if (oldNickKey && displayNameIndex.get(oldNickKey) === oldKey) {
-            displayNameIndex.delete(oldNickKey);
-          }
+          releaseAccountNickIndexes(acc);
           acc.name = newName;
           meta.name = newName;
-          displayNameIndex.set(newNickKey, oldKey);
+          indexAccount(acc);
 
           const curRoom = rooms.get(meta.roomId);
           if (curRoom) {
@@ -2286,8 +2373,8 @@ function createCalvanicoServer(options = {}) {
         // LEGACY NICKNAME-KEYED PATH (backward-compatible)
         if (newNickKey !== oldKey) {
           const taken = accounts.get(newNickKey);
-          const takenIdx = displayNameIndex.get(newNickKey);
-          if ((taken && taken.token !== meta.token) || (takenIdx && takenIdx !== oldKey && accounts.has(takenIdx))) {
+          const takenIdx = findNickOwner(newName);
+          if ((taken && taken.token !== meta.token) || (takenIdx && takenIdx !== oldKey)) {
             sendJson(ws, {
               type: 'NICK_TAKEN',
               name: newName,
@@ -2297,7 +2384,7 @@ function createCalvanicoServer(options = {}) {
           }
           const oldAcc = accounts.get(oldKey);
           if (oldAcc) {
-            displayNameIndex.delete(nickKey(oldAcc.name));
+            releaseAccountNickIndexes(oldAcc);
             accounts.delete(oldKey);
             oldAcc.key = newNickKey;
             oldAcc.name = newName;
@@ -2540,17 +2627,14 @@ function createCalvanicoServer(options = {}) {
               sendJson(ws, { type: 'ADMIN_ERROR', reason: 'Nome non valido (minimo 2 caratteri).' });
               return;
             }
-            const existingOwner = displayNameIndex.get(nextNk);
-            if (existingOwner && existingOwner !== targetKey && accounts.has(existingOwner)) {
+            const existingOwner = findNickOwner(nextName);
+            if (existingOwner && existingOwner !== targetKey) {
               sendJson(ws, { type: 'ADMIN_ERROR', reason: `Il nome "${nextName}" è già in uso da un altro account.` });
               return;
             }
-            const prevNk = nickKey(targetAcc.name);
-            if (prevNk && displayNameIndex.get(prevNk) === targetKey) {
-              displayNameIndex.delete(prevNk);
-            }
+            releaseAccountNickIndexes(targetAcc);
             targetAcc.name = nextName;
-            displayNameIndex.set(nextNk, targetKey);
+            indexAccount(targetAcc);
           }
 
           const patch = {};
@@ -2605,8 +2689,7 @@ function createCalvanicoServer(options = {}) {
           const deletedName = targetAcc?.name || targetWs?._meta?.name || targetKey;
 
           if (targetAcc) {
-            const prevNk = nickKey(targetAcc.name);
-            if (prevNk && displayNameIndex.get(prevNk) === targetKey) displayNameIndex.delete(prevNk);
+            releaseAccountNickIndexes(targetAcc);
             if (targetAcc.usernameLower && usernameIndex.get(targetAcc.usernameLower) === targetKey) {
               usernameIndex.delete(targetAcc.usernameLower);
             }

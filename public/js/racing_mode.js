@@ -472,6 +472,24 @@ export class CalvanicoRacingMode {
             rec.place = r.pl ?? rec.place;
             continue;
           }
+          const dtTick = rec.lastNetTickAt ? (now - rec.lastNetTickAt) / 1000 : 0;
+          if (dtTick > 0.015 && dtTick < 0.45 && typeof rec.targetX === 'number' && typeof rec.targetZ === 'number') {
+            const dx = r.x - rec.targetX;
+            const dz = r.z - rec.targetZ;
+            if (Math.hypot(dx, dz) < 22) {
+              rec.netVx = dx / dtTick;
+              rec.netVz = dz / dtTick;
+            } else {
+              rec.netVx = 0;
+              rec.netVz = 0;
+              rec.x = r.x;
+              rec.z = r.z;
+            }
+          } else {
+            rec.netVx = 0;
+            rec.netVz = 0;
+          }
+          rec.lastNetTickAt = now;
           rec.targetX = r.x;
           rec.targetZ = r.z;
           rec.targetY = r.h ?? 0;
@@ -531,13 +549,28 @@ export class CalvanicoRacingMode {
     if (msg.type === 'RACE_STATE' && msg.code) {
       const r = this._findRacer(msg.code);
       if (r && !r.isAI) {
+        const dtTick = r.lastRemoteStateAt ? (now - r.lastRemoteStateAt) / 1000 : 0;
+        if (dtTick > 0.015 && dtTick < 0.45 && typeof r.targetX === 'number' && typeof r.targetZ === 'number') {
+          const dx = msg.x - r.targetX;
+          const dz = msg.z - r.targetZ;
+          if (Math.hypot(dx, dz) < 22) {
+            r.netVx = dx / dtTick;
+            r.netVz = dz / dtTick;
+          } else {
+            r.netVx = 0;
+            r.netVz = 0;
+          }
+        } else {
+          r.netVx = 0;
+          r.netVz = 0;
+        }
         r.targetX = msg.x;
         r.targetZ = msg.z;
         r.targetY = msg.h ?? 0;
         r.targetPitch = msg.p ?? 0;
         r.targetYaw = msg.yaw;
-        // Snap if far (>18m), otherwise let host update loop interpolate smoothly so dropped packets never freeze!
-        if (Math.hypot((msg.x || 0) - r.x, (msg.z || 0) - r.z) > 18) {
+        // Snap if far (>20m), otherwise let host update loop interpolate smoothly so dropped packets never freeze!
+        if (Math.hypot((msg.x || 0) - r.x, (msg.z || 0) - r.z) > 20) {
           r.x = msg.x;
           r.z = msg.z;
           r.y = msg.h ?? 0;
@@ -545,6 +578,7 @@ export class CalvanicoRacingMode {
         }
         r.speed = msg.speed || 0;
         r.lastRemoteStateAt = now;
+        r.lastNetTickAt = now;
         r.drifting = !!msg.drifting;
         r.lap = msg.lap || r.lap;
         r.progress = msg.progress ?? r.progress;
@@ -1276,15 +1310,18 @@ export class CalvanicoRacingMode {
       }
     }
 
-    // 3. Authoritative Host Simulation vs Client Interpolation (interpolate during countdown too!)
-    const lerpK = 1 - Math.exp(-14 * clampedDt);
+    // 3. Authoritative Host Simulation vs Client Interpolation (velocity-assisted dead-reckoning!)
+    const lerpK = 1 - Math.exp(-16 * clampedDt);
     if (this.isSimHost) {
-      // Smoothly interpolate remote human players on Host so dropped packets never freeze!
+      // Smoothly interpolate & extrapolate remote human players on Host so dropped packets never freeze!
       for (const r of this.racers.values()) {
         if (r.isAI || r.id === this.localCode) continue;
         if (typeof r.targetX === 'number' && typeof r.targetZ === 'number') {
-          r.x += (r.targetX - r.x) * lerpK;
-          r.z += (r.targetZ - r.z) * lerpK;
+          const extrap = r.lastNetTickAt ? Math.min(0.11, Math.max(0, (now - r.lastNetTickAt) / 1000)) : 0;
+          const goalX = r.targetX + (r.netVx || 0) * extrap;
+          const goalZ = r.targetZ + (r.netVz || 0) * extrap;
+          r.x += (goalX - r.x) * lerpK;
+          r.z += (goalZ - r.z) * lerpK;
           r.y = (r.y || 0) + ((r.targetY || 0) - (r.y || 0)) * lerpK;
           r.pitch = (r.pitch || 0) + ((r.targetPitch || 0) - (r.pitch || 0)) * lerpK;
           r.yaw = wrapAngle(r.yaw + wrapAngle((r.targetYaw ?? r.yaw) - r.yaw) * lerpK);
@@ -1311,15 +1348,18 @@ export class CalvanicoRacingMode {
         this._checkRaceCompletion(now);
       }
 
-      if (now - this.lastHostBroadcastAt >= 55) {
+      if (now - this.lastHostBroadcastAt >= 50) {
         this.lastHostBroadcastAt = now;
         this._broadcastRaceTick(now);
       }
     } else {
       for (const r of this.racers.values()) {
         if (r.id === this.localCode) continue;
-        r.x += (r.targetX - r.x) * lerpK;
-        r.z += (r.targetZ - r.z) * lerpK;
+        const extrap = r.lastNetTickAt ? Math.min(0.11, Math.max(0, (now - r.lastNetTickAt) / 1000)) : 0;
+        const goalX = r.targetX + (r.netVx || 0) * extrap;
+        const goalZ = r.targetZ + (r.netVz || 0) * extrap;
+        r.x += (goalX - r.x) * lerpK;
+        r.z += (goalZ - r.z) * lerpK;
         r.y = (r.y || 0) + ((r.targetY || 0) - (r.y || 0)) * lerpK;
         r.pitch = (r.pitch || 0) + ((r.targetPitch || 0) - (r.pitch || 0)) * lerpK;
         r.yaw = wrapAngle(r.yaw + wrapAngle(r.targetYaw - r.yaw) * lerpK);

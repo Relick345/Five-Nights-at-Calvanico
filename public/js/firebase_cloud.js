@@ -33,6 +33,7 @@ import {
   getFirestore,
   limit,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -72,11 +73,13 @@ let configAvailable = false;
 
 // In-memory quota caches (prevents redundant Firestore reads on UI re-opens!)
 const publicProfileCache = new Map(); // uid -> { data, fetchedAt }
-const PUBLIC_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const PUBLIC_CACHE_TTL_MS = 90 * 1000; // 90 seconds (fresh presence + low read quota)
 let socialGraphCache = { uid: null, data: null, fetchedAt: 0 };
 const SOCIAL_CACHE_TTL_MS = 20 * 1000; // 20 seconds
 
 let saveDebounceTimer = null;
+let pendingSaveUid = null;
+let pendingSaveProfile = null;
 let lastSavedFingerprint = '';
 
 // =========================================================
@@ -92,15 +95,24 @@ export function sanitizeDisplayName(raw, fallback = 'Operatore') {
   return String(fallback || 'Operatore').slice(0, 16);
 }
 
-export function toNickSlug(displayName) {
-  let slug = String(displayName || '')
+export function tryNickSlug(displayName) {
+  const slug = String(displayName || '')
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9_\-]+/g, '_')
+    .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, 24);
-  if (slug.length < 2) slug = `op_${Math.floor(1000 + Math.random() * 9000)}`;
-  return slug;
+  return slug.length >= 2 ? slug : '';
+}
+
+export function toNickSlug(displayName) {
+  const slug = tryNickSlug(displayName);
+  if (slug.length >= 2) return slug;
+  return `op_${Math.floor(1000 + Math.random() * 9000)}`;
+}
+
+function isValidStoredSlug(slug) {
+  return typeof slug === 'string' && slug.length >= 2 && slug.length <= 24 && /^[a-z0-9_\-]+$/.test(slug);
 }
 
 function sanitizeShortId(val, fallback, maxLen = 24) {
@@ -108,6 +120,13 @@ function sanitizeShortId(val, fallback, maxLen = 24) {
     .toLowerCase()
     .replace(/[^a-z0-9_]/g, '')
     .slice(0, maxLen);
+  return cleaned.length >= 1 ? cleaned : fallback;
+}
+
+function sanitizeCarVal(val, fallback) {
+  const cleaned = String(val || fallback || 'default')
+    .replace(/[^a-zA-Z0-9_\-]/g, '')
+    .slice(0, 32);
   return cleaned.length >= 1 ? cleaned : fallback;
 }
 
@@ -121,11 +140,53 @@ function sanitizeNights(arr) {
   return Array.from(set).sort((a, b) => a - b).slice(0, 6);
 }
 
-// Wardrobe slots added after the first rules release (pants/shoes/jacket) + Night 6.
-// If the deployed Firestore rules are still the legacy ones, writes carrying them are
-// rejected: we then retry once with a legacy-compatible payload and remember it, so
-// saves never break while the new firestore.rules are waiting to be deployed.
-const EXTENDED_PROFILE_FIELDS = ['pants', 'shoes', 'jacket'];
+function sanitizeLobbyMusic(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const mode = ['track', 'shuffle', 'classic', 'off'].includes(raw.mode) ? raw.mode : 'track';
+  const trackId = String(raw.trackId || '').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 64);
+  const rawVol = Number(raw.volume);
+  const volume = Number.isFinite(rawVol) ? Math.max(0, Math.min(1, Math.round(rawVol * 100) / 100)) : 0.7;
+  return { mode, trackId, volume };
+}
+
+function sanitizeUserSettings(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out = {};
+  if (typeof raw.qualityAuto === 'boolean') out.qualityAuto = raw.qualityAuto;
+  if (typeof raw.muted === 'boolean') out.muted = raw.muted;
+  if (['survival', 'racing'].includes(raw.preferredMode)) out.preferredMode = raw.preferredMode;
+  if (['easy', 'normal', 'hard', 'nightmare'].includes(raw.preferredDifficulty)) {
+    out.preferredDifficulty = raw.preferredDifficulty;
+  }
+  if (typeof raw.preferredRaceTrack === 'string' && raw.preferredRaceTrack) {
+    out.preferredRaceTrack = sanitizeShortId(raw.preferredRaceTrack, 'calvanico_gp', 32);
+  }
+  if (raw.preferredRaceLaps !== undefined) {
+    const laps = parseInt(raw.preferredRaceLaps, 10);
+    if (Number.isFinite(laps)) out.preferredRaceLaps = Math.max(1, Math.min(10, laps));
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeEndlessRecords(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (count >= 24) break;
+    const key = String(k || '').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 32);
+    const num = Number(v);
+    if (key && Number.isFinite(num) && num > 0) {
+      out[key] = Math.round(num * 10) / 10;
+      count++;
+    }
+  }
+  return count > 0 ? out : undefined;
+}
+
+// Wardrobe & extended cloud settings fields.
+// If an older ruleset ever rejects extended fields, retry once with legacy-compatible payload.
+const EXTENDED_PROFILE_FIELDS = ['pants', 'shoes', 'jacket', 'endlessRecordsJson', 'lobbyMusic', 'userSettings'];
 let cloudRulesLegacy = false;
 function isPermissionDenied(err) {
   const code = String(err?.code || '');
@@ -272,10 +333,17 @@ export async function signInWithGoogleAccount() {
 }
 
 export async function signOutGoogleAccount() {
+  if (pendingSaveUid && pendingSaveProfile && auth?.currentUser?.uid === pendingSaveUid) {
+    try {
+      await flushCloudProfileSave(pendingSaveUid, pendingSaveProfile);
+    } catch {}
+  }
   if (saveDebounceTimer) {
     clearTimeout(saveDebounceTimer);
     saveDebounceTimer = null;
   }
+  pendingSaveUid = null;
+  pendingSaveProfile = null;
   lastSavedFingerprint = '';
   socialGraphCache = { uid: null, data: null, fetchedAt: 0 };
   publicProfileCache.clear();
@@ -442,11 +510,11 @@ function buildCompactUserDocPayload(uid, displayName, nickSlug, localProf, inclu
   if (localProf?.carConfig && typeof localProf.carConfig === 'object') {
     const cc = localProf.carConfig;
     payload.carConfig = {
-      paint: sanitizeShortId(cc.paint, 'crimson', 32),
-      wheel: sanitizeShortId(cc.wheel, 'forged', 32),
-      interior: sanitizeShortId(cc.interior, 'carbon', 32),
-      power: sanitizeShortId(cc.power, 'gt', 32),
-      aero: sanitizeShortId(cc.aero, 'street', 32),
+      paint: sanitizeCarVal(cc.paint, 'crimson'),
+      wheel: sanitizeCarVal(cc.wheel, 'forged'),
+      interior: sanitizeCarVal(cc.interior, 'carbon'),
+      power: sanitizeCarVal(cc.power, 'gt'),
+      aero: sanitizeCarVal(cc.aero, 'street'),
     };
   }
   if (localProf?.groupCleared && typeof localProf.groupCleared === 'object') {
@@ -455,8 +523,84 @@ function buildCompactUserDocPayload(uid, displayName, nickSlug, localProf, inclu
       payload.groupClearedJson = gcStr;
     } catch {}
   }
+  const cleanEndless = sanitizeEndlessRecords(localProf?.endlessRecords);
+  if (cleanEndless) {
+    try {
+      const erStr = JSON.stringify(cleanEndless).slice(0, 1020);
+      payload.endlessRecordsJson = erStr;
+    } catch {}
+  }
+  const cleanMusic = sanitizeLobbyMusic(localProf?.lobbyMusic);
+  if (cleanMusic) {
+    payload.lobbyMusic = cleanMusic;
+  }
+  const cleanSettings = sanitizeUserSettings(localProf?.userSettings);
+  if (cleanSettings) {
+    payload.userSettings = cleanSettings;
+  }
   if (includeCreatedAt) payload.createdAt = serverTimestamp();
   return payload;
+}
+
+function hydrateCloudUserDoc(uid, d) {
+  const updatedAtMs = d?.updatedAt?.toMillis ? d.updatedAt.toMillis() : (typeof d?.lastOnline === 'number' ? d.lastOnline : Date.now());
+  return {
+    uid,
+    displayName: d.displayName,
+    nickSlug: d.nickSlug,
+    skin: d.skin || 'guard',
+    custom: {
+      hat: d.hat || 'default',
+      glasses: d.glasses || 'none',
+      back: d.back || 'none',
+      aura: d.aura || 'none',
+      color: d.color || 'default',
+      ...(d.pants ? { pants: d.pants } : {}),
+      ...(d.shoes ? { shoes: d.shoes } : {}),
+      ...(d.jacket ? { jacket: d.jacket } : {}),
+    },
+    liveries: {
+      weapon1: d.liveryW1 || 'default',
+      weapon2: d.liveryW2 || 'default',
+      utility: d.liveryUtil || 'default',
+      item: d.liveryItem || 'default',
+    },
+    activePresetIdx: typeof d.activePresetIdx === 'number' ? d.activePresetIdx : 0,
+    clearedNights: sanitizeNights(d.clearedNights),
+    quality: ['potato', 'low', 'medium', 'high'].includes(d.quality) ? d.quality : undefined,
+    carConfig: d.carConfig && typeof d.carConfig === 'object' ? { ...d.carConfig } : undefined,
+    arsenalPresets: (() => {
+      if (typeof d.arsenalPresetsJson === 'string' && d.arsenalPresetsJson) {
+        try {
+          const parsed = JSON.parse(d.arsenalPresetsJson);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        } catch {}
+      }
+      return undefined;
+    })(),
+    groupCleared: (() => {
+      if (typeof d.groupClearedJson === 'string' && d.groupClearedJson) {
+        try {
+          const parsed = JSON.parse(d.groupClearedJson);
+          if (parsed && typeof parsed === 'object') return parsed;
+        } catch {}
+      }
+      return undefined;
+    })(),
+    endlessRecords: (() => {
+      if (typeof d.endlessRecordsJson === 'string' && d.endlessRecordsJson) {
+        try {
+          const parsed = JSON.parse(d.endlessRecordsJson);
+          return sanitizeEndlessRecords(parsed);
+        } catch {}
+      }
+      return undefined;
+    })(),
+    lobbyMusic: sanitizeLobbyMusic(d.lobbyMusic),
+    userSettings: sanitizeUserSettings(d.userSettings),
+    adminAliases: (d.adminAliases && typeof d.adminAliases === 'object') ? { ...d.adminAliases } : {},
+    updatedAtMs,
+  };
 }
 
 function profileFingerprint(p) {
@@ -487,36 +631,71 @@ function profileFingerprint(p) {
     cc.aero || '',
     p?.quality || 'high',
     p?.groupCleared || null,
+    sanitizeEndlessRecords(p?.endlessRecords) || null,
+    sanitizeLobbyMusic(p?.lobbyMusic) || null,
+    sanitizeUserSettings(p?.userSettings) || null,
   ]);
 }
 
-async function pickFreeCloudNickname(uid, preferredName) {
+function buildNicknameCandidates(uid, preferredName) {
   const base = sanitizeDisplayName(preferredName, 'Operatore');
-  const candidates = [base];
+  const candidates = [];
+  const seen = new Set();
+  const pushCand = (name) => {
+    const clean = sanitizeDisplayName(name, '');
+    const slug = tryNickSlug(clean);
+    if (!clean || !slug || seen.has(slug)) return;
+    seen.add(slug);
+    candidates.push({ displayName: clean, nickSlug: slug });
+  };
+  pushCand(base);
   const baseTrim = base.slice(0, 11).trim() || 'Op';
   for (let i = 0; i < 4; i++) {
     const suffix = Math.floor(100 + Math.random() * 899);
-    candidates.push(sanitizeDisplayName(`${baseTrim}_${suffix}`));
+    pushCand(`${baseTrim}_${suffix}`);
   }
-  candidates.push(sanitizeDisplayName(`Op_${uid.slice(0, 6)}`));
-
-  for (const cand of candidates) {
-    const slug = toNickSlug(cand);
-    try {
-      const snap = await getDoc(doc(db, 'nicknames', slug));
-      if (!snap.exists() || snap.data()?.uid === uid) {
-        return { displayName: cand, nickSlug: slug };
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.GET, `nicknames/${slug}`);
-    }
-  }
-  const fallbackName = sanitizeDisplayName(`Op_${uid.slice(0, 8)}`);
-  return { displayName: fallbackName, nickSlug: toNickSlug(fallbackName) };
+  pushCand(`Op_${String(uid || '').slice(0, 6)}`);
+  pushCand(`Op_${String(uid || '').slice(0, 8)}`);
+  return candidates;
 }
 
 /**
- * Loads existing /users/{uid} (1 read) or initializes /users, /publicProfiles, /nicknames in 1 atomic batch.
+ * Checks whether a display name / canonical slug is available in Firestore (/nicknames/{slug}).
+ */
+export async function checkCloudNicknameAvailable(rawName, currentUid = '') {
+  const cleanName = sanitizeDisplayName(rawName, '');
+  const slug = tryNickSlug(cleanName);
+  if (!cleanName || cleanName.length < 2 || !slug) {
+    return {
+      available: false,
+      cleanName,
+      slug,
+      reason: 'Inserisci un nickname valido (2-16 caratteri: lettere, numeri, spazi, _, -, .).',
+    };
+  }
+  if (!db || !auth?.currentUser) {
+    return { available: true, skipped: true, cleanName, slug };
+  }
+  try {
+    const snap = await getDoc(doc(db, 'nicknames', slug));
+    if (snap.exists() && snap.data()?.uid !== (currentUid || auth.currentUser.uid)) {
+      return {
+        available: false,
+        cleanName,
+        slug,
+        ownerUid: snap.data()?.uid || null,
+        reason: `Il nickname "${cleanName}" è già in uso da un altro account!`,
+      };
+    }
+    return { available: true, cleanName, slug };
+  } catch (err) {
+    console.warn('[FirebaseCloud] checkCloudNicknameAvailable warning:', err?.message || err);
+    return { available: true, skipped: true, cleanName, slug };
+  }
+}
+
+/**
+ * Loads existing /users/{uid} (1 read) or initializes /users, /publicProfiles, /nicknames in 1 atomic transaction.
  */
 export async function ensureCloudProfile(user, localFallback = {}) {
   if (!db || !user?.uid) return null;
@@ -531,51 +710,7 @@ export async function ensureCloudProfile(user, localFallback = {}) {
 
   if (snap.exists()) {
     const d = snap.data();
-    const hydrated = {
-      uid,
-      displayName: d.displayName,
-      nickSlug: d.nickSlug,
-      skin: d.skin || 'guard',
-      custom: {
-        hat: d.hat || 'default',
-        glasses: d.glasses || 'none',
-        back: d.back || 'none',
-        aura: d.aura || 'none',
-        color: d.color || 'default',
-        // Only present once the extended rules are deployed: undefined keeps the local value.
-        ...(d.pants ? { pants: d.pants } : {}),
-        ...(d.shoes ? { shoes: d.shoes } : {}),
-        ...(d.jacket ? { jacket: d.jacket } : {}),
-      },
-      liveries: {
-        weapon1: d.liveryW1 || 'default',
-        weapon2: d.liveryW2 || 'default',
-        utility: d.liveryUtil || 'default',
-        item: d.liveryItem || 'default',
-      },
-      activePresetIdx: typeof d.activePresetIdx === 'number' ? d.activePresetIdx : 0,
-      clearedNights: sanitizeNights(d.clearedNights),
-      quality: ['potato', 'low', 'medium', 'high'].includes(d.quality) ? d.quality : undefined,
-      carConfig: d.carConfig && typeof d.carConfig === 'object' ? { ...d.carConfig } : undefined,
-      arsenalPresets: (() => {
-        if (typeof d.arsenalPresetsJson === 'string' && d.arsenalPresetsJson) {
-          try {
-            const parsed = JSON.parse(d.arsenalPresetsJson);
-            if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-          } catch {}
-        }
-        return undefined;
-      })(),
-      groupCleared: (() => {
-        if (typeof d.groupClearedJson === 'string' && d.groupClearedJson) {
-          try {
-            const parsed = JSON.parse(d.groupClearedJson);
-            if (parsed && typeof parsed === 'object') return parsed;
-          } catch {}
-        }
-        return undefined;
-      })(),
-    };
+    const hydrated = hydrateCloudUserDoc(uid, d);
     lastSavedFingerprint = profileFingerprint(hydrated);
     const nowMs = Date.now();
     publicProfileCache.set(uid, {
@@ -590,7 +725,7 @@ export async function ensureCloudProfile(user, localFallback = {}) {
       },
       fetchedAt: nowMs,
     });
-    // Backfill email & update presence non-blockingly
+    // Backfill email, repair missing /nicknames claim if needed, and update presence non-blockingly
     const presencePatch = { lastOnline: nowMs, isOnline: true, updatedAt: serverTimestamp() };
     if (user.email && !d.email) {
       presencePatch.email = String(user.email).trim().toLowerCase().slice(0, 160);
@@ -601,51 +736,92 @@ export async function ensureCloudProfile(user, localFallback = {}) {
       batch.update(doc(db, 'publicProfiles', uid), { lastOnline: nowMs, isOnline: true, updatedAt: serverTimestamp() });
       await batch.commit();
     } catch {}
-    hydrated.adminAliases = (d.adminAliases && typeof d.adminAliases === 'object') ? { ...d.adminAliases } : {};
+    // Ensure /nicknames/{nickSlug} exists so friends can always find this user & duplicates stay blocked
+    if (isValidStoredSlug(hydrated.nickSlug)) {
+      try {
+        const nickRef = doc(db, 'nicknames', hydrated.nickSlug);
+        const nickSnap = await getDoc(nickRef);
+        if (!nickSnap.exists()) {
+          await setDoc(nickRef, {
+            uid,
+            displayName: sanitizeDisplayName(hydrated.displayName),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch {}
+    }
     return hydrated;
   }
 
-  // First-time sign-in: claim unique nickname + create compact profile in 1 atomic batch
+  // First-time sign-in: claim unique nickname + create compact profile in 1 atomic transaction (zero race condition!)
   const suggested =
     localFallback?.name ||
     (user.displayName ? user.displayName.split(' ')[0] : '') ||
     (user.email ? user.email.split('@')[0] : 'Operatore');
-  const { displayName, nickSlug } = await pickFreeCloudNickname(uid, suggested);
-
+  const candidates = buildNicknameCandidates(uid, suggested);
   const fallbackWithEmail = { ...localFallback, email: user.email || localFallback?.email || '' };
-  const userPayload = buildCompactUserDocPayload(uid, displayName, nickSlug, fallbackWithEmail, true);
-  const nowMs = Date.now();
-  const publicPayload = {
-    uid,
-    displayName,
-    nickSlug,
-    skin: userPayload.skin,
-    lastOnline: nowMs,
-    isOnline: true,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
-  const nickPayload = {
-    uid,
-    displayName,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+
+  const runAtomicCreate = async (useLegacy) => {
+    return runTransaction(db, async (tx) => {
+      const existingUserSnap = await tx.get(doc(db, 'users', uid));
+      if (existingUserSnap.exists()) {
+        return { existed: true, data: existingUserSnap.data() };
+      }
+      let chosen = null;
+      for (const cand of candidates) {
+        const nickSnap = await tx.get(doc(db, 'nicknames', cand.nickSlug));
+        if (!nickSnap.exists() || nickSnap.data()?.uid === uid) {
+          chosen = { ...cand, claimExisted: nickSnap.exists() };
+          break;
+        }
+      }
+      if (!chosen) {
+        const fallbackName = sanitizeDisplayName(`Op_${uid.slice(0, 8)}`);
+        chosen = { displayName: fallbackName, nickSlug: toNickSlug(fallbackName), claimExisted: false };
+      }
+
+      const rawUserPayload = buildCompactUserDocPayload(uid, chosen.displayName, chosen.nickSlug, fallbackWithEmail, true);
+      const userPayload = useLegacy ? toLegacyProfilePayload(rawUserPayload) : rawUserPayload;
+      const nowMs = Date.now();
+      const publicPayload = {
+        uid,
+        displayName: chosen.displayName,
+        nickSlug: chosen.nickSlug,
+        skin: userPayload.skin,
+        lastOnline: nowMs,
+        isOnline: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      tx.set(doc(db, 'users', uid), userPayload);
+      tx.set(doc(db, 'publicProfiles', uid), publicPayload);
+      if (chosen.claimExisted) {
+        tx.update(doc(db, 'nicknames', chosen.nickSlug), {
+          displayName: chosen.displayName,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.set(doc(db, 'nicknames', chosen.nickSlug), {
+          uid,
+          displayName: chosen.displayName,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return { existed: false, data: rawUserPayload };
+    });
   };
 
-  const commitCreate = async (payload) => {
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'users', uid), payload);
-    batch.set(doc(db, 'publicProfiles', uid), publicPayload);
-    batch.set(doc(db, 'nicknames', nickSlug), nickPayload);
-    await batch.commit();
-  };
+  let txResult;
   try {
-    await commitCreate(withProfileCompat(userPayload));
+    txResult = await runAtomicCreate(cloudRulesLegacy);
   } catch (err) {
     if (!cloudRulesLegacy && isPermissionDenied(err)) {
       cloudRulesLegacy = true;
       try {
-        await commitCreate(toLegacyProfilePayload(userPayload));
+        txResult = await runAtomicCreate(true);
       } catch (err2) {
         handleFirestoreError(err2, OperationType.CREATE, userPath);
       }
@@ -654,127 +830,166 @@ export async function ensureCloudProfile(user, localFallback = {}) {
     }
   }
 
-  const hydrated = {
-    uid,
-    displayName,
-    nickSlug,
-    skin: userPayload.skin,
-    custom: {
-      hat: userPayload.hat,
-      glasses: userPayload.glasses,
-      back: userPayload.back,
-      aura: userPayload.aura,
-      color: userPayload.color,
-    },
-    liveries: {
-      weapon1: userPayload.liveryW1,
-      weapon2: userPayload.liveryW2,
-      utility: userPayload.liveryUtil,
-      item: userPayload.liveryItem,
-    },
-    activePresetIdx: userPayload.activePresetIdx,
-    clearedNights: userPayload.clearedNights,
-  };
+  const hydrated = hydrateCloudUserDoc(uid, txResult.data);
   lastSavedFingerprint = profileFingerprint(hydrated);
+  const nowMs = Date.now();
   publicProfileCache.set(uid, {
-    data: { uid, displayName, nickSlug, skin: hydrated.skin },
-    fetchedAt: Date.now(),
+    data: {
+      uid,
+      displayName: hydrated.displayName,
+      nickSlug: hydrated.nickSlug,
+      skin: hydrated.skin,
+      lastOnline: nowMs,
+      isOnline: true,
+      online: true,
+    },
+    fetchedAt: nowMs,
   });
   return hydrated;
 }
 
+function buildProfileUpdatePayload(profileObj) {
+  const c = profileObj?.custom || {};
+  const l = profileObj?.liveries || {};
+  const skin = sanitizeShortId(profileObj?.skin, 'guard', 24);
+  const updatePayload = {
+    skin,
+    hat: sanitizeShortId(c.hat, 'default', 24),
+    glasses: sanitizeShortId(c.glasses, 'none', 24),
+    back: sanitizeShortId(c.back, 'none', 24),
+    aura: sanitizeShortId(c.aura, 'none', 24),
+    color: sanitizeShortId(c.color, 'default', 24),
+    pants: sanitizeShortId(c.pants, 'default', 24),
+    shoes: sanitizeShortId(c.shoes, 'default', 24),
+    jacket: sanitizeShortId(c.jacket, 'none', 24),
+    liveryW1: sanitizeShortId(l.weapon1, 'default', 32),
+    liveryW2: sanitizeShortId(l.weapon2, 'default', 32),
+    liveryUtil: sanitizeShortId(l.utility, 'default', 32),
+    liveryItem: sanitizeShortId(l.item, 'default', 32),
+    activePresetIdx: Math.max(0, Math.min(2, parseInt(profileObj?.activePresetIdx, 10) || 0)),
+    clearedNights: sanitizeNights(profileObj?.clearedNights),
+    quality: ['potato', 'low', 'medium', 'high'].includes(profileObj?.quality) ? profileObj.quality : 'high',
+    updatedAt: serverTimestamp(),
+  };
+  if (Array.isArray(profileObj?.arsenalPresets) && profileObj.arsenalPresets.length > 0) {
+    try {
+      updatePayload.arsenalPresetsJson = JSON.stringify(profileObj.arsenalPresets).slice(0, 2040);
+    } catch {}
+  }
+  if (profileObj?.carConfig && typeof profileObj.carConfig === 'object') {
+    const cc = profileObj.carConfig;
+    updatePayload.carConfig = {
+      paint: sanitizeCarVal(cc.paint, 'crimson'),
+      wheel: sanitizeCarVal(cc.wheel, 'forged'),
+      interior: sanitizeCarVal(cc.interior, 'carbon'),
+      power: sanitizeCarVal(cc.power, 'gt'),
+      aero: sanitizeCarVal(cc.aero, 'street'),
+    };
+  }
+  if (profileObj?.groupCleared && typeof profileObj.groupCleared === 'object') {
+    try {
+      updatePayload.groupClearedJson = JSON.stringify(profileObj.groupCleared).slice(0, 2040);
+    } catch {}
+  }
+  const cleanEndless = sanitizeEndlessRecords(profileObj?.endlessRecords);
+  if (cleanEndless) {
+    try {
+      updatePayload.endlessRecordsJson = JSON.stringify(cleanEndless).slice(0, 1020);
+    } catch {}
+  }
+  const cleanMusic = sanitizeLobbyMusic(profileObj?.lobbyMusic);
+  if (cleanMusic) {
+    updatePayload.lobbyMusic = cleanMusic;
+  }
+  const cleanSettings = sanitizeUserSettings(profileObj?.userSettings);
+  if (cleanSettings) {
+    updatePayload.userSettings = cleanSettings;
+  }
+  return { skin, updatePayload };
+}
+
+async function commitCloudProfileSave(uid, profileObj) {
+  if (!db || !uid || !auth?.currentUser || auth.currentUser.uid !== uid) return false;
+  const latestFp = profileFingerprint(profileObj);
+  if (latestFp === lastSavedFingerprint) return true;
+
+  const { skin, updatePayload } = buildProfileUpdatePayload(profileObj);
+  const prevSkin = publicProfileCache.get(uid)?.data?.skin;
+
+  const commitUpdate = async (payload) => {
+    if (prevSkin && prevSkin !== skin) {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'users', uid), payload);
+      batch.update(doc(db, 'publicProfiles', uid), { skin, updatedAt: serverTimestamp() });
+      await batch.commit();
+      const cached = publicProfileCache.get(uid);
+      if (cached) cached.data.skin = skin;
+    } else {
+      await updateDoc(doc(db, 'users', uid), payload);
+    }
+  };
+  try {
+    try {
+      await commitUpdate(withProfileCompat(updatePayload));
+    } catch (err) {
+      if (cloudRulesLegacy || !isPermissionDenied(err)) throw err;
+      cloudRulesLegacy = true;
+      await commitUpdate(toLegacyProfilePayload(updatePayload));
+    }
+    lastSavedFingerprint = latestFp;
+    return true;
+  } catch (err) {
+    try {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+    } catch {}
+    return false;
+  }
+}
+
 /**
- * Debounced (2.5s) & dirty-checked cosmetic/progress save — skips no-op writes!
+ * Debounced (1.2s) & dirty-checked full profile save — skips no-op writes!
  */
 export function scheduleCloudProfileSave(uid, profileObj) {
   if (!db || !uid || !auth?.currentUser || auth.currentUser.uid !== uid) return;
   const fp = profileFingerprint(profileObj);
   if (fp === lastSavedFingerprint) return;
 
+  pendingSaveUid = uid;
+  pendingSaveProfile = profileObj;
+
   if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
   saveDebounceTimer = setTimeout(async () => {
     saveDebounceTimer = null;
-    if (!db || !auth?.currentUser || auth.currentUser.uid !== uid) return;
-    const latestFp = profileFingerprint(profileObj);
-    if (latestFp === lastSavedFingerprint) return;
-
-    const c = profileObj?.custom || {};
-    const l = profileObj?.liveries || {};
-    const skin = sanitizeShortId(profileObj?.skin, 'guard', 24);
-    const prevSkin = publicProfileCache.get(uid)?.data?.skin;
-
-    const updatePayload = {
-      skin,
-      hat: sanitizeShortId(c.hat, 'default', 24),
-      glasses: sanitizeShortId(c.glasses, 'none', 24),
-      back: sanitizeShortId(c.back, 'none', 24),
-      aura: sanitizeShortId(c.aura, 'none', 24),
-      color: sanitizeShortId(c.color, 'default', 24),
-      pants: sanitizeShortId(c.pants, 'default', 24),
-      shoes: sanitizeShortId(c.shoes, 'default', 24),
-      jacket: sanitizeShortId(c.jacket, 'none', 24),
-      liveryW1: sanitizeShortId(l.weapon1, 'default', 32),
-      liveryW2: sanitizeShortId(l.weapon2, 'default', 32),
-      liveryUtil: sanitizeShortId(l.utility, 'default', 32),
-      liveryItem: sanitizeShortId(l.item, 'default', 32),
-      activePresetIdx: Math.max(0, Math.min(2, parseInt(profileObj?.activePresetIdx, 10) || 0)),
-      clearedNights: sanitizeNights(profileObj?.clearedNights),
-      quality: ['potato', 'low', 'medium', 'high'].includes(profileObj?.quality) ? profileObj.quality : 'high',
-      updatedAt: serverTimestamp(),
-    };
-    if (Array.isArray(profileObj?.arsenalPresets) && profileObj.arsenalPresets.length > 0) {
-      try {
-        updatePayload.arsenalPresetsJson = JSON.stringify(profileObj.arsenalPresets).slice(0, 2040);
-      } catch {}
+    const targetUid = pendingSaveUid;
+    const targetProfile = pendingSaveProfile;
+    pendingSaveUid = null;
+    pendingSaveProfile = null;
+    if (targetUid && targetProfile) {
+      await commitCloudProfileSave(targetUid, targetProfile);
     }
-    if (profileObj?.carConfig && typeof profileObj.carConfig === 'object') {
-      const cc = profileObj.carConfig;
-      updatePayload.carConfig = {
-        paint: sanitizeShortId(cc.paint, 'crimson', 32),
-        wheel: sanitizeShortId(cc.wheel, 'forged', 32),
-        interior: sanitizeShortId(cc.interior, 'carbon', 32),
-        power: sanitizeShortId(cc.power, 'gt', 32),
-        aero: sanitizeShortId(cc.aero, 'street', 32),
-      };
-    }
-    if (profileObj?.groupCleared && typeof profileObj.groupCleared === 'object') {
-      try {
-        updatePayload.groupClearedJson = JSON.stringify(profileObj.groupCleared).slice(0, 2040);
-      } catch {}
-    }
-
-    const commitUpdate = async (payload) => {
-      if (prevSkin && prevSkin !== skin) {
-        const batch = writeBatch(db);
-        batch.update(doc(db, 'users', uid), payload);
-        batch.update(doc(db, 'publicProfiles', uid), { skin, updatedAt: serverTimestamp() });
-        await batch.commit();
-        const cached = publicProfileCache.get(uid);
-        if (cached) cached.data.skin = skin;
-      } else {
-        await updateDoc(doc(db, 'users', uid), payload);
-      }
-    };
-    try {
-      try {
-        await commitUpdate(withProfileCompat(updatePayload));
-      } catch (err) {
-        if (cloudRulesLegacy || !isPermissionDenied(err)) throw err;
-        cloudRulesLegacy = true;
-        await commitUpdate(toLegacyProfilePayload(updatePayload));
-      }
-      lastSavedFingerprint = latestFp;
-    } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
-      } catch {}
-    }
-  }, 2500);
+  }, 1200);
 }
 
 /**
- * Atomic rename: checks availability of new nickname, hard-deletes old /nicknames/{oldSlug},
- * claims /nicknames/{newSlug}, and updates displayName on /users & /publicProfiles.
+ * Immediately flushes any pending or dirty profile changes to Firestore (used on night clear,
+ * car save, logout, or tab hide so nothing is ever lost).
+ */
+export async function flushCloudProfileSave(uid, profileObj) {
+  const targetUid = uid || pendingSaveUid;
+  const targetProfile = profileObj || pendingSaveProfile;
+  if (saveDebounceTimer) {
+    clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = null;
+  }
+  pendingSaveUid = null;
+  pendingSaveProfile = null;
+  if (!targetUid || !targetProfile) return false;
+  return await commitCloudProfileSave(targetUid, targetProfile);
+}
+
+/**
+ * Atomic transactional rename: verifies strict uniqueness of new nickname, hard-deletes exact old
+ * /nicknames/{prevSlug}, claims /nicknames/{newSlug}, and updates displayName on /users & /publicProfiles.
  * Immutable UID stays unchanged -> ALL friends stay permanently linked!
  */
 export async function renameCloudDisplayName(uid, oldSlug, rawNewName) {
@@ -782,53 +997,62 @@ export async function renameCloudDisplayName(uid, oldSlug, rawNewName) {
     throw new Error('Devi accedere con il tuo account per cambiare nome.');
   }
   const cleanName = sanitizeDisplayName(rawNewName, '');
-  if (!cleanName || cleanName.length < 2) {
+  const newSlug = tryNickSlug(cleanName);
+  if (!cleanName || cleanName.length < 2 || !newSlug) {
     throw new Error('Inserisci un nickname valido (2-16 caratteri: lettere, numeri, spazi, _, -, .).');
   }
-  const newSlug = toNickSlug(cleanName);
-  const prevSlug = oldSlug ? toNickSlug(oldSlug) : '';
-
-  // 1 read to verify uniqueness
-  let existingClaim;
-  try {
-    existingClaim = await getDoc(doc(db, 'nicknames', newSlug));
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `nicknames/${newSlug}`);
-  }
-  if (existingClaim.exists() && existingClaim.data()?.uid !== uid) {
-    throw new Error(`Il nickname "${cleanName}" è già in uso da un altro account!`);
-  }
 
   try {
-    const batch = writeBatch(db);
-    if (prevSlug && prevSlug !== newSlug) {
-      batch.delete(doc(db, 'nicknames', prevSlug));
-    }
-    if (existingClaim.exists() && existingClaim.data()?.uid === uid) {
-      batch.update(doc(db, 'nicknames', newSlug), {
+    await runTransaction(db, async (tx) => {
+      const userRef = doc(db, 'users', uid);
+      const userSnap = await tx.get(userRef);
+      const storedPrevSlug = userSnap.exists() ? String(userSnap.data()?.nickSlug || '') : '';
+      const fallbackPrevSlug = isValidStoredSlug(oldSlug) ? oldSlug : '';
+      const prevSlug = isValidStoredSlug(storedPrevSlug) ? storedPrevSlug : fallbackPrevSlug;
+
+      const newNickRef = doc(db, 'nicknames', newSlug);
+      const existingClaim = await tx.get(newNickRef);
+      if (existingClaim.exists() && existingClaim.data()?.uid !== uid) {
+        const conflictErr = new Error(`Il nickname "${cleanName}" è già in uso da un altro account!`);
+        conflictErr.isNickConflict = true;
+        throw conflictErr;
+      }
+
+      let oldNickOwned = false;
+      if (prevSlug && prevSlug !== newSlug) {
+        const oldNickSnap = await tx.get(doc(db, 'nicknames', prevSlug));
+        oldNickOwned = oldNickSnap.exists() && oldNickSnap.data()?.uid === uid;
+      }
+
+      if (oldNickOwned) {
+        tx.delete(doc(db, 'nicknames', prevSlug));
+      }
+      if (existingClaim.exists() && existingClaim.data()?.uid === uid) {
+        tx.update(newNickRef, {
+          displayName: cleanName,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.set(newNickRef, {
+          uid,
+          displayName: cleanName,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      tx.update(userRef, {
         displayName: cleanName,
+        nickSlug: newSlug,
         updatedAt: serverTimestamp(),
       });
-    } else {
-      batch.set(doc(db, 'nicknames', newSlug), {
-        uid,
+      tx.update(doc(db, 'publicProfiles', uid), {
         displayName: cleanName,
-        createdAt: serverTimestamp(),
+        nickSlug: newSlug,
         updatedAt: serverTimestamp(),
       });
-    }
-    batch.update(doc(db, 'users', uid), {
-      displayName: cleanName,
-      nickSlug: newSlug,
-      updatedAt: serverTimestamp(),
     });
-    batch.update(doc(db, 'publicProfiles', uid), {
-      displayName: cleanName,
-      nickSlug: newSlug,
-      updatedAt: serverTimestamp(),
-    });
-    await batch.commit();
   } catch (err) {
+    if (err?.isNickConflict) throw err;
     handleFirestoreError(err, OperationType.WRITE, `nicknames/${newSlug}`);
   }
 
@@ -902,13 +1126,16 @@ export function loadCachedCloudSocialGraph(uid) {
 /**
  * Loads user's UID-anchored friendships & pending requests (1 bounded query, cached 20s).
  * Automatically resolves every friend's LATEST displayName from /publicProfiles/{uid}!
+ * Accepts either boolean (forceGraph only) or { forceGraph, forceProfiles }.
  */
-export async function loadCloudSocialGraph(uid, force = false) {
+export async function loadCloudSocialGraph(uid, opts = false) {
   if (!db || !uid || !auth?.currentUser || auth.currentUser.uid !== uid) {
     return { friends: [], incomingRequests: [], outgoingRequests: [] };
   }
+  const forceGraph = typeof opts === 'object' ? !!opts.forceGraph : !!opts;
+  const forceProfiles = typeof opts === 'object' ? !!opts.forceProfiles : false;
   const now = Date.now();
-  if (!force && socialGraphCache.uid === uid && socialGraphCache.data && now - socialGraphCache.fetchedAt < SOCIAL_CACHE_TTL_MS) {
+  if (!forceGraph && socialGraphCache.uid === uid && socialGraphCache.data && now - socialGraphCache.fetchedAt < SOCIAL_CACHE_TTL_MS) {
     return socialGraphCache.data;
   }
 
@@ -936,11 +1163,11 @@ export async function loadCloudSocialGraph(uid, force = false) {
     rows.push({ id: docSnap.id, otherUid, ...d });
   });
 
-  // Resolve current display names for each friend (cached 5 min -> near-zero reads!)
+  // Resolve current display names & presence for each friend (cached 90s -> quota friendly!)
   const profilesMap = new Map();
   await Promise.all(
     Array.from(otherUids).map(async (otherUid) => {
-      const prof = await fetchPublicProfileCached(otherUid, force);
+      const prof = await fetchPublicProfileCached(otherUid, forceProfiles);
       profilesMap.set(otherUid, prof);
     })
   );
@@ -998,21 +1225,39 @@ export async function sendCloudFriendRequest(myUid, rawQuery) {
 
   let targetUid = null;
   let targetName = trimmed;
+  const looksLikeFirebaseUid = trimmed.length >= 20 && /^[a-zA-Z0-9_\-]{20,128}$/.test(trimmed);
 
-  // 1. Direct lookup on /nicknames/{slug} (1 read)
-  const slug = toNickSlug(trimmed);
-  try {
-    const nickSnap = await getDoc(doc(db, 'nicknames', slug));
-    if (nickSnap.exists()) {
-      targetUid = nickSnap.data().uid;
-      targetName = nickSnap.data().displayName || trimmed;
+  // If caller passed a Firebase UID directly, check /publicProfiles/{uid} FIRST (1 read, no truncated slug waste)
+  if (looksLikeFirebaseUid) {
+    try {
+      const profSnap = await getDoc(doc(db, 'publicProfiles', trimmed));
+      if (profSnap.exists()) {
+        targetUid = trimmed;
+        targetName = profSnap.data().displayName || trimmed;
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.GET, `publicProfiles/${trimmed}`);
     }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `nicknames/${slug}`);
   }
 
-  // 2. Fallback: maybe caller passed a direct UID (e.g., from lobby context menu)
-  if (!targetUid && /^[a-zA-Z0-9_\-]{10,128}$/.test(trimmed)) {
+  // Direct lookup on /nicknames/{slug} (1 read)
+  if (!targetUid) {
+    const slug = tryNickSlug(trimmed);
+    if (slug) {
+      try {
+        const nickSnap = await getDoc(doc(db, 'nicknames', slug));
+        if (nickSnap.exists()) {
+          targetUid = nickSnap.data().uid;
+          targetName = nickSnap.data().displayName || trimmed;
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, `nicknames/${slug}`);
+      }
+    }
+  }
+
+  // Fallback for shorter direct IDs
+  if (!targetUid && !looksLikeFirebaseUid && /^[a-zA-Z0-9_\-]{10,128}$/.test(trimmed)) {
     try {
       const profSnap = await getDoc(doc(db, 'publicProfiles', trimmed));
       if (profSnap.exists()) {
@@ -1218,29 +1463,71 @@ export async function adminUpdateCloudUser(targetUid, patch = {}) {
     return { ok: false, reason: 'Permesso negato' };
   }
   try {
-    const userPatch = { updatedAt: serverTimestamp() };
-    const pubPatch = { updatedAt: serverTimestamp() };
-    if (typeof patch.displayName === 'string' && patch.displayName.trim().length >= 2) {
-      const cleanName = sanitizeDisplayName(patch.displayName);
-      userPatch.displayName = cleanName;
-      userPatch.nickSlug = toNickSlug(cleanName);
-      pubPatch.displayName = cleanName;
-      pubPatch.nickSlug = toNickSlug(cleanName);
+    const wantRename = typeof patch.displayName === 'string' && patch.displayName.trim().length >= 2;
+    const cleanName = wantRename ? sanitizeDisplayName(patch.displayName, '') : '';
+    const newSlug = wantRename ? tryNickSlug(cleanName) : '';
+    if (wantRename && (!cleanName || !newSlug)) {
+      return { ok: false, reason: 'Nickname non valido (2-16 caratteri).' };
     }
-    if (typeof patch.skin === 'string' && patch.skin) {
-      userPatch.skin = sanitizeShortId(patch.skin, 'guard', 24);
-      pubPatch.skin = userPatch.skin;
-    }
-    if (typeof patch.color === 'string' && patch.color) {
-      userPatch.color = sanitizeShortId(patch.color, 'default', 24);
-    }
-    if (Array.isArray(patch.clearedNights)) {
-      userPatch.clearedNights = sanitizeNights(patch.clearedNights);
-    }
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'users', targetUid), userPatch);
-    batch.update(doc(db, 'publicProfiles', targetUid), pubPatch);
-    await batch.commit();
+
+    await runTransaction(db, async (tx) => {
+      const userRef = doc(db, 'users', targetUid);
+      const pubRef = doc(db, 'publicProfiles', targetUid);
+      const userSnap = await tx.get(userRef);
+      if (!userSnap.exists()) throw new Error('Utente non trovato su Firestore.');
+
+      const prevSlug = String(userSnap.data()?.nickSlug || '');
+      const userPatch = { updatedAt: serverTimestamp() };
+      const pubPatch = { updatedAt: serverTimestamp() };
+
+      let claimExistedForSameUser = false;
+      let shouldDeleteOldSlug = false;
+
+      if (wantRename) {
+        const newNickRef = doc(db, 'nicknames', newSlug);
+        const claimSnap = await tx.get(newNickRef);
+        if (claimSnap.exists() && claimSnap.data()?.uid !== targetUid) {
+          throw new Error(`Il nickname "${cleanName}" è già usato da un altro utente.`);
+        }
+        claimExistedForSameUser = claimSnap.exists() && claimSnap.data()?.uid === targetUid;
+        if (isValidStoredSlug(prevSlug) && prevSlug !== newSlug) {
+          const oldSnap = await tx.get(doc(db, 'nicknames', prevSlug));
+          shouldDeleteOldSlug = oldSnap.exists() && oldSnap.data()?.uid === targetUid;
+        }
+        userPatch.displayName = cleanName;
+        userPatch.nickSlug = newSlug;
+        pubPatch.displayName = cleanName;
+        pubPatch.nickSlug = newSlug;
+      }
+
+      if (typeof patch.skin === 'string' && patch.skin) {
+        userPatch.skin = sanitizeShortId(patch.skin, 'guard', 24);
+        pubPatch.skin = userPatch.skin;
+      }
+      if (typeof patch.color === 'string' && patch.color) {
+        userPatch.color = sanitizeShortId(patch.color, 'default', 24);
+      }
+      if (Array.isArray(patch.clearedNights)) {
+        userPatch.clearedNights = sanitizeNights(patch.clearedNights);
+      }
+
+      if (wantRename) {
+        if (shouldDeleteOldSlug) tx.delete(doc(db, 'nicknames', prevSlug));
+        if (claimExistedForSameUser) {
+          tx.update(doc(db, 'nicknames', newSlug), { displayName: cleanName, updatedAt: serverTimestamp() });
+        } else {
+          tx.set(doc(db, 'nicknames', newSlug), {
+            uid: targetUid,
+            displayName: cleanName,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+      tx.update(userRef, userPatch);
+      tx.update(pubRef, pubPatch);
+    });
+
     publicProfileCache.delete(targetUid);
     return { ok: true };
   } catch (err) {
@@ -1253,8 +1540,21 @@ export async function adminDeleteCloudUser(targetUid) {
     return { ok: false, reason: 'Permesso negato' };
   }
   try {
+    let oldSlug = '';
+    try {
+      const snap = await getDoc(doc(db, 'users', targetUid));
+      if (snap.exists()) oldSlug = String(snap.data()?.nickSlug || '');
+    } catch {}
     await deleteDoc(doc(db, 'users', targetUid));
     try { await deleteDoc(doc(db, 'publicProfiles', targetUid)); } catch {}
+    if (isValidStoredSlug(oldSlug)) {
+      try {
+        const nickSnap = await getDoc(doc(db, 'nicknames', oldSlug));
+        if (nickSnap.exists() && nickSnap.data()?.uid === targetUid) {
+          await deleteDoc(doc(db, 'nicknames', oldSlug));
+        }
+      } catch {}
+    }
     publicProfileCache.delete(targetUid);
     return { ok: true };
   } catch (err) {
@@ -1263,23 +1563,32 @@ export async function adminDeleteCloudUser(targetUid) {
 }
 
 /**
- * Persistent Cloud Invites (/invites/{id}) so Admin (or friends) can invite anyone even on P2P/offline!
+ * Persistent Cloud Invites (/invites/{id}) so Admin or friends can invite anyone even across relays/P2P!
  */
-export async function sendCloudInvite({ fromUid, fromName, toUid, roomId, isAdminInvite = false, mode = '' }) {
+export async function sendCloudInvite({ fromUid, fromName, toUid, roomId, isAdminInvite = false, mode = '', night = 0, hostName = '' }) {
   if (!db || !auth?.currentUser || auth.currentUser.uid !== fromUid || !toUid || !roomId) {
     return { ok: false, reason: 'Firebase non pronto' };
   }
-  const inviteId = `${fromUid.slice(0, 12)}_${toUid.slice(0, 12)}_${Date.now()}`;
+  const cleanToUid = String(toUid).trim();
+  const cleanRoomId = String(roomId).trim().replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 64);
+  if (!cleanToUid || cleanToUid === fromUid || !cleanRoomId) {
+    return { ok: false, reason: 'Destinatario o stanza non validi.' };
+  }
+  const inviteId = `${fromUid.slice(0, 12)}_${cleanToUid.slice(0, 12)}_${Date.now()}`;
+  const payload = {
+    fromUid,
+    fromName: sanitizeDisplayName(fromName, 'Operatore'),
+    toUid: cleanToUid,
+    roomId: cleanRoomId,
+    isAdminInvite: !!isAdminInvite,
+    createdAt: Date.now(),
+  };
+  if (mode) payload.mode = String(mode).slice(0, 32);
+  const nightNum = parseInt(night, 10);
+  if (nightNum >= 1 && nightNum <= 6) payload.night = nightNum;
+  if (hostName) payload.hostName = sanitizeDisplayName(hostName, payload.fromName);
   try {
-    await setDoc(doc(db, 'invites', inviteId), {
-      fromUid,
-      fromName: sanitizeDisplayName(fromName, 'Operatore'),
-      toUid: String(toUid).trim(),
-      roomId: String(roomId).trim().slice(0, 40),
-      isAdminInvite: !!isAdminInvite,
-      mode: String(mode || '').slice(0, 24),
-      createdAt: Date.now(),
-    });
+    await setDoc(doc(db, 'invites', inviteId), payload);
     return { ok: true, inviteId };
   } catch (err) {
     return { ok: false, reason: err?.message || 'Errore invio invito cloud' };
@@ -1295,7 +1604,9 @@ export async function pollCloudInvites(myUid) {
     const out = [];
     snap.forEach((docSnap) => {
       const d = docSnap.data() || {};
-      const createdAt = typeof d.createdAt === 'number' ? d.createdAt : 0;
+      const createdAt = typeof d.createdAt === 'number'
+        ? d.createdAt
+        : (d.createdAt?.toMillis ? d.createdAt.toMillis() : 0);
       // Ignore & clean up invites older than 15 minutes
       if (createdAt && now - createdAt > 15 * 60 * 1000) {
         deleteDoc(doc(db, 'invites', docSnap.id)).catch(() => {});
@@ -1305,10 +1616,14 @@ export async function pollCloudInvites(myUid) {
         id: docSnap.id,
         fromCode: d.fromUid,
         fromName: d.fromName || 'Operatore',
+        hostName: d.hostName || d.fromName || 'Operatore',
         roomId: d.roomId,
         isAdminInvite: !!d.isAdminInvite,
         mode: d.mode || '',
+        night: d.night || 1,
         createdAt,
+        ts: createdAt || now,
+        isCloudInvite: true,
       });
     });
     return out;

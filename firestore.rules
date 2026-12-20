@@ -25,6 +25,9 @@ rules_version = '2';
 //   - carConfig: map (optional, keys subset of ['paint', 'wheel', 'interior', 'power', 'aero'], values 1-32 chars ^[a-zA-Z0-9_\-]+$)
 //   - quality: string (optional, 'potato' | 'low' | 'medium' | 'high')
 //   - groupClearedJson: string (optional, <= 2048 chars, serialized group cleared nights)
+//   - endlessRecordsJson: string (optional, <= 1024 chars, serialized endless mode survival records)
+//   - lobbyMusic: map (optional, keys subset of ['mode', 'trackId', 'volume'])
+//   - userSettings: map (optional, keys subset of ['qualityAuto', 'muted', 'preferredMode', 'preferredDifficulty', 'preferredRaceTrack', 'preferredRaceLaps'])
 //
 // Collection: publicProfiles
 // Document ID: {userId} (Firebase Auth UID) - NO PII
@@ -62,11 +65,13 @@ rules_version = '2';
 // Fields:
 //   - fromUid: string (required, matches request.auth.uid on create)
 //   - fromName: string (required, 1-32 chars)
-//   - toUid: string (required, valid ID)
+//   - toUid: string (required, valid ID, != fromUid)
 //   - roomId: string (required, 1-64 chars)
 //   - createdAt: timestamp | number (required)
 //   - isAdminInvite: bool (optional, true only if isAdmin())
 //   - mode: string (optional, 1-32 chars)
+//   - night: int (optional, 1..6)
+//   - hostName: string (optional, 1-32 chars)
 //
 // ===============================================================
 
@@ -152,6 +157,30 @@ service cloud.firestore {
         (!('aero' in data.carConfig) || isValidCarConfigVal(data.carConfig.aero))
       );
     }
+    function isValidOptionalLobbyMusic(data) {
+      return !('lobbyMusic' in data) || (
+        data.lobbyMusic is map &&
+        data.lobbyMusic.keys().hasOnly(['mode', 'trackId', 'volume']) &&
+        (!('mode' in data.lobbyMusic) || (data.lobbyMusic.mode is string && data.lobbyMusic.mode in ['track', 'shuffle', 'classic', 'off'])) &&
+        (!('trackId' in data.lobbyMusic) || (data.lobbyMusic.trackId is string && data.lobbyMusic.trackId.size() <= 64 && data.lobbyMusic.trackId.matches('^[a-zA-Z0-9_\\-]*$'))) &&
+        (!('volume' in data.lobbyMusic) || (data.lobbyMusic.volume is number && data.lobbyMusic.volume >= 0 && data.lobbyMusic.volume <= 1))
+      );
+    }
+    function isValidOptionalUserSettings(data) {
+      return !('userSettings' in data) || (
+        data.userSettings is map &&
+        data.userSettings.keys().hasOnly([
+          'qualityAuto', 'muted', 'preferredMode',
+          'preferredDifficulty', 'preferredRaceTrack', 'preferredRaceLaps'
+        ]) &&
+        (!('qualityAuto' in data.userSettings) || data.userSettings.qualityAuto is bool) &&
+        (!('muted' in data.userSettings) || data.userSettings.muted is bool) &&
+        (!('preferredMode' in data.userSettings) || (data.userSettings.preferredMode is string && data.userSettings.preferredMode in ['survival', 'racing'])) &&
+        (!('preferredDifficulty' in data.userSettings) || (data.userSettings.preferredDifficulty is string && data.userSettings.preferredDifficulty in ['easy', 'normal', 'hard', 'nightmare'])) &&
+        (!('preferredRaceTrack' in data.userSettings) || isValidShortId(data.userSettings.preferredRaceTrack, 32)) &&
+        (!('preferredRaceLaps' in data.userSettings) || (data.userSettings.preferredRaceLaps is int && data.userSettings.preferredRaceLaps >= 1 && data.userSettings.preferredRaceLaps <= 10))
+      );
+    }
     function isValidOptionalShortId(data, field, maxLen) {
       return !(field in data) || isValidShortId(data[field], maxLen);
     }
@@ -187,6 +216,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt',
           'email', 'lastOnline', 'isOnline', 'adminAliases',
           'arsenalPresetsJson', 'carConfig', 'quality', 'groupClearedJson',
+          'endlessRecordsJson', 'lobbyMusic', 'userSettings',
           'pants', 'shoes', 'jacket'
         ]) &&
         data.uid == userId &&
@@ -215,6 +245,9 @@ service cloud.firestore {
         isValidOptionalCarConfig(data) &&
         isValidOptionalQuality(data) &&
         isValidOptionalBoundedString(data, 'groupClearedJson', 2048) &&
+        isValidOptionalBoundedString(data, 'endlessRecordsJson', 1024) &&
+        isValidOptionalLobbyMusic(data) &&
+        isValidOptionalUserSettings(data) &&
         isValidOptionalShortId(data, 'pants', 24) &&
         isValidOptionalShortId(data, 'shoes', 24) &&
         isValidOptionalShortId(data, 'jacket', 24);
@@ -240,7 +273,7 @@ service cloud.firestore {
     function isValidNicknameClaim(data) {
       return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['uid', 'displayName', 'createdAt', 'updatedAt']) &&
-        data.uid == request.auth.uid &&
+        (data.uid == request.auth.uid || isAdmin()) &&
         isValidId(data.uid) &&
         isValidDisplayName(data.displayName) &&
         data.createdAt is timestamp &&
@@ -272,18 +305,21 @@ service cloud.firestore {
 
     function isValidInvite(data) {
       return data.keys().hasAll(['fromUid', 'fromName', 'toUid', 'roomId', 'createdAt']) &&
-        data.keys().hasOnly(['fromUid', 'fromName', 'toUid', 'roomId', 'createdAt', 'isAdminInvite', 'mode']) &&
+        data.keys().hasOnly(['fromUid', 'fromName', 'toUid', 'roomId', 'createdAt', 'isAdminInvite', 'mode', 'night', 'hostName']) &&
         isValidId(data.fromUid) &&
         data.fromUid == request.auth.uid &&
         data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 32 &&
         isValidId(data.toUid) &&
+        data.toUid != request.auth.uid &&
         data.roomId is string && data.roomId.size() >= 1 && data.roomId.size() <= 64 && data.roomId.matches('^[a-zA-Z0-9_\\-]+$') &&
         (
           (data.createdAt is timestamp && data.createdAt == request.time) ||
           (data.createdAt is number && data.createdAt >= 0)
         ) &&
         (!('isAdminInvite' in data) || (data.isAdminInvite is bool && (!data.isAdminInvite || isAdmin()))) &&
-        (!('mode' in data) || (data.mode is string && data.mode.size() >= 1 && data.mode.size() <= 32));
+        (!('mode' in data) || (data.mode is string && data.mode.size() >= 1 && data.mode.size() <= 32)) &&
+        (!('night' in data) || isValidNightVal(data.night)) &&
+        (!('hostName' in data) || (data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 32));
     }
 
     // =========================================================
@@ -311,13 +347,14 @@ service cloud.firestore {
           (
             isOwner(userId) &&
             (
-              // Action: Update cosmetics, liveries, weapon presets, car config, quality, cleared nights, email, or online presence
+              // Action: Update cosmetics, liveries, weapon presets, car config, quality, cleared nights, records, music, settings, email, or online presence
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'skin', 'hat', 'glasses', 'back', 'aura', 'color',
                 'pants', 'shoes', 'jacket',
                 'liveryW1', 'liveryW2', 'liveryUtil', 'liveryItem',
                 'activePresetIdx', 'clearedNights',
                 'arsenalPresetsJson', 'carConfig', 'quality', 'groupClearedJson',
+                'endlessRecordsJson', 'lobbyMusic', 'userSettings',
                 'email', 'lastOnline', 'isOnline', 'updatedAt'
               ]) ||
               // Action: Rename display name (immutable UID stays untouched)
@@ -385,12 +422,12 @@ service cloud.firestore {
         isValidNicknameClaim(incoming()) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        existsAfter(/databases/$(database)/documents/publicProfiles/$(request.auth.uid));
+        existsAfter(/databases/$(database)/documents/publicProfiles/$(incoming().uid));
 
       allow update: if isSignedIn() &&
         isValidSlug(nickSlug) &&
         isValidNicknameClaim(incoming()) &&
-        existing().uid == request.auth.uid &&
+        (existing().uid == request.auth.uid || isAdmin()) &&
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&

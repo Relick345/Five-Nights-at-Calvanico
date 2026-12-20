@@ -2077,7 +2077,9 @@ export class CalvanicoEngine {
     if (this.lobbyGroup) {
       const castLobbyShadows = valid === 'high' && !this.isSoftwareGl;
       this.lobbyGroup.traverse((ch) => {
-        if (ch.isLight && 'castShadow' in ch) ch.castShadow = castLobbyShadows;
+        if (ch.isLight && ch.shadow && (ch.isSpotLight || ch.isDirectionalLight)) {
+          ch.castShadow = castLobbyShadows;
+        }
       });
     }
     this.onResize();
