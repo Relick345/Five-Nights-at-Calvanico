@@ -12,6 +12,7 @@ import {
   createVantaCarMesh,
   createManholeProjectileMesh,
   createRpgProjectileMesh,
+  createBlueShellProjectileMesh,
   createTrapHazardMesh,
   createOilSlickMesh,
   createShockwaveRingMesh,
@@ -576,6 +577,10 @@ export class CalvanicoRacingMode {
   // BALANCED ITEMS & HAZARDS (STRICTLY FROM ITEM BOXES ONLY!)
   // =========================================================
   _rollItemForRacer(racer) {
+    // Blue Shell: a rare Mario-Kart-style equalizer, only ever handed to whoever is dead last.
+    if (racer.place >= this.racers.size && this.racers.size >= 3 && Math.random() < 0.22) {
+      return 'blue_shell';
+    }
     if (racer.place >= 4 && Math.random() < 0.54) {
       return CATCHUP_ITEMS[Math.floor(Math.random() * CATCHUP_ITEMS.length)];
     }
@@ -755,6 +760,37 @@ export class CalvanicoRacingMode {
       return;
     }
 
+    if (itemId === 'blue_shell') {
+      // Always locks onto whoever currently holds 1st place, however far ahead — unblockable on impact.
+      let leaderId = null;
+      let bestPlace = 999;
+      for (const other of this.racers.values()) {
+        if (other.id === racer.id || other.finished) continue;
+        if (other.place < bestPlace) {
+          bestPlace = other.place;
+          leaderId = other.id;
+        }
+      }
+      if (!leaderId) return;
+      this._spawnHazard({
+        kind: 'blue_shell',
+        ownerId: racer.id,
+        ownerName: racer.name,
+        ownerIsHuman: !racer.isAI,
+        targetId: leaderId,
+        x: racer.x + fx * 4.0,
+        y: 4.2,
+        z: racer.z + fz * 4.0,
+        vx: fx * 60,
+        vy: 0,
+        vz: fz * 60,
+        life: 9.0,
+      });
+      if (racer.id === this.localCode) playRPGExplosion();
+      this._broadcastHazardFx('explosion', `🔵 ${racer.name} scatena il GUSCIO BLU sul primo in classifica!`, '#2563eb');
+      return;
+    }
+
     if (itemId === 'extinguisher_trap') {
       this._spawnHazard({
         kind: 'trap',
@@ -807,6 +843,7 @@ export class CalvanicoRacingMode {
     if (this.hazardMeshes.has(h.id) || !this.world) return;
     let mesh;
     if (h.kind === 'rpg') mesh = createRpgProjectileMesh();
+    else if (h.kind === 'blue_shell') mesh = createBlueShellProjectileMesh();
     else if (h.kind === 'trap') mesh = createTrapHazardMesh();
     else if (h.kind === 'oil') mesh = createOilSlickMesh();
     else mesh = createManholeProjectileMesh();
@@ -1906,6 +1943,9 @@ export class CalvanicoRacingMode {
           shouldUse = rivalBehind || ai.items.length >= 2;
         } else if (nextItem === 'manhole' || nextItem === 'rpg_shell') {
           shouldUse = rivalAhead || (nextItem === 'rpg_shell' && ai.place > 1);
+        } else if (nextItem === 'blue_shell') {
+          // Too good to sit on — an AI holding one always fires immediately.
+          shouldUse = true;
         }
 
         if (shouldUse) {
@@ -1996,59 +2036,67 @@ export class CalvanicoRacingMode {
             h.vz -= 2 * vn * nz;
           }
         }
-      } else if (h.kind === 'rpg') {
+      } else if (h.kind === 'rpg' || h.kind === 'blue_shell') {
         const tgt = h.targetId ? this.racers.get(h.targetId) : null;
         if (tgt && !tgt.finished) {
           const dx = tgt.x - h.x;
           const dz = tgt.z - h.z;
           const dist = Math.max(0.1, Math.hypot(dx, dz));
-          const desiredVx = (dx / dist) * 84;
-          const desiredVz = (dz / dist) * 84;
-          h.vx += (desiredVx - h.vx) * Math.min(1, dt * 6.2);
-          h.vz += (desiredVz - h.vz) * Math.min(1, dt * 6.2);
+          const homeSpeed = h.kind === 'blue_shell' ? 92 : 84;
+          const desiredVx = (dx / dist) * homeSpeed;
+          const desiredVz = (dz / dist) * homeSpeed;
+          h.vx += (desiredVx - h.vx) * Math.min(1, dt * (h.kind === 'blue_shell' ? 7.5 : 6.2));
+          h.vz += (desiredVz - h.vz) * Math.min(1, dt * (h.kind === 'blue_shell' ? 7.5 : 6.2));
         }
         h.x += h.vx * dt;
         h.z += h.vz * dt;
+        // Blue Shell flies high, then dives down onto its target in the final stretch
+        if (h.kind === 'blue_shell') {
+          h.y = Math.max(0.85, (h.y ?? 4.2) - dt * 1.65);
+        }
       }
 
       const m = this.hazardMeshes.get(h.id);
       if (m) {
         m.position.set(h.x, h.y || 0.4, h.z);
         if (h.kind === 'manhole') m.rotation.y += dt * 10;
-        else if (h.kind === 'rpg') m.rotation.y = Math.atan2(-h.vx, -h.vz);
+        else if (h.kind === 'rpg' || h.kind === 'blue_shell') m.rotation.y = Math.atan2(-h.vx, -h.vz);
       }
 
       let hit = false;
       const hitRadiusBase = h.kind === 'oil' ? 2.75 : 2.55;
+      const hitCeiling = h.kind === 'blue_shell' ? 5.0 : 2.6;
       for (const r of this.racers.values()) {
         if (r.id === h.ownerId && h.life > (h.kind === 'trap' || h.kind === 'oil' ? 14.5 : 3.6)) continue;
         if (!this.friendlyFire && h.ownerIsHuman && !r.isAI && r.id !== h.ownerId) continue;
         if (now < r.invulnUntil) continue;
 
         const d = Math.hypot(r.x - h.x, r.z - h.z);
-        if (d < hitRadiusBase * (r.scale || 1) && (h.y || 0) < 2.6) {
+        if (d < hitRadiusBase * (r.scale || 1) && (h.y || 0) < hitCeiling) {
           hit = true;
-          if (now < r.shieldUntil) {
+          if (now < r.shieldUntil && h.kind !== 'blue_shell') {
             this._broadcastRaceEvent(`🛡️ ${r.name} ha respinto l'attacco con lo Scudo EMP!`, '#a855f7');
           } else {
-            r.spinUntil = now + (h.kind === 'oil' ? 1300 : 1150);
+            r.spinUntil = now + (h.kind === 'oil' ? 1300 : h.kind === 'blue_shell' ? 1500 : 1150);
             r.invulnUntil = now + 2600;
-            r.speed *= h.kind === 'oil' ? 0.52 : 0.42;
+            r.speed *= h.kind === 'oil' ? 0.52 : h.kind === 'blue_shell' ? 0.35 : 0.42;
             const reason =
               h.kind === 'rpg'
                 ? `🚀 ${r.name} colpito dal Razzo RPG di ${h.ownerName}!`
-                : h.kind === 'trap'
-                  ? `🧯 ${r.name} ha centrato la Trappola di ${h.ownerName}!`
-                  : h.kind === 'oil'
-                    ? `🛢️ ${r.name} è scivolato sull'Olio di ${h.ownerName}!`
-                    : `🕳️ ${r.name} colpito dal TOMBINO di ${h.ownerName}!`;
+                : h.kind === 'blue_shell'
+                  ? `🔵 ${r.name} centrato dal GUSCIO BLU di ${h.ownerName}! Niente scudo che tenga!`
+                  : h.kind === 'trap'
+                    ? `🧯 ${r.name} ha centrato la Trappola di ${h.ownerName}!`
+                    : h.kind === 'oil'
+                      ? `🛢️ ${r.name} è scivolato sull'Olio di ${h.ownerName}!`
+                      : `🕳️ ${r.name} colpito dal TOMBINO di ${h.ownerName}!`;
             if (r.id === this.localCode) {
               playManholeClang();
               this.onFeed(reason, '#ef4444');
             } else if (!r.isAI) {
               this.net?.send({ type: 'RACE_HIT', targetCode: r.id, reason });
             }
-            this._broadcastHazardFx(h.kind === 'rpg' ? 'explosion' : 'manhole_throw', reason, '#ef4444');
+            this._broadcastHazardFx(h.kind === 'rpg' || h.kind === 'blue_shell' ? 'explosion' : 'manhole_throw', reason, '#ef4444');
           }
           break;
         }

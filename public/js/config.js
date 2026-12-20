@@ -3579,6 +3579,14 @@ export const RACE_ITEMS = {
     color: '#fb7185',
     desc: 'Riempie al 100% la barra Nitro [F] + scatto immediato!',
   },
+  blue_shell: {
+    id: 'blue_shell',
+    name: 'Guscio Blu Calvanico',
+    short: 'GUSCIO BLU',
+    icon: '🔵',
+    color: '#2563eb',
+    desc: 'Vola in alto e piomba SEMPRE su chi è 1°, scudo o no! Solo per chi è ultimo.',
+  },
 };
 
 export const RACE_AI_DRIVERS = [

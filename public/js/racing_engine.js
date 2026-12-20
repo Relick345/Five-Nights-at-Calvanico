@@ -986,6 +986,61 @@ export function createRpgProjectileMesh() {
   return grp;
 }
 
+export function createBlueShellProjectileMesh() {
+  const grp = new THREE.Group();
+  const shellMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.32, metalness: 0.2 });
+  const spotMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4, metalness: 0.05 });
+
+  // Solid flattened sphere for the shell body — robust from every viewing angle (no open hemisphere rim to catch the camera)
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.46, 16, 12), shellMat);
+  dome.scale.set(1, 0.72, 1);
+  grp.add(dome);
+
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.055, 8, 16), new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.4 }));
+  rim.rotation.x = Math.PI / 2;
+  grp.add(rim);
+
+  const belly = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.4, 0.36, 0.1, 16),
+    new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.5 })
+  );
+  belly.position.y = -0.16;
+  grp.add(belly);
+
+  // Pale spots as small flattened bumps embedded in the dome surface — reads correctly from any angle,
+  // unlike a flat decal that needs exact tangent orientation.
+  for (const [sx, sz, scale] of [
+    [0, 0, 0.13],
+    [0.22, 0.2, 0.1],
+    [-0.22, 0.2, 0.1],
+    [0.22, -0.2, 0.1],
+    [-0.22, -0.2, 0.1],
+  ]) {
+    const spot = new THREE.Mesh(new THREE.SphereGeometry(scale, 10, 8), spotMat);
+    spot.scale.set(1, 0.4, 1);
+    spot.position.set(sx, 0.16, sz);
+    grp.add(spot);
+  }
+
+  // Small flat flight fins on either side so it visibly reads as "flying" toward its target
+  const finMat = new THREE.MeshBasicMaterial({
+    color: 0xbfdbfe,
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+  });
+  const finGeo = new THREE.ConeGeometry(0.2, 0.42, 3);
+  const finL = new THREE.Mesh(finGeo, finMat);
+  finL.rotation.z = Math.PI / 2;
+  finL.position.set(-0.46, 0, 0);
+  const finR = finL.clone();
+  finR.position.set(0.46, 0, 0);
+  finR.rotation.z = -Math.PI / 2;
+  grp.add(finL, finR);
+
+  return grp;
+}
+
 export function createTrapHazardMesh() {
   const g = getSharedGeos();
   const grp = new THREE.Group();
