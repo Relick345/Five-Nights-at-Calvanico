@@ -10,30 +10,31 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css?v=20261217i" />
+  <link rel="stylesheet" href="./css/style.css?v=20261220a" />
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./js/ai.js": "./js/ai.js?v=20261217f",
-        "./js/audio.js": "./js/audio.js?v=20261217f",
-        "./js/car_configurator.js": "./js/car_configurator.js?v=20261217g",
-        "./js/cctv.js": "./js/cctv.js?v=20261217f",
-        "./js/config.js": "./js/config.js?v=20261217f",
-        "./js/engine.js": "./js/engine.js?v=20261217f",
-        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261217i",
-        "./js/game_state.js": "./js/game_state.js?v=20261217f",
-        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261217f",
-        "./js/minimap.js": "./js/minimap.js?v=20261217f",
-        "./js/models.js": "./js/models.js?v=20261217f",
-        "./js/network.js": "./js/network.js?v=20261217i",
-        "./js/props_combat.js": "./js/props_combat.js?v=20261217f",
-        "./js/racing_engine.js": "./js/racing_engine.js?v=20261217f",
-        "./js/racing_mode.js": "./js/racing_mode.js?v=20261217f",
-        "./js/textures.js": "./js/textures.js?v=20261217f",
-        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261217f"
+        "./js/ai.js": "./js/ai.js?v=20261220a",
+        "./js/audio.js": "./js/audio.js?v=20261220a",
+        "./js/car_configurator.js": "./js/car_configurator.js?v=20261220a",
+        "./js/cctv.js": "./js/cctv.js?v=20261220a",
+        "./js/config.js": "./js/config.js?v=20261220a",
+        "./js/engine.js": "./js/engine.js?v=20261220a",
+        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261220a",
+        "./js/game_state.js": "./js/game_state.js?v=20261220a",
+        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261220a",
+        "./js/minimap.js": "./js/minimap.js?v=20261220a",
+        "./js/models.js": "./js/models.js?v=20261220a",
+        "./js/podium3d.js": "./js/podium3d.js?v=20261220a",
+        "./js/network.js": "./js/network.js?v=20261220a",
+        "./js/props_combat.js": "./js/props_combat.js?v=20261220a",
+        "./js/racing_engine.js": "./js/racing_engine.js?v=20261220a",
+        "./js/racing_mode.js": "./js/racing_mode.js?v=20261220a",
+        "./js/textures.js": "./js/textures.js?v=20261220a",
+        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261220a"
       }
     }
   </script>
@@ -1201,6 +1202,7 @@
     <div class="race-podium-card">
       <div class="race-podium-kicker">CALVANICO GP · CLASSIFICA FINALE</div>
       <h2 id="race-podium-title">TRAGUARDO RAGGIUNTO</h2>
+      <canvas id="race-podium-3d" class="race-podium-3d" aria-label="Podio 3D con i primi tre classificati"></canvas>
       <div id="race-podium-list" class="race-podium-list"></div>
       <div class="race-podium-actions">
         <button type="button" id="race-rematch-btn" class="btn-red" style="padding:12px 26px; font-size:0.94rem;">↻ NUOVA GARA</button>
@@ -1210,6 +1212,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js?v=20261217i"></script>
+  <script type="module" src="./js/main.js?v=20261220a"></script>
 </body>
 </html>

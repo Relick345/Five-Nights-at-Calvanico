@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { applySoundLure, createEntityState, stepEntitiesAI } from './ai.js';
+import { createPodiumCelebration } from './podium3d.js';
 import {
   ensureAudio,
   getMuted,
@@ -2587,6 +2588,32 @@ function spawnPodiumConfetti() {
   }, 5600);
 }
 
+let podiumCelebration = null;
+function hideRacePodium() {
+  if (podiumCelebration) {
+    try {
+      podiumCelebration.dispose();
+    } catch {}
+    podiumCelebration = null;
+  }
+  if ($('race-podium-screen')) $('race-podium-screen').style.display = 'none';
+}
+
+// Who stands on the 3D podium: bots as their Professor, players as their own avatar.
+function buildPodiumFigures(standings) {
+  return standings.slice(0, 3).map((r) => {
+    if (r.isAI) return { kind: 'entity', entityId: ENTITIES[r.entityId] ? r.entityId : 'gaudieri', name: r.name };
+    const isMe = isSameCode(r.id, profile.code);
+    const mem = isMe ? null : lobbyMembers.find((m) => isSameCode(m.code, r.id)) || clientPlayers?.[r.id];
+    return {
+      kind: 'guard',
+      name: r.name,
+      skin: isMe ? profile.skin : mem?.skin || 'guard',
+      custom: isMe ? profile.custom : mem?.custom || null,
+    };
+  });
+}
+
 function showRacePodium(payload = []) {
   const modal = $('race-podium-screen');
   const list = $('race-podium-list');
@@ -2628,6 +2655,25 @@ function showRacePodium(payload = []) {
   if ($('race-replay-btn')) $('race-replay-btn').style.display = isHost ? 'inline-block' : 'none';
   modal.style.display = 'flex';
   spawnPodiumConfetti();
+
+  const podiumCanvas = $('race-podium-3d');
+  if (podiumCelebration) {
+    try {
+      podiumCelebration.dispose();
+    } catch {}
+    podiumCelebration = null;
+  }
+  if (podiumCanvas && TEX && standings.length > 0 && profile.quality !== 'potato') {
+    podiumCanvas.style.display = 'block';
+    try {
+      podiumCelebration = createPodiumCelebration(podiumCanvas, TEX, buildPodiumFigures(standings));
+    } catch (err) {
+      console.warn('[Podium3D] unavailable:', err?.message || err);
+      podiumCanvas.style.display = 'none';
+    }
+  } else if (podiumCanvas) {
+    podiumCanvas.style.display = 'none';
+  }
 }
 
 function startRacingMatch(initState, hostFlag = false) {
@@ -2645,7 +2691,7 @@ function startRacingMatch(initState, hostFlag = false) {
   $('bottom-center-lobby').style.display = 'none';
   $('end-screen').style.display = 'none';
   $('hud').style.display = 'none';
-  if ($('race-podium-screen')) $('race-podium-screen').style.display = 'none';
+  hideRacePodium();
   if ($('race-hud')) $('race-hud').style.display = 'block';
 
   screen = 'race';
@@ -4412,7 +4458,7 @@ function returnToLobbyUI() {
   $('hud').style.display = 'none';
   $('tablet-overlay').style.display = 'none';
   if ($('race-hud')) $('race-hud').style.display = 'none';
-  if ($('race-podium-screen')) $('race-podium-screen').style.display = 'none';
+  hideRacePodium();
   if ($('horror-event-banner')) $('horror-event-banner').style.display = 'none';
   if ($('option-drawer')) $('option-drawer').classList.remove('open');
   if ($('option-drawer-backdrop')) $('option-drawer-backdrop').style.display = 'none';
@@ -8416,7 +8462,7 @@ async function logoutAccount(signOutFirebase = true) {
   if ($('friend-req-popup')) $('friend-req-popup').style.display = 'none';
   if ($('hud')) $('hud').style.display = 'none';
   if ($('race-hud')) $('race-hud').style.display = 'none';
-  if ($('race-podium-screen')) $('race-podium-screen').style.display = 'none';
+  hideRacePodium();
   if ($('horror-event-banner')) $('horror-event-banner').style.display = 'none';
   if ($('tablet-overlay')) $('tablet-overlay').style.display = 'none';
   if ($('draft-screen')) $('draft-screen').style.display = 'none';

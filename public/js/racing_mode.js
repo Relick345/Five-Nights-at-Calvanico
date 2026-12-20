@@ -2198,6 +2198,7 @@ export class CalvanicoRacingMode {
       lap: Math.min(this.totalLaps, r.lap),
       paint: r.carConfig?.paint || 'crimson',
       accent: r.accent,
+      entityId: r.isAI ? r.entityId || null : null,
     }));
   }
 
