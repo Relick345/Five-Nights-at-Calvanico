@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   CCTV_CAMERAS,
   LOBBY_EMOTES,
@@ -168,6 +169,97 @@ function detectSoftwareGl(renderer) {
     return false;
   }
 }
+
+// =========================================================
+// STATIC BATCHING — merges non-moving meshes that share a material look into one mesh per
+// spatial cell. Materials are matched by their visual signature (not identity), so the
+// per-instance materials the furniture builders create collapse into a handful of batches.
+// Transparent, multi-material, skinned/instanced and vertex-coloured meshes stay as they are.
+// =========================================================
+function materialSignature(m) {
+  const hex = (c) => (c && c.isColor ? c.getHexString() : '');
+  const id = (t) => (t ? t.uuid : '');
+  return [
+    m.type, hex(m.color), hex(m.emissive), m.emissiveIntensity ?? '', m.roughness ?? '', m.metalness ?? '',
+    id(m.map), id(m.normalMap), id(m.roughnessMap), id(m.metalnessMap), id(m.emissiveMap), id(m.aoMap), id(m.bumpMap),
+    m.side, m.flatShading ? 1 : 0, m.envMapIntensity ?? '', m.clearcoat ?? '', m.sheen ?? '', m.alphaTest || 0,
+    m.depthWrite ? 1 : 0, m.toneMapped ? 1 : 0, m.fog ? 1 : 0, m.wireframe ? 1 : 0,
+  ].join('|');
+}
+
+function bakeStaticBatches(root, cellSize = 16) {
+  if (!root) return null;
+  root.updateMatrixWorld(true);
+  const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const buckets = new Map();
+  const victims = [];
+  let before = 0;
+  const visibleChain = (o) => {
+    for (let p = o; p && p !== root; p = p.parent) if (!p.visible) return false;
+    return true;
+  };
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    before++;
+    const m = o.material;
+    if (!m || Array.isArray(m) || o.isSkinnedMesh || o.isInstancedMesh || o.morphTargetInfluences) return;
+    if (m.transparent || m.vertexColors || !visibleChain(o) || o.userData.noBatch) return;
+    const g = o.geometry;
+    if (!g || !g.attributes.position || g.attributes.position.count === 0) return;
+    o.getWorldPosition(_bakeTmp);
+    const key = `${materialSignature(m)}#${Math.floor(_bakeTmp.x / cellSize)},${Math.floor(_bakeTmp.z / cellSize)}`;
+    let b = buckets.get(key);
+    if (!b) {
+      b = { mat: m, geos: [], cast: false, recv: false };
+      buckets.set(key, b);
+    }
+    let geo = g.index ? g.toNonIndexed() : g.clone();
+    for (const name of Object.keys(geo.attributes)) {
+      if (name !== 'position' && name !== 'normal' && name !== 'uv') geo.deleteAttribute(name);
+    }
+    if (!geo.attributes.normal) geo.computeVertexNormals();
+    if (!geo.attributes.uv) geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
+    geo.morphAttributes = {};
+    geo.applyMatrix4(_bakeMat.multiplyMatrices(invRoot, o.matrixWorld));
+    b.geos.push(geo);
+    b.cast = b.cast || o.castShadow;
+    b.recv = b.recv || o.receiveShadow;
+    victims.push(o);
+  });
+  if (victims.length < 2) return { before, after: before, batches: 0 };
+  const merged = [];
+  for (const b of buckets.values()) {
+    const geo = b.geos.length === 1 ? b.geos[0] : mergeGeometries(b.geos, false);
+    if (!geo) return { before, after: before, batches: 0 }; // incompatible attributes: keep originals
+    geo.computeBoundingSphere();
+    geo.computeBoundingBox();
+    const mesh = new THREE.Mesh(geo, b.mat);
+    mesh.castShadow = b.cast;
+    mesh.receiveShadow = b.recv;
+    mesh.matrixAutoUpdate = false;
+    mesh.userData.staticBatch = true;
+    merged.push(mesh);
+  }
+  for (const o of victims) o.parent && o.parent.remove(o);
+  // prune now-empty groups so traversal stays cheap
+  const prune = (o) => {
+    for (let i = o.children.length - 1; i >= 0; i--) {
+      const c = o.children[i];
+      prune(c);
+      if (c.type === 'Group' && c.children.length === 0) o.remove(c);
+    }
+  };
+  prune(root);
+  for (const mesh of merged) root.add(mesh);
+  root.updateMatrixWorld(true);
+  let after = 0;
+  root.traverse((o) => {
+    if (o.isMesh) after++;
+  });
+  return { before, after, batches: merged.length };
+}
+const _bakeTmp = new THREE.Vector3();
+const _bakeMat = new THREE.Matrix4();
 
 export class CalvanicoEngine {
   constructor(TEX) {
@@ -1573,53 +1665,57 @@ export class CalvanicoEngine {
     this.gameGroup.add(desk.group);
     this.ceilingFans.push(desk.fan);
 
+    // Static furniture + decor are parented to one root so they can be merged into a few batches.
+    const staticRoot = new THREE.Group();
+    staticRoot.name = 'static_furniture';
+    this.gameGroup.add(staticRoot);
     // Rich Structured Interior Furniture Placement (tables, booths, counters, desks, benches, storage racks, wall extinguisher & medkit cabinets!)
     for (const fs of FURNITURE_SPOTS || []) {
       const rot = fs.ry ?? fs.rot ?? 0;
       const fKind = fs.kind || fs.type;
       if (fKind === 'party_table') {
-        this.gameGroup.add(createPartyTable(TEX, fs.x, fs.z, rot));
+        staticRoot.add(createPartyTable(TEX, fs.x, fs.z, rot));
       } else if (fKind === 'rug_table') {
-        this.gameGroup.add(createAreaRug(fs.x, fs.z, rot, 3.0, 2.3, 0x7f1d1d));
-        this.gameGroup.add(createPartyTable(TEX, fs.x, fs.z, rot));
+        staticRoot.add(createAreaRug(fs.x, fs.z, rot, 3.0, 2.3, 0x7f1d1d));
+        staticRoot.add(createPartyTable(TEX, fs.x, fs.z, rot));
       } else if (fKind === 'dining_booth') {
-        this.gameGroup.add(createDiningBooth(TEX, fs.x, fs.z, rot));
+        staticRoot.add(createDiningBooth(TEX, fs.x, fs.z, rot));
       } else if (fKind === 'restaurant_counter') {
-        this.gameGroup.add(createRestaurantCounter(TEX, fs.x, fs.z, rot));
+        staticRoot.add(createRestaurantCounter(TEX, fs.x, fs.z, rot));
       } else if (fKind === 'teacher_desk') {
-        this.gameGroup.add(createTeacherDesk(TEX, fs.x, fs.z, rot));
+        staticRoot.add(createTeacherDesk(TEX, fs.x, fs.z, rot));
       } else if (fKind === 'desk_chair') {
-        this.gameGroup.add(createSchoolDesk(TEX, fs.x, fs.z, rot));
+        staticRoot.add(createSchoolDesk(TEX, fs.x, fs.z, rot));
       } else if (fKind === 'lab_bench') {
-        this.gameGroup.add(createLabBench(fs.x, fs.z, rot));
+        staticRoot.add(createLabBench(fs.x, fs.z, rot));
       } else if (fKind === 'hall_bench') {
-        this.gameGroup.add(createHallBench(TEX, fs.x, fs.z, rot));
+        staticRoot.add(createHallBench(TEX, fs.x, fs.z, rot));
       } else if (fKind === 'storage_shelf') {
-        this.gameGroup.add(createStorageShelf(TEX, fs.x, fs.z, rot));
+        staticRoot.add(createStorageShelf(TEX, fs.x, fs.z, rot));
       } else if (fKind === 'extinguisher_slot') {
-        this.gameGroup.add(createExtinguisherWallSlot(TEX, fs.x, fs.z, rot));
+        staticRoot.add(createExtinguisherWallSlot(TEX, fs.x, fs.z, rot));
       } else if (fKind === 'medkit_slot') {
-        this.gameGroup.add(createMedkitWallSlot(TEX, fs.x, fs.z, rot));
+        staticRoot.add(createMedkitWallSlot(TEX, fs.x, fs.z, rot));
       } else if (fKind === 'vending') {
-        this.gameGroup.add(createVendingMachine(TEX, fs.x, fs.z, rot));
+        staticRoot.add(createVendingMachine(TEX, fs.x, fs.z, rot));
       } else if (fKind === 'bookshelf') {
-        this.gameGroup.add(createBookshelf(TEX, fs.x, fs.z, rot));
+        staticRoot.add(createBookshelf(TEX, fs.x, fs.z, rot));
       } else if (fKind === 'arcade') {
-        this.gameGroup.add(createArcadeMachine(TEX, fs.x, fs.z, rot, 0xf59e0b, true));
+        staticRoot.add(createArcadeMachine(TEX, fs.x, fs.z, rot, 0xf59e0b, true));
       } else if (fKind === 'plant') {
-        this.gameGroup.add(createPottedPlant(fs.x, fs.z, rot));
+        staticRoot.add(createPottedPlant(fs.x, fs.z, rot));
       } else if (fKind === 'chalkboard') {
-        this.gameGroup.add(createChalkboard(TEX, fs.x, fs.z, rot));
+        staticRoot.add(createChalkboard(TEX, fs.x, fs.z, rot));
       } else if (fKind === 'cabinet') {
-        this.gameGroup.add(createFilingCabinet(fs.x, fs.z, rot));
+        staticRoot.add(createFilingCabinet(fs.x, fs.z, rot));
       } else if (fKind === 'kitchen_island') {
-        this.gameGroup.add(createKitchenIsland(TEX, fs.x, fs.z, rot));
+        staticRoot.add(createKitchenIsland(TEX, fs.x, fs.z, rot));
       } else if (fKind === 'stove_range') {
-        this.gameGroup.add(createStoveRange(TEX, fs.x, fs.z, rot));
+        staticRoot.add(createStoveRange(TEX, fs.x, fs.z, rot));
       } else if (fKind === 'fridge') {
-        this.gameGroup.add(createKitchenFridge(TEX, fs.x, fs.z, rot));
+        staticRoot.add(createKitchenFridge(TEX, fs.x, fs.z, rot));
       } else if (fKind === 'party_chairs') {
-        this.gameGroup.add(createAreaRug(fs.x, fs.z, rot, 2.5, 2.0, 0x1e3a5f));
+        staticRoot.add(createAreaRug(fs.x, fs.z, rot, 2.5, 2.0, 0x1e3a5f));
       }
     }
 
@@ -1633,7 +1729,7 @@ export class CalvanicoEngine {
       m.position.set(d.x, d.y || 0, d.z);
       m.rotation.y = d.ry || 0;
       m.userData.staticDecor = true;
-      this.gameGroup.add(m);
+      staticRoot.add(m);
     }
 
     // Ambient eerie blood puddles spread dynamically across map
@@ -1790,6 +1886,14 @@ export class CalvanicoEngine {
     Object.values(gameState.players).forEach((p) => {
       if (String(p.code || '').trim().toLowerCase() !== localLower) this.ensureRemotePlayer(p);
     });
+
+    // Merge static furniture/decor into per-material, per-cell batches (thousands of draw calls -> ~100s)
+    try {
+      this.staticBatchStats = bakeStaticBatches(staticRoot, TILE_SIZE * 8);
+    } catch (err) {
+      console.warn('Static batching skipped:', err);
+      this.staticBatchStats = null;
+    }
   }
 
   async prewarmWorld() {
@@ -2233,7 +2337,7 @@ export class CalvanicoEngine {
     for (const [id, pr] of Object.entries(propsMap || {})) {
       let mesh = this.propMeshes[id];
       if (!mesh) {
-        mesh = createThrowablePropMesh(pr.type, this.TEX);
+        mesh = this.instantiatePropMesh(pr.type);
         this.gameGroup.add(mesh);
         this.propMeshes[id] = mesh;
       }
@@ -2247,8 +2351,34 @@ export class CalvanicoEngine {
     }
   }
 
+  // Throwable props: each type is built once, its meshes merged per material, then cloned
+  // (clones share geometry + materials; only the pickup ring gets its own material).
+  instantiatePropMesh(propType) {
+    if (!this._propTemplates) this._propTemplates = new Map();
+    let tpl = this._propTemplates.get(propType);
+    if (!tpl) {
+      tpl = createThrowablePropMesh(propType, this.TEX);
+      if (tpl.userData.ring) tpl.userData.ring.userData.noBatch = true;
+      try {
+        bakeStaticBatches(tpl, 1e6);
+      } catch {}
+      this._propTemplates.set(propType, tpl);
+    }
+    const m = tpl.clone();
+    const ringSrc = tpl.userData.ring;
+    m.userData = { ...tpl.userData };
+    if (ringSrc) {
+      const r = m.children[tpl.children.indexOf(ringSrc)];
+      if (r) {
+        r.material = ringSrc.material.clone();
+        m.userData.ring = r;
+      }
+    }
+    return m;
+  }
+
   spawnFlyingProp(propType, x, y, z, vx, vy, vz, maxLife = 1.6, id = null) {
-    const m = createThrowablePropMesh(propType, this.TEX);
+    const m = this.instantiatePropMesh(propType);
     if (m.userData.ring) m.userData.ring.visible = false;
     m.position.set(x, y, z);
     this.gameGroup.add(m);
@@ -2547,7 +2677,9 @@ export class CalvanicoEngine {
 
     // Pitch-dark atmosphere BEFORE generators are repaired -> smoothly brightens as fuses come online!
     if (this.ambientHemi) {
-      const targetHemi = (0.1 + powerRatio * 0.36) * surgeFlicker;
+      // Without IBL (low/potato) the scene loses its soft fill: compensate with the hemisphere light
+      const envOff = !this.scene.environment;
+      const targetHemi = (0.1 + powerRatio * 0.36 + (envOff ? 0.07 + powerRatio * 0.22 : 0)) * surgeFlicker;
       this.ambientHemi.intensity += (targetHemi - this.ambientHemi.intensity) * Math.min(1, dt * 2.5);
     }
     const targetEnv = (0.07 + powerRatio * 0.23) * surgeFlicker;

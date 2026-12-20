@@ -471,6 +471,18 @@ function loadProfile(accountId = '') {
 }
 
 let profile = loadProfile();
+// Automatic-quality state (see AUTOMATIC QUALITY below)
+const QUALITY_AUTO_KEY = 'fnac_quality_auto_v1';
+const QUALITY_LADDER = ['potato', 'low', 'medium', 'high'];
+let qualityAuto = (() => {
+  try {
+    return localStorage.getItem(QUALITY_AUTO_KEY) !== '0';
+  } catch {
+    return true;
+  }
+})();
+let autoQ = { level: null, ceiling: 'high', lastChange: 0, frames: 0, time: 0, goodWindows: 0, ups: 0 };
+
 
 function buildFullAccountProfilePayload() {
   return {
@@ -582,11 +594,11 @@ function hydrateProfileFromAccount(accountId, remote) {
     carConfig: sanitizeCarConfig(remote?.carConfig || cached.carConfig || DEFAULT_CAR_CONFIG),
     quality: ['potato', 'low', 'medium', 'high'].includes(remote?.quality) ? remote.quality : (cached.quality || 'high'),
   };
-  if (engine && profile.quality) {
+  if (engine && profile.quality && !qualityAuto) {
     engine.setQuality(profile.quality);
   }
   if ($('quality-select') && profile.quality) {
-    $('quality-select').value = profile.quality;
+    $('quality-select').value = qualityAuto ? 'auto' : profile.quality;
   }
   if (carConfigurator && profile.carConfig) {
     carConfigurator.setConfig?.(profile.carConfig);
@@ -5765,15 +5777,87 @@ function handleNetworkMessage(msg) {
 }
 
 // =========================================================
+// AUTOMATIC QUALITY — starts from a hardware guess, then follows the real frame rate:
+// sustained low FPS steps quality down; long stretches of headroom step it back up
+// (never above the starting level, and at most twice, so it cannot oscillate).
+// =========================================================
+function setQualityAuto(on) {
+  qualityAuto = !!on;
+  try {
+    localStorage.setItem(QUALITY_AUTO_KEY, on ? '1' : '0');
+  } catch {}
+}
+
+function pickInitialAutoQuality() {
+  if (engine?.isSoftwareGl) return 'potato';
+  const cores = navigator.hardwareConcurrency || 4;
+  const mem = navigator.deviceMemory || 4;
+  const coarse = window.matchMedia?.('(pointer: coarse)')?.matches;
+  if (cores <= 2 || mem <= 2) return 'low';
+  if (cores <= 4 || mem <= 4 || coarse) return 'medium';
+  return 'high';
+}
+
+function applyAutoQuality(level, announce = true) {
+  if (!engine || !QUALITY_LADDER.includes(level)) return;
+  if (autoQ.level === null) autoQ.ceiling = level;
+  autoQ.level = level;
+  autoQ.lastChange = performance.now();
+  autoQ.frames = 0;
+  autoQ.time = 0;
+  autoQ.goodWindows = 0;
+  engine.setQuality(level);
+  if (profile.quality !== level) {
+    profile.quality = level;
+    saveProfile();
+  }
+  if (announce) {
+    const names = { potato: 'PC Scrauso', low: 'Prestazioni', medium: 'Media', high: 'Alta' };
+    showToast(`⚙️ Qualità automatica: ${names[level]}`, '#38bdf8');
+  }
+}
+
+function stepAutoQuality(rawDtMs, now) {
+  if (!qualityAuto || !engine) return;
+  if (autoQ.level === null) {
+    applyAutoQuality(pickInitialAutoQuality(), false);
+    return;
+  }
+  if (rawDtMs > 250 || document.hidden) return; // tab switch / loading hitch: not a real frame rate
+  if (now - autoQ.lastChange < 5000) return; // let shaders compile and the new level settle
+  autoQ.frames++;
+  autoQ.time += rawDtMs;
+  if (autoQ.time < 2500) return;
+  const fps = (autoQ.frames * 1000) / autoQ.time;
+  autoQ.frames = 0;
+  autoQ.time = 0;
+  const idx = QUALITY_LADDER.indexOf(autoQ.level);
+  if (fps < 33 && idx > 0) {
+    applyAutoQuality(QUALITY_LADDER[idx - 1]);
+  } else if (fps > 57) {
+    autoQ.goodWindows++;
+    const ceilIdx = QUALITY_LADDER.indexOf(autoQ.ceiling);
+    if (autoQ.goodWindows >= 6 && idx < ceilIdx && autoQ.ups < 2) {
+      autoQ.ups++;
+      applyAutoQuality(QUALITY_LADDER[idx + 1]);
+    }
+  } else {
+    autoQ.goodWindows = 0;
+  }
+}
+
+// =========================================================
 // MAIN 60 FPS RENDER & GAMEPLAY LOOP
 // =========================================================
 let prevFrameTime = performance.now();
 
 function animate(now) {
   requestAnimationFrame(animate);
-  const dt = Math.min(0.05, Math.max(0.001, (now - prevFrameTime) / 1000));
+  const rawDtMs = now - prevFrameTime;
+  const dt = Math.min(0.05, Math.max(0.001, rawDtMs / 1000));
   prevFrameTime = now;
   if (!engine) return;
+  if (screen === 'game' || screen === 'race' || screen === 'lobby') stepAutoQuality(rawDtMs, now);
 
   // --- CALVANICO GP RACING LOOP ---
   if (screen === 'race') {
@@ -7888,8 +7972,14 @@ function initInputsAndUI() {
     roomSettings.publicRoom = !!e.target.checked;
     net?.send({ type: 'SET_SETTINGS', ...roomSettings });
   };
-  $('quality-select').value = profile.quality;
+  $('quality-select').value = qualityAuto ? 'auto' : profile.quality;
   $('quality-select').onchange = (e) => {
+    if (e.target.value === 'auto') {
+      setQualityAuto(true);
+      applyAutoQuality(pickInitialAutoQuality(), false);
+      return;
+    }
+    setQualityAuto(false);
     profile.quality = e.target.value;
     saveProfile();
     engine?.setQuality(profile.quality);
@@ -8755,7 +8845,8 @@ async function boot() {
 
   TEX = await createAllTextures();
   engine = new CalvanicoEngine(TEX);
-  engine.setQuality(profile.quality);
+  if (qualityAuto) applyAutoQuality(pickInitialAutoQuality(), false);
+  else engine.setQuality(profile.quality);
 
   // VANTA R Luxury Car Configurator
   const vantaRoot = $('vanta-configurator');
