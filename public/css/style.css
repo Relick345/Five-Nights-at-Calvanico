@@ -6452,3 +6452,15 @@ input[type="range"]::-moz-range-thumb {
 .drawer-pane {
   padding-right: 6px;
 }
+
+/* ♾️ Notte Infinita wave objective */
+.obj-item.endless-wave {
+  color: #c4b5fd;
+  font-weight: 800;
+  text-shadow: 0 0 10px rgba(167, 139, 250, 0.55);
+  animation: endlessWavePulse 2.4s ease-in-out infinite;
+}
+@keyframes endlessWavePulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.72; }
+}

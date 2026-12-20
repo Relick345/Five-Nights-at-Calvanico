@@ -171,6 +171,7 @@ export class CalvanicoNetwork {
       night: 1,
       difficulty: 'normal',
       friendlyFire: true,
+      endless: false,
       activeEntities: ['gaudieri', 'ziobenni'],
       publicRoom: true,
     };
@@ -1412,6 +1413,7 @@ export class CalvanicoNetwork {
       if (typeof payload.night === 'number') this.settings.night = payload.night;
       if (typeof payload.difficulty === 'string') this.settings.difficulty = payload.difficulty;
       if (typeof payload.friendlyFire === 'boolean') this.settings.friendlyFire = payload.friendlyFire;
+      if (typeof payload.endless === 'boolean') this.settings.endless = payload.endless;
       if (Array.isArray(payload.activeEntities)) this.settings.activeEntities = payload.activeEntities;
       if (typeof payload.publicRoom === 'boolean') this.settings.publicRoom = payload.publicRoom;
       this._emitLobbyState();

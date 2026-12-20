@@ -1718,6 +1718,18 @@ export class CalvanicoEngine {
     await new Promise((r) => requestAnimationFrame(r));
   }
 
+  // Endless mode can add a Professor mid-match: build its mesh the first time it shows up.
+  ensureEntityMesh(entityId, x = 0, z = 0) {
+    if (this.entityMeshes[entityId]) return this.entityMeshes[entityId];
+    if (!this.gameGroup) return null;
+    const useEntLights = !this.isSoftwareGl && this.qualityLevel !== 'low' && this.qualityLevel !== 'potato';
+    const mesh = buildCalvanicoEntity(entityId, this.TEX, useEntLights);
+    mesh.position.set(x, 0, z);
+    this.gameGroup.add(mesh);
+    this.entityMeshes[entityId] = mesh;
+    return mesh;
+  }
+
   ensureRemotePlayer(p) {
     const existing = this.remoteMeshes[p.code];
     const sqHex = getSquadColorHex(p);

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { applySoundLure, stepEntitiesAI } from './ai.js';
+import { applySoundLure, createEntityState, stepEntitiesAI } from './ai.js';
 import {
   ensureAudio,
   getMuted,
@@ -66,6 +66,7 @@ import {
   DIFFICULTIES,
   DRAFT_DURATION_SEC,
   ENTITIES,
+  ENTITY_ORDER,
   GAME_DIFFICULTIES,
   LOBBY_EMOTES,
   LOCKERS,
@@ -676,6 +677,7 @@ let roomSettings = {
   night: 1,
   difficulty: 'normal',
   friendlyFire: true,
+  endless: false, // ♾️ Notte Infinita: no exit, escalating waves, score = time survived
   activeEntities: ['gaudieri', 'ziobenni'],
   publicRoom: true,
   raceTrack: 'calvanico_school',
@@ -889,6 +891,32 @@ let hostTicker = null;
 let clientMoveTimer = null;
 let clientPlayers = {};
 let clientEntities = [];
+let clientEndlessWave = 1;
+
+// ♾️ NOTTE INFINITA records (per night + difficulty, saved on this device)
+const ENDLESS_RECORDS_KEY = 'fnac_endless_records_v1';
+const ENDLESS_WAVE_MIN = 1.25; // minutes per wave
+function loadEndlessRecords() {
+  try {
+    const r = JSON.parse(localStorage.getItem(ENDLESS_RECORDS_KEY) || '{}');
+    return r && typeof r === 'object' ? r : {};
+  } catch {
+    return {};
+  }
+}
+function recordEndlessRun(night, difficulty, elapsedSec, wave) {
+  const recs = loadEndlessRecords();
+  const key = `${night}_${difficulty}`;
+  const prev = recs[key] || null;
+  const isNew = !prev || elapsedSec > (prev.sec || 0);
+  if (isNew) {
+    recs[key] = { sec: elapsedSec, wave, at: Date.now() };
+    try {
+      localStorage.setItem(ENDLESS_RECORDS_KEY, JSON.stringify(recs));
+    } catch {}
+  }
+  return { isNew, best: isNew ? recs[key] : prev };
+}
 let gameKeys = {};
 let gameDoors = {};
 let gameFuses = {};
@@ -2393,6 +2421,10 @@ function renderLobbyState() {
     $('ff-chk').checked = !!roomSettings.friendlyFire;
     $('ff-chk').disabled = !isHost;
   }
+  if ($('endless-chk')) {
+    $('endless-chk').checked = !!roomSettings.endless;
+    $('endless-chk').disabled = !isHost;
+  }
   if ($('public-room-chk')) {
     $('public-room-chk').checked = !!roomSettings.publicRoom;
     $('public-room-chk').disabled = !isHost;
@@ -2764,6 +2796,9 @@ async function runSmoothLoadingAndStart(initState, spectateOnly = false) {
       `🔦 Notte ${initState.night} avviata (${(GAME_DIFFICULTIES[initState.difficulty] || GAME_DIFFICULTIES.normal).label}) · Fuoco Amico ${initState.friendlyFire ? 'ATTIVO' : 'OFF'}!`,
       '#f5c518'
     );
+    if (initState.endless) {
+      addFeed('♾️ NOTTE INFINITA: il cancello resta sigillato. Ogni ondata i Professori accelerano e arrivano rinforzi!', '#a78bfa');
+    }
   }
 }
 
@@ -2772,6 +2807,10 @@ function prepareGameWorld(initState, spectateOnly = false) {
   roomSettings.night = initState.night || roomSettings.night;
   roomSettings.difficulty = initState.difficulty || roomSettings.difficulty;
   roomSettings.friendlyFire = !!initState.friendlyFire;
+  roomSettings.endless = !!initState.endless;
+  clientEndlessWave = initState.endlessWave || 1;
+  const objTitle = document.querySelector('#objectives h3');
+  if (objTitle) objTitle.textContent = roomSettings.endless ? '♾️ Notte Infinita' : 'Obiettivi Fuga';
 
   gameKeys = initState.keys || {};
   gameDoors = initState.doors || {};
@@ -2870,7 +2909,7 @@ function prepareGameWorld(initState, spectateOnly = false) {
   cctv.setCamera(0);
   rebuildCCTVButtons();
 
-  renderObjectivesHUD($('objectives-list'), gameKeys, gameDoors, gameFuses);
+  renderObjectivesHUD($('objectives-list'), gameKeys, gameDoors, gameFuses, roomSettings.endless ? { wave: clientEndlessWave } : null);
   renderTeamHUD($('team-status'), clientPlayers, profile.code);
   refreshHotbar(performance.now());
   updateZoneLabel();
@@ -3123,12 +3162,19 @@ function startHostSimulationLoops() {
     // Progressive in-match escalation: the Professors grow steadily more aggressive
     // the longer the night drags on, just like the classic formula — capped at +22%.
     const matchElapsedMin = Math.max(0, (Date.now() - (hostState.startedAt || Date.now())) / 60000);
-    const escalationMult = 1 + Math.min(0.22, matchElapsedMin * 0.028);
-    if (!hostState.escalationWarned1 && matchElapsedMin >= 3) {
+    let escalationMult = 1 + Math.min(0.22, matchElapsedMin * 0.028);
+    if (hostState.endless) {
+      const wave = 1 + Math.floor(matchElapsedMin / ENDLESS_WAVE_MIN);
+      if (wave > (hostState.endlessWave || 1)) {
+        hostState.endlessWave = wave;
+        hostEndlessNextWave(wave);
+      }
+      escalationMult = 1 + Math.min(0.6, ((hostState.endlessWave || 1) - 1) * 0.065);
+    } else if (!hostState.escalationWarned1 && matchElapsedMin >= 3) {
       hostState.escalationWarned1 = true;
       hostEmitEvent('⚠️ I Professori iniziano a muoversi più in fretta...', '#f97316');
     }
-    if (!hostState.escalationWarned2 && matchElapsedMin >= 6.5) {
+    if (!hostState.endless && !hostState.escalationWarned2 && matchElapsedMin >= 6.5) {
       hostState.escalationWarned2 = true;
       hostEmitEvent('🔴 ALLERTA MASSIMA: i Professori sono scatenati!', '#dc2626');
     }
@@ -3379,6 +3425,7 @@ function startHostSimulationLoops() {
 
       // Check exit escape (proximity or standing inside Exit tile 'E' once unlocked)
       if (
+        !hostState.endless &&
         exitDoor &&
         exitDoor.unlocked &&
         (Math.hypot(p.x - exitDoor.x, p.z - exitDoor.z) < 2.65 || getTileAt(p.x, p.z) === 'E')
@@ -3554,6 +3601,7 @@ function startHostSimulationLoops() {
       })),
       dr: doorBreachList,
     };
+    if (hostState.endless) fastTick.wv = hostState.endlessWave || 1;
     if (shouldRelayNet) net.send(fastTick);
     applyFastTickLocal(fastTick);
 
@@ -3567,6 +3615,35 @@ function stopHostSimulationLoops() {
     else if (typeof hostTicker.stop === 'function') hostTicker.stop();
     hostTicker = null;
   }
+}
+
+// ♾️ Each new wave: refill every supply, and every 2nd wave a Professor not yet hunting joins in.
+function hostEndlessNextWave(wave) {
+  if (!hostState) return;
+  for (const list of [hostState.batteries, hostState.coffees, hostState.ammos, hostState.medkits]) {
+    for (const item of list || []) {
+      item.taken = false;
+      item.takenAt = 0;
+    }
+  }
+  let reinforcement = null;
+  if (wave % 2 === 0) {
+    const nextId = ENTITY_ORDER.find((id) => !hostState.entities.some((e) => e.id === id));
+    if (nextId) {
+      const ent = createEntityState(nextId);
+      ent.invulnTimer = 0;
+      hostState.entities.push(ent);
+      reinforcement = ENTITIES[nextId]?.name || nextId;
+    }
+  }
+  hostEmitEvent(
+    reinforcement
+      ? `♾️ ONDATA ${wave}! 👹 RINFORZI: ${reinforcement} si unisce alla caccia! Rifornimenti ricomparsi.`
+      : `♾️ ONDATA ${wave}! I Professori accelerano — rifornimenti ricomparsi in tutto l'Istituto.`,
+    wave >= 6 ? '#dc2626' : '#a78bfa'
+  );
+  clientEndlessWave = wave;
+  hostSyncWorld();
 }
 
 function hostFinishMatch(won, killerId) {
@@ -3589,10 +3666,12 @@ function hostFinishMatch(won, killerId) {
     elapsedSec,
     stats: hostState.stats,
     playersSummary,
+    endless: !!hostState.endless,
+    wave: hostState.endlessWave || 1,
   };
   net.send(payload);
 
-  if (won) {
+  if (won && !hostState.endless) {
     const gKey = getGroupKeyFromMembers(lobbyMembers);
     const set = new Set(profile.groupCleared[gKey] || []);
     set.add(hostState.night);
@@ -3677,6 +3756,11 @@ function applyFastTickLocal(msg) {
       }
     }
     engine?.removeStaleRemotePlayers(activeCodes);
+  }
+
+  if (typeof msg.wv === 'number' && msg.wv !== clientEndlessWave) {
+    clientEndlessWave = msg.wv;
+    renderObjectivesHUD($('objectives-list'), gameKeys, gameDoors, gameFuses, roomSettings.endless ? { wave: clientEndlessWave } : null);
   }
 
   if (Array.isArray(msg.e)) {
@@ -3803,7 +3887,7 @@ function applyWorldSyncLocal(msg) {
     }
   }
 
-  renderObjectivesHUD($('objectives-list'), gameKeys, gameDoors, gameFuses);
+  renderObjectivesHUD($('objectives-list'), gameKeys, gameDoors, gameFuses, roomSettings.endless ? { wave: clientEndlessWave } : null);
 }
 
 function renderWeaponFxLocal({ code, weaponId, x1, z1, x2, z2, hit }) {
@@ -4010,6 +4094,24 @@ function showEndScreen(payload) {
         clearedNights: profile.clearedNights,
       });
     }
+  } else if (payload.endless) {
+    const killer = ENTITIES[payload.killerId] || ENTITIES.gaudieri;
+    const sec = payload.elapsedSec || 0;
+    const rec = recordEndlessRun(payload.night || 1, payload.difficulty || 'normal', sec, payload.wave || 1);
+    rankBadge.style.display = 'flex';
+    rankBadge.textContent = `W${payload.wave || 1}`;
+    rankBadge.style.borderColor = '#a78bfa';
+    rankBadge.style.background = '#7c3aed';
+    rankBadge.style.boxShadow = '0 0 36px #a78bfa99';
+    killerImg.style.display = 'none';
+    if (subEl) subEl.textContent = `NOTTE INFINITA · NOTTE ${payload.night || 1} · DIFFICOLTÀ ${diffDef.label.toUpperCase()}`;
+    titleEl.textContent = rec.isNew ? `🏆 NUOVO RECORD: ${formatClock(sec)}` : `SOPRAVVISSUTI ${formatClock(sec)}`;
+    titleEl.style.color = rec.isNew ? '#facc15' : '#c4b5fd';
+    msgEl.textContent = rec.isNew
+      ? `Avete resistito fino all'ondata ${payload.wave || 1} prima che ${killer.name} vi prendesse tutti. Miglior tempo di sempre su questa notte!`
+      : `Ondata ${payload.wave || 1} raggiunta, poi ${killer.name} ha chiuso i conti. Record da battere: ${formatClock(rec.best?.sec || 0)} (ondata ${rec.best?.wave || 1}).`;
+    if (rec.isNew) playSelfReviveComplete();
+    else playJumpscareSound(killer.id);
   } else {
     const killer = ENTITIES[payload.killerId] || ENTITIES.gaudieri;
     rankBadge.style.display = 'none';
@@ -4245,6 +4347,8 @@ function hydrateHostStateFromHandoff(msg) {
       night: roomSettings.night || 1,
       difficulty: roomSettings.difficulty || 'normal',
       friendlyFire: !!roomSettings.friendlyFire,
+      endless: !!roomSettings.endless,
+      endlessWave: clientEndlessWave || 1,
       startedAt: matchStartedAt || Date.now(),
       players: playersCopy,
       entities: entitiesCopy,
@@ -5799,7 +5903,7 @@ function animate(now) {
   let closestDist = 999;
   let maxChase = 0;
   for (const ent of clientEntities) {
-    const m = engine.entityMeshes[ent.id];
+    const m = engine.entityMeshes[ent.id] || engine.ensureEntityMesh?.(ent.id, ent.x, ent.z);
     if (!m) continue;
     m.position.x += (ent.x - m.position.x) * lerpK;
     m.position.z += (ent.z - m.position.z) * lerpK;
@@ -7604,6 +7708,22 @@ function initInputsAndUI() {
     roomSettings.friendlyFire = !!e.target.checked;
     net?.send({ type: 'SET_SETTINGS', ...roomSettings });
   };
+  if ($('endless-chk')) {
+    $('endless-chk').onchange = (e) => {
+      if (!isHost) return;
+      roomSettings.endless = !!e.target.checked;
+      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      if (roomSettings.endless) {
+        const rec = loadEndlessRecords()[`${roomSettings.night}_${roomSettings.difficulty}`];
+        showToast(
+          rec
+            ? `♾️ Notte Infinita attiva · Record: ${formatClock(rec.sec)} (Ondata ${rec.wave})`
+            : '♾️ Notte Infinita attiva: nessuna uscita, sopravvivi alle ondate!',
+          '#a78bfa'
+        );
+      }
+    };
+  }
   $('public-room-chk').onchange = (e) => {
     if (!isHost) return;
     roomSettings.publicRoom = !!e.target.checked;

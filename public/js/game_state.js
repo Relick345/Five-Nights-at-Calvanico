@@ -394,6 +394,8 @@ export function createInitialGameState(lobbyMembers, roomSettings) {
     night,
     difficulty: roomSettings.difficulty || 'normal',
     friendlyFire: !!roomSettings.friendlyFire,
+    endless: !!roomSettings.endless,
+    endlessWave: 1,
     startedAt: Date.now(),
     status: 'playing',
     keys,
@@ -439,7 +441,7 @@ export function buildDoorWalkFlags(doors) {
   };
 }
 
-export function renderObjectivesHUD(containerEl, gameKeys, gameDoors, gameFuses) {
+export function renderObjectivesHUD(containerEl, gameKeys, gameDoors, gameFuses, endlessInfo = null) {
   if (!containerEl) return;
   const rows = [];
   const keyOrder = [
@@ -464,6 +466,14 @@ export function renderObjectivesHUD(containerEl, gameKeys, gameDoors, gameFuses)
   rows.push(
     `<div class="obj-item ${allFixed ? 'done' : ''}">${allFixed ? '✓' : '☐'} ${stepNum}. Ripara Quadri Elettrici (${fixedCount}/${fuseList.length})</div>`
   );
+  if (endlessInfo) {
+    // Notte Infinita: keys & fuses still open rooms and gear, but the gate never opens.
+    rows.push(
+      `<div class="obj-item endless-wave">♾️ Ondata ${Math.max(1, endlessInfo.wave | 0)} · Sopravvivi il più a lungo possibile!</div>`
+    );
+    containerEl.innerHTML = rows.join('');
+    return;
+  }
   const exitOpen = gameDoors.E && gameDoors.E.unlocked;
   rows.push(
     `<div class="obj-item ${exitOpen ? 'done' : ''}">${exitOpen ? '✓' : '☐'} ${stepNum + 1}. Apri Cancello Uscita &amp; Fuggi!</div>`

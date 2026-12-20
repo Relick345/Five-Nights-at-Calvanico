@@ -1899,6 +1899,7 @@ function createCalvanicoServer(options = {}) {
         night: 1,
         difficulty: 'normal',
         friendlyFire: true,
+        endless: false,
         activeEntities: ['gaudieri', 'ziobenni'],
         publicRoom: true,
       },
@@ -3011,6 +3012,7 @@ function createCalvanicoServer(options = {}) {
           room.settings.difficulty = msg.difficulty;
         }
         if (typeof msg.friendlyFire === 'boolean') room.settings.friendlyFire = msg.friendlyFire;
+        if (typeof msg.endless === 'boolean') room.settings.endless = msg.endless;
         if (Array.isArray(msg.activeEntities) && msg.activeEntities.length > 0) {
           room.settings.activeEntities = msg.activeEntities.slice(0, 5);
         }

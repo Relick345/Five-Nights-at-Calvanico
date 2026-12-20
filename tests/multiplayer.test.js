@@ -293,6 +293,19 @@ async function testMapAndAStar() {
     [{ code: 'P1', name: 'P1', skin: 'guard' }],
     { night: 3, difficulty: 'normal', friendlyFire: true, activeEntities: ['gaudieri'] }
   );
+  // ♾️ Notte Infinita: flag + wave carried into match state, HUD shows the wave and never the exit gate
+  assert.strictEqual(onePlayerState.endless, false, 'Classic match must not be endless');
+  const endlessState = gs.createInitialGameState(
+    [{ code: 'P1', name: 'P1', skin: 'guard' }],
+    { night: 3, difficulty: 'normal', friendlyFire: true, endless: true, activeEntities: ['gaudieri'] }
+  );
+  assert.strictEqual(endlessState.endless, true);
+  assert.strictEqual(endlessState.endlessWave, 1);
+  const fakeObjEl = { innerHTML: '' };
+  gs.renderObjectivesHUD(fakeObjEl, endlessState.keys, endlessState.doors, endlessState.fuses, { wave: 4 });
+  assert.ok(fakeObjEl.innerHTML.includes('Ondata 4') && !fakeObjEl.innerHTML.includes('Fuggi'), 'Endless HUD must show the wave, not the exit');
+  gs.renderObjectivesHUD(fakeObjEl, endlessState.keys, endlessState.doors, endlessState.fuses);
+  assert.ok(fakeObjEl.innerHTML.includes('Fuggi'), 'Classic HUD must keep the exit objective');
   const eightPlayers = Array.from({ length: 8 }, (_, i) => ({ code: `P${i + 1}`, name: `Player${i + 1}`, skin: 'guard' }));
   const eightPlayerNormal = gs.createInitialGameState(
     eightPlayers,
@@ -792,11 +805,13 @@ async function testMultiplayerServer() {
       night: 3,
       difficulty: 'hard',
       friendlyFire: true,
+      endless: true,
       activeEntities: ['gaudieri', 'votozero', 'diva'],
     });
     const setState = await guest1.waitFor((m) => m.type === 'LOBBY_STATE' && m.settings.night === 3 && m.settings.difficulty === 'hard');
     assert.deepStrictEqual(setState.settings.activeEntities, ['gaudieri', 'votozero', 'diva']);
     assert.strictEqual(setState.settings.friendlyFire, true);
+    assert.strictEqual(setState.settings.endless, true, 'Notte Infinita toggle must reach guests');
 
     // Host MUST be blocked from starting draft while LUCA is not ready!
     host.sendJson({ type: 'DRAFT_START', seconds: 30, settings: setState.settings });

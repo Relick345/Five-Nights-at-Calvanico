@@ -302,7 +302,7 @@ export function renderDraftUI({
   const nightDef = DIFFICULTIES.find((d) => d.night === roomSettings.night) || DIFFICULTIES[0];
 
   if (metaEl) {
-    metaEl.textContent = `${nightDef.label} · ${nightDef.mapSizeLabel} · Difficoltà ${diffDef.label} · Fuoco Amico ${roomSettings.friendlyFire ? 'ON' : 'OFF'}`;
+    metaEl.textContent = `${nightDef.label} · ${nightDef.mapSizeLabel} · Difficoltà ${diffDef.label} · Fuoco Amico ${roomSettings.friendlyFire ? 'ON' : 'OFF'}${roomSettings.endless ? ' · ♾️ Notte Infinita' : ''}`;
   }
   if (weaponsCountEl) weaponsCountEl.textContent = `${clean.weapons.length} / 2`;
   if (utilityCountEl) utilityCountEl.textContent = clean.utility ? '1 / 1' : '0 / 1';
