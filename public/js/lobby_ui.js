@@ -17,6 +17,7 @@ import {
   GAME_DIFFICULTIES,
   LIVERY_CATEGORIES,
   LOBBY_EMOTES,
+  MAX_NIGHT_NUMBER,
   SKINS,
   WEAPONS,
   WEAPON_IDS_BY_CAT,
@@ -76,7 +77,7 @@ export function sanitizeClearedNights(arr) {
   const set = new Set();
   for (const n of arr) {
     const v = parseInt(n, 10);
-    if (v >= 1 && v <= 5) set.add(v);
+    if (v >= 1 && v <= MAX_NIGHT_NUMBER) set.add(v);
   }
   return Array.from(set).sort((a, b) => a - b);
 }
@@ -253,7 +254,7 @@ export function populateNightSelect({
   const curCheck = isNightUnlockedForSquad(roomSettings.night, members, groupClearedMap);
   if (!curCheck.unlocked) {
     let best = 1;
-    for (let n = 1; n <= 5; n++) {
+    for (let n = 1; n <= MAX_NIGHT_NUMBER; n++) {
       if (isNightUnlockedForSquad(n, members, groupClearedMap).unlocked) best = n;
     }
     selectEl.value = String(best);
@@ -263,7 +264,7 @@ export function populateNightSelect({
   selectEl.disabled = !isHost;
 
   if (hintEl) {
-    const nextLocked = [2, 3, 4, 5].find(
+    const nextLocked = Array.from({ length: MAX_NIGHT_NUMBER - 1 }, (_, i) => i + 2).find(
       (n) => !isNightUnlockedForSquad(n, members, groupClearedMap).unlocked
     );
     if (nextLocked) {

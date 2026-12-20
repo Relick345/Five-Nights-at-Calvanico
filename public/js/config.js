@@ -4,6 +4,9 @@ export const TILE_SIZE = 4;
 // =========================================================
 // SKIN BASE & ARMADIETTO PERSONALIZZABILE (LOCKER)
 // =========================================================
+// Highest playable night number (Night 6 = Istituto Devastato). Used by every progress sanitizer.
+export const MAX_NIGHT_NUMBER = 6;
+
 export const SKINS = [
   { id: 'guard', name: 'Guardia', shirt: 0x264b82, pants: 0x161822, hat: 'cap', hatCol: 0x264b82, visor: null },
   { id: 'tech', name: 'Tecnico', shirt: 0xd97706, pants: 0x27272a, hat: 'helmet', hatCol: 0xfacc15, visor: null },

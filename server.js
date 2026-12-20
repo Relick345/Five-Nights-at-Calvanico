@@ -450,7 +450,7 @@ function sanitizeClearedNights(arr) {
   const set = new Set();
   for (const n of arr) {
     const v = parseInt(n, 10);
-    if (v >= 1 && v <= 5) set.add(v);
+    if (v >= 1 && v <= 6) set.add(v);
   }
   return Array.from(set).sort((a, b) => a - b);
 }
@@ -3006,7 +3006,7 @@ function createCalvanicoServer(options = {}) {
           }
           room.settings.raceActiveEntities = cleanBots.slice(0, 5);
         }
-        if (typeof msg.night === 'number') room.settings.night = Math.max(1, Math.min(5, msg.night));
+        if (typeof msg.night === 'number') room.settings.night = Math.max(1, Math.min(6, msg.night));
         if (typeof msg.difficulty === 'string' && ['easy', 'normal', 'hard', 'nightmare'].includes(msg.difficulty)) {
           room.settings.difficulty = msg.difficulty;
         }

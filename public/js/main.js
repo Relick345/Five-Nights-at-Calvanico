@@ -162,6 +162,7 @@ import {
   linkFirebasePasswordToCurrentUser,
   loadCloudAdminUsers,
   loadCloudSocialGraph,
+  loadCachedCloudSocialGraph,
   loadLocalAdminAliases,
   pollCloudInvites,
   renameCloudDisplayName,
@@ -566,7 +567,8 @@ function hydrateProfileFromAccount(accountId, remote) {
     code: accountId,
     name: String(remote?.displayName || remote?.name || cached.name || 'Operatore').trim().slice(0, 16),
     skin: remote?.skin || cached.skin || 'guard',
-    custom: sanitizeCustom(remote?.custom || cached.custom),
+    // Merge (not replace): older cloud docs lack pants/shoes/jacket, so keep the local ones
+    custom: sanitizeCustom({ ...(cached.custom || {}), ...(remote?.custom || {}) }),
     liveries: sanitizeLiveries(remote?.liveries || cached.liveries),
     arsenalPresets: presets,
     activePresetIdx,
@@ -762,6 +764,16 @@ function syncCloudFriendsToServer() {
   const list = (cloudSocialState.friends || []).map((f) => ({ code: f.code, name: f.name }));
   if (list.length > 0) {
     net.send({ type: 'SYNC_CLOUD_FRIENDS', friends: list });
+  }
+}
+
+// Show the last saved friend list immediately (offline status) while Firestore loads.
+function seedCloudSocialFromLocalCache(uid) {
+  if (!uid || (cloudSocialState.friends || []).length > 0) return;
+  const cachedGraph = loadCachedCloudSocialGraph(uid);
+  if (cachedGraph) {
+    cloudSocialState = cachedGraph;
+    applyMergedSocialState();
   }
 }
 
@@ -7223,7 +7235,7 @@ function initInputsAndUI() {
       const clearedNights = [];
       document.querySelectorAll('.admin-night-chk:checked').forEach((chk) => {
         const n = parseInt(chk.value, 10);
-        if (n >= 1 && n <= 5) clearedNights.push(n);
+        if (n >= 1 && n <= 6) clearedNights.push(n);
       });
       const existingAcc = adminAccountsCache.find((a) => a.code === adminEditingCode);
       const nextCar = { ...(existingAcc?.carConfig || DEFAULT_CAR_CONFIG), paint: $('admin-edit-paint')?.value || 'crimson' };
@@ -7999,6 +8011,7 @@ async function applyUnifiedServerAccount(acc, sessionToken, fbUser = null, autoR
           adminAliases = { ...loadLocalAdminAliases(), ...cloudMerged.adminAliases };
         }
       }
+      seedCloudSocialFromLocalCache(fbUser.uid);
       cloudSocialState = await loadCloudSocialGraph(fbUser.uid, true);
     } catch {
       // Keep existing cloudSocialState if transient error occurs instead of wiping friends!
@@ -8185,7 +8198,12 @@ async function completeGoogleLogin(user, autoRestored = false, linkedStaticRec =
       displayName: staticMatch?.name || user.displayName || 'Operatore',
     });
   }
-  cloudSocialState = await loadCloudSocialGraph(user.uid, true);
+  seedCloudSocialFromLocalCache(user.uid);
+  try {
+    cloudSocialState = await loadCloudSocialGraph(user.uid, true);
+  } catch (err) {
+    console.warn('[CloudSocial] initial load failed, keeping saved friends:', err?.message || err);
+  }
   updateAccountMetaUI();
 
   if (autoRestored && screen === 'splash') {

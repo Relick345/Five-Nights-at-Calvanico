@@ -13,7 +13,8 @@ rules_version = '2';
 //   - skin, hat, glasses, back, aura, color: string (required, 1-24 chars)
 //   - liveryW1, liveryW2, liveryUtil, liveryItem: string (required, 1-32 chars)
 //   - activePresetIdx: int (required, 0..2)
-//   - clearedNights: list<int> (required, max 5 items, values 1..5)
+//   - clearedNights: list<int> (required, max 6 items, values 1..6)
+//   - pants, shoes, jacket: string (optional wardrobe slots, short ids)
 //   - createdAt: timestamp (required, immutable)
 //   - updatedAt: timestamp (required)
 //   - email: string (optional, <= 160 chars, PII - owner/admin only)
@@ -111,16 +112,17 @@ service cloud.firestore {
       return val is string && val.size() >= 1 && val.size() <= maxLen && val.matches('^[a-z0-9_]+$');
     }
     function isValidNightVal(v) {
-      return v is int && v >= 1 && v <= 5;
+      return v is int && v >= 1 && v <= 6;
     }
     function isValidClearedNights(arr) {
       return arr is list &&
-        arr.size() <= 5 &&
+        arr.size() <= 6 &&
         (arr.size() < 1 || isValidNightVal(arr[0])) &&
         (arr.size() < 2 || isValidNightVal(arr[1])) &&
         (arr.size() < 3 || isValidNightVal(arr[2])) &&
         (arr.size() < 4 || isValidNightVal(arr[3])) &&
-        (arr.size() < 5 || isValidNightVal(arr[4]));
+        (arr.size() < 5 || isValidNightVal(arr[4])) &&
+        (arr.size() < 6 || isValidNightVal(arr[5]));
     }
     function isValidOptionalEmail(data) {
       return !('email' in data) || (data.email is string && data.email.size() <= 160);
@@ -149,6 +151,9 @@ service cloud.firestore {
         (!('power' in data.carConfig) || isValidCarConfigVal(data.carConfig.power)) &&
         (!('aero' in data.carConfig) || isValidCarConfigVal(data.carConfig.aero))
       );
+    }
+    function isValidOptionalShortId(data, field, maxLen) {
+      return !(field in data) || isValidShortId(data[field], maxLen);
     }
     function isValidOptionalQuality(data) {
       return !('quality' in data) || (
@@ -181,7 +186,8 @@ service cloud.firestore {
           'liveryW1', 'liveryW2', 'liveryUtil', 'liveryItem', 'activePresetIdx', 'clearedNights',
           'createdAt', 'updatedAt',
           'email', 'lastOnline', 'isOnline', 'adminAliases',
-          'arsenalPresetsJson', 'carConfig', 'quality', 'groupClearedJson'
+          'arsenalPresetsJson', 'carConfig', 'quality', 'groupClearedJson',
+          'pants', 'shoes', 'jacket'
         ]) &&
         data.uid == userId &&
         isValidId(data.uid) &&
@@ -208,7 +214,10 @@ service cloud.firestore {
         isValidOptionalBoundedString(data, 'arsenalPresetsJson', 2048) &&
         isValidOptionalCarConfig(data) &&
         isValidOptionalQuality(data) &&
-        isValidOptionalBoundedString(data, 'groupClearedJson', 2048);
+        isValidOptionalBoundedString(data, 'groupClearedJson', 2048) &&
+        isValidOptionalShortId(data, 'pants', 24) &&
+        isValidOptionalShortId(data, 'shoes', 24) &&
+        isValidOptionalShortId(data, 'jacket', 24);
     }
 
     function isValidPublicProfile(data, userId) {
@@ -305,6 +314,7 @@ service cloud.firestore {
               // Action: Update cosmetics, liveries, weapon presets, car config, quality, cleared nights, email, or online presence
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'skin', 'hat', 'glasses', 'back', 'aura', 'color',
+                'pants', 'shoes', 'jacket',
                 'liveryW1', 'liveryW2', 'liveryUtil', 'liveryItem',
                 'activePresetIdx', 'clearedNights',
                 'arsenalPresetsJson', 'carConfig', 'quality', 'groupClearedJson',

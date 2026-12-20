@@ -1559,6 +1559,14 @@ async function testRacingUpgradeAndVerifiedAdmin() {
       assert.ok(cfg2.RACE_ITEMS.oil_slick && cfg2.RACE_ITEMS.shock_wave && cfg2.RACE_ITEMS.nitro_refill, 'New GP items must exist');
       assert.strictEqual(cfg2.RACE_ITEMS.triple_manhole, undefined, 'triple_manhole must be removed for 2-slot balance');
       assert.ok(cfg2.RACE_ITEMS.blue_shell, 'Blue Shell catch-up item must exist');
+      // Progress & wardrobe persistence: Night 6 must survive every sanitizer, jacket/pants/shoes too
+      const lobbyUi = await import(pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'lobby_ui.js')).href);
+      assert.strictEqual(cfg2.MAX_NIGHT_NUMBER, 6, 'MAX_NIGHT_NUMBER must cover Night 6');
+      assert.deepStrictEqual(lobbyUi.sanitizeClearedNights([6, 1, 7, 0, 'x', 6]), [1, 6], 'Night 6 progress must be kept, invalid nights dropped');
+      const jacketId = cfg2.COSMETIC_JACKETS[1].id;
+      const merged = lobbyUi.sanitizeCustom({ ...{ jacket: jacketId, pants: cfg2.COSMETIC_PANTS[1].id }, ...{ hat: 'default', color: 'default' } });
+      assert.strictEqual(merged.jacket, jacketId, 'Jacket must survive a cloud custom merge');
+      assert.strictEqual(merged.pants, cfg2.COSMETIC_PANTS[1].id, 'Pants must survive a cloud custom merge');
       assert.ok(cfg2.WEAPONS.bat.damage <= 40 && cfg2.WEAPONS.dagger.damage <= 28, 'Infinite melee weapons must be rebalanced');
 
       // 3. Regular user attempting admin commands MUST get ADMIN_ERROR

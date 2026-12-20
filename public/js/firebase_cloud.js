@@ -116,9 +116,29 @@ function sanitizeNights(arr) {
   const set = new Set();
   for (const n of arr) {
     const v = parseInt(n, 10);
-    if (v >= 1 && v <= 5) set.add(v);
+    if (v >= 1 && v <= 6) set.add(v);
   }
-  return Array.from(set).sort((a, b) => a - b).slice(0, 5);
+  return Array.from(set).sort((a, b) => a - b).slice(0, 6);
+}
+
+// Wardrobe slots added after the first rules release (pants/shoes/jacket) + Night 6.
+// If the deployed Firestore rules are still the legacy ones, writes carrying them are
+// rejected: we then retry once with a legacy-compatible payload and remember it, so
+// saves never break while the new firestore.rules are waiting to be deployed.
+const EXTENDED_PROFILE_FIELDS = ['pants', 'shoes', 'jacket'];
+let cloudRulesLegacy = false;
+function isPermissionDenied(err) {
+  const code = String(err?.code || '');
+  return code === 'permission-denied' || code === 'firestore/permission-denied' || /permission/i.test(String(err?.message || ''));
+}
+function toLegacyProfilePayload(payload) {
+  const out = { ...payload };
+  for (const k of EXTENDED_PROFILE_FIELDS) delete out[k];
+  if (Array.isArray(out.clearedNights)) out.clearedNights = out.clearedNights.filter((n) => n >= 1 && n <= 5);
+  return out;
+}
+function withProfileCompat(payload) {
+  return cloudRulesLegacy ? toLegacyProfilePayload(payload) : payload;
 }
 
 export function makePairId(uidA, uidB) {
@@ -396,6 +416,9 @@ function buildCompactUserDocPayload(uid, displayName, nickSlug, localProf, inclu
     back: sanitizeShortId(c.back, 'none', 24),
     aura: sanitizeShortId(c.aura, 'none', 24),
     color: sanitizeShortId(c.color, 'default', 24),
+    pants: sanitizeShortId(c.pants, 'default', 24),
+    shoes: sanitizeShortId(c.shoes, 'default', 24),
+    jacket: sanitizeShortId(c.jacket, 'none', 24),
     liveryW1: sanitizeShortId(l.weapon1, 'default', 32),
     liveryW2: sanitizeShortId(l.weapon2, 'default', 32),
     liveryUtil: sanitizeShortId(l.utility, 'default', 32),
@@ -447,6 +470,9 @@ function profileFingerprint(p) {
     sanitizeShortId(c.back, 'none', 24),
     sanitizeShortId(c.aura, 'none', 24),
     sanitizeShortId(c.color, 'default', 24),
+    sanitizeShortId(c.pants, 'default', 24),
+    sanitizeShortId(c.shoes, 'default', 24),
+    sanitizeShortId(c.jacket, 'none', 24),
     sanitizeShortId(l.weapon1, 'default', 32),
     sanitizeShortId(l.weapon2, 'default', 32),
     sanitizeShortId(l.utility, 'default', 32),
@@ -516,6 +542,10 @@ export async function ensureCloudProfile(user, localFallback = {}) {
         back: d.back || 'none',
         aura: d.aura || 'none',
         color: d.color || 'default',
+        // Only present once the extended rules are deployed: undefined keeps the local value.
+        ...(d.pants ? { pants: d.pants } : {}),
+        ...(d.shoes ? { shoes: d.shoes } : {}),
+        ...(d.jacket ? { jacket: d.jacket } : {}),
       },
       liveries: {
         weapon1: d.liveryW1 || 'default',
@@ -602,14 +632,26 @@ export async function ensureCloudProfile(user, localFallback = {}) {
     updatedAt: serverTimestamp(),
   };
 
-  try {
+  const commitCreate = async (payload) => {
     const batch = writeBatch(db);
-    batch.set(doc(db, 'users', uid), userPayload);
+    batch.set(doc(db, 'users', uid), payload);
     batch.set(doc(db, 'publicProfiles', uid), publicPayload);
     batch.set(doc(db, 'nicknames', nickSlug), nickPayload);
     await batch.commit();
+  };
+  try {
+    await commitCreate(withProfileCompat(userPayload));
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, userPath);
+    if (!cloudRulesLegacy && isPermissionDenied(err)) {
+      cloudRulesLegacy = true;
+      try {
+        await commitCreate(toLegacyProfilePayload(userPayload));
+      } catch (err2) {
+        handleFirestoreError(err2, OperationType.CREATE, userPath);
+      }
+    } else {
+      handleFirestoreError(err, OperationType.CREATE, userPath);
+    }
   }
 
   const hydrated = {
@@ -668,6 +710,9 @@ export function scheduleCloudProfileSave(uid, profileObj) {
       back: sanitizeShortId(c.back, 'none', 24),
       aura: sanitizeShortId(c.aura, 'none', 24),
       color: sanitizeShortId(c.color, 'default', 24),
+      pants: sanitizeShortId(c.pants, 'default', 24),
+      shoes: sanitizeShortId(c.shoes, 'default', 24),
+      jacket: sanitizeShortId(c.jacket, 'none', 24),
       liveryW1: sanitizeShortId(l.weapon1, 'default', 32),
       liveryW2: sanitizeShortId(l.weapon2, 'default', 32),
       liveryUtil: sanitizeShortId(l.utility, 'default', 32),
@@ -698,16 +743,25 @@ export function scheduleCloudProfileSave(uid, profileObj) {
       } catch {}
     }
 
-    try {
+    const commitUpdate = async (payload) => {
       if (prevSkin && prevSkin !== skin) {
         const batch = writeBatch(db);
-        batch.update(doc(db, 'users', uid), updatePayload);
+        batch.update(doc(db, 'users', uid), payload);
         batch.update(doc(db, 'publicProfiles', uid), { skin, updatedAt: serverTimestamp() });
         await batch.commit();
         const cached = publicProfileCache.get(uid);
         if (cached) cached.data.skin = skin;
       } else {
-        await updateDoc(doc(db, 'users', uid), updatePayload);
+        await updateDoc(doc(db, 'users', uid), payload);
+      }
+    };
+    try {
+      try {
+        await commitUpdate(withProfileCompat(updatePayload));
+      } catch (err) {
+        if (cloudRulesLegacy || !isPermissionDenied(err)) throw err;
+        cloudRulesLegacy = true;
+        await commitUpdate(toLegacyProfilePayload(updatePayload));
       }
       lastSavedFingerprint = latestFp;
     } catch (err) {
@@ -819,6 +873,32 @@ async function fetchPublicProfileCached(uid, force = false) {
   return { uid, displayName: uid.slice(0, 10), nickSlug: '', skin: 'guard', lastOnline: 0, isOnline: false, online: false };
 }
 
+// Last good friend graph per account, kept in localStorage: friends appear instantly on
+// boot and survive a flaky connection (shown offline until Firestore answers again).
+const SOCIAL_LOCAL_CACHE_PREFIX = 'fnac_cloud_social_v1_';
+function writeLocalSocialCache(uid, data) {
+  try {
+    localStorage.setItem(SOCIAL_LOCAL_CACHE_PREFIX + uid, JSON.stringify({ savedAt: Date.now(), data }));
+  } catch {}
+}
+export function loadCachedCloudSocialGraph(uid) {
+  try {
+    const raw = uid ? localStorage.getItem(SOCIAL_LOCAL_CACHE_PREFIX + uid) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const d = parsed?.data;
+    if (!d || !Array.isArray(d.friends)) return null;
+    return {
+      friends: d.friends.map((f) => ({ ...f, online: false, inGame: false, roomId: null })),
+      incomingRequests: Array.isArray(d.incomingRequests) ? d.incomingRequests : [],
+      outgoingRequests: Array.isArray(d.outgoingRequests) ? d.outgoingRequests : [],
+      fromLocalCache: true,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Loads user's UID-anchored friendships & pending requests (1 bounded query, cached 20s).
  * Automatically resolves every friend's LATEST displayName from /publicProfiles/{uid}!
@@ -837,6 +917,11 @@ export async function loadCloudSocialGraph(uid, force = false) {
     const q = query(collection(db, 'friendships'), where('users', 'array-contains', uid), limit(100));
     snap = await getDocs(q);
   } catch (err) {
+    const cachedLocal = loadCachedCloudSocialGraph(uid);
+    if (cachedLocal) {
+      console.warn('[CloudSocial] friendships query failed, using saved local copy:', err?.message || err);
+      return cachedLocal;
+    }
     handleFirestoreError(err, OperationType.LIST, 'friendships');
   }
 
@@ -897,6 +982,7 @@ export async function loadCloudSocialGraph(uid, force = false) {
 
   const result = { friends, incomingRequests, outgoingRequests };
   socialGraphCache = { uid, data: result, fetchedAt: Date.now() };
+  writeLocalSocialCache(uid, result);
   return result;
 }
 
