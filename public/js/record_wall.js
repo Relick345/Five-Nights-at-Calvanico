@@ -9,6 +9,80 @@ import { extractCoverColorsAsync, computeLyricsPalette } from './ui_customizer.j
 
 const STORAGE_KEY = 'fnac_lobby_music_v1';
 const CUSTOM_LRC_KEY = 'fnac_custom_lrc_v1';
+const RADIO_PREFS_KEY = 'fnac_radio_prefs_v1';
+const SPOTIFY_PREFS_KEY = 'fnac_spotify_prefs_v1';
+
+function makeSpotifySleeveDataUrl() {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
+    <defs>
+      <radialGradient id="sg" cx="35%" cy="30%" r="80%">
+        <stop offset="0%" stop-color="#1ed760"/>
+        <stop offset="55%" stop-color="#15803d"/>
+        <stop offset="100%" stop-color="#052e16"/>
+      </radialGradient>
+    </defs>
+    <rect width="400" height="400" fill="url(#sg)"/>
+    <circle cx="200" cy="176" r="88" fill="#090b10" opacity="0.92"/>
+    <path d="M148 152c36-11 77-8 108 11" fill="none" stroke="#1ed760" stroke-width="11" stroke-linecap="round"/>
+    <path d="M156 179c29-9 63-6 89 9" fill="none" stroke="#1ed760" stroke-width="9" stroke-linecap="round"/>
+    <path d="M165 204c23-7 50-5 70 7" fill="none" stroke="#1ed760" stroke-width="7.5" stroke-linecap="round"/>
+    <text x="200" y="316" text-anchor="middle" font-family="Plus Jakarta Sans,sans-serif" font-weight="900" font-size="34" letter-spacing="4" fill="#ffffff">SPOTIFY</text>
+    <text x="200" y="346" text-anchor="middle" font-family="JetBrains Mono,monospace" font-size="13" letter-spacing="2" fill="#bbf7d0">LIBRERIA &amp; PLAYLIST</text>
+  </svg>`;
+  return 'data:image/svg+xml,' + encodeURIComponent(svg);
+}
+
+const DEFAULT_RADIO_PREFS = Object.freeze({
+  enabledSurvival: false,
+  enabledRacing: false,
+  source: 'discs',
+  volume: 0.42,
+  shuffle: true,
+});
+
+function loadRadioPrefs() {
+  try {
+    const raw = localStorage.getItem(RADIO_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_RADIO_PREFS };
+    const p = JSON.parse(raw);
+    return {
+      enabledSurvival: Boolean(p?.enabledSurvival),
+      enabledRacing: Boolean(p?.enabledRacing),
+      source: p?.source === 'spotify' ? 'spotify' : 'discs',
+      volume: typeof p?.volume === 'number' && Number.isFinite(p.volume) ? Math.max(0.08, Math.min(1, p.volume)) : 0.42,
+      shuffle: p?.shuffle !== false,
+    };
+  } catch {
+    return { ...DEFAULT_RADIO_PREFS };
+  }
+}
+
+function saveRadioPrefs(p) {
+  try {
+    localStorage.setItem(RADIO_PREFS_KEY, JSON.stringify(p));
+  } catch {}
+}
+
+function loadSpotifyPrefs() {
+  try {
+    const raw = localStorage.getItem(SPOTIFY_PREFS_KEY);
+    if (!raw) return { lastPlaylistId: '__liked__', lastPlaylistName: 'Brani che ti piacciono', shuffle: false };
+    const p = JSON.parse(raw);
+    return {
+      lastPlaylistId: typeof p?.lastPlaylistId === 'string' && p.lastPlaylistId ? p.lastPlaylistId.slice(0, 80) : '__liked__',
+      lastPlaylistName: typeof p?.lastPlaylistName === 'string' && p.lastPlaylistName ? p.lastPlaylistName.slice(0, 80) : 'Brani che ti piacciono',
+      shuffle: Boolean(p?.shuffle),
+    };
+  } catch {
+    return { lastPlaylistId: '__liked__', lastPlaylistName: 'Brani che ti piacciono', shuffle: false };
+  }
+}
+
+function saveSpotifyPrefs(p) {
+  try {
+    localStorage.setItem(SPOTIFY_PREFS_KEY, JSON.stringify(p));
+  } catch {}
+}
 
 // Word-by-word synchronized LRC for fnac_original (Five Nights at Calvanico — Club Groove)
 const FNAC_ORIGINAL_LRC = `[ti:Five Nights at Calvanico (Club Groove)]
@@ -425,8 +499,31 @@ export const RECORD_TRACKS = [
     lyricsSource: 'lrc',
     lyricsExactWords: FNAC_TALKBOX_PARSED.isExactWords,
   },
+  {
+    id: 'spotify_hub',
+    empty: false,
+    isSpotifyHub: true,
+    title: 'Spotify',
+    shortTitle: 'Spotify',
+    subtitle: 'Collega il tuo account · Playlist & Brani Preferiti',
+    artist: 'Spotify Web API',
+    year: 2026,
+    tag: 'SPOTIFY INTEGRATO',
+    genre: 'Le tue Playlist & Libreria',
+    cover: makeSpotifySleeveDataUrl(),
+    audioUrl: null,
+    pageUrl: 'https://open.spotify.com/',
+    color: '#1db954',
+    labelColor: '#1ed760',
+    spineLabel: 'Spotify',
+    dark: true,
+    highlights: [],
+    lyrics: [],
+    lyricsSource: 'none',
+    lyricsExactWords: false,
+  },
   // Empty chunky placeholder slots waiting for future tracks
-  ...Array.from({ length: 7 }, (_, idx) => {
+  ...Array.from({ length: 6 }, (_, idx) => {
     const palette = [
       '#242731',
       '#1e2430',
@@ -434,13 +531,12 @@ export const RECORD_TRACKS = [
       '#1f2624',
       '#252231',
       '#272522',
-      '#1f222c',
     ];
     return {
       id: `empty_${idx + 1}`,
       empty: true,
-      slotNumber: idx + 4,
-      title: `Slot ${String(idx + 4).padStart(2, '0')}`,
+      slotNumber: idx + 5,
+      title: `Slot ${String(idx + 5).padStart(2, '0')}`,
       shortTitle: 'VUOTO',
       spineLabel: 'Vuoto',
       subtitle: 'In arrivo prossimamente',
@@ -459,7 +555,7 @@ export const RECORD_TRACKS = [
   }),
 ];
 
-const PLAYABLE_TRACKS = RECORD_TRACKS.filter((t) => !t.empty && t.audioUrl);
+const PLAYABLE_TRACKS = RECORD_TRACKS.filter((t) => !t.empty && !t.isSpotifyHub && t.audioUrl);
 
 function loadPrefs() {
   try {
@@ -516,14 +612,35 @@ function makeEmptySleeveDataUrl(slotNumber) {
 }
 
 export class RecordWallManager {
-  constructor({ onExternalAudioChange, isMutedFn, onPrefsChange, uiCustomizer, onOpenStudio } = {}) {
+  constructor({ onExternalAudioChange, isMutedFn, onPrefsChange, onRadioPrefsChange, onSpotifyPrefsChange, uiCustomizer, onOpenStudio } = {}) {
     this.onExternalAudioChange = typeof onExternalAudioChange === 'function' ? onExternalAudioChange : () => {};
     this.isMutedFn = typeof isMutedFn === 'function' ? isMutedFn : () => false;
     this.onPrefsChange = typeof onPrefsChange === 'function' ? onPrefsChange : () => {};
+    this.onRadioPrefsChange = typeof onRadioPrefsChange === 'function' ? onRadioPrefsChange : () => {};
+    this.onSpotifyPrefsChange = typeof onSpotifyPrefsChange === 'function' ? onSpotifyPrefsChange : () => {};
     this.uiCustomizer = uiCustomizer || null;
     this.onOpenStudio = typeof onOpenStudio === 'function' ? onOpenStudio : () => {};
 
     this.prefs = loadPrefs();
+    this.radioPrefs = loadRadioPrefs();
+    this.spotifyPrefs = loadSpotifyPrefs();
+    this.spotifyState = {
+      checked: false,
+      configured: true,
+      connected: false,
+      user: null,
+      callbackUrl: '',
+      playlists: [],
+      tracks: [],
+      activePlaylistId: this.spotifyPrefs.lastPlaylistId || '__liked__',
+      activeTrack: null,
+      loading: false,
+      error: '',
+    };
+    this._radioTrackIdx = 0;
+    this._radioActive = false;
+    this._spotifyMsgListener = null;
+
     this.isOpen = false;
     this.screen = 'splash';
     this.lobbyVisible = false;
@@ -1127,6 +1244,7 @@ export class RecordWallManager {
   // -------------------------------------------------------
   setScreen(screenName, lobbyTab = 'lobby') {
     const prevLobby = this.lobbyVisible;
+    const prevScreen = this.screen;
     this.screen = screenName;
     this.lobbyVisible = screenName === 'lobby' && lobbyTab !== 'garage';
 
@@ -1140,19 +1258,30 @@ export class RecordWallManager {
       this.pausedForDance = false;
     }
 
+    const radioShouldPlay =
+      (screenName === 'game' && this.radioPrefs.enabledSurvival) ||
+      (screenName === 'racing' && this.radioPrefs.enabledRacing);
+
     if (this.lobbyVisible && !prevLobby) {
+      this._radioActive = false;
       if (this._shouldPlayLobbyTrack()) {
         this._startLobbyHighlight(true);
       } else {
         this._fadeOutAndPause(300);
       }
-    } else if (!this.lobbyVisible && prevLobby) {
+    } else if (!this.lobbyVisible && radioShouldPlay) {
+      if (!this._radioActive || prevScreen !== screenName) {
+        this._startInGameRadio();
+      }
+    } else if (!this.lobbyVisible && (prevLobby || this._radioActive)) {
+      this._radioActive = false;
       this._fadeOutAndPause(450);
     }
 
     this._notifyExternalActive();
     this._syncNavButton();
     this._syncLobbyLyricsWidget();
+    this._syncRadioDrawerUI();
   }
 
   setMuted(muted) {
@@ -1434,7 +1563,18 @@ export class RecordWallManager {
 
     this._renderLyricsForTrack(track);
     this._applyLyricsVisualStyle(this._q('#rw-lyrics-panel'), track);
-    this._setLyricsOpen(!track.empty && resolvedLyrics.lines.length > 0 && window.innerWidth > 1080);
+    const isSpot = !!track.isSpotifyHub;
+    this.room.classList.toggle('is-spotify-hub', isSpot);
+    const spPanel = this._q('#rw-spotify-panel');
+    if (spPanel) spPanel.style.display = isSpot ? 'flex' : 'none';
+    const actionsRow = this._q('#rw-track-actions');
+    if (actionsRow) actionsRow.style.display = isSpot ? 'none' : '';
+    if (isSpot) {
+      this._setLyricsOpen(false);
+      this.refreshSpotifyStatus(true);
+    } else {
+      this._setLyricsOpen(!track.empty && resolvedLyrics.lines.length > 0 && window.innerWidth > 1080);
+    }
 
     this.focusIdx = idx;
     this._centerCarousel(false);
@@ -1487,7 +1627,11 @@ export class RecordWallManager {
     this.stopWallPlayback();
     this.openIdx = -1;
     this._setLyricsOpen(false);
-    this.room.classList.remove('is-out');
+    this.room.classList.remove('is-out', 'is-spotify-hub');
+    const spPanel = this._q('#rw-spotify-panel');
+    if (spPanel) spPanel.style.display = 'none';
+    const actionsRow = this._q('#rw-track-actions');
+    if (actionsRow) actionsRow.style.display = '';
 
     const spineEl = this.spines[prevIdx];
     const hasRM = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1730,6 +1874,31 @@ export class RecordWallManager {
               </div>
               <input type="file" id="rw-lrc-input" accept=".lrc,.txt" hidden />
               <div class="rw-lyrics-body" id="rw-lyrics-body"></div>
+            </aside>
+
+            <!-- Spotify Connected Library Studio (shown when opening the Spotify disc) -->
+            <aside class="rw-spotify-panel" id="rw-spotify-panel" aria-label="Libreria Spotify" style="display:none;">
+              <div class="rw-sp-head">
+                <div class="rw-sp-user" id="rw-sp-user">
+                  <span class="rw-sp-dot"></span>
+                  <strong id="rw-sp-status-lbl">Spotify</strong>
+                </div>
+                <div class="rw-sp-head-btns">
+                  <button type="button" id="rw-sp-shuffle-btn" class="rw-lrc-btn" title="Attiva/Disattiva Shuffle Spotify">⇄ Shuffle</button>
+                  <button type="button" id="rw-sp-connect-btn" class="rw-sp-connect-btn">Connetti Spotify</button>
+                  <button type="button" id="rw-sp-logout-btn" class="rw-lrc-btn is-reset" style="display:none;">Disconnetti</button>
+                </div>
+              </div>
+              <div class="rw-sp-body" id="rw-sp-body">
+                <div class="rw-sp-empty" id="rw-sp-empty">
+                  <h3>Collega il tuo account Spotify</h3>
+                  <p>Accedi per sfogliare le tue playlist e i brani che ti piacciono direttamente dal Muro dei Dischi e dalla Radio In-Game.</p>
+                </div>
+                <div class="rw-sp-browser" id="rw-sp-browser" style="display:none;">
+                  <div class="rw-sp-playlists" id="rw-sp-playlists"></div>
+                  <div class="rw-sp-tracks" id="rw-sp-tracks"></div>
+                </div>
+              </div>
             </aside>
           </div>
 
@@ -3074,6 +3243,486 @@ export class RecordWallManager {
       else if (this.prefs.mode === 'shuffle') label.textContent = 'Casuale';
       else if (this.prefs.mode === 'classic') label.textContent = 'Synth';
       else label.textContent = 'Musica';
+    }
+  }
+
+  // =======================================================
+  // SPOTIFY OAUTH & LIBRARY STUDIO
+  // =======================================================
+  openSpotifyAlbum() {
+    const idx = RECORD_TRACKS.findIndex((t) => t.isSpotifyHub);
+    if (idx < 0) return;
+    if (!this.isOpen) this.open();
+    this.openRecord(idx, false);
+  }
+
+  getSpotifyPrefs() {
+    return { ...this.spotifyPrefs };
+  }
+
+  applySpotifyPrefs(p) {
+    if (!p || typeof p !== 'object') return;
+    this.spotifyPrefs = {
+      lastPlaylistId: typeof p.lastPlaylistId === 'string' && p.lastPlaylistId ? p.lastPlaylistId.slice(0, 80) : '__liked__',
+      lastPlaylistName: typeof p.lastPlaylistName === 'string' && p.lastPlaylistName ? p.lastPlaylistName.slice(0, 80) : 'Brani che ti piacciono',
+      shuffle: Boolean(p.shuffle),
+    };
+    this.spotifyState.activePlaylistId = this.spotifyPrefs.lastPlaylistId;
+    saveSpotifyPrefs(this.spotifyPrefs);
+    this._renderSpotifyPanel();
+  }
+
+  _saveSpotifyPrefs() {
+    saveSpotifyPrefs(this.spotifyPrefs);
+    try {
+      this.onSpotifyPrefsChange({ ...this.spotifyPrefs });
+    } catch {}
+  }
+
+  async refreshSpotifyStatus(loadPlaylistsIfConnected = false) {
+    this._bindSpotifyPanelButtons();
+    try {
+      const res = await fetch('/api/spotify/status', { credentials: 'include' });
+      const data = await res.json();
+      this.spotifyState.checked = true;
+      this.spotifyState.configured = data?.configured !== false;
+      this.spotifyState.connected = Boolean(data?.connected);
+      this.spotifyState.user = data?.user || null;
+      this.spotifyState.callbackUrl = data?.callbackUrl || '';
+      this.spotifyState.error = '';
+      this._renderSpotifyPanel();
+      this._syncRadioDrawerUI();
+      if (this.spotifyState.connected && loadPlaylistsIfConnected && this.spotifyState.playlists.length === 0) {
+        await this.loadSpotifyPlaylists();
+      }
+    } catch {
+      this.spotifyState.error = 'Server Spotify non raggiungibile.';
+      this._renderSpotifyPanel();
+    }
+  }
+
+  _bindSpotifyPanelButtons() {
+    if (this._spPanelBound) return;
+    const connectBtn = this._q('#rw-sp-connect-btn');
+    const logoutBtn = this._q('#rw-sp-logout-btn');
+    const shufBtn = this._q('#rw-sp-shuffle-btn');
+    if (!connectBtn) return;
+    this._spPanelBound = true;
+    connectBtn.addEventListener('click', () => this.connectSpotify());
+    logoutBtn?.addEventListener('click', () => this.disconnectSpotify());
+    shufBtn?.addEventListener('click', () => {
+      this.spotifyPrefs.shuffle = !this.spotifyPrefs.shuffle;
+      this._saveSpotifyPrefs();
+      this._renderSpotifyPanel();
+    });
+  }
+
+  async connectSpotify() {
+    try {
+      const res = await fetch('/api/spotify/auth-url', { credentials: 'include' });
+      const data = await res.json();
+      if (!data?.configured) {
+        this.spotifyState.configured = false;
+        this.spotifyState.callbackUrl = data?.callbackUrl || '';
+        this.spotifyState.error = 'Configura SPOTIFY_CLIENT_ID e SPOTIFY_CLIENT_SECRET nelle impostazioni Secrets.';
+        this._renderSpotifyPanel();
+        this._showWallToast('Credenziali Spotify non ancora configurate nel server.');
+        return;
+      }
+      if (!data?.url) return;
+      const popup = window.open(data.url, 'fnc_spotify_oauth', 'width=520,height=700,noopener=no');
+      if (!popup) {
+        this._showWallToast('Popup bloccato dal browser: consenti i popup per collegare Spotify.');
+        return;
+      }
+      if (this._spotifyMsgListener) {
+        window.removeEventListener('message', this._spotifyMsgListener);
+      }
+      let settled = false;
+      const finish = async (ok, errText = '') => {
+        if (settled) return;
+        settled = true;
+        if (this._spotifyMsgListener) {
+          window.removeEventListener('message', this._spotifyMsgListener);
+          this._spotifyMsgListener = null;
+        }
+        clearInterval(pollTimer);
+        if (ok) {
+          await this.refreshSpotifyStatus(true);
+          this._showWallToast('Spotify connesso! Caricamento playlist...');
+        } else if (errText) {
+          this.spotifyState.error = errText;
+          this._renderSpotifyPanel();
+          this._showWallToast(errText);
+        }
+      };
+      this._spotifyMsgListener = (ev) => {
+        if (ev.origin !== window.location.origin) return;
+        if (ev.source !== popup) return;
+        if (ev.data?.type === 'SPOTIFY_AUTH_SUCCESS') finish(true);
+        else if (ev.data?.type === 'SPOTIFY_AUTH_ERROR') finish(false, ev.data?.error || 'Accesso Spotify annullato.');
+      };
+      window.addEventListener('message', this._spotifyMsgListener);
+      const pollTimer = setInterval(async () => {
+        if (popup.closed) {
+          clearInterval(pollTimer);
+          await this.refreshSpotifyStatus(true);
+          finish(this.spotifyState.connected);
+        }
+      }, 600);
+    } catch {
+      this._showWallToast('Errore avvio connessione Spotify.');
+    }
+  }
+
+  async disconnectSpotify() {
+    try {
+      await fetch('/api/spotify/logout', { method: 'POST', credentials: 'include' });
+    } catch {}
+    this.spotifyState.connected = false;
+    this.spotifyState.user = null;
+    this.spotifyState.playlists = [];
+    this.spotifyState.tracks = [];
+    this.spotifyState.activeTrack = null;
+    this._renderSpotifyPanel();
+    this._syncRadioDrawerUI();
+    this._showWallToast('Account Spotify disconnesso.');
+  }
+
+  async loadSpotifyPlaylists() {
+    this.spotifyState.loading = true;
+    this._renderSpotifyPanel();
+    try {
+      const res = await fetch('/api/spotify/playlists', { credentials: 'include' });
+      const data = await res.json();
+      if (data?.ok && Array.isArray(data.playlists)) {
+        this.spotifyState.playlists = data.playlists;
+        const preferred =
+          data.playlists.find((p) => p.id === this.spotifyPrefs.lastPlaylistId) || data.playlists[0];
+        if (preferred) {
+          await this.loadSpotifyPlaylistTracks(preferred.id, preferred.name);
+        }
+      }
+    } catch {
+      this.spotifyState.error = 'Impossibile leggere le playlist Spotify.';
+    }
+    this.spotifyState.loading = false;
+    this._renderSpotifyPanel();
+  }
+
+  async loadSpotifyPlaylistTracks(playlistId, playlistName = '') {
+    this.spotifyState.activePlaylistId = playlistId;
+    this.spotifyPrefs.lastPlaylistId = playlistId;
+    if (playlistName) this.spotifyPrefs.lastPlaylistName = playlistName;
+    this._saveSpotifyPrefs();
+    this.spotifyState.loading = true;
+    this._renderSpotifyPanel();
+    try {
+      const res = await fetch(`/api/spotify/playlists/${encodeURIComponent(playlistId)}/tracks`, {
+        credentials: 'include',
+      });
+      const data = await res.json();
+      if (data?.ok && Array.isArray(data.tracks)) {
+        this.spotifyState.tracks = data.tracks;
+      }
+    } catch {
+      this.spotifyState.error = 'Impossibile caricare i brani della playlist.';
+    }
+    this.spotifyState.loading = false;
+    this._renderSpotifyPanel();
+  }
+
+  playSpotifyTrack(track) {
+    if (!track) return;
+    this.spotifyState.activeTrack = track;
+    this._renderSpotifyPanel();
+    if (!track.previewUrl) {
+      this._showWallToast('Questo brano non ha anteprima Web: aprilo direttamente su Spotify.');
+      if (track.externalUrl) {
+        const link = this._q('#rw-ext-link');
+        if (link) {
+          link.href = track.externalUrl;
+          link.style.display = 'inline-flex';
+        }
+      }
+      return;
+    }
+    try {
+      clearInterval(this.fadeTimer);
+      this.audio.crossOrigin = 'anonymous';
+      this.activeUrl = track.previewUrl;
+      this.audio.src = track.previewUrl;
+      this.audio.currentTime = 0;
+      this.audio.volume = this.muted ? 0 : this.prefs.volume;
+      this.wallPlaying = true;
+      this.room?.classList.add('is-play');
+      this._q('#rw-player-title').textContent = track.title;
+      this._q('#rw-player-sub').textContent = `${track.artist} · Spotify`;
+      if (track.cover) {
+        this._q('#rw-player-img').src = track.cover;
+      }
+      this._ensureAudioAnalyser();
+      this.audio.play().catch(() => {});
+      this._startLiveLoop?.();
+      this._syncRadioDrawerUI();
+    } catch {}
+  }
+
+  _renderSpotifyPanel() {
+    const lbl = this._q('#rw-sp-status-lbl');
+    const connectBtn = this._q('#rw-sp-connect-btn');
+    const logoutBtn = this._q('#rw-sp-logout-btn');
+    const shufBtn = this._q('#rw-sp-shuffle-btn');
+    const emptyEl = this._q('#rw-sp-empty');
+    const browserEl = this._q('#rw-sp-browser');
+    const plEl = this._q('#rw-sp-playlists');
+    const trEl = this._q('#rw-sp-tracks');
+    if (!lbl || !emptyEl || !browserEl) return;
+
+    shufBtn?.classList.toggle('is-active', !!this.spotifyPrefs.shuffle);
+    if (this.spotifyState.connected) {
+      lbl.textContent = `Spotify · ${this.spotifyState.user?.displayName || 'Connesso'}`;
+      if (connectBtn) connectBtn.style.display = 'none';
+      if (logoutBtn) logoutBtn.style.display = 'inline-flex';
+      emptyEl.style.display = 'none';
+      browserEl.style.display = 'grid';
+
+      if (plEl) {
+        plEl.innerHTML = this.spotifyState.playlists
+          .map((p) => {
+            const act = p.id === this.spotifyState.activePlaylistId ? 'is-active' : '';
+            const cnt = typeof p.trackCount === 'number' ? ` (${p.trackCount})` : '';
+            return `<button type="button" class="rw-sp-pl-item ${act}" data-pl-id="${escapeHtml(p.id)}" data-pl-name="${escapeHtml(p.name)}">${p.isLiked ? '♥ ' : '♫ '}${escapeHtml(p.name)}${cnt}</button>`;
+          })
+          .join('');
+        plEl.querySelectorAll('.rw-sp-pl-item').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            this.loadSpotifyPlaylistTracks(btn.dataset.plId, btn.dataset.plName || '');
+          });
+        });
+      }
+
+      if (trEl) {
+        if (this.spotifyState.loading) {
+          trEl.innerHTML = '<div class="rw-sp-loading">Caricamento brani Spotify...</div>';
+        } else if (!this.spotifyState.tracks.length) {
+          trEl.innerHTML = '<div class="rw-sp-loading">Nessun brano trovato in questa playlist.</div>';
+        } else {
+          trEl.innerHTML = this.spotifyState.tracks
+            .map((t, idx) => {
+              const isAct = this.spotifyState.activeTrack?.id === t.id;
+              const badge = t.previewUrl ? '▶ 30s' : '↗ App';
+              return `<div class="rw-sp-tr-item ${isAct ? 'is-active' : ''}" data-tr-idx="${idx}">
+                <div class="rw-sp-tr-meta">
+                  <strong>${escapeHtml(t.title)}</strong>
+                  <small>${escapeHtml(t.artist)}</small>
+                </div>
+                <div class="rw-sp-tr-actions">
+                  <button type="button" class="rw-sp-tr-play" data-tr-idx="${idx}">${badge}</button>
+                  ${t.externalUrl ? `<a class="rw-sp-tr-ext" href="${escapeHtml(t.externalUrl)}" target="_blank" rel="noopener noreferrer" title="Apri su Spotify">↗</a>` : ''}
+                </div>
+              </div>`;
+            })
+            .join('');
+          trEl.querySelectorAll('.rw-sp-tr-play').forEach((btn) => {
+            btn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              const t = this.spotifyState.tracks[Number(btn.dataset.trIdx)];
+              if (t) this.playSpotifyTrack(t);
+            });
+          });
+        }
+      }
+    } else {
+      lbl.textContent = this.spotifyState.configured ? 'Spotify · Non connesso' : 'Spotify · Configura Secrets';
+      if (connectBtn) connectBtn.style.display = 'inline-flex';
+      if (logoutBtn) logoutBtn.style.display = 'none';
+      emptyEl.style.display = 'flex';
+      browserEl.style.display = 'none';
+      const errHtml = this.spotifyState.error
+        ? `<div class="rw-sp-err">${escapeHtml(this.spotifyState.error)}</div>`
+        : '';
+      emptyEl.innerHTML = `<h3>Collega il tuo account Spotify</h3>
+        <p>Sfoglia le tue playlist, i Brani che ti piacciono e ascoltali dal Muro dei Dischi o dalla Radio In-Game.</p>
+        ${errHtml}`;
+    }
+  }
+
+  // =======================================================
+  // OPT-IN IN-GAME RADIO CONTROLLER (OFF BY DEFAULT!)
+  // =======================================================
+  getRadioPrefs() {
+    return { ...this.radioPrefs };
+  }
+
+  applyRadioPrefs(nextPrefs) {
+    if (!nextPrefs || typeof nextPrefs !== 'object') return;
+    this.radioPrefs = {
+      enabledSurvival: Boolean(nextPrefs.enabledSurvival),
+      enabledRacing: Boolean(nextPrefs.enabledRacing),
+      source: nextPrefs.source === 'spotify' ? 'spotify' : 'discs',
+      volume:
+        typeof nextPrefs.volume === 'number' && Number.isFinite(nextPrefs.volume)
+          ? Math.max(0.08, Math.min(1, nextPrefs.volume))
+          : 0.42,
+      shuffle: nextPrefs.shuffle !== false,
+    };
+    saveRadioPrefs(this.radioPrefs);
+    this._syncRadioDrawerUI();
+    this._applyRadioStateForCurrentScreen();
+  }
+
+  setRadioPrefs(patch) {
+    this.applyRadioPrefs({ ...this.radioPrefs, ...(patch || {}) });
+    try {
+      this.onRadioPrefsChange({ ...this.radioPrefs });
+    } catch {}
+  }
+
+  _applyRadioStateForCurrentScreen() {
+    if (this.lobbyVisible) return;
+    const shouldPlay =
+      (this.screen === 'game' && this.radioPrefs.enabledSurvival) ||
+      (this.screen === 'racing' && this.radioPrefs.enabledRacing);
+    if (shouldPlay) {
+      if (!this._radioActive) {
+        this._startInGameRadio();
+      } else if (!this.muted) {
+        this.audio.volume = this.radioPrefs.volume;
+      }
+    } else if (this._radioActive) {
+      this._radioActive = false;
+      this._fadeOutAndPause(300);
+    }
+    this._syncRadioDrawerUI();
+  }
+
+  _getRadioQueue() {
+    if (this.radioPrefs.source === 'spotify' && this.spotifyState.connected) {
+      const spPlayable = this.spotifyState.tracks.filter((t) => t.previewUrl);
+      if (spPlayable.length > 0) {
+        return spPlayable.map((t) => ({
+          id: `sp_${t.id}`,
+          title: t.title,
+          artist: `${t.artist} · Spotify`,
+          audioUrl: t.previewUrl,
+          trimStartSec: 0,
+        }));
+      }
+    }
+    return PLAYABLE_TRACKS.map((t) => ({
+      id: t.id,
+      title: t.title,
+      artist: t.artist,
+      audioUrl: t.audioUrl,
+      trimStartSec: t.trimStartSec || 0,
+    }));
+  }
+
+  _startInGameRadio() {
+    const queue = this._getRadioQueue();
+    if (!queue.length) return;
+    this._radioActive = true;
+    if (this.radioPrefs.shuffle) {
+      this._radioTrackIdx = Math.floor(Math.random() * queue.length);
+    } else {
+      this._radioTrackIdx = this._radioTrackIdx % queue.length;
+    }
+    this._playRadioQueueIndex(this._radioTrackIdx);
+  }
+
+  _playRadioQueueIndex(idx) {
+    const queue = this._getRadioQueue();
+    if (!queue.length) return;
+    this._radioTrackIdx = ((idx % queue.length) + queue.length) % queue.length;
+    const item = queue[this._radioTrackIdx];
+    this._radioCurrentTrack = item;
+    try {
+      clearInterval(this.fadeTimer);
+      this.audio.crossOrigin = 'anonymous';
+      this.activeUrl = item.audioUrl;
+      this.audio.src = item.audioUrl;
+      this.pendingSeekSec = item.trimStartSec || 0;
+      this.audio.volume = this.muted ? 0 : this.radioPrefs.volume;
+      this.audio.onended = () => {
+        if (this._radioActive) this.radioNextTrack(1);
+      };
+      this.audio.play().catch(() => {});
+    } catch {}
+    this._syncRadioDrawerUI();
+  }
+
+  radioNextTrack(dir = 1) {
+    const queue = this._getRadioQueue();
+    if (!queue.length) return;
+    if (this.radioPrefs.shuffle && queue.length > 1) {
+      let next = this._radioTrackIdx;
+      for (let k = 0; k < 4 && next === this._radioTrackIdx; k++) {
+        next = Math.floor(Math.random() * queue.length);
+      }
+      this._playRadioQueueIndex(next);
+    } else {
+      this._playRadioQueueIndex(this._radioTrackIdx + dir);
+    }
+  }
+
+  radioTogglePlay() {
+    if (!this._radioActive && !this.lobbyVisible) {
+      this._startInGameRadio();
+      return;
+    }
+    if (this.audio.paused) {
+      this.audio.play().catch(() => {});
+    } else {
+      this.audio.pause();
+    }
+    this._syncRadioDrawerUI();
+  }
+
+  getCurrentRadioTrackInfo() {
+    if (this._radioActive && this._radioCurrentTrack) {
+      return {
+        active: !this.audio.paused,
+        title: this._radioCurrentTrack.title,
+        artist: this._radioCurrentTrack.artist,
+      };
+    }
+    const cur = this._getCurrentLobbyTrack?.();
+    return {
+      active: !this.audio.paused && this.lobbyVisible,
+      title: cur?.title || 'Radio spenta',
+      artist: cur?.artist || 'Disattivata',
+    };
+  }
+
+  _syncRadioDrawerUI() {
+    const tSurv = document.getElementById('radio-survival-toggle');
+    const tRace = document.getElementById('radio-racing-toggle');
+    const srcSel = document.getElementById('radio-source-select');
+    const volSl = document.getElementById('radio-vol-slider');
+    const volVal = document.getElementById('radio-vol-val');
+    const shuf = document.getElementById('radio-shuffle-toggle');
+    const nowTitle = document.getElementById('radio-now-title');
+    const nowSub = document.getElementById('radio-now-sub');
+    const spStat = document.getElementById('radio-spotify-status');
+    if (tSurv) tSurv.checked = !!this.radioPrefs.enabledSurvival;
+    if (tRace) tRace.checked = !!this.radioPrefs.enabledRacing;
+    if (srcSel) srcSel.value = this.radioPrefs.source;
+    if (volSl) volSl.value = String(Math.round(this.radioPrefs.volume * 100));
+    if (volVal) volVal.textContent = `${Math.round(this.radioPrefs.volume * 100)}%`;
+    if (shuf) shuf.checked = !!this.radioPrefs.shuffle;
+    if (nowTitle && nowSub) {
+      const info = this.getCurrentRadioTrackInfo();
+      nowTitle.textContent = this._radioActive ? info.title : 'Radio In-Game spenta';
+      nowSub.textContent = this._radioActive
+        ? `${info.artist} · ${this.audio.paused ? 'In pausa' : 'In riproduzione'}`
+        : 'Attiva Survival o Calvanico GP per ascoltare in partita';
+    }
+    if (spStat) {
+      spStat.textContent = this.spotifyState.connected
+        ? `● Connesso come ${this.spotifyState.user?.displayName || 'Utente Spotify'}`
+        : '○ Non connesso — apri Album Spotify nel Muro dei Dischi';
+      spStat.style.color = this.spotifyState.connected ? '#4ade80' : '#94a3b8';
     }
   }
 }

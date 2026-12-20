@@ -425,11 +425,24 @@ export function computeLyricsPalette({
 // UI CUSTOMIZER MANAGER
 // ============================================================================
 export class UiCustomizerManager {
-  constructor() {
+  constructor({ onOpenHudEditor } = {}) {
     this.state = loadStudioState();
     this.listeners = new Set();
     this.activeStudioSubtab = 'lyrics'; // 'lyrics' | 'layout'
+    this.onOpenHudEditor = typeof onOpenHudEditor === 'function' ? onOpenHudEditor : null;
     this.applyAllToDom();
+  }
+
+  setOpenHudEditorHandler(fn) {
+    this.onOpenHudEditor = typeof fn === 'function' ? fn : null;
+  }
+
+  applyExternalState(rawState) {
+    if (!rawState || typeof rawState !== 'object') return;
+    this.state = sanitizeStudioState(rawState);
+    saveStudioState(this.state);
+    this.applyAllToDom();
+    this.renderCustomizerPane();
   }
 
   getState() {
@@ -657,6 +670,11 @@ export class UiCustomizerManager {
     };
 
     host.innerHTML = `
+      <div style="margin-bottom:8px;">
+        <button type="button" class="btn-primary" data-uic-act="open-hud-editor" style="width:100%;padding:8px 12px;font-size:0.78rem;letter-spacing:0.04em;">
+          ✦ Apri Editor HUD In-Game (Survival &amp; Calvanico GP)
+        </button>
+      </div>
       <div class="uic-subtabs" role="tablist">
         <button type="button" class="uic-subtab ${sub === 'lyrics' ? 'active' : ''}" data-uic-subtab="lyrics">Testi &amp; Spicetify</button>
         <button type="button" class="uic-subtab ${sub === 'layout' ? 'active' : ''}" data-uic-subtab="layout">Tema &amp; Layout Lobby</button>
@@ -907,6 +925,7 @@ export class UiCustomizerManager {
         else if (act === 'lyrics-color-hex') this.updateLyrics({ textColorMode: 'custom', customColor: val });
         else if (act === 'lyrics-size') this.updateLyrics({ fontSize: val });
         else if (act === 'lyrics-align') this.updateLyrics({ align: val });
+        else if (act === 'open-hud-editor') this.onOpenHudEditor?.();
         else if (act === 'reset-lyrics') this.resetLyricsOnly();
         else if (act === 'reset-layout') this.resetLayoutOnly();
       });
@@ -922,6 +941,12 @@ export class UiCustomizerManager {
         } else if (e.target?.id === 'uic-lyrics-color-input') {
           const hex = sanitizeHex(e.target.value);
           this.updateLyrics({ textColorMode: 'custom', customColor: hex });
+        }
+      });
+
+      host.addEventListener('change', (e) => {
+        if (e.target?.id === 'uic-opacity-slider') {
+          this._emit();
         }
       });
     }

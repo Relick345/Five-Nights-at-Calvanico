@@ -5,7 +5,13 @@ import {
   VANTA_INTERIORS,
   VANTA_AERO_KITS,
   VANTA_POWER_TIERS,
+  BIKE_PAINTS,
+  BIKE_ENGINES,
+  BIKE_TIRES,
+  BIKE_SUSPENSIONS,
+  BIKE_EXHAUSTS,
   sanitizeCarConfig,
+  sanitizeBikeConfig,
 } from './config.js';
 import { buildCalvanicoEntity } from './models.js';
 
@@ -755,10 +761,17 @@ export function createVantaCarMesh(carConfig, opts = {}) {
     }
   }
 
-  // Rear carbon diffuser + twin titanium exhaust pipes + boost flames
+  // Rear carbon diffuser with vertical aero strakes + twin titanium exhaust pipes + boost flames
   const diffuser = new THREE.Mesh(new THREE.BoxGeometry(1.92, 0.26, 0.34), carbonMat);
   diffuser.position.set(0, 0.31, 2.24);
   chassis.add(diffuser);
+  if (perfTier !== 'potato') {
+    for (const fx of [-0.62, -0.22, 0.22, 0.62]) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.22, 0.38), blackTrimMat);
+      fin.position.set(fx, 0.28, 2.28);
+      chassis.add(fin);
+    }
+  }
 
   const exhaustFlames = [];
   const flameMat = new THREE.MeshBasicMaterial({
@@ -931,6 +944,8 @@ export function createVantaCarMesh(carConfig, opts = {}) {
 
   root.userData = {
     chassis,
+    leanGroup: null,
+    isBike: false,
     wheels,
     exhaustFlames,
     flameMat,
@@ -940,6 +955,380 @@ export function createVantaCarMesh(carConfig, opts = {}) {
     sparkMat,
     nameplate,
     carConfig: cfg,
+  };
+  return root;
+}
+
+// =========================================================
+// SCULPTED 3D SUPERBIKE (MOTO GP) BUILDER WITH LEAN KINEMATICS
+// =========================================================
+function buildBikeWheelAssembly(rimColor, caliperColor, isFront, perfTier) {
+  const wheelRoot = new THREE.Group();
+  const spinGroup = new THREE.Group();
+  wheelRoot.add(spinGroup);
+
+  const radius = isFront ? 0.39 : 0.41;
+  const width = isFront ? 0.16 : 0.23;
+
+  const tireMat = makeMat('standard', { color: 0x101217, roughness: 0.86, metalness: 0.05 }, perfTier);
+  const rimMat = makeMat('standard', { color: rimColor, metalness: 0.88, roughness: 0.2 }, perfTier);
+  const discMat = makeMat(
+    'standard',
+    { color: 0xadb5c2, map: createBrakeDiscTexture(), metalness: 0.85, roughness: 0.28 },
+    perfTier
+  );
+  const caliperMat = new THREE.MeshBasicMaterial({ color: caliperColor || 0xef4444 });
+
+  const tireGeo = new THREE.TorusGeometry(radius - 0.08, 0.085, perfTier === 'potato' ? 8 : 12, perfTier === 'potato' ? 14 : 22);
+  tireGeo.rotateY(Math.PI / 2);
+  const tire = new THREE.Mesh(tireGeo, tireMat);
+  tire.scale.set(width / 0.17, 1, 1);
+  spinGroup.add(tire);
+
+  const rimRingGeo = new THREE.TorusGeometry(radius - 0.125, 0.028, 8, perfTier === 'potato' ? 14 : 20);
+  rimRingGeo.rotateY(Math.PI / 2);
+  spinGroup.add(new THREE.Mesh(rimRingGeo, rimMat));
+
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, width * 0.9, 10), rimMat);
+  hub.rotation.z = Math.PI / 2;
+  spinGroup.add(hub);
+
+  const spokeCount = perfTier === 'potato' ? 5 : 6;
+  const spokeGeo = new THREE.BoxGeometry(0.026, (radius - 0.13) * 1.9, 0.032);
+  for (let i = 0; i < spokeCount; i++) {
+    const sp = new THREE.Mesh(spokeGeo, rimMat);
+    sp.rotation.x = (i / spokeCount) * Math.PI;
+    spinGroup.add(sp);
+  }
+
+  // Cross-drilled brake rotor(s) & radial caliper
+  const discGeo = new THREE.CylinderGeometry(radius * 0.62, radius * 0.62, 0.018, 16);
+  discGeo.rotateZ(Math.PI / 2);
+  for (const sx of isFront ? [-0.075, 0.075] : [0.095]) {
+    const disc = new THREE.Mesh(discGeo, discMat);
+    disc.position.x = sx;
+    spinGroup.add(disc);
+  }
+
+  if (perfTier !== 'potato') {
+    const cal = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.12, 0.08), caliperMat);
+    cal.position.set(isFront ? 0.095 : 0.115, -0.06, isFront ? 0.16 : -0.15);
+    wheelRoot.add(cal);
+  }
+
+  wheelRoot.userData = { spinGroup, isFront };
+  return wheelRoot;
+}
+
+export function createSuperbikeMesh(bikeConfig, opts = {}) {
+  const cfg = sanitizeBikeConfig(bikeConfig);
+  const paintSpec = BIKE_PAINTS.find((p) => p.id === cfg.paint) || BIKE_PAINTS[0];
+  const engineSpec = BIKE_ENGINES.find((e) => e.id === cfg.engine) || BIKE_ENGINES[0];
+  const tiresSpec = BIKE_TIRES.find((w) => w.id === cfg.tires) || BIKE_TIRES[0];
+  const suspSpec = BIKE_SUSPENSIONS.find((s) => s.id === cfg.suspension) || BIKE_SUSPENSIONS[0];
+  const exhaustSpec = BIKE_EXHAUSTS.find((x) => x.id === cfg.exhaust) || BIKE_EXHAUSTS[0];
+  const perfTier = opts.quality || 'medium';
+  const g = getSharedGeos();
+
+  const root = new THREE.Group();
+  const leanGroup = new THREE.Group();
+  root.add(leanGroup);
+  const chassis = new THREE.Group();
+  leanGroup.add(chassis);
+
+  const paintMat =
+    perfTier === 'high'
+      ? new THREE.MeshPhysicalMaterial({
+          color: paintSpec.hex,
+          metalness: paintSpec.metalness,
+          roughness: paintSpec.roughness,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.07,
+        })
+      : makeMat(
+          'standard',
+          {
+            color: paintSpec.hex,
+            metalness: paintSpec.metalness,
+            roughness: paintSpec.roughness,
+            emissive: paintSpec.sheen || paintSpec.hex,
+            emissiveIntensity: 0.08,
+          },
+          perfTier
+        );
+  const carbonMat = makeMat(
+    'standard',
+    { color: 0x161920, map: perfTier === 'potato' ? null : createCarbonWeaveTexture(), metalness: 0.55, roughness: 0.34 },
+    perfTier
+  );
+  const frameMat = makeMat('standard', { color: 0x262c38, metalness: 0.82, roughness: 0.28 }, perfTier);
+  const forkMat = makeMat('standard', { color: suspSpec.forkColor || 0xeab308, metalness: 0.88, roughness: 0.18 }, perfTier);
+  const chromeMat = makeMat('standard', { color: 0xdbe3ee, metalness: 0.94, roughness: 0.14 }, perfTier);
+  const glassMat = makeMat(
+    'standard',
+    { color: 0x090e18, metalness: 0.72, roughness: 0.08, transparent: true, opacity: 0.82 },
+    perfTier
+  );
+  const accentMat = new THREE.MeshBasicMaterial({ color: paintSpec.accent || 0xfde047 });
+
+  // 1) SCULPTED AERODYNAMIC FRONT FAIRING & SIDE COWLS
+  const fairingShape = new THREE.Shape();
+  fairingShape.moveTo(-1.32, 0.78);
+  fairingShape.quadraticCurveTo(-1.12, 1.08, -0.66, 1.14);
+  fairingShape.bezierCurveTo(-0.22, 1.18, 0.24, 1.02, 0.52, 0.86);
+  fairingShape.lineTo(0.42, 0.42);
+  fairingShape.lineTo(-0.55, 0.35);
+  fairingShape.quadraticCurveTo(-1.14, 0.46, -1.32, 0.78);
+  const fairingGeo = buildExtrudedSideProfile(fairingShape, 0.46, 0.06, 0.04, 2, 10);
+  const fairingMesh = new THREE.Mesh(fairingGeo, paintMat);
+  chassis.add(fairingMesh);
+
+  // Dark lower belly pan & engine block core
+  const belly = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.28, 0.98), carbonMat);
+  belly.position.set(0, 0.38, -0.05);
+  chassis.add(belly);
+
+  const engineCore = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.34, 0.56), frameMat);
+  engineCore.position.set(0, 0.62, 0.02);
+  chassis.add(engineCore);
+
+  // Tubular Trellis Frame rails (visible on sides)
+  for (const sx of [-0.24, 0.24]) {
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.82, 6), accentMat);
+    rail.rotation.x = Math.PI / 2 - 0.28;
+    rail.position.set(sx, 0.78, 0.06);
+    chassis.add(rail);
+  }
+
+  // Sculpted Fuel Tank
+  const tank = new THREE.Mesh(new THREE.SphereGeometry(0.28, 14, 10), paintMat);
+  tank.scale.set(0.92, 0.68, 1.48);
+  tank.position.set(0, 1.05, -0.18);
+  chassis.add(tank);
+
+  // Aerodynamic MotoGP Downforce Winglets on front fairing
+  for (const sx of [-1, 1]) {
+    const winglet = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.032, 0.22), carbonMat);
+    winglet.position.set(sx * 0.35, 0.80, -0.96);
+    winglet.rotation.z = sx * -0.18;
+    winglet.rotation.y = sx * 0.24;
+    chassis.add(winglet);
+  }
+
+  // Tinted Racing Windscreen Bubble
+  const wind = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52), glassMat);
+  wind.scale.set(0.95, 0.85, 1.72);
+  wind.position.set(0, 1.06, -0.82);
+  wind.rotation.x = 0.42;
+  chassis.add(wind);
+
+  // Sculpted Rear Tail Cowl & Racing Seat Pad
+  const seatPad = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.07, 0.48), carbonMat);
+  seatPad.position.set(0, 0.91, 0.35);
+  seatPad.rotation.x = -0.12;
+  chassis.add(seatPad);
+
+  const tailShape = new THREE.Shape();
+  tailShape.moveTo(0.22, 0.86);
+  tailShape.quadraticCurveTo(0.76, 1.06, 1.24, 1.12);
+  tailShape.lineTo(1.28, 1.02);
+  tailShape.quadraticCurveTo(0.84, 0.86, 0.34, 0.74);
+  tailShape.closePath();
+  const tailCowl = new THREE.Mesh(buildExtrudedSideProfile(tailShape, 0.26, 0.04, 0.03, 1, 8), paintMat);
+  chassis.add(tailCowl);
+
+  // Inverted USD Front Forks + Clip-On Handlebars + Rear Swingarm
+  for (const sx of [-0.14, 0.14]) {
+    const forkUpper = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.03, 0.54, 8), forkMat);
+    forkUpper.position.set(sx, 0.82, -0.96);
+    forkUpper.rotation.x = 0.42;
+    const forkLower = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.44, 8), chromeMat);
+    forkLower.position.set(sx, 0.52, -1.10);
+    forkLower.rotation.x = 0.42;
+    chassis.add(forkUpper, forkLower);
+
+    // Clip-on handlebar + grip
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.28, 6), carbonMat);
+    bar.rotation.z = Math.PI / 2 + sx * -0.9;
+    bar.position.set(sx * 2.1, 1.04, -0.74);
+    chassis.add(bar);
+
+    // Rear aluminum swingarm beam
+    const swing = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.09, 0.78), frameMat);
+    swing.position.set(sx * 1.15, 0.45, 0.68);
+    swing.rotation.x = 0.06;
+    chassis.add(swing);
+  }
+
+  // Front mudguard hugger
+  const fender = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.04, 0.38), paintMat);
+  fender.position.set(0, 0.78, -1.12);
+  fender.rotation.x = 0.32;
+  chassis.add(fender);
+
+  // Twin aggressive LED DRL Headlights & Crimson Tail Bar
+  const headMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+  for (const sx of [-0.15, 0.15]) {
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.045, 0.14), headMat);
+    hl.position.set(sx, 0.86, -1.27);
+    hl.rotation.set(0.2, sx * 0.45, sx * -0.2);
+    chassis.add(hl);
+  }
+  const tailMat = new THREE.MeshBasicMaterial({ color: 0xff1e2d });
+  const tailBar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.08), tailMat);
+  tailBar.position.set(0, 1.05, 1.24);
+  chassis.add(tailBar);
+
+  // Custom Exhaust System (side / undertail / twin) + Nitro Flames
+  const exhaustFlames = [];
+  const flameMat = new THREE.MeshBasicMaterial({
+    color: engineSpec.flameHex || 0x38bdf8,
+    transparent: true,
+    opacity: 0.94,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const pipeMat = makeMat('standard', { color: 0x94a3b8, metalness: 0.92, roughness: 0.18 }, perfTier);
+  const exhaustPositions =
+    exhaustSpec.exhaustStyle === 'undertail'
+      ? [[0, 0.96, 1.22]]
+      : exhaustSpec.exhaustStyle === 'twin'
+        ? [[-0.24, 0.56, 0.96], [0.24, 0.56, 0.96]]
+        : [[0.25, 0.54, 0.92]];
+
+  for (const [ex, ey, ez] of exhaustPositions) {
+    const can = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.072, 0.54, 10), pipeMat);
+    can.rotation.x = Math.PI / 2 - 0.22;
+    can.position.set(ex, ey, ez);
+    chassis.add(can);
+
+    const flame = new THREE.Mesh(g.exhaustFlame, flameMat);
+    flame.scale.set(0.75, 0.95, 0.75);
+    flame.position.set(ex, ey + 0.06, ez + 0.65);
+    flame.visible = false;
+    chassis.add(flame);
+    exhaustFlames.push(flame);
+  }
+
+  // Front & Rear Superbike Wheels (attached to leanGroup so they bank with the bike!)
+  const frontW = buildBikeWheelAssembly(tiresSpec.rimColor, tiresSpec.caliperColor, true, perfTier);
+  frontW.position.set(0, 0.39, -1.16);
+  const rearW = buildBikeWheelAssembly(tiresSpec.rimColor, tiresSpec.caliperColor, false, perfTier);
+  rearW.position.set(0, 0.41, 1.04);
+  leanGroup.add(frontW, rearW);
+  const wheels = [frontW, rearW];
+
+  // Rider Silhouette in Race-Tuck Position (unless showroomClean: true)
+  if (!opts.showroomClean) {
+    if (opts.animatronicId && opts.TEX) {
+      try {
+        const anim = buildCalvanicoEntity(opts.animatronicId, opts.TEX, false);
+        const isGiant = opts.animatronicId === 'ziobenni';
+        anim.scale.setScalar(isGiant ? 0.36 : 0.54);
+        anim.position.set(0, 0.76, 0.22);
+        anim.rotation.y = Math.PI;
+        anim.rotation.x = 0.42;
+        chassis.add(anim);
+      } catch {}
+    } else {
+      const suitMat = makeMat('standard', { color: 0x14171f, roughness: 0.48, metalness: 0.22 }, perfTier);
+      const visorMat = makeMat('standard', { color: paintSpec.accent || 0x38bdf8, metalness: 0.92, roughness: 0.1 }, perfTier);
+      const rider = new THREE.Group();
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.48, 0.26), suitMat);
+      torso.position.set(0, 1.24, 0.12);
+      torso.rotation.x = 0.78;
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, 0.27), paintMat);
+      stripe.position.copy(torso.position);
+      stripe.rotation.copy(torso.rotation);
+      const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.185, 12, 10), paintMat);
+      helmet.position.set(0, 1.44, -0.22);
+      const visor = new THREE.Mesh(new THREE.SphereGeometry(0.19, 10, 8, Math.PI * 0.25, Math.PI * 0.5, Math.PI * 0.35, Math.PI * 0.35), visorMat);
+      visor.rotation.y = Math.PI;
+      visor.position.copy(helmet.position);
+      rider.add(torso, stripe, helmet, visor);
+      for (const sx of [-0.21, 0.21]) {
+        const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.048, 0.48, 6), suitMat);
+        arm.position.set(sx, 1.18, -0.34);
+        arm.rotation.x = 1.25;
+        const knee = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.32, 0.18), suitMat);
+        knee.position.set(sx * 1.15, 0.82, 0.12);
+        knee.rotation.x = -0.65;
+        rider.add(arm, knee);
+      }
+      chassis.add(rider);
+    }
+  }
+
+  // Contact shadow
+  const shadowGeo = new THREE.PlaneGeometry(1.5, 3.4);
+  shadowGeo.rotateX(-Math.PI / 2);
+  const shadow = new THREE.Mesh(
+    shadowGeo,
+    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.56, depthWrite: false })
+  );
+  shadow.position.y = 0.03;
+  root.add(shadow);
+
+  // EMP Shield Dome
+  const shieldMesh = new THREE.Mesh(
+    g.shieldSphere,
+    new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.28,
+      wireframe: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  shieldMesh.scale.setScalar(0.84);
+  shieldMesh.position.y = 0.92;
+  shieldMesh.visible = false;
+  root.add(shieldMesh);
+
+  // Drift Spark Glows
+  const sparkMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.85,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const driftSparks = [];
+  for (const sx of [-0.36, 0.36]) {
+    const sp = new THREE.Mesh(g.sparkCone, sparkMat);
+    sp.scale.setScalar(0.75);
+    sp.position.set(sx, 0.18, 1.35);
+    sp.visible = false;
+    leanGroup.add(sp);
+    driftSparks.push(sp);
+  }
+
+  let nameplate = null;
+  if (opts.label) {
+    nameplate = createNameplateSprite(opts.label, opts.labelColor || '#f8fafc');
+    nameplate.position.set(0, 2.38, 0);
+    if (opts.isLocal) nameplate.scale.set(3.2, 0.74, 1);
+    root.add(nameplate);
+  }
+
+  if (opts.scale && opts.scale !== 1) {
+    root.scale.setScalar(opts.scale);
+  }
+
+  root.userData = {
+    chassis,
+    leanGroup,
+    isBike: true,
+    wheels,
+    exhaustFlames,
+    flameMat,
+    tailMat,
+    shieldMesh,
+    driftSparks,
+    sparkMat,
+    nameplate,
+    bikeConfig: cfg,
   };
   return root;
 }
@@ -1213,6 +1602,10 @@ export class CalvanicoRacingWorld {
     this.ambushers = [];
     this.startLights = [];
     this.boxBursts = [];
+    this.airplanes = [];
+    this.crowdInst = null;
+    this.crowdEntries = [];
+    this._animDummy = new THREE.Object3D();
 
     // Compute track center & bounding radius for rich background scenery
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -1595,6 +1988,249 @@ export class CalvanicoRacingWorld {
       const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xe2e8f0, size: 2.2, sizeAttenuation: true }));
       this.group.add(stars);
     }
+
+    // 8. CALVANICO GP INSTANCED ROADSIDE LED STREETLAMPS + WARM ROAD POOLS (4 draw calls total!)
+    const lampStep = isPotato ? 24 : isLow ? 16 : 11;
+    const lampSamples = [];
+    for (let i = 4; i < this.sampleCount; i += lampStep) {
+      lampSamples.push(this.samples[i]);
+    }
+    const maxLamps = lampSamples.length * 2;
+    const lampPoleInst = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.14, 0.2, 8.6, 6),
+      new THREE.MeshLambertMaterial({ color: 0x2a3140 }),
+      maxLamps
+    );
+    const lampArmInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(2.6, 0.18, 0.22),
+      new THREE.MeshLambertMaterial({ color: 0x363f52 }),
+      maxLamps
+    );
+    const lampGlowColor = theme === 'autodromo' ? 0xbae6fd : theme === 'neon_nightmare' ? 0xf9a8d4 : 0xfef3c7;
+    const lampHeadInst = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(1.1, 0.2, 0.48),
+      new THREE.MeshBasicMaterial({ color: lampGlowColor }),
+      maxLamps
+    );
+    const poolInst = !isPotato
+      ? new THREE.InstancedMesh(
+          new THREE.CircleGeometry(4.4, 12),
+          new THREE.MeshBasicMaterial({
+            color: lampGlowColor,
+            transparent: true,
+            opacity: isLow ? 0.08 : 0.13,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          }),
+          maxLamps
+        )
+      : null;
+
+    let lampPlaced = 0;
+    const lampRoadOffset = this.roadWidth * 0.5 + 3.15;
+    for (let li = 0; li < lampSamples.length; li++) {
+      const s = lampSamples[li];
+      const sides = isPotato ? [li % 2 === 0 ? -1 : 1] : [-1, 1];
+      for (const sx of sides) {
+        const px = s.x + s.rx * (sx * lampRoadOffset);
+        const pz = s.z + s.rz * (sx * lampRoadOffset);
+        if (this._isNearBranchOnly(px, pz, 9.5)) continue;
+
+        dummy.position.set(px, 4.3, pz);
+        dummy.rotation.set(0, s.yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        lampPoleInst.setMatrixAt(lampPlaced, dummy.matrix);
+
+        const armX = s.x + s.rx * (sx * (lampRoadOffset - 1.25));
+        const armZ = s.z + s.rz * (sx * (lampRoadOffset - 1.25));
+        dummy.position.set(armX, 8.55, armZ);
+        dummy.rotation.set(0, s.yaw, 0);
+        dummy.updateMatrix();
+        lampArmInst.setMatrixAt(lampPlaced, dummy.matrix);
+
+        const headX = s.x + s.rx * (sx * (lampRoadOffset - 2.25));
+        const headZ = s.z + s.rz * (sx * (lampRoadOffset - 2.25));
+        dummy.position.set(headX, 8.38, headZ);
+        dummy.updateMatrix();
+        lampHeadInst.setMatrixAt(lampPlaced, dummy.matrix);
+
+        if (poolInst) {
+          dummy.position.set(headX, 0.065, headZ);
+          dummy.rotation.set(-Math.PI / 2, 0, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          poolInst.setMatrixAt(lampPlaced, dummy.matrix);
+        }
+        lampPlaced++;
+      }
+    }
+    lampPoleInst.count = lampPlaced;
+    lampArmInst.count = lampPlaced;
+    lampHeadInst.count = lampPlaced;
+    lampPoleInst.instanceMatrix.needsUpdate = true;
+    lampArmInst.instanceMatrix.needsUpdate = true;
+    lampHeadInst.instanceMatrix.needsUpdate = true;
+    this.group.add(lampPoleInst, lampArmInst, lampHeadInst);
+    if (poolInst) {
+      poolInst.count = lampPlaced;
+      poolInst.instanceMatrix.needsUpdate = true;
+      this.group.add(poolInst);
+    }
+
+    // 9. CALVANICO GP STADIUM GRANDSTANDS + CHEERING 3D SPECTATORS + TRACKSIDE BILLBOARDS
+    if (!isPotato) {
+      const standTs = [0.025, 0.965, 0.27, 0.54, 0.77];
+      const standMat = new THREE.MeshLambertMaterial({ color: 0x1e2432 });
+      const canopyMat = new THREE.MeshLambertMaterial({ color: 0x141822 });
+      const stripeMat = new THREE.MeshBasicMaterial({ color: this.trackDef.accentHex || 0xc42a2a });
+      const crowdEntries = [];
+
+      for (let si = 0; si < standTs.length; si++) {
+        const s = this.sampleAt(standTs[si]);
+        const side = si % 2 === 0 ? -1 : 1;
+        const dist = this.roadWidth * 0.5 + 14.5;
+        const gx = s.x + s.rx * side * dist;
+        const gz = s.z + s.rz * side * dist;
+        if (this._isNearAnyRoad(gx, gz, this.roadWidth * 0.5 + 8.5)) continue;
+
+        const stand = new THREE.Group();
+        stand.position.set(gx, 0, gz);
+        stand.rotation.y = s.yaw + (side > 0 ? Math.PI : 0);
+
+        // Stepped concrete bleachers (3 tiers)
+        for (let tier = 0; tier < 3; tier++) {
+          const step = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.15 + tier * 1.1, 24), standMat);
+          step.position.set(tier * 2.2 - 2.2, (1.15 + tier * 1.1) * 0.5, 0);
+          stand.add(step);
+        }
+        // Overhead stadium roof + glowing Calvanico GP neon fascia
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(8.5, 0.55, 24.8), canopyMat);
+        roof.position.set(0.4, 8.6, 0);
+        roof.rotation.z = 0.12;
+        const fascia = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.9, 24.6), stripeMat);
+        fascia.position.set(-3.7, 8.2, 0);
+        stand.add(roof, fascia);
+
+        const bannerLabel = si % 3 === 0 ? 'CALVANICO GP' : si % 3 === 1 ? 'SUPERBIKE & GT' : 'VANTA RACING';
+        const billboard = createNameplateSprite(bannerLabel, si % 2 === 0 ? '#facc15' : '#38bdf8');
+        billboard.scale.set(11.5, 2.1, 1);
+        billboard.position.set(-3.8, 9.7, 0);
+        stand.add(billboard);
+
+        this.group.add(stand);
+
+        // Populate spectators in world space for single-draw-call instancing!
+        const rows = isLow ? 2 : 3;
+        const cols = isLow ? 7 : 12;
+        stand.updateMatrixWorld(true);
+        const localPt = new THREE.Vector3();
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            if ((r + c + si) % 5 === 0) continue;
+            const zOff = -10.5 + (c / Math.max(1, cols - 1)) * 21;
+            localPt.set(r * 2.2 - 2.2, 1.65 + r * 1.1, zOff);
+            localPt.applyMatrix4(stand.matrixWorld);
+            crowdEntries.push({
+              x: localPt.x,
+              y: localPt.y,
+              z: localPt.z,
+              phase: (r * 1.3 + c * 0.7 + si * 2.1),
+              colorHex: [0xef4444, 0xfacc15, 0x38bdf8, 0x4ade80, 0xf472b6, 0xf8fafc][(c + r * 3 + si) % 6],
+            });
+          }
+        }
+      }
+
+      if (crowdEntries.length > 0) {
+        const specGeo = new THREE.CylinderGeometry(0.28, 0.34, 1.05, 6);
+        const specMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+        const crowdInst = new THREE.InstancedMesh(specGeo, specMat, crowdEntries.length);
+        const col = new THREE.Color();
+        crowdEntries.forEach((ce, idx) => {
+          dummy.position.set(ce.x, ce.y, ce.z);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          crowdInst.setMatrixAt(idx, dummy.matrix);
+          col.setHex(ce.colorHex);
+          crowdInst.setColorAt(idx, col);
+        });
+        crowdInst.instanceMatrix.needsUpdate = true;
+        if (crowdInst.instanceColor) crowdInst.instanceColor.needsUpdate = true;
+        this.group.add(crowdInst);
+        this.crowdInst = crowdInst;
+        this.crowdEntries = crowdEntries;
+      }
+    }
+
+    // 10. ANIMATED OVERHEAD AIRPLANES FLYING ACROSS THE SKY WITH BLINKING NAV LIGHTS & CONTRAILS
+    if (!isPotato) {
+      const planeCount = isLow ? 1 : 2;
+      const bodyMat = new THREE.MeshLambertMaterial({ color: 0xf1f5f9 });
+      const wingMat = new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
+      const tailAccentMat = new THREE.MeshBasicMaterial({ color: this.trackDef.accentHex || 0xc42a2a });
+      const contrailMat = new THREE.MeshBasicMaterial({
+        color: 0xe2e8f0,
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+
+      for (let pi = 0; pi < planeCount; pi++) {
+        const plane = new THREE.Group();
+        const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.35, 16, 10), bodyMat);
+        fuselage.rotation.x = Math.PI / 2;
+        const nose = new THREE.Mesh(new THREE.ConeGeometry(1.1, 4.2, 10), bodyMat);
+        nose.rotation.x = -Math.PI / 2;
+        nose.position.z = -10.1;
+        const wings = new THREE.Mesh(new THREE.BoxGeometry(20, 0.35, 3.8), wingMat);
+        wings.position.set(0, -0.2, -0.8);
+        const tailWing = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.25, 2.0), wingMat);
+        tailWing.position.set(0, 0.3, 6.8);
+        const tailFin = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.8, 2.8), tailAccentMat);
+        tailFin.position.set(0, 2.1, 6.6);
+        plane.add(fuselage, nose, wings, tailWing, tailFin);
+
+        // Twin under-wing jet pods + contrails
+        for (const sx of [-4.5, 4.5]) {
+          const eng = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.52, 2.8, 8), wingMat);
+          eng.rotation.x = Math.PI / 2;
+          eng.position.set(sx, -0.85, -1.2);
+          plane.add(eng);
+
+          const trail = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 58), contrailMat);
+          trail.rotation.x = -Math.PI / 2;
+          trail.position.set(sx, -0.6, 30);
+          plane.add(trail);
+        }
+
+        // Wingtip blinking navigation beacons (Port Red, Starboard Green, Tail White strobe)
+        const navLMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+        const navRMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+        const navL = new THREE.Mesh(new THREE.SphereGeometry(0.55, 6, 6), navLMat);
+        navL.position.set(-10.1, -0.1, -0.8);
+        const navR = new THREE.Mesh(new THREE.SphereGeometry(0.55, 6, 6), navRMat);
+        navR.position.set(10.1, -0.1, -0.8);
+        plane.add(navL, navR);
+
+        plane.scale.setScalar(1.35);
+        this.group.add(plane);
+        this.airplanes.push({
+          mesh: plane,
+          navL,
+          navR,
+          orbitRx: R * (0.85 + pi * 0.35),
+          orbitRz: R * (0.72 + pi * 0.28),
+          altitude: 86 + pi * 26,
+          speed: (pi === 0 ? 0.085 : -0.068),
+          phase: pi * 3.14,
+          cx,
+          cz,
+        });
+      }
+    }
   }
 
   _isNearBranchOnly(x, z, radius) {
@@ -1868,25 +2504,38 @@ export class CalvanicoRacingWorld {
     g.add(lineMesh);
 
     for (const sx of [-1, 1]) {
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 9.2, 0.9), frameMat);
-      pillar.position.set(sx * hw, 4.6, 0);
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.1, 10.2, 1.1), frameMat);
+      pillar.position.set(sx * hw, 5.1, 0);
       g.add(pillar);
+      const accentPillar = new THREE.Mesh(
+        new THREE.BoxGeometry(0.24, 9.6, 1.18),
+        new THREE.MeshBasicMaterial({ color: this.trackDef.accentHex || 0xc42a2a })
+      );
+      accentPillar.position.set(sx * (hw - 0.5), 4.9, 0);
+      g.add(accentPillar);
     }
-    const header = new THREE.Mesh(new THREE.BoxGeometry(hw * 2 + 1.2, 1.9, 1.05), frameMat);
-    header.position.set(0, 8.6, 0);
+    const header = new THREE.Mesh(new THREE.BoxGeometry(hw * 2 + 1.8, 2.4, 1.25), frameMat);
+    header.position.set(0, 9.3, 0);
     g.add(header);
 
-    const banner = createNameplateSprite(`LV.${this.trackDef.level || 1} · CALVANICO GP`, '#c42a2a');
-    banner.scale.set(11.5, 2.2, 1);
-    banner.position.set(0, 8.65, 0.65);
+    const headerTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(hw * 2 + 1.9, 0.24, 1.32),
+      new THREE.MeshBasicMaterial({ color: this.trackDef.accentHex || 0xc42a2a })
+    );
+    headerTrim.position.set(0, 10.55, 0);
+    g.add(headerTrim);
+
+    const banner = createNameplateSprite(`🏁 CALVANICO GP · LV.${this.trackDef.level || 1}`, '#facc15');
+    banner.scale.set(13.2, 2.5, 1);
+    banner.position.set(0, 9.35, 0.72);
     g.add(banner);
 
     this.startLights = [];
-    const bulbGeo = new THREE.SphereGeometry(0.45, 10, 10);
+    const bulbGeo = new THREE.SphereGeometry(0.48, 10, 10);
     for (let i = -1; i <= 1; i++) {
       const mat = new THREE.MeshBasicMaterial({ color: 0x2a1212 });
       const bulb = new THREE.Mesh(bulbGeo, mat);
-      bulb.position.set(i * 1.9, 7.1, 0.55);
+      bulb.position.set(i * 2.1, 7.55, 0.65);
       g.add(bulb);
       this.startLights.push(mat);
     }
@@ -2445,6 +3094,36 @@ export class CalvanicoRacingWorld {
       }
       for (const ring of this.airRings) {
         if (ring.mesh) ring.mesh.rotation.z += dt * 1.6;
+      }
+      // Fly scenic overhead airplanes & blink wingtip nav strobes
+      const tSec = now * 0.001;
+      for (const ap of this.airplanes) {
+        const ang = tSec * ap.speed + ap.phase;
+        const x = ap.cx + Math.cos(ang) * ap.orbitRx;
+        const z = ap.cz + Math.sin(ang) * ap.orbitRz;
+        const vx = -Math.sin(ang) * ap.orbitRx * ap.speed;
+        const vz = Math.cos(ang) * ap.orbitRz * ap.speed;
+        ap.mesh.position.set(x, ap.altitude + Math.sin(tSec * 0.55 + ap.phase) * 2.5, z);
+        ap.mesh.rotation.y = Math.atan2(-vx, -vz);
+        ap.mesh.rotation.z = ap.speed > 0 ? 0.14 : -0.14;
+        const blink = Math.floor(now / 520) % 2 === 0;
+        if (ap.navL) ap.navL.visible = blink;
+        if (ap.navR) ap.navR.visible = !blink;
+      }
+      // Subtle cheering wave for stadium spectators (throttled ~15Hz for zero CPU cost)
+      if (this.crowdInst && this.crowdEntries.length > 0 && (!this._lastCrowdAt || now - this._lastCrowdAt > 66)) {
+        this._lastCrowdAt = now;
+        const dObj = this._animDummy;
+        for (let i = 0; i < this.crowdEntries.length; i++) {
+          const ce = this.crowdEntries[i];
+          const bounce = Math.abs(Math.sin(tSec * 4.2 + ce.phase)) * 0.22;
+          dObj.position.set(ce.x, ce.y + bounce, ce.z);
+          dObj.rotation.set(0, 0, 0);
+          dObj.scale.set(1, 1, 1);
+          dObj.updateMatrix();
+          this.crowdInst.setMatrixAt(i, dObj.matrix);
+        }
+        this.crowdInst.instanceMatrix.needsUpdate = true;
       }
     }
     // Slide moving barriers deterministically (identical across Host & Clients!)

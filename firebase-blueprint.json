@@ -141,6 +141,42 @@
             "aero": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" }
           }
         },
+        "vehicleType": {
+          "type": "string",
+          "enum": ["car", "bike"],
+          "description": "Optional selected Calvanico GP vehicle class (Auto GT or Superbike)."
+        },
+        "bikeConfig": {
+          "type": "object",
+          "description": "Optional Superbike GP configuration (paint, engine, tires, suspension, exhaust).",
+          "properties": {
+            "paint": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+            "engine": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+            "tires": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+            "suspension": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+            "exhaust": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" }
+          }
+        },
+        "uiStudioJson": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "Optional serialized JSON string of UI Studio theme, lobby block layout, topbar order, and Spicetify lyrics style."
+        },
+        "hudConfigJson": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "Optional serialized JSON string of Survival and Calvanico GP in-game HUD layout presets and tactical tools."
+        },
+        "radioPrefsJson": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Optional serialized JSON string of opt-in in-game radio settings."
+        },
+        "spotifyPrefsJson": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Optional serialized JSON string of non-secret Spotify UI preferences (selected playlist ID/name and shuffle only; never OAuth tokens)."
+        },
         "quality": {
           "type": "string",
           "enum": ["potato", "low", "medium", "high"],

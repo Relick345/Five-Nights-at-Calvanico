@@ -10,32 +10,33 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css?v=20261220i" />
+  <link rel="stylesheet" href="./css/style.css?v=20261220j" />
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./js/ai.js": "./js/ai.js?v=20261220c",
+        "./js/ai.js": "./js/ai.js?v=20261220j",
         "./js/audio.js": "./js/audio.js?v=20261220d",
-        "./js/car_configurator.js": "./js/car_configurator.js?v=20261220c",
+        "./js/car_configurator.js": "./js/car_configurator.js?v=20261220j",
         "./js/cctv.js": "./js/cctv.js?v=20261220c",
-        "./js/config.js": "./js/config.js?v=20261220c",
-        "./js/engine.js": "./js/engine.js?v=20261220c",
-        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261220e",
+        "./js/config.js": "./js/config.js?v=20261220j",
+        "./js/engine.js": "./js/engine.js?v=20261220j",
+        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261220j",
         "./js/game_state.js": "./js/game_state.js?v=20261220c",
+        "./js/hud_editor.js": "./js/hud_editor.js?v=20261220j",
         "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261220c",
         "./js/minimap.js": "./js/minimap.js?v=20261220c",
-        "./js/models.js": "./js/models.js?v=20261220c",
+        "./js/models.js": "./js/models.js?v=20261220j",
         "./js/podium3d.js": "./js/podium3d.js?v=20261220c",
         "./js/network.js": "./js/network.js?v=20261220e",
         "./js/props_combat.js": "./js/props_combat.js?v=20261220c",
-        "./js/racing_engine.js": "./js/racing_engine.js?v=20261220c",
-        "./js/racing_mode.js": "./js/racing_mode.js?v=20261220e",
-        "./js/record_wall.js": "./js/record_wall.js?v=20261220i",
+        "./js/racing_engine.js": "./js/racing_engine.js?v=20261220j",
+        "./js/racing_mode.js": "./js/racing_mode.js?v=20261220j",
+        "./js/record_wall.js": "./js/record_wall.js?v=20261220j",
         "./js/textures.js": "./js/textures.js?v=20261220c",
-        "./js/ui_customizer.js": "./js/ui_customizer.js?v=20261220i",
+        "./js/ui_customizer.js": "./js/ui_customizer.js?v=20261220j",
         "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261220c"
       }
     }
@@ -566,7 +567,8 @@
       </div>
       <div style="display:flex; gap:5px; align-items:center;">
         <button id="drawer-tab-social" class="drawer-mode-btn active" title="Amici &amp; Social">Social</button>
-        <button id="drawer-tab-customize" class="drawer-mode-btn" title="Personalizza Tema, Layout Lobby &amp; Testi Spicetify">✦ Stile</button>
+        <button id="drawer-tab-customize" class="drawer-mode-btn" title="Personalizza Tema, Layout Lobby, HUD &amp; Testi Spicetify">✦ Stile</button>
+        <button id="drawer-tab-radio" class="drawer-mode-btn" title="Radio In-Game &amp; Spotify (Opzionale)">♫ Radio</button>
         <button id="drawer-tab-menu" class="drawer-mode-btn" title="Profilo, Impostazioni &amp; Uscita">Menu</button>
         <button id="close-option-drawer-btn" class="btn-dark drawer-close-btn" aria-label="Chiudi menu">✕</button>
       </div>
@@ -629,8 +631,54 @@
       </div>
     </div>
 
-    <!-- Personalizza Pane (Tema UI, Layout Lobby, Barra Top & Testi Spicetify) -->
+    <!-- Personalizza Pane (Tema UI, Layout Lobby, Barra Top, HUD & Testi Spicetify) -->
     <div id="drawer-pane-customize" class="drawer-pane uic-pane" style="display:none;"></div>
+
+    <!-- Radio In-Game & Spotify Pane (OFF di default, attivabile a scelta) -->
+    <div id="drawer-pane-radio" class="drawer-pane" style="display:none;">
+      <div class="ig-sec-title">RADIO IN PARTITA (OPZIONALE)</div>
+      <div style="font-size:0.75rem; color:#94a3b8; line-height:1.45; margin-bottom:10px;">
+        Disattivata di default per mantenere la tensione horror. Attivala se vuoi ascoltare i tuoi dischi o Spotify mentre giochi o corri su Calvanico GP.
+      </div>
+      <div class="ig-row">
+        <span>Radio in Survival (Five Nights)</span>
+        <label class="switch-inline"><input type="checkbox" id="radio-survival-toggle" /> <span>ON</span></label>
+      </div>
+      <div class="ig-row">
+        <span>Radio in Calvanico GP</span>
+        <label class="switch-inline"><input type="checkbox" id="radio-racing-toggle" /> <span>ON</span></label>
+      </div>
+      <div class="ig-row">
+        <span>Sorgente Radio</span>
+        <select id="radio-source-select" style="padding:5px 8px; font-size:0.78rem; background:#141827; color:#f8fafc; border:1px solid #3c4257; border-radius:6px;">
+          <option value="discs">Dischi Calvanico</option>
+          <option value="spotify">Spotify (Libreria Connessa)</option>
+        </select>
+      </div>
+      <div class="ig-row">
+        <span>Volume Radio (<span id="radio-vol-val">42%</span>)</span>
+        <input type="range" id="radio-vol-slider" min="8" max="100" value="42" style="width:128px;" />
+      </div>
+      <div class="ig-row">
+        <span>Riproduzione Casuale</span>
+        <label class="switch-inline"><input type="checkbox" id="radio-shuffle-toggle" checked /> <span>Shuffle</span></label>
+      </div>
+      <div id="radio-now-playing-box" style="margin-top:10px; padding:10px; border-radius:9px; background:rgba(15,23,42,0.72); border:1px solid rgba(255,255,255,0.12);">
+        <div style="font-size:0.64rem; color:#94a3b8; text-transform:uppercase; letter-spacing:0.08em;">In onda ora</div>
+        <div id="radio-now-title" style="font-size:0.84rem; font-weight:800; color:#f8fafc; margin-top:2px;">Radio spenta</div>
+        <div id="radio-now-sub" style="font-size:0.72rem; color:#94a3b8;">Attiva la radio sopra o apri il Muro dei Dischi</div>
+        <div style="display:flex; gap:6px; margin-top:8px;">
+          <button id="radio-prev-btn" class="btn-dark" style="flex:1; padding:6px; font-size:0.74rem;">⏮ Prec</button>
+          <button id="radio-pp-btn" class="btn-primary" style="flex:1.2; padding:6px; font-size:0.74rem;">▶ / ⏸</button>
+          <button id="radio-next-btn" class="btn-dark" style="flex:1; padding:6px; font-size:0.74rem;">Succ ⏭</button>
+        </div>
+      </div>
+      <div class="ig-sec-title" style="margin-top:14px;">ACCOUNT SPOTIFY</div>
+      <div id="radio-spotify-status" style="font-size:0.76rem; color:#cbd5e1; margin-bottom:8px;">Non connesso</div>
+      <div style="display:flex; gap:6px;">
+        <button id="radio-open-spotify-wall-btn" class="btn-green" style="flex:1; padding:7px 10px; font-size:0.76rem;">♫ Apri Album Spotify</button>
+      </div>
+    </div>
 
     <!-- ⋯ Menu Pane (Profilo Operatore, Audio, Grafica, Schermo Intero, Torna in Lobby, Esci Squadra) -->
     <div id="drawer-pane-menu" class="drawer-pane" style="display:none;">
@@ -1231,6 +1279,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js?v=20261220i"></script>
+  <script type="module" src="./js/main.js?v=20261220j"></script>
 </body>
 </html>

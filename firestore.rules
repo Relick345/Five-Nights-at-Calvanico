@@ -23,6 +23,12 @@ rules_version = '2';
 //   - adminAliases: map (optional, <= 500 entries, writable only by verified admin on own doc)
 //   - arsenalPresetsJson: string (optional, <= 2048 chars, serialized weapon presets & names)
 //   - carConfig: map (optional, keys subset of ['paint', 'wheel', 'interior', 'power', 'aero'], values 1-32 chars ^[a-zA-Z0-9_\-]+$)
+//   - vehicleType: string (optional, 'car' | 'bike')
+//   - bikeConfig: map (optional, keys subset of ['paint', 'engine', 'tires', 'suspension', 'exhaust'], values 1-32 chars ^[a-zA-Z0-9_\-]+$)
+//   - uiStudioJson: string (optional, <= 4096 chars, serialized UI Studio theme/layout/Spicetify lyrics style)
+//   - hudConfigJson: string (optional, <= 4096 chars, serialized Survival & Calvanico GP HUD editor layouts)
+//   - radioPrefsJson: string (optional, <= 512 chars, serialized opt-in in-game radio settings)
+//   - spotifyPrefsJson: string (optional, <= 512 chars, non-secret Spotify UI playlist/shuffle prefs ONLY)
 //   - quality: string (optional, 'potato' | 'low' | 'medium' | 'high')
 //   - groupClearedJson: string (optional, <= 2048 chars, serialized group cleared nights)
 //   - endlessRecordsJson: string (optional, <= 1024 chars, serialized endless mode survival records)
@@ -157,6 +163,23 @@ service cloud.firestore {
         (!('aero' in data.carConfig) || isValidCarConfigVal(data.carConfig.aero))
       );
     }
+    function isValidOptionalVehicleType(data) {
+      return !('vehicleType' in data) || (
+        data.vehicleType is string &&
+        data.vehicleType in ['car', 'bike']
+      );
+    }
+    function isValidOptionalBikeConfig(data) {
+      return !('bikeConfig' in data) || (
+        data.bikeConfig is map &&
+        data.bikeConfig.keys().hasOnly(['paint', 'engine', 'tires', 'suspension', 'exhaust']) &&
+        (!('paint' in data.bikeConfig) || isValidCarConfigVal(data.bikeConfig.paint)) &&
+        (!('engine' in data.bikeConfig) || isValidCarConfigVal(data.bikeConfig.engine)) &&
+        (!('tires' in data.bikeConfig) || isValidCarConfigVal(data.bikeConfig.tires)) &&
+        (!('suspension' in data.bikeConfig) || isValidCarConfigVal(data.bikeConfig.suspension)) &&
+        (!('exhaust' in data.bikeConfig) || isValidCarConfigVal(data.bikeConfig.exhaust))
+      );
+    }
     function isValidOptionalLobbyMusic(data) {
       return !('lobbyMusic' in data) || (
         data.lobbyMusic is map &&
@@ -215,7 +238,9 @@ service cloud.firestore {
           'liveryW1', 'liveryW2', 'liveryUtil', 'liveryItem', 'activePresetIdx', 'clearedNights',
           'createdAt', 'updatedAt',
           'email', 'lastOnline', 'isOnline', 'adminAliases',
-          'arsenalPresetsJson', 'carConfig', 'quality', 'groupClearedJson',
+          'arsenalPresetsJson', 'carConfig', 'vehicleType', 'bikeConfig',
+          'uiStudioJson', 'hudConfigJson', 'radioPrefsJson', 'spotifyPrefsJson',
+          'quality', 'groupClearedJson',
           'endlessRecordsJson', 'lobbyMusic', 'userSettings',
           'pants', 'shoes', 'jacket'
         ]) &&
@@ -243,6 +268,12 @@ service cloud.firestore {
         (!('adminAliases' in data) || (data.adminAliases is map && data.adminAliases.size() <= 500)) &&
         isValidOptionalBoundedString(data, 'arsenalPresetsJson', 2048) &&
         isValidOptionalCarConfig(data) &&
+        isValidOptionalVehicleType(data) &&
+        isValidOptionalBikeConfig(data) &&
+        isValidOptionalBoundedString(data, 'uiStudioJson', 4096) &&
+        isValidOptionalBoundedString(data, 'hudConfigJson', 4096) &&
+        isValidOptionalBoundedString(data, 'radioPrefsJson', 512) &&
+        isValidOptionalBoundedString(data, 'spotifyPrefsJson', 512) &&
         isValidOptionalQuality(data) &&
         isValidOptionalBoundedString(data, 'groupClearedJson', 2048) &&
         isValidOptionalBoundedString(data, 'endlessRecordsJson', 1024) &&
@@ -347,13 +378,15 @@ service cloud.firestore {
           (
             isOwner(userId) &&
             (
-              // Action: Update cosmetics, liveries, weapon presets, car config, quality, cleared nights, records, music, settings, email, or online presence
+              // Action: Update cosmetics, liveries, weapon presets, car/bike config, UI/HUD/radio/Spotify prefs, quality, cleared nights, records, music, settings, email, or online presence
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'skin', 'hat', 'glasses', 'back', 'aura', 'color',
                 'pants', 'shoes', 'jacket',
                 'liveryW1', 'liveryW2', 'liveryUtil', 'liveryItem',
                 'activePresetIdx', 'clearedNights',
-                'arsenalPresetsJson', 'carConfig', 'quality', 'groupClearedJson',
+                'arsenalPresetsJson', 'carConfig', 'vehicleType', 'bikeConfig',
+                'uiStudioJson', 'hudConfigJson', 'radioPrefsJson', 'spotifyPrefsJson',
+                'quality', 'groupClearedJson',
                 'endlessRecordsJson', 'lobbyMusic', 'userSettings',
                 'email', 'lastOnline', 'isOnline', 'updatedAt'
               ]) ||

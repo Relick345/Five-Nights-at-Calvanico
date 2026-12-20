@@ -58,14 +58,22 @@ import {
 } from './audio.js';
 import { VantaCarConfigurator } from './car_configurator.js';
 import { LiveCCTVSystem } from './cctv.js';
+import { HudEditorManager } from './hud_editor.js';
 import { RecordWallManager } from './record_wall.js';
 import { UiCustomizerManager } from './ui_customizer.js';
 let uiCustomizer = null;
+let hudEditor = null;
+let lastMeasuredRttMs = 0;
+let smoothedFps = 60;
 import {
+  BIKE_ENGINES,
+  BIKE_PAINTS,
+  BIKE_TIRES,
   CCTV_CAMERAS,
   CEILING_VENT_SPOTS,
   CHARGE_STATION,
   DEFAULT_ARSENAL_PRESETS,
+  DEFAULT_BIKE_CONFIG,
   DEFAULT_CAR_CONFIG,
   DEFAULT_CUSTOM,
   DEFAULT_LIVERIES,
@@ -92,6 +100,7 @@ import {
   WEAPONS,
   WEAPON_LIVERIES,
   ZONES,
+  computeBikeStats,
   computeCarStats,
   getGroupKeyFromMembers,
   getSquadColorHex,
@@ -99,7 +108,9 @@ import {
   getTimeBasedEnding,
   isNightUnlockedForSquad,
   isVentNorthSouth,
+  sanitizeBikeConfig,
   sanitizeCarConfig,
+  sanitizeVehicleType,
   setActiveNightMap,
   tileCenter,
   worldToGrid,
@@ -455,10 +466,16 @@ function loadProfile(accountId = '') {
         clearedNights: sanitizeClearedNights(p.clearedNights),
         groupCleared: p.groupCleared && typeof p.groupCleared === 'object' ? p.groupCleared : {},
         carConfig: sanitizeCarConfig(p.carConfig || DEFAULT_CAR_CONFIG),
+        vehicleType: sanitizeVehicleType(p.vehicleType),
+        bikeConfig: sanitizeBikeConfig(p.bikeConfig || DEFAULT_BIKE_CONFIG),
         quality: ['potato', 'low', 'medium', 'high'].includes(p.quality) ? p.quality : 'high',
         lobbyMusic: p.lobbyMusic && typeof p.lobbyMusic === 'object' ? { ...p.lobbyMusic } : undefined,
         userSettings: p.userSettings && typeof p.userSettings === 'object' ? { ...p.userSettings } : undefined,
         endlessRecords: p.endlessRecords && typeof p.endlessRecords === 'object' ? { ...p.endlessRecords } : undefined,
+        uiStudioJson: typeof p.uiStudioJson === 'string' ? p.uiStudioJson.slice(0, 4096) : undefined,
+        hudConfigJson: typeof p.hudConfigJson === 'string' ? p.hudConfigJson.slice(0, 4096) : undefined,
+        radioPrefsJson: typeof p.radioPrefsJson === 'string' ? p.radioPrefsJson.slice(0, 512) : undefined,
+        spotifyPrefsJson: typeof p.spotifyPrefsJson === 'string' ? p.spotifyPrefsJson.slice(0, 512) : undefined,
       };
     }
   } catch {}
@@ -476,10 +493,16 @@ function loadProfile(accountId = '') {
     clearedNights: [],
     groupCleared: {},
     carConfig: sanitizeCarConfig(DEFAULT_CAR_CONFIG),
+    vehicleType: 'car',
+    bikeConfig: sanitizeBikeConfig(DEFAULT_BIKE_CONFIG),
     quality: 'high',
     lobbyMusic: undefined,
     userSettings: undefined,
     endlessRecords: undefined,
+    uiStudioJson: undefined,
+    hudConfigJson: undefined,
+    radioPrefsJson: undefined,
+    spotifyPrefsJson: undefined,
   };
 }
 
@@ -567,10 +590,16 @@ function buildFullAccountProfilePayload() {
     clearedNights: profile.clearedNights,
     groupCleared: profile.groupCleared,
     carConfig: sanitizeCarConfig(profile.carConfig),
+    vehicleType: sanitizeVehicleType(profile.vehicleType),
+    bikeConfig: sanitizeBikeConfig(profile.bikeConfig),
     quality: ['potato', 'low', 'medium', 'high'].includes(profile.quality) ? profile.quality : 'high',
     ...(lobbyMusic ? { lobbyMusic } : {}),
     ...(userSettings ? { userSettings } : {}),
     ...(endlessRecords ? { endlessRecords } : {}),
+    ...(profile.uiStudioJson ? { uiStudioJson: String(profile.uiStudioJson).slice(0, 4096) } : {}),
+    ...(profile.hudConfigJson ? { hudConfigJson: String(profile.hudConfigJson).slice(0, 4096) } : {}),
+    ...(profile.radioPrefsJson ? { radioPrefsJson: String(profile.radioPrefsJson).slice(0, 512) } : {}),
+    ...(profile.spotifyPrefsJson ? { spotifyPrefsJson: String(profile.spotifyPrefsJson).slice(0, 512) } : {}),
   };
 }
 
@@ -614,6 +643,22 @@ function scheduleLocalAccountProfileSave() {
 function saveProfile() {
   if (recordWall) {
     profile.lobbyMusic = recordWall.getPrefs();
+    try {
+      profile.radioPrefsJson = JSON.stringify(recordWall.getRadioPrefs()).slice(0, 512);
+    } catch {}
+    try {
+      profile.spotifyPrefsJson = JSON.stringify(recordWall.getSpotifyPrefs()).slice(0, 512);
+    } catch {}
+  }
+  if (uiCustomizer) {
+    try {
+      profile.uiStudioJson = JSON.stringify(uiCustomizer.getState()).slice(0, 4096);
+    } catch {}
+  }
+  if (hudEditor) {
+    try {
+      profile.hudConfigJson = JSON.stringify(hudEditor.getState()).slice(0, 4096);
+    } catch {}
   }
   profile.userSettings = buildCurrentUserSettings();
   profile.endlessRecords = getCompactEndlessRecordsMap();
@@ -630,10 +675,16 @@ function saveProfile() {
       clearedNights: profile.clearedNights,
       groupCleared: profile.groupCleared,
       carConfig: sanitizeCarConfig(profile.carConfig),
+      vehicleType: sanitizeVehicleType(profile.vehicleType),
+      bikeConfig: sanitizeBikeConfig(profile.bikeConfig),
       quality: profile.quality,
       lobbyMusic: profile.lobbyMusic,
       userSettings: profile.userSettings,
       endlessRecords: profile.endlessRecords,
+      uiStudioJson: profile.uiStudioJson,
+      hudConfigJson: profile.hudConfigJson,
+      radioPrefsJson: profile.radioPrefsJson,
+      spotifyPrefsJson: profile.spotifyPrefsJson,
       token: profile.token,
     };
     localStorage.setItem(getProfileStorageKey(authSession.accountId), JSON.stringify(safeCache));
@@ -644,7 +695,7 @@ function saveProfile() {
   if (authSession.sessionToken) {
     scheduleLocalAccountProfileSave();
   }
-  // Persist full profile (presets, liveries, nights, carConfig, music, settings, records) in isolated per-account server folder
+  // Persist full profile (presets, liveries, nights, car/bike, UI Studio, HUD, music/radio, settings) in isolated per-account server folder
   scheduleServerFolderProfileSave();
 }
 
@@ -688,10 +739,16 @@ function hydrateProfileFromAccount(accountId, remote) {
     clearedNights: mergedCleared,
     groupCleared: mergedGroupCleared,
     carConfig: sanitizeCarConfig(remote?.carConfig || cached.carConfig || DEFAULT_CAR_CONFIG),
+    vehicleType: sanitizeVehicleType(remote?.vehicleType || cached.vehicleType || 'car'),
+    bikeConfig: sanitizeBikeConfig(remote?.bikeConfig || cached.bikeConfig || DEFAULT_BIKE_CONFIG),
     quality: ['potato', 'low', 'medium', 'high'].includes(remote?.quality) ? remote.quality : (cached.quality || 'high'),
     lobbyMusic: mergedLobbyMusic,
     userSettings: mergedSettings,
     endlessRecords: getCompactEndlessRecordsMap(),
+    uiStudioJson: typeof remote?.uiStudioJson === 'string' && remote.uiStudioJson ? remote.uiStudioJson : cached.uiStudioJson,
+    hudConfigJson: typeof remote?.hudConfigJson === 'string' && remote.hudConfigJson ? remote.hudConfigJson : cached.hudConfigJson,
+    radioPrefsJson: typeof remote?.radioPrefsJson === 'string' && remote.radioPrefsJson ? remote.radioPrefsJson : cached.radioPrefsJson,
+    spotifyPrefsJson: typeof remote?.spotifyPrefsJson === 'string' && remote.spotifyPrefsJson ? remote.spotifyPrefsJson : cached.spotifyPrefsJson,
   };
 
   if (mergedSettings && typeof mergedSettings === 'object') {
@@ -710,14 +767,38 @@ function hydrateProfileFromAccount(accountId, remote) {
   if (mergedLobbyMusic && recordWall) {
     recordWall.applyCloudPrefs(mergedLobbyMusic);
   }
+  if (profile.radioPrefsJson && recordWall) {
+    try {
+      recordWall.applyRadioPrefs(JSON.parse(profile.radioPrefsJson));
+    } catch {}
+  }
+  if (profile.spotifyPrefsJson && recordWall) {
+    try {
+      recordWall.applySpotifyPrefs(JSON.parse(profile.spotifyPrefsJson));
+    } catch {}
+  }
+  if (profile.uiStudioJson && uiCustomizer) {
+    try {
+      uiCustomizer.applyExternalState(JSON.parse(profile.uiStudioJson));
+    } catch {}
+  }
+  if (profile.hudConfigJson && hudEditor) {
+    try {
+      hudEditor.applyState(JSON.parse(profile.hudConfigJson), true);
+    } catch {}
+  }
   if (engine && profile.quality && !qualityAuto) {
     engine.setQuality(profile.quality);
   }
   if ($('quality-select') && profile.quality) {
     $('quality-select').value = qualityAuto ? 'auto' : profile.quality;
   }
-  if (carConfigurator && profile.carConfig) {
-    carConfigurator.setConfig?.(profile.carConfig);
+  if (carConfigurator) {
+    carConfigurator.setVehicleState?.({
+      vehicleType: profile.vehicleType,
+      carConfig: profile.carConfig,
+      bikeConfig: profile.bikeConfig,
+    });
   }
   activeLoadout = getLoadoutArray(profile.loadoutCfg);
   const fp = JSON.stringify(buildFullAccountProfilePayload());
@@ -1586,6 +1667,33 @@ function refreshLiveriesUI() {
 }
 
 function renderVantaLobbySummary() {
+  const isBike = sanitizeVehicleType(profile.vehicleType) === 'bike';
+  const titleEl = $('vanta-lobby-card')?.querySelector('h3 span');
+  if (titleEl) {
+    titleEl.textContent = isBike ? 'La tua Superbike GP' : 'La tua Auto GP';
+  }
+  if (isBike) {
+    const bCfg = sanitizeBikeConfig(profile.bikeConfig);
+    const stats = computeBikeStats(bCfg);
+    const paint = BIKE_PAINTS.find((p) => p.id === bCfg.paint) || BIKE_PAINTS[0];
+    const eng = BIKE_ENGINES.find((e) => e.id === bCfg.engine) || BIKE_ENGINES[0];
+    const tire = BIKE_TIRES.find((t) => t.id === bCfg.tires) || BIKE_TIRES[0];
+    const sw = $('vanta-lobby-swatch');
+    if (sw) sw.style.background = paint.swatch;
+    if ($('vanta-lobby-spec')) {
+      $('vanta-lobby-spec').textContent = `🏍️ ${paint.name} · ${eng.name} · ${tire.name}`;
+    }
+    if ($('vanta-lobby-stats')) {
+      $('vanta-lobby-stats').innerHTML = `
+        <div class="vanta-mini-stat"><div class="v">${stats.maxSpeedKmh}</div><div class="l">KM/H</div></div>
+        <div class="vanta-mini-stat"><div class="v">${Math.round(stats.accel * 10)}</div><div class="l">SCATTO</div></div>
+        <div class="vanta-mini-stat"><div class="v">${Math.round(stats.grip * 100)}</div><div class="l">GRIP</div></div>
+        <div class="vanta-mini-stat"><div class="v">${stats.leanAngleDeg}°</div><div class="l">PIEGA</div></div>
+      `;
+    }
+    return;
+  }
+
   const cfg = sanitizeCarConfig(profile.carConfig);
   const stats = computeCarStats(cfg);
   const paint = VANTA_PAINTS.find((p) => p.id === cfg.paint) || VANTA_PAINTS[0];
@@ -1968,7 +2076,11 @@ function setLobbyNavTab(tab) {
     if ($('arsenal-panel')) $('arsenal-panel').style.display = 'none';
     if ($('liveries-panel')) $('liveries-panel').style.display = 'none';
     if (carConfigurator) {
-      carConfigurator.setConfig(profile.carConfig);
+      carConfigurator.setVehicleState?.({
+        vehicleType: profile.vehicleType,
+        carConfig: profile.carConfig,
+        bikeConfig: profile.bikeConfig,
+      });
       carConfigurator.open('colours');
     }
     return;
@@ -2007,16 +2119,46 @@ function setLockerPanelOpen(open) {
   setLobbyNavTab(open ? 'locker' : 'lobby');
 }
 
+function syncRadioDrawerUI() {
+  if (!recordWall) return;
+  const rp = recordWall.getRadioPrefs();
+  if ($('radio-survival-toggle')) $('radio-survival-toggle').checked = !!rp.enableSurvival;
+  if ($('radio-racing-toggle')) $('radio-racing-toggle').checked = !!rp.enableRacing;
+  if ($('radio-source-select')) $('radio-source-select').value = rp.source === 'spotify' ? 'spotify' : 'discs';
+  if ($('radio-vol-slider')) $('radio-vol-slider').value = String(Math.round((rp.volume ?? 0.42) * 100));
+  if ($('radio-vol-val')) $('radio-vol-val').textContent = `${Math.round((rp.volume ?? 0.42) * 100)}%`;
+  if ($('radio-shuffle-toggle')) $('radio-shuffle-toggle').checked = rp.shuffle !== false;
+  const info = recordWall.getCurrentRadioTrackInfo?.();
+  if ($('radio-now-title')) {
+    $('radio-now-title').textContent = info?.playing && info.title ? info.title : 'Radio spenta';
+  }
+  if ($('radio-now-sub')) {
+    $('radio-now-sub').textContent = info?.playing
+      ? info.subtitle || (info.source === 'spotify' ? 'Spotify Live' : 'Dischi Calvanico')
+      : 'Attiva la radio sopra o apri il Muro dei Dischi';
+  }
+  if ($('radio-spotify-status')) {
+    $('radio-spotify-status').textContent = info?.spotifyConnected
+      ? `Connesso come ${info.spotifyUser || 'Spotify'}`
+      : 'Non connesso — clicca sotto per collegare Spotify';
+  }
+}
+
 function setOptionDrawerMode(mode) {
-  optionDrawerMode = mode === 'menu' ? 'menu' : mode === 'customize' ? 'customize' : 'social';
+  optionDrawerMode =
+    mode === 'menu' ? 'menu' : mode === 'customize' ? 'customize' : mode === 'radio' ? 'radio' : 'social';
   if ($('drawer-pane-social')) $('drawer-pane-social').style.display = optionDrawerMode === 'social' ? 'flex' : 'none';
   if ($('drawer-pane-customize')) $('drawer-pane-customize').style.display = optionDrawerMode === 'customize' ? 'flex' : 'none';
+  if ($('drawer-pane-radio')) $('drawer-pane-radio').style.display = optionDrawerMode === 'radio' ? 'flex' : 'none';
   if ($('drawer-pane-menu')) $('drawer-pane-menu').style.display = optionDrawerMode === 'menu' ? 'flex' : 'none';
   if ($('drawer-tab-social')) $('drawer-tab-social').classList.toggle('active', optionDrawerMode === 'social');
   if ($('drawer-tab-customize')) $('drawer-tab-customize').classList.toggle('active', optionDrawerMode === 'customize');
+  if ($('drawer-tab-radio')) $('drawer-tab-radio').classList.toggle('active', optionDrawerMode === 'radio');
   if ($('drawer-tab-menu')) $('drawer-tab-menu').classList.toggle('active', optionDrawerMode === 'menu');
   if (optionDrawerMode === 'customize') {
     uiCustomizer?.renderCustomizerPane();
+  } else if (optionDrawerMode === 'radio') {
+    syncRadioDrawerUI();
   }
 }
 
@@ -2876,6 +3018,7 @@ function startRacingMatch(initState, hostFlag = false) {
   stopDanceMusic();
   gameStatus = 'playing';
   isSimHost = !!hostFlag;
+  hudEditor?.applyToLiveDOM('racing');
   racingMode.start({ initState, localCode: profile.code, isSimHost, quality: profile.quality });
   const botCount = Array.isArray(initState?.activeRaceEntities) ? initState.activeRaceEntities.length : 0;
   const ffTxt = initState?.friendlyFire !== false ? 'Scontri ON (Puoi spingere le auto!)' : 'Scontri OFF (Modalità Ghost)';
@@ -2894,7 +3037,14 @@ function beginHostDraft() {
   // Calvanico GP Racing Mode launches straight to the grid (no survival armory draft!)
   if (roomSettings.mode === 'racing') {
     const membersWithCar = lobbyMembers.map((m) =>
-      m.code === profile.code ? { ...m, carConfig: sanitizeCarConfig(profile.carConfig) } : m
+      m.code === profile.code
+        ? {
+            ...m,
+            carConfig: sanitizeCarConfig(profile.carConfig),
+            vehicleType: sanitizeVehicleType(profile.vehicleType),
+            bikeConfig: sanitizeBikeConfig(profile.bikeConfig),
+          }
+        : m
     );
     const raceInit = buildRaceInitState({ members: membersWithCar, settings: roomSettings });
     net.send({ type: 'START_GAME', initState: raceInit, settings: roomSettings });
@@ -3158,6 +3308,7 @@ function prepareGameWorld(initState, spectateOnly = false) {
   renderTeamHUD($('team-status'), clientPlayers, profile.code);
   refreshHotbar(performance.now());
   updateZoneLabel();
+  hudEditor?.applyToLiveDOM('game');
 }
 
 function launchHostMatchAfterDraft() {
@@ -4290,7 +4441,9 @@ function refillAllLocalAmmo() {
   const gained = [];
   for (const id of activeLoadout) {
     const def = WEAPONS[id];
-    if (!def || def.melee) continue;
+    // STRICTLY refill ranged firearms only — NEVER refill utilities (taser/flashbang/trap/emp/decoy)
+    // or consumables (medkit_bag/adrenaline/ammo_pouch/energy_drink/battery_pack)!
+    if (!def || def.melee || def.category !== 'weapon' || def.isItem || def.isUtility) continue;
     const cap = getWeaponMaxAmmo(id, roomSettings.night);
     const add = Math.max(def.ammoPerCrate || 2, def.magSize || 0);
     const before = localAmmo[id] || 0;
@@ -4300,7 +4453,7 @@ function refillAllLocalAmmo() {
   playAmmoPickup();
   ammoHudFlashUntil = performance.now() + 900;
   addFeed(
-    gained.length ? `📦 Cassa munizioni: ${gained.join(' · ')} (riserva)` : '📦 Riserva già piena!',
+    gained.length ? `📦 Cassa munizioni: ${gained.join(' · ')} (riserva)` : '📦 Munizioni armi già piene!',
     '#facc15'
   );
   refreshHotbar(performance.now());
@@ -4774,6 +4927,7 @@ function returnToLobbyUI() {
   setTabletOpen(false);
   screen = 'lobby';
   gameStatus = 'lobby';
+  hudEditor?.applyToLiveDOM('lobby');
   localPlayer.heldPropId = null;
   localPlayer.heldPropType = null;
   activePings = [];
@@ -5929,10 +6083,10 @@ function handleNetworkMessage(msg) {
     return;
   }
   if (msg.type === 'GIVE_MEDKIT') {
-    localPlayer.hp = msg.hp ?? 100;
-    localPlayer.selfRevives = msg.selfRevives ?? localPlayer.selfRevives;
+    const nextHp = typeof msg.hp === 'number' ? Math.max(0, Math.min(100, msg.hp)) : Math.min(100, (localPlayer.hp || 0) + 60);
+    localPlayer.hp = nextHp;
     playMedkitUse();
-    addFeed(`🩹 Medikit raccolto! (Auto-Rianima x${localPlayer.selfRevives})`, '#4ade80');
+    addFeed(`🩹 Medikit usato! (${Math.round(localPlayer.hp)}% HP)`, '#4ade80');
     return;
   }
   if (msg.type === 'PING_BROADCAST') {
@@ -6156,6 +6310,9 @@ function animate(now) {
   const rawDtMs = now - prevFrameTime;
   const dt = Math.min(0.05, Math.max(0.001, rawDtMs / 1000));
   prevFrameTime = now;
+  if (rawDtMs > 1 && rawDtMs < 250) {
+    smoothedFps = smoothedFps * 0.9 + (1000 / rawDtMs) * 0.1;
+  }
   if (!engine) return;
   if (recordWall && (lastRwScreen !== screen || lastRwTab !== lobbyNavTab)) {
     lastRwScreen = screen;
@@ -6168,6 +6325,24 @@ function animate(now) {
   if (screen === 'race') {
     racingMode?.update(now, dt, optionDrawerOpen ? {} : keysPressed);
     updateHorrorMusic(now, 'racing', 'playing', 0);
+    if (hudEditor) {
+      const lr = racingMode?._getLocalRacer?.();
+      const spdKmh = Math.abs(lr?.speed || 0) * 3.6;
+      const maxSpd = (lr?.stats?.maxSpeed || 52) * 3.6;
+      const rpmPct = Math.min(1, spdKmh / Math.max(120, maxSpd));
+      const gForce = Math.min(3.5, Math.abs(lr?.steerAngle || 0) * (spdKmh / 95));
+      const raceSec = racingMode?.raceStartMs ? Math.max(0, (now - racingMode.raceStartMs) / 1000) : 0;
+      hudEditor.updateLiveTools({
+        mode: 'racing',
+        fps: smoothedFps,
+        pingMs: lastMeasuredRttMs,
+        matchSec: raceSec,
+        speedKmh: spdKmh,
+        rpmPct,
+        gForce,
+        radioInfo: recordWall?.getCurrentRadioTrackInfo?.(),
+      });
+    }
     engine.render();
     return;
   }
@@ -6175,8 +6350,13 @@ function animate(now) {
   // --- LOBBY & DRAFT 3D VIEW ---
   if (screen === 'lobby' || screen === 'draft' || screen === 'login' || screen === 'splash') {
     updateHorrorMusic(now, 'lobby', 'lobby', 0);
-    // Pause 3D WebGL scene completely when fullscreen Garage, Record Wall or Splash video covers viewport (massive FPS win!)
-    if ((carConfigurator && carConfigurator.isOpen) || (recordWall && recordWall.isOpen) || screen === 'splash') {
+    // Pause 3D WebGL scene completely when fullscreen Garage, Record Wall, HUD Editor or Splash video covers viewport
+    if (
+      (carConfigurator && carConfigurator.isOpen) ||
+      (recordWall && recordWall.isOpen) ||
+      (hudEditor && hudEditor.isOpen) ||
+      screen === 'splash'
+    ) {
       return;
     }
     const t = now * 0.001;
@@ -6221,9 +6401,27 @@ function animate(now) {
 
   // Match clock (dirty-checked so DOM updates 1Hz instead of 60Hz)
   const clockEl = $('match-clock');
+  const elapsedMatchSec = now && matchStartedAt ? (Date.now() - matchStartedAt) / 1000 : 0;
   if (clockEl) {
-    const nextClock = formatClock(now ? (Date.now() - matchStartedAt) / 1000 : 0);
+    const nextClock = formatClock(elapsedMatchSec);
     if (clockEl.textContent !== nextClock) clockEl.textContent = nextClock;
+  }
+  if (hudEditor) {
+    const curWId = activeLoadout[activeSlot];
+    const curWDef = WEAPONS[curWId];
+    const curMag = curWDef?.magSize ? localMag[curWId] || 0 : localAmmo[curWId] || 0;
+    const curRes = curWDef?.melee ? 0 : localAmmo[curWId] || 0;
+    hudEditor.updateLiveTools({
+      mode: 'game',
+      fps: smoothedFps,
+      pingMs: lastMeasuredRttMs,
+      yawRad: localPlayer.yaw || 0,
+      matchSec: elapsedMatchSec,
+      hpPct: localPlayer.hp ?? 100,
+      ammoMag: curMag,
+      ammoRes: curRes,
+      radioInfo: recordWall?.getCurrentRadioTrackInfo?.(),
+    });
   }
 
   // Smooth local bleedout countdown (keeps ticking even with Adrenaline!)
@@ -8104,8 +8302,67 @@ function initInputsAndUI() {
   if ($('drawer-tab-customize')) {
     $('drawer-tab-customize').onclick = () => setOptionDrawerMode('customize');
   }
+  if ($('drawer-tab-radio')) {
+    $('drawer-tab-radio').onclick = () => setOptionDrawerMode('radio');
+  }
   if ($('drawer-tab-menu')) {
     $('drawer-tab-menu').onclick = () => setOptionDrawerMode('menu');
+  }
+  // In-Game Radio & Spotify Quick Controls inside Option Drawer
+  if ($('radio-survival-toggle')) {
+    $('radio-survival-toggle').onchange = (e) => {
+      recordWall?.setRadioPrefs({ enableSurvival: !!e.target.checked });
+      syncRadioDrawerUI();
+    };
+  }
+  if ($('radio-racing-toggle')) {
+    $('radio-racing-toggle').onchange = (e) => {
+      recordWall?.setRadioPrefs({ enableRacing: !!e.target.checked });
+      syncRadioDrawerUI();
+    };
+  }
+  if ($('radio-source-select')) {
+    $('radio-source-select').onchange = (e) => {
+      recordWall?.setRadioPrefs({ source: e.target.value === 'spotify' ? 'spotify' : 'discs' });
+      syncRadioDrawerUI();
+    };
+  }
+  if ($('radio-vol-slider')) {
+    $('radio-vol-slider').oninput = (e) => {
+      const vol = Math.max(0.08, Math.min(1, Number(e.target.value) / 100));
+      if ($('radio-vol-val')) $('radio-vol-val').textContent = `${Math.round(vol * 100)}%`;
+      recordWall?.setRadioPrefs({ volume: vol });
+    };
+  }
+  if ($('radio-shuffle-toggle')) {
+    $('radio-shuffle-toggle').onchange = (e) => {
+      recordWall?.setRadioPrefs({ shuffle: !!e.target.checked });
+      syncRadioDrawerUI();
+    };
+  }
+  if ($('radio-prev-btn')) {
+    $('radio-prev-btn').onclick = () => {
+      recordWall?.radioNextTrack(-1);
+      setTimeout(syncRadioDrawerUI, 80);
+    };
+  }
+  if ($('radio-pp-btn')) {
+    $('radio-pp-btn').onclick = () => {
+      recordWall?.radioTogglePlay();
+      setTimeout(syncRadioDrawerUI, 80);
+    };
+  }
+  if ($('radio-next-btn')) {
+    $('radio-next-btn').onclick = () => {
+      recordWall?.radioNextTrack(1);
+      setTimeout(syncRadioDrawerUI, 80);
+    };
+  }
+  if ($('radio-open-spotify-wall-btn')) {
+    $('radio-open-spotify-wall-btn').onclick = () => {
+      setOptionDrawerOpen(false);
+      recordWall?.openSpotifyAlbum();
+    };
   }
   if ($('drawer-leave-squad-btn')) {
     $('drawer-leave-squad-btn').onclick = () => {
@@ -8514,6 +8771,10 @@ function initInputsAndUI() {
     }
 
     // [P] opens / closes unified Fortnite-style Option Drawer in Lobby, Survival AND Racing GP!
+    if (e.code === 'Escape' && hudEditor?.handleEscape()) {
+      e.preventDefault();
+      return;
+    }
     if (e.code === 'KeyP' && (screen === 'lobby' || screen === 'game' || screen === 'race')) {
       e.preventDefault();
       if (emoteWheelOpen) setEmoteWheelOpen(false);
@@ -8573,7 +8834,7 @@ function initInputsAndUI() {
           return;
         }
       }
-      const modalOpen = ($('nick-modal') && $('nick-modal').style.display === 'flex') || adminModalOpen || !!recordWall?.isOpen;
+      const modalOpen = ($('nick-modal') && $('nick-modal').style.display === 'flex') || adminModalOpen || !!recordWall?.isOpen || !!hudEditor?.isOpen;
       if (e.code === 'KeyE' && lobbyNavTab === 'lobby' && !optionDrawerOpen && !modalOpen) {
         e.preventDefault();
         setEmoteWheelOpen(!emoteWheelOpen);
@@ -9081,6 +9342,8 @@ function enterLobby() {
     skin: profile.skin,
     custom: profile.custom,
     carConfig: sanitizeCarConfig(profile.carConfig),
+    vehicleType: sanitizeVehicleType(profile.vehicleType),
+    bikeConfig: sanitizeBikeConfig(profile.bikeConfig),
     clearedNights: profile.clearedNights,
     cloudFriends:
       authSession.firebaseUser
@@ -9092,6 +9355,7 @@ function enterLobby() {
     net = new CalvanicoNetwork({
       onMessage: handleNetworkMessage,
       onConnectionChange: (connected, rtt, label) => {
+        lastMeasuredRttMs = connected && rtt != null ? Number(rtt) || 0 : 0;
         const st = $('net-status');
         const pb = $('ping-badge');
         const np = $('nav-ping-chip');
@@ -9274,27 +9538,48 @@ async function boot() {
   if (qualityAuto) applyAutoQuality(pickInitialAutoQuality(), false);
   else engine.setQuality(profile.quality);
 
-  // VANTA R Luxury Car Configurator
+  // VANTA R Luxury Car & Superbike Dual Garage Configurator
   const vantaRoot = $('vanta-configurator');
   if (vantaRoot) {
     carConfigurator = new VantaCarConfigurator(vantaRoot, {
       initialConfig: profile.carConfig,
-      onChange: (cfg) => {
-        profile.carConfig = sanitizeCarConfig(cfg);
+      initialBikeConfig: profile.bikeConfig,
+      initialVehicleType: profile.vehicleType,
+      onChange: (cfg, vehicleState) => {
+        profile.carConfig = sanitizeCarConfig(vehicleState?.carConfig || cfg);
+        profile.vehicleType = sanitizeVehicleType(vehicleState?.vehicleType || profile.vehicleType);
+        profile.bikeConfig = sanitizeBikeConfig(vehicleState?.bikeConfig || profile.bikeConfig);
         saveProfile();
         renderVantaLobbySummary();
-        net?.send({ type: 'UPDATE_CAR_CONFIG', carConfig: profile.carConfig });
+        net?.send({
+          type: 'UPDATE_CAR_CONFIG',
+          carConfig: profile.carConfig,
+          vehicleType: profile.vehicleType,
+          bikeConfig: profile.bikeConfig,
+        });
       },
-      onSaveAndClose: (cfg) => {
-        profile.carConfig = sanitizeCarConfig(cfg);
+      onSaveAndClose: (cfg, vehicleState) => {
+        profile.carConfig = sanitizeCarConfig(vehicleState?.carConfig || cfg);
+        profile.vehicleType = sanitizeVehicleType(vehicleState?.vehicleType || profile.vehicleType);
+        profile.bikeConfig = sanitizeBikeConfig(vehicleState?.bikeConfig || profile.bikeConfig);
         saveProfile();
         if (authSession.firebaseUser?.uid) {
           flushCloudProfileSave(authSession.firebaseUser.uid, profile).catch(() => {});
         }
         renderVantaLobbySummary();
-        net?.send({ type: 'UPDATE_CAR_CONFIG', carConfig: profile.carConfig });
+        net?.send({
+          type: 'UPDATE_CAR_CONFIG',
+          carConfig: profile.carConfig,
+          vehicleType: profile.vehicleType,
+          bikeConfig: profile.bikeConfig,
+        });
         setLobbyNavTab('lobby');
-        showToast('🏎️ Configurazione VANTA R salvata sul tuo account!', '#4ade80');
+        showToast(
+          profile.vehicleType === 'bike'
+            ? '🏍️ Configurazione Superbike GP salvata sul tuo account!'
+            : '🏎️ Configurazione VANTA R salvata sul tuo account!',
+          '#4ade80'
+        );
       },
       onCancel: () => {
         setLobbyNavTab('lobby');
@@ -9330,7 +9615,26 @@ async function boot() {
 
   minimap = new TacticalMinimap($('minimap-canvas'));
   cctv = new LiveCCTVSystem($('cctv-canvas'));
-  uiCustomizer = new UiCustomizerManager();
+  hudEditor = new HudEditorManager({
+    onChange: (cfg) => {
+      try {
+        profile.hudConfigJson = JSON.stringify(cfg).slice(0, 4096);
+      } catch {}
+      saveProfile();
+    },
+  });
+  uiCustomizer = new UiCustomizerManager({
+    onOpenHudEditor: () => {
+      setOptionDrawerOpen(false);
+      hudEditor?.open(roomSettings.mode === 'racing' ? 'racing' : 'survival');
+    },
+  });
+  uiCustomizer.subscribe((st) => {
+    try {
+      profile.uiStudioJson = JSON.stringify(st).slice(0, 4096);
+    } catch {}
+    saveProfile();
+  });
   recordWall = new RecordWallManager({
     isMutedFn: () => getMuted(),
     onExternalAudioChange: (active) => setExternalLobbyMusicActive(active),
@@ -9338,16 +9642,50 @@ async function boot() {
       profile.lobbyMusic = prefs;
       saveProfile();
     },
+    onRadioPrefsChange: (rPrefs) => {
+      try {
+        profile.radioPrefsJson = JSON.stringify(rPrefs).slice(0, 512);
+      } catch {}
+      saveProfile();
+      syncRadioDrawerUI();
+    },
+    onSpotifyPrefsChange: (sPrefs) => {
+      try {
+        profile.spotifyPrefsJson = JSON.stringify(sPrefs).slice(0, 512);
+      } catch {}
+      saveProfile();
+      syncRadioDrawerUI();
+    },
     uiCustomizer,
     onOpenStudio: (subtab = 'lyrics') => {
       uiCustomizer?.setActiveStudioSubtab(subtab);
       setOptionDrawerOpen(true, 'customize');
     },
   });
+  if (profile.uiStudioJson) {
+    try {
+      uiCustomizer.applyExternalState(JSON.parse(profile.uiStudioJson));
+    } catch {}
+  }
+  if (profile.hudConfigJson) {
+    try {
+      hudEditor.applyState(JSON.parse(profile.hudConfigJson), false);
+    } catch {}
+  }
   uiCustomizer.applyAllToDom();
   uiCustomizer.renderCustomizerPane();
   if (profile.lobbyMusic) {
     recordWall.applyCloudPrefs(profile.lobbyMusic);
+  }
+  if (profile.radioPrefsJson) {
+    try {
+      recordWall.applyRadioPrefs(JSON.parse(profile.radioPrefsJson));
+    } catch {}
+  }
+  if (profile.spotifyPrefsJson) {
+    try {
+      recordWall.applySpotifyPrefs(JSON.parse(profile.spotifyPrefsJson));
+    } catch {}
   }
   if (screen === 'lobby') {
     engine.rebuildLobbyAvatars(lobbyMembers, profile.code);

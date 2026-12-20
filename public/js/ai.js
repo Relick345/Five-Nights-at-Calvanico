@@ -524,6 +524,7 @@ export function stepEntitiesAI({
   onCameraSmash = null,
 }) {
   const standing = Object.values(players).filter((p) => p.alive && !p.downed);
+  const chasedCounts = new Map();
   if (entities && typeof entities._globalVentCd === 'number') {
     entities._globalVentCd = Math.max(0, entities._globalVentCd - dt);
   }
@@ -732,7 +733,6 @@ export function stepEntitiesAI({
             const lk = LOCKERS[li];
             const dl = Math.hypot(p.x - lk.x, p.z - lk.z);
             if (dl >= 2.6 && dl <= 6.8) {
-              // Ensure no player is hiding in this locker
               const occupied = standing.some((sp) => sp.hiding && Math.hypot(sp.x - lk.x, sp.z - lk.z) < 1.5);
               if (occupied) continue;
               const fx = lk.x + Math.sin(lk.ry) * 1.15;
@@ -792,7 +792,6 @@ export function stepEntitiesAI({
 
       if (activeDoor && (ent.doorBreachCd || 0) <= 0) {
         const d = activeDoor;
-        // Initialize random 3..7s breach duration when starting fresh on this door
         if (!d.breachDuration || d.breachDuration < 2.9 || d.breachDuration > 7.1 || (typeof d.breachHp === 'number' && d.breachHp >= 0.999)) {
           d.breachDuration = 3 + Math.random() * 4;
           if (typeof d.breachHp !== 'number' || d.breachHp <= 0 || d.breachHp > 1) {
@@ -805,10 +804,8 @@ export function stepEntitiesAI({
         ent.mode = 'CHASE';
         ent.eyesOpen = true;
 
-        // Drain door HP smoothly over its random 3..7s breach duration
         d.breachHp = Math.max(0, (typeof d.breachHp === 'number' ? d.breachHp : 1) - dt / d.breachDuration);
 
-        // Periodic bang pulse for sound + rattle FX
         ent.doorBangCd = (ent.doorBangCd || 0) - dt;
         if (ent.doorBangCd <= 0) {
           ent.doorBangCd = 0.62 + Math.random() * 0.25;
@@ -914,7 +911,6 @@ export function stepEntitiesAI({
     let targetPos = null;
     let speed = spec.patrolSpeed * speedMult;
 
-    // Make sure Giant (or any entity) is never sitting on an invalid tile after map/door updates
     if (!isTileWalkableForEntity(ag.col, ag.row, doors, isGiant)) {
       const safeTile = findNearestWalkableTile(ent.x, ent.z, getDoorFlags(doors), isGiant);
       if (safeTile) {
@@ -935,10 +931,8 @@ export function stepEntitiesAI({
           ? Math.hypot(ent.lureTarget.rawCamX - ent.x, ent.lureTarget.rawCamZ - ent.z)
           : distToLure;
 
-      // 2nd lure on a CCTV camera: first animatronic to reach it PUNCHES & DESTROYS the camera permanently!
       if (isDestroyRush && (distToCam < 3.4 || (ag.col === lg.col && ag.row === lg.row && distToLure < 1.35))) {
         const smashedIdx = ent.lureTarget.destroyCamIdx;
-        // Clear destroy flag across all entities so it punches cleanly once
         for (const other of entities) {
           if (other.lureTarget && other.lureTarget.destroyCamIdx === smashedIdx) {
             other.lureTarget.destroyCamIdx = null;
@@ -973,8 +967,14 @@ export function stepEntitiesAI({
       }
     } else if (chased) {
       ent.mode = 'CHASE';
-      ent.investigatePos = { x: chased.x, z: chased.z };
-      ent.searchTimer = 1.8;
+      // Predictive last-seen point: anticipate player fleeing direction around corners
+      const predFx = -Math.sin(chased.yaw || 0);
+      const predFz = -Math.cos(chased.yaw || 0);
+      const predX = chased.x + predFx * 2.2;
+      const predZ = chased.z + predFz * 2.2;
+      const predTile = findNearestWalkableTile(predX, predZ, getDoorFlags(doors), isGiant);
+      ent.investigatePos = predTile ? { x: predTile.x, z: predTile.z } : { x: chased.x, z: chased.z };
+      ent.searchTimer = 2.1;
       speed = spec.chaseSpeed * speedMult;
       if ((ent.ambushBoostTimer || 0) > 0) speed *= 1.22;
 
@@ -985,7 +985,28 @@ export function stepEntitiesAI({
         speed *= 0.28;
       }
 
-      const pg = worldToGrid(chased.x, chased.z);
+      // Coordinated Flanking: if another animatronic is already pursuing this player and we're >5.5m away,
+      // route to a pincer/intercept tile ahead of the player's escape vector instead of conga-lining!
+      const tgtKey = chased.code || 'local';
+      const pursuerRank = chasedCounts.get(tgtKey) || 0;
+      chasedCounts.set(tgtKey, pursuerRank + 1);
+
+      let goalX = chased.x;
+      let goalZ = chased.z;
+      if (pursuerRank >= 1 && bestD > 5.5 && !isGiant) {
+        const flankSide = pursuerRank % 2 === 1 ? 1 : -1;
+        const flankLead = 4.6;
+        const flankLat = 3.8 * flankSide;
+        const fx = chased.x + predFx * flankLead - predFz * flankLat;
+        const fz = chased.z + predFz * flankLead + predFx * flankLat;
+        const flankTile = findNearestWalkableTile(fx, fz, getDoorFlags(doors), false);
+        if (flankTile && Math.hypot(flankTile.x - ent.x, flankTile.z - ent.z) > 2.2) {
+          goalX = flankTile.x;
+          goalZ = flankTile.z;
+        }
+      }
+
+      const pg = worldToGrid(goalX, goalZ);
       // Giant Zio Benni vs Narrow Alley: path to edge briefly, roar, then FLANK instead of freezing forever!
       if (isGiant && !isTileWalkableForEntity(pg.col, pg.row, doors, true)) {
         const near = findNearestWalkableTile(chased.x, chased.z, getDoorFlags(doors), true);
@@ -993,7 +1014,6 @@ export function stepEntitiesAI({
           ent.alleyWaitTimer = (ent.alleyWaitTimer || 0) + dt;
           ent.yaw = Math.atan2(chased.x - ent.x, chased.z - ent.z);
           if (ent.alleyWaitTimer >= 1.55) {
-            // Break stalemate and flank around to another sector!
             ent.alleyWaitTimer = 0;
             ent.investigatePos = null;
             ent.mode = 'PATROL';
@@ -1017,7 +1037,6 @@ export function stepEntitiesAI({
           const next = findNextStepAStar(ag.col, ag.row, pg.col, pg.row, doors, isGiant);
           if (next) targetPos = tileCenter(next.col, next.row);
           else {
-            // Fallback: step toward nearest valid tile if direct A* blocked
             const nearSafe = findNearestWalkableTile(chased.x, chased.z, getDoorFlags(doors), isGiant);
             const nextSafe = findNextStepAStar(ag.col, ag.row, nearSafe.col, nearSafe.row, doors, isGiant);
             if (nextSafe) targetPos = tileCenter(nextSafe.col, nextSafe.row);

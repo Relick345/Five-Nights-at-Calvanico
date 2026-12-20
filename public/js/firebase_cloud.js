@@ -184,9 +184,52 @@ function sanitizeEndlessRecords(raw) {
   return count > 0 ? out : undefined;
 }
 
+function sanitizeVehicleType(v) {
+  return v === 'bike' ? 'bike' : 'car';
+}
+
+function sanitizeBikeConfig(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  return {
+    paint: sanitizeCarVal(raw.paint, 'halven_teal'),
+    engine: sanitizeCarVal(raw.engine, 'twin_998'),
+    tires: sanitizeCarVal(raw.tires, 'sport_street'),
+    suspension: sanitizeCarVal(raw.suspension, 'street_ohlins'),
+    exhaust: sanitizeCarVal(raw.exhaust, 'titanium_twin'),
+  };
+}
+
+function sanitizeBoundedJsonString(val, maxLen) {
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return undefined;
+    return trimmed.slice(0, maxLen);
+  }
+  if (val && typeof val === 'object') {
+    try {
+      const s = JSON.stringify(val);
+      if (s && s.length <= maxLen) return s;
+    } catch {}
+  }
+  return undefined;
+}
+
 // Wardrobe & extended cloud settings fields.
 // If an older ruleset ever rejects extended fields, retry once with legacy-compatible payload.
-const EXTENDED_PROFILE_FIELDS = ['pants', 'shoes', 'jacket', 'endlessRecordsJson', 'lobbyMusic', 'userSettings'];
+const EXTENDED_PROFILE_FIELDS = [
+  'pants',
+  'shoes',
+  'jacket',
+  'endlessRecordsJson',
+  'lobbyMusic',
+  'userSettings',
+  'vehicleType',
+  'bikeConfig',
+  'uiStudioJson',
+  'hudConfigJson',
+  'radioPrefsJson',
+  'spotifyPrefsJson',
+];
 let cloudRulesLegacy = false;
 function isPermissionDenied(err) {
   const code = String(err?.code || '');
@@ -538,6 +581,19 @@ function buildCompactUserDocPayload(uid, displayName, nickSlug, localProf, inclu
   if (cleanSettings) {
     payload.userSettings = cleanSettings;
   }
+  payload.vehicleType = sanitizeVehicleType(localProf?.vehicleType);
+  const cleanBike = sanitizeBikeConfig(localProf?.bikeConfig);
+  if (cleanBike) {
+    payload.bikeConfig = cleanBike;
+  }
+  const cleanUiStudio = sanitizeBoundedJsonString(localProf?.uiStudioJson, 4090);
+  if (cleanUiStudio) payload.uiStudioJson = cleanUiStudio;
+  const cleanHudCfg = sanitizeBoundedJsonString(localProf?.hudConfigJson, 4090);
+  if (cleanHudCfg) payload.hudConfigJson = cleanHudCfg;
+  const cleanRadioPrefs = sanitizeBoundedJsonString(localProf?.radioPrefsJson, 508);
+  if (cleanRadioPrefs) payload.radioPrefsJson = cleanRadioPrefs;
+  const cleanSpotifyPrefs = sanitizeBoundedJsonString(localProf?.spotifyPrefsJson, 508);
+  if (cleanSpotifyPrefs) payload.spotifyPrefsJson = cleanSpotifyPrefs;
   if (includeCreatedAt) payload.createdAt = serverTimestamp();
   return payload;
 }
@@ -598,6 +654,12 @@ function hydrateCloudUserDoc(uid, d) {
     })(),
     lobbyMusic: sanitizeLobbyMusic(d.lobbyMusic),
     userSettings: sanitizeUserSettings(d.userSettings),
+    vehicleType: d.vehicleType === 'bike' ? 'bike' : 'car',
+    bikeConfig: d.bikeConfig && typeof d.bikeConfig === 'object' ? { ...d.bikeConfig } : undefined,
+    uiStudioJson: typeof d.uiStudioJson === 'string' && d.uiStudioJson ? d.uiStudioJson.slice(0, 4096) : undefined,
+    hudConfigJson: typeof d.hudConfigJson === 'string' && d.hudConfigJson ? d.hudConfigJson.slice(0, 4096) : undefined,
+    radioPrefsJson: typeof d.radioPrefsJson === 'string' && d.radioPrefsJson ? d.radioPrefsJson.slice(0, 512) : undefined,
+    spotifyPrefsJson: typeof d.spotifyPrefsJson === 'string' && d.spotifyPrefsJson ? d.spotifyPrefsJson.slice(0, 512) : undefined,
     adminAliases: (d.adminAliases && typeof d.adminAliases === 'object') ? { ...d.adminAliases } : {},
     updatedAtMs,
   };
@@ -607,6 +669,7 @@ function profileFingerprint(p) {
   const c = p?.custom || {};
   const l = p?.liveries || {};
   const cc = p?.carConfig || {};
+  const bc = p?.bikeConfig || {};
   return JSON.stringify([
     sanitizeShortId(p?.skin, 'guard', 24),
     sanitizeShortId(c.hat, 'default', 24),
@@ -629,11 +692,21 @@ function profileFingerprint(p) {
     cc.interior || '',
     cc.power || '',
     cc.aero || '',
+    sanitizeVehicleType(p?.vehicleType),
+    bc.paint || '',
+    bc.engine || '',
+    bc.tires || '',
+    bc.suspension || '',
+    bc.exhaust || '',
     p?.quality || 'high',
     p?.groupCleared || null,
     sanitizeEndlessRecords(p?.endlessRecords) || null,
     sanitizeLobbyMusic(p?.lobbyMusic) || null,
     sanitizeUserSettings(p?.userSettings) || null,
+    sanitizeBoundedJsonString(p?.uiStudioJson, 4090) || '',
+    sanitizeBoundedJsonString(p?.hudConfigJson, 4090) || '',
+    sanitizeBoundedJsonString(p?.radioPrefsJson, 508) || '',
+    sanitizeBoundedJsonString(p?.spotifyPrefsJson, 508) || '',
   ]);
 }
 
@@ -905,6 +978,19 @@ function buildProfileUpdatePayload(profileObj) {
   if (cleanSettings) {
     updatePayload.userSettings = cleanSettings;
   }
+  updatePayload.vehicleType = sanitizeVehicleType(profileObj?.vehicleType);
+  const cleanBike = sanitizeBikeConfig(profileObj?.bikeConfig);
+  if (cleanBike) {
+    updatePayload.bikeConfig = cleanBike;
+  }
+  const cleanUiStudio = sanitizeBoundedJsonString(profileObj?.uiStudioJson, 4090);
+  if (cleanUiStudio) updatePayload.uiStudioJson = cleanUiStudio;
+  const cleanHudCfg = sanitizeBoundedJsonString(profileObj?.hudConfigJson, 4090);
+  if (cleanHudCfg) updatePayload.hudConfigJson = cleanHudCfg;
+  const cleanRadioPrefs = sanitizeBoundedJsonString(profileObj?.radioPrefsJson, 508);
+  if (cleanRadioPrefs) updatePayload.radioPrefsJson = cleanRadioPrefs;
+  const cleanSpotifyPrefs = sanitizeBoundedJsonString(profileObj?.spotifyPrefsJson, 508);
+  if (cleanSpotifyPrefs) updatePayload.spotifyPrefsJson = cleanSpotifyPrefs;
   return { skin, updatePayload };
 }
 

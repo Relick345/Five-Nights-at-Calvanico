@@ -1626,6 +1626,16 @@ export class CalvanicoEngine {
     crownInst.frustumCulled = false;
 
     const dummy = new THREE.Object3D();
+    const railInst =
+      this.perfTier !== 'potato'
+        ? new THREE.InstancedMesh(
+            new THREE.BoxGeometry(TILE_SIZE + 0.06, 0.11, TILE_SIZE + 0.06),
+            new THREE.MeshStandardMaterial({ color: 0x3b1f24, roughness: 0.52, metalness: 0.32 }),
+            wallPositions.length
+          )
+        : null;
+    if (railInst) railInst.frustumCulled = false;
+
     wallPositions.forEach((wp, idx) => {
       dummy.position.set(wp.cx, 1.9, wp.cz);
       dummy.updateMatrix();
@@ -1636,16 +1646,31 @@ export class CalvanicoEngine {
       dummy.position.set(wp.cx, 3.71, wp.cz);
       dummy.updateMatrix();
       crownInst.setMatrixAt(idx, dummy.matrix);
+      if (railInst) {
+        dummy.position.set(wp.cx, 1.18, wp.cz);
+        dummy.updateMatrix();
+        railInst.setMatrixAt(idx, dummy.matrix);
+      }
     });
     this.gameGroup.add(wallInst, baseInst, crownInst);
+    if (railInst) this.gameGroup.add(railInst);
 
-    // Overhead pipes scaled to current map width/height
-    const pipeMat = new THREE.MeshStandardMaterial({ color: 0x3b424d, roughness: 0.4, metalness: 0.75 });
+    // Overhead industrial pipes & structural ceiling beams scaled to map width/height
+    const pipeMat = new THREE.MeshStandardMaterial({ color: 0x3b424d, roughness: 0.38, metalness: 0.78 });
+    const beamMat = new THREE.MeshStandardMaterial({ color: 0x171b24, roughness: 0.7, metalness: 0.35 });
     for (let z = 10; z < worldH - 6; z += 18) {
       const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, worldW - 8, 8), pipeMat);
       pipe.rotation.z = Math.PI / 2;
       pipe.position.set(worldW / 2, 3.58, z);
       this.gameGroup.add(pipe);
+      if (this.perfTier !== 'potato') {
+        const pipe2 = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, worldW - 8, 6), pipeMat);
+        pipe2.rotation.z = Math.PI / 2;
+        pipe2.position.set(worldW / 2, 3.52, z + 0.36);
+        const beam = new THREE.Mesh(new THREE.BoxGeometry(worldW - 8, 0.24, 0.32), beamMat);
+        beam.position.set(worldW / 2, 3.68, z - 0.65);
+        this.gameGroup.add(pipe2, beam);
+      }
     }
 
     // Battery Recharger in Security Office

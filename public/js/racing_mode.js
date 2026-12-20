@@ -4,12 +4,15 @@ import {
   RACE_ITEMS,
   RACE_DIFFICULTIES,
   SQUAD_COLORS,
-  computeCarStats,
+  computeVehicleStats,
   sanitizeCarConfig,
+  sanitizeBikeConfig,
+  sanitizeVehicleType,
 } from './config.js';
 import {
   CalvanicoRacingWorld,
   createVantaCarMesh,
+  createSuperbikeMesh,
   createManholeProjectileMesh,
   createRpgProjectileMesh,
   createBlueShellProjectileMesh,
@@ -221,8 +224,10 @@ export class CalvanicoRacingMode {
       const s = this.world.sampleAt(startT);
       const x = s.x + s.rx * col;
       const z = s.z + s.rz * col;
+      const vehicleType = sanitizeVehicleType(entry.vehicleType);
       const carCfg = sanitizeCarConfig(entry.carConfig);
-      const stats = computeCarStats(carCfg);
+      const bikeCfg = sanitizeBikeConfig(entry.bikeConfig);
+      const stats = computeVehicleStats(vehicleType, carCfg, bikeCfg);
       const isLocal = !entry.isAI && String(entry.id || '').trim().toLowerCase() === localLower;
       if (isLocal) {
         this.localCode = entry.id;
@@ -235,7 +240,9 @@ export class CalvanicoRacingMode {
         stuckTimer: 0,
         lastProgressSnap: -1,
         entityId: entry.entityId || null,
+        vehicleType,
         carConfig: carCfg,
+        bikeConfig: bikeCfg,
         stats,
         scale: entry.scale || 1,
         skill: entry.skill || 0.95,
@@ -278,7 +285,7 @@ export class CalvanicoRacingMode {
       };
       this.racers.set(racer.id, racer);
 
-      const mesh = createVantaCarMesh(carCfg, {
+      const meshOpts = {
         quality,
         animatronicId: racer.isAI ? racer.entityId : null,
         TEX: this.TEX,
@@ -286,7 +293,11 @@ export class CalvanicoRacingMode {
         label: racer.name,
         labelColor: racer.accent,
         isLocal,
-      });
+      };
+      const mesh =
+        vehicleType === 'bike'
+          ? createSuperbikeMesh(bikeCfg, meshOpts)
+          : createVantaCarMesh(carCfg, meshOpts);
       mesh.position.set(x, 0, z);
       mesh.rotation.y = s.yaw;
       this.world.group.add(mesh);
@@ -1390,20 +1401,31 @@ export class CalvanicoRacingMode {
 
       const u = m.userData;
       if (u) {
-        const targetRoll = (r.steer || 0) * (r.drifting ? 0.12 : 0.06);
-        u.chassis.rotation.z += (targetRoll - u.chassis.rotation.z) * Math.min(1, clampedDt * 10);
+        const isBoost = now < r.boostUntil || r.nitroActive;
+        if (u.isBike && u.leanGroup) {
+          // Authentic MotoGP corner lean banking proportional to speed & steer!
+          const maxLean = r.stats?.leanMaxRad || 0.50;
+          const speedLeanFrac = Math.min(1, Math.abs(r.speed) / 24);
+          const targetLean = (r.steer || 0) * speedLeanFrac * (r.drifting ? maxLean * 1.08 : maxLean);
+          u.leanGroup.rotation.z += (targetLean - u.leanGroup.rotation.z) * Math.min(1, clampedDt * 9.5);
+          // Subtle front-end wheelie lift under Nitro boost!
+          const targetWheelie = isBoost && r.speed > 14 && (r.y || 0) < 0.15 ? 0.14 : 0;
+          u.chassis.rotation.x += (targetWheelie - u.chassis.rotation.x) * Math.min(1, clampedDt * 8);
+        } else {
+          const targetRoll = (r.steer || 0) * (r.drifting ? 0.12 : 0.06);
+          u.chassis.rotation.z += (targetRoll - u.chassis.rotation.z) * Math.min(1, clampedDt * 10);
+        }
 
-        r.wheelSpin = (r.wheelSpin || 0) - r.speed * clampedDt * 2.1;
+        r.wheelSpin = (r.wheelSpin || 0) - r.speed * clampedDt * (u.isBike ? 2.4 : 2.1);
         for (const w of u.wheels) {
-          if (w.userData.isFront) w.rotation.y = (r.steer || 0) * 0.42;
+          if (w.userData.isFront) w.rotation.y = (r.steer || 0) * (u.isBike ? 0.32 : 0.42);
           w.userData.spinGroup.rotation.x = r.wheelSpin;
         }
 
-        const isBoost = now < r.boostUntil || r.nitroActive;
         for (const fl of u.exhaustFlames) {
           fl.visible = isBoost;
           if (isBoost && !isPotato) {
-            fl.scale.set(1, 0.8 + Math.random() * 0.65, 1);
+            fl.scale.set(u.isBike ? 0.78 : 1, 0.8 + Math.random() * 0.65, u.isBike ? 0.78 : 1);
           }
         }
 
@@ -1750,12 +1772,14 @@ export class CalvanicoRacingMode {
       const turnSkill = this.diffSpec.aiTurnSkill || 0.95;
       const errRate = this.diffSpec.aiErrorRate ?? 0.06;
 
-      // Multi-point curvature lookahead: detect sharp corners early and brake smoothly BEFORE entering!
+      // Multi-point curvature lookahead: detect sharp corners early, hug inside apex, and brake smoothly!
       const s4 = this.world.samples[(closest.idx + 4) % N];
       const s10 = this.world.samples[(closest.idx + 10) % N];
       const s18 = this.world.samples[(closest.idx + 18) % N];
-      const turnNear = Math.abs(wrapAngle(s10.yaw - closest.sample.yaw));
-      const turnFar = Math.abs(wrapAngle(s18.yaw - s4.yaw));
+      const signedTurnNear = wrapAngle(s10.yaw - closest.sample.yaw);
+      const signedTurnFar = wrapAngle(s18.yaw - s4.yaw);
+      const turnNear = Math.abs(signedTurnNear);
+      const turnFar = Math.abs(signedTurnFar);
       const upcomingTurn = Math.max(turnNear, turnFar * 0.9);
 
       // Shorter lookahead in tight corners so AI never cuts across the inside guardrail!
@@ -1764,14 +1788,37 @@ export class CalvanicoRacingMode {
       const lookIdx = (closest.idx + lookAheadSteps) % N;
       const tgtS = this.world.samples[lookIdx];
 
-      // Center racing line on corners & pull away from walls proactively
+      // Smart Apex-Hugging Racing Line + proactive wall clearance
       const wallProximity = Math.abs(closest.lateral) / Math.max(4, this.world.roadWidth * 0.5);
       const curveCentering = Math.max(0.08, (1 - upcomingTurn * 1.55) * (wallProximity > 0.68 ? 0.25 : 1));
       let desiredLane = Math.max(-halfSafeLane, Math.min(halfSafeLane, ai.laneTarget)) * curveCentering;
+      if (upcomingTurn > 0.24 && wallProximity < 0.72) {
+        const apexSign = Math.sign(Math.abs(signedTurnNear) > Math.abs(signedTurnFar) ? signedTurnNear : signedTurnFar);
+        // Positive yaw change turns left (-rx), negative turns right (+rx)
+        desiredLane = -apexSign * halfSafeLane * Math.min(0.62, upcomingTurn * 0.85);
+      }
 
-      // TRAINED AI: Scan ahead for Chasm Jump Ramps, Moving Barriers, Static Obstacles & Mud/Ice!
+      // Dynamic Overtaking: detect slower vehicle directly ahead and shift into open passing lane!
       const fxAI = -Math.sin(ai.yaw);
       const fzAI = -Math.cos(ai.yaw);
+      let overtakingBias = 0;
+      for (const other of this.racers.values()) {
+        if (other.id === ai.id || other.finished) continue;
+        const dx = other.x - ai.x;
+        const dz = other.z - ai.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 2.4 && d < 18.5) {
+          const fDot = (dx * fxAI + dz * fzAI) / d;
+          if (fDot > 0.78 && other.speed < ai.speed + 4.5) {
+            const latDiff = (dx * closest.sample.rx + dz * closest.sample.rz);
+            overtakingBias = latDiff >= 0 ? -halfSafeLane * 0.72 : halfSafeLane * 0.72;
+            break;
+          }
+        }
+      }
+      if (overtakingBias !== 0) {
+        desiredLane = Math.max(-halfSafeLane, Math.min(halfSafeLane, overtakingBias));
+      }
       let approachingJump = false;
 
       // A) Prioritize dead-center alignment + speed boost for upcoming Chasm Jump Ramps!

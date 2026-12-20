@@ -1423,27 +1423,47 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
   chest.castShadow = !isJumpscare;
   torso.add(chest);
 
-  // Exposed mechanical spine vertebrae & rib pistons on the back
-  for (let v = 0; v < 4; v++) {
-    const vert = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.075, 0.08), endoMat);
-    vert.position.set(0, 0.22 + v * 0.16, -0.24 * widthScale);
+  // Exposed mechanical spine vertebrae & ribcage armor slats flanking chest cavity
+  for (let v = 0; v < 5; v++) {
+    const vert = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.068, 0.085), endoMat);
+    vert.position.set(0, 0.18 + v * 0.145, -0.245 * widthScale);
     torso.add(vert);
+    const spinePin = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.18, 6), chromeMat);
+    spinePin.rotation.z = Math.PI / 2;
+    spinePin.position.set(0, 0.18 + v * 0.145, -0.26 * widthScale);
+    torso.add(spinePin);
   }
+  // Ribbed mechanical clavicle & chest armor plates
+  [-1, 1].forEach((sx) => {
+    const clav = new THREE.Mesh(new THREE.BoxGeometry(0.18 * widthScale, 0.032, 0.05), endoMat);
+    clav.position.set(sx * 0.16 * widthScale, 0.81, 0.14 * widthScale);
+    clav.rotation.z = sx * -0.18;
+    clav.rotation.y = sx * -0.22;
+    const ribSlat = new THREE.Mesh(new THREE.BoxGeometry(0.08 * widthScale, 0.024, 0.032), chromeMat);
+    ribSlat.position.set(sx * 0.125 * widthScale, 0.52, 0.24 * (isHeavy ? 1.15 : isFeminine ? 0.88 : 1.0));
+    ribSlat.rotation.y = sx * -0.3;
+    const ribSlat2 = ribSlat.clone();
+    ribSlat2.position.y = 0.45;
+    torso.add(clav, ribSlat, ribSlat2);
+  });
 
   // Torn animatronic chest cavity slit revealing glowing endo core
   const coreMat = new THREE.MeshStandardMaterial({
     color: spec.accentColor,
     emissive: spec.accentColor,
-    emissiveIntensity: 0.9,
-    roughness: 0.2,
+    emissiveIntensity: 0.95,
+    roughness: 0.18,
   });
-  const chestCore = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 12), coreMat);
+  const chestCore = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, 0.042, 14), coreMat);
   chestCore.rotation.x = Math.PI / 2;
-  chestCore.position.set(0, 0.52, 0.235 * (isHeavy ? 1.15 : isFeminine ? 0.88 : 1.0));
-  const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.014, 8, 16), endoMat);
+  chestCore.position.set(0, 0.52, 0.238 * (isHeavy ? 1.15 : isFeminine ? 0.88 : 1.0));
+  const coreRing = new THREE.Mesh(new THREE.TorusGeometry(0.072, 0.015, 8, 18), endoMat);
   coreRing.position.copy(chestCore.position);
-  coreRing.position.z += 0.01;
-  torso.add(chestCore, coreRing);
+  coreRing.position.z += 0.012;
+  const coreCageBar = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.014, 0.014), chromeMat);
+  coreCageBar.position.copy(coreRing.position);
+  coreCageBar.position.z += 0.01;
+  torso.add(chestCore, coreRing, coreCageBar);
 
   // Subtle dark bloodstains on chest / collar
   const chestBlood = new THREE.Mesh(new THREE.CircleGeometry(0.13, 12), bloodSmudgeMat);
@@ -1451,19 +1471,91 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
   chestBlood.rotation.y = -0.25;
   torso.add(chestBlood);
 
-  // Polo collar for Gaudieri & Zio Benni, sequined skirt for Diva
-  if (entityId === 'gaudieri' || entityId === 'ziobenni') {
+  // Polo collar & bespoke outfit details per animatronic
+  if (entityId === 'gaudieri') {
     const collar = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.032, 8, 16), shirtMat);
     collar.rotation.x = Math.PI / 2 + 0.15;
     collar.position.set(0, 0.87, 0.01);
-    const placket = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.19, 0.025), darkMat);
-    placket.position.set(0, 0.76, 0.21 * widthScale);
-    torso.add(collar, placket);
+    const tieMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.45, metalness: 0.12 });
+    const tieKnot = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, 0.03), tieMat);
+    tieKnot.position.set(0, 0.82, 0.22);
+    const tieBlade = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.34, 4), tieMat);
+    tieBlade.rotation.x = Math.PI;
+    tieBlade.rotation.y = Math.PI / 4;
+    tieBlade.scale.set(1.0, 1.0, 0.35);
+    tieBlade.position.set(0, 0.63, 0.245);
+    const tieClip = new THREE.Mesh(
+      new THREE.BoxGeometry(0.068, 0.014, 0.025),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.92, roughness: 0.18 })
+    );
+    tieClip.position.set(0, 0.66, 0.255);
+    torso.add(collar, tieKnot, tieBlade, tieClip);
+  } else if (entityId === 'votozero') {
+    // Heavy ribbed sweater collar + glowing crimson "0" chest projector badge
+    const swCollar = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.042, 10, 18), shirtMat);
+    swCollar.rotation.x = Math.PI / 2 + 0.12;
+    swCollar.position.set(0, 0.86, 0.01);
+    const zeroRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.068, 0.014, 8, 18),
+      new THREE.MeshStandardMaterial({
+        color: 0xff2222,
+        emissive: 0xdc2626,
+        emissiveIntensity: 1.45,
+        roughness: 0.2,
+      })
+    );
+    zeroRing.scale.set(0.76, 1.18, 1);
+    zeroRing.position.set(-0.15, 0.64, 0.295);
+    zeroRing.rotation.y = -0.26;
+    torso.add(swCollar, zeroRing);
+  } else if (entityId === 'ziobenni') {
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.036, 8, 16), shirtMat);
+    collar.rotation.x = Math.PI / 2 + 0.15;
+    collar.position.set(0, 0.87, 0.01);
+    const placket = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.21, 0.028), darkMat);
+    placket.position.set(0, 0.76, 0.22 * widthScale);
+    // Reinforced heavy utility belt + oversized chrome buckle
+    const heavyBelt = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.09, 20), darkMat);
+    heavyBelt.scale.set(1.06, 1, 0.8);
+    heavyBelt.position.set(0, 0.07, 0);
+    const bucklePlate = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.10, 0.045), chromeMat);
+    bucklePlate.position.set(0, 0.07, 0.295);
+    torso.add(collar, placket, heavyBelt, bucklePlate);
+  } else if (entityId === 'neko') {
+    // Articulated segmented mechanical cyber-feline tail with neon accent tip
+    const tailGroup = new THREE.Group();
+    tailGroup.position.set(0, 0.08, -0.22);
+    const tailCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0.06, -0.08, -0.26),
+      new THREE.Vector3(0.14, 0.14, -0.46),
+      new THREE.Vector3(0.05, 0.42, -0.52),
+    ]);
+    const tailMesh = new THREE.Mesh(new THREE.TubeGeometry(tailCurve, 14, 0.028, 8, false), endoMat);
+    const tailTip = new THREE.Mesh(
+      new THREE.SphereGeometry(0.036, 10, 8),
+      new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0xe11d48, emissiveIntensity: 1.35, roughness: 0.2 })
+    );
+    tailTip.position.set(0.05, 0.42, -0.52);
+    tailGroup.add(tailMesh, tailTip);
+    torso.add(tailGroup);
   } else if (entityId === 'diva') {
-    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.36, 0.45, 20), shirtMat);
+    // Dual-tier sequined stage skirt + crystalline waist sash
+    const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.37, 0.46, 22), shirtMat);
     skirt.scale.set(1.06, 1, 0.86);
     skirt.position.y = -0.15;
-    torso.add(skirt);
+    const ruffle = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.032, 8, 22), shirtMat);
+    ruffle.rotation.x = Math.PI / 2;
+    ruffle.scale.set(1.06, 0.86, 1);
+    ruffle.position.y = -0.35;
+    const crystalBelt = new THREE.Mesh(
+      new THREE.TorusGeometry(0.25, 0.018, 8, 20),
+      new THREE.MeshStandardMaterial({ color: 0x93c5fd, emissive: 0x3b82f6, emissiveIntensity: 0.7, metalness: 0.85, roughness: 0.12 })
+    );
+    crystalBelt.rotation.x = Math.PI / 2;
+    crystalBelt.scale.set(1.06, 0.84, 1);
+    crystalBelt.position.y = 0.09;
+    torso.add(skirt, ruffle, crystalBelt);
   }
 
   // Hydraulic neck pistons + tangled red/copper animatronic wires
@@ -1517,18 +1609,21 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
   cranium.position.y = 0.28;
   cranium.castShadow = !isJumpscare;
 
-  // Sculpted 3D ears + metallic animatronic jaw hinges on cheeks
+  // Sculpted 3D ears + metallic animatronic jaw hinges & hydraulic temple struts on cheeks
   [-1, 1].forEach((sx) => {
     const ear = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), skinMat);
     ear.scale.set(0.42, 1.15, 0.72);
     ear.position.set(sx * 0.268, 0.27, -0.02);
-    const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.055, 10), endoMat);
+    const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.058, 10), endoMat);
     hinge.rotation.z = Math.PI / 2;
     hinge.position.set(sx * 0.255, 0.155, 0.05);
-    const cheekSeam = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.14, 0.04), darkMat);
+    const hingeBolt = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.072, 8), chromeMat);
+    hingeBolt.rotation.z = Math.PI / 2;
+    hingeBolt.position.copy(hinge.position);
+    const cheekSeam = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.15, 0.042), darkMat);
     cheekSeam.position.set(sx * 0.23, 0.20, 0.14);
     cheekSeam.rotation.y = sx * 0.45;
-    headGroup.add(ear, hinge, cheekSeam);
+    headGroup.add(ear, hinge, hingeBolt, cheekSeam);
   });
 
   // Articulated lower mechanical animatronic jaw with upper + lower teeth (snaps violently during chase & jumpscare!)
@@ -1588,7 +1683,7 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
   faceMask.position.set(0, 0.28, 0.012);
   headGroup.add(faceMask);
 
-  // Glowing animatronic eye pinpoints (ignite during CHASE / JUMPSCARE!)
+  // Glowing animatronic eye pinpoints + subtle metallic optic rings (ignite during CHASE / JUMPSCARE!)
   const eyeGlintMat = new THREE.MeshBasicMaterial({
     color: entityId === 'diva' ? 0x38bdf8 : spec.accentColor,
     transparent: true,
@@ -1596,7 +1691,7 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const eyeGlintL = new THREE.Mesh(new THREE.SphereGeometry(0.019, 8, 8), eyeGlintMat);
+  const eyeGlintL = new THREE.Mesh(new THREE.SphereGeometry(0.021, 10, 8), eyeGlintMat);
   eyeGlintL.position.set(-0.076, 0.305, 0.286);
   const eyeGlintR = eyeGlintL.clone();
   eyeGlintR.position.x = 0.076;
@@ -1632,7 +1727,7 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     backHair.position.set(0, 0.27, -0.03);
     headGroup.add(hair, backHair);
 
-    // Lanyard & School ID badge on chest
+    // Lanyard & School ID badge on chest + gold lapel pin
     const strap = new THREE.Mesh(
       new THREE.TorusGeometry(0.145, 0.012, 6, 16, Math.PI),
       new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.5 })
@@ -1644,9 +1739,9 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
       new THREE.BoxGeometry(0.11, 0.15, 0.016),
       new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3 })
     );
-    badge.position.set(0.08, 0.64, 0.27);
+    badge.position.set(0.11, 0.64, 0.26);
     const badgeRed = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.03, 0.018), wireRedMat);
-    badgeRed.position.set(0.08, 0.69, 0.272);
+    badgeRed.position.set(0.11, 0.69, 0.262);
     torso.add(strap, badge, badgeRed);
   } else if (entityId === 'votozero') {
     const hair = new THREE.Mesh(
@@ -1657,7 +1752,7 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     hair.position.set(0, 0.31, -0.02);
     headGroup.add(hair);
 
-    // Occhiali tondi 3D tartarugati + lenti semi-trasparenti con riflesso
+    // Occhiali tondi 3D tartarugati + aste metalliche + lenti semi-trasparenti con riflesso
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x2b1810, roughness: 0.28, metalness: 0.25 });
     const lensMat = new THREE.MeshStandardMaterial({
       color: 0xdbeafe,
@@ -1681,6 +1776,12 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.04, 6), frameMat);
     bridge.rotation.z = Math.PI / 2;
     bridge.position.set(0, 0.305, 0.27);
+    [-1, 1].forEach((sx) => {
+      const temple = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.012, 0.24), frameMat);
+      temple.position.set(sx * 0.155, 0.305, 0.14);
+      temple.rotation.y = sx * 0.24;
+      headGroup.add(temple);
+    });
     headGroup.add(rimL, rimR, lensL, lensR, bridge);
   } else if (entityId === 'ziobenni') {
     const hair = new THREE.Mesh(
@@ -1697,8 +1798,8 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     beard.position.set(0, 0.26, 0.015);
     headGroup.add(hair, beard);
 
-    // Iconic Blue Chair Trophy strapped to Giant Zio Benni's back (reference to the uploaded photo!)
-    const blueChairMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.42, metalness: 0.18 });
+    // Iconic Blue Chair Trophy strapped to Giant Zio Benni's back with steel harness brackets
+    const blueChairMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.38, metalness: 0.22 });
     const chairBack = new THREE.Group();
     chairBack.position.set(0, 0.55, -0.34);
     chairBack.rotation.z = 0.22;
@@ -1709,17 +1810,24 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     railL.position.set(-0.22, 0.22, -0.2);
     const railR = railL.clone();
     railR.position.x = 0.22;
-    chairBack.add(seat, backRest, railL, railR);
+    const strapCross = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.045, 0.03), chromeMat);
+    strapCross.position.set(0, 0.14, -0.05);
+    chairBack.add(seat, backRest, railL, railR, strapCross);
     torso.add(chairBack);
   } else if (entityId === 'neko') {
-    // Choker in pelle con O-ring cromato
+    // Choker in pelle con O-ring cromato + LED rosa cyber
     const choker = new THREE.Mesh(new THREE.CylinderGeometry(0.116, 0.122, 0.062, 16), darkMat);
     choker.position.set(0, -0.02, 0);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(0.038, 0.0085, 8, 16), chromeMat);
     ring.position.set(0, -0.03, 0.128);
     const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.038, 0.02), chromeMat);
     buckle.position.set(0, -0.005, 0.122);
-    headGroup.add(choker, ring, buckle);
+    const ledDot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.012, 8, 8),
+      new THREE.MeshBasicMaterial({ color: 0xf43f5e })
+    );
+    ledDot.position.set(0, -0.005, 0.135);
+    headGroup.add(choker, ring, buckle, ledDot);
 
     // Capelli lunghi scuri + punte ramate/rame
     const crown = new THREE.Mesh(
@@ -1776,6 +1884,15 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     );
     backHair.position.set(0, 0.04, -0.06);
 
+    // Floating Luminous Stage Halo Ring + Crystal Tiara Arc
+    const haloRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.24, 0.011, 8, 28),
+      new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.72 })
+    );
+    haloRing.rotation.x = Math.PI / 2 - 0.12;
+    haloRing.position.set(0, 0.66, -0.02);
+    headGroup.add(haloRing);
+
     const earGemMat = new THREE.MeshStandardMaterial({
       color: 0x2563eb,
       emissive: 0x1d4ed8,
@@ -1817,34 +1934,64 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     headGroup.add(aura);
   }
 
-  // Braccia articolate con giunti endoscheletro + artigli/dita insanguinate
+  // Braccia articolate con spallacci endoscheletro, pistoni avambraccio e artigli/dita insanguinate
   function makeArm(sx) {
     const shoulder = new THREE.Group();
     shoulder.position.set(sx * widthScale, 0.78, 0);
-    const shoulderJoint = new THREE.Mesh(new THREE.SphereGeometry(0.115, 10, 10), endoMat);
+    const shoulderJoint = new THREE.Mesh(new THREE.SphereGeometry(0.118, 12, 10), endoMat);
+    // Mechanical animatronic pauldron rim
+    const pauldron = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.125, 0.115, 0.065, 12, 1, false, 0, Math.PI),
+      entityId === 'ziobenni' ? chromeMat : endoMat
+    );
+    pauldron.rotation.z = sx > 0 ? -Math.PI / 2 : Math.PI / 2;
+    pauldron.position.set(sx * 0.02, 0.04, 0);
+
     const sleeveMat = entityId === 'diva' ? skinMat : shirtMat;
     const ua = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.088, 0.34, 12), sleeveMat);
     ua.position.y = -0.18;
     const elbow = new THREE.Group();
     elbow.position.y = -0.36;
-    const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 10), endoMat);
+    const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.088, 10, 10), endoMat);
+    const elbowPin = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.19, 8), chromeMat);
+    elbowPin.rotation.z = Math.PI / 2;
     const fa = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.068, 0.30, 12), skinMat);
     fa.position.y = -0.16;
+    // Exposed chrome hydraulic forearm piston rod
+    const faPiston = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.26, 6), chromeMat);
+    faPiston.position.set(sx * 0.052, -0.16, -0.042);
     const hand = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 10), skinMat);
     hand.position.y = -0.33;
-    elbow.add(elbowJoint, fa, hand);
+    elbow.add(elbowJoint, elbowPin, fa, faPiston, hand);
 
-    // Dita metalliche / macchiate di sangue
-    const fingerMat = entityId === 'neko' ? darkMat : bloodSmudgeMat;
+    // Dita metalliche / artigli cyber / macchiate di sangue
+    const fingerMat =
+      entityId === 'neko'
+        ? new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0x9f1239, emissiveIntensity: 0.75, metalness: 0.75, roughness: 0.25 })
+        : bloodSmudgeMat;
     for (let f = -1; f <= 1; f++) {
-      const finger = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.10, 6), fingerMat);
+      const finger = new THREE.Mesh(new THREE.ConeGeometry(0.016, entityId === 'neko' ? 0.125 : 0.10, 6), fingerMat);
       finger.rotation.x = Math.PI;
       finger.position.set(f * 0.028, -0.40, 0.015);
       elbow.add(finger);
     }
 
+    if (entityId === 'gaudieri' && sx > 0) {
+      // Professor's wooden clipboard / gradebook
+      const clipBoard = new THREE.Mesh(
+        new THREE.BoxGeometry(0.032, 0.32, 0.24),
+        new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.6 })
+      );
+      clipBoard.position.set(0.04, -0.35, 0.10);
+      const clipPaper = new THREE.Mesh(
+        new THREE.BoxGeometry(0.036, 0.26, 0.19),
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85 })
+      );
+      clipPaper.position.set(0.042, -0.35, 0.10);
+      elbow.add(clipBoard, clipPaper);
+    }
     if (entityId === 'ziobenni' && sx < 0) {
-      const watch = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.04, 12), chromeMat);
+      const watch = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.078, 0.045, 12), chromeMat);
       watch.position.y = -0.27;
       elbow.add(watch);
     }
@@ -1871,7 +2018,7 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
       elbow.add(reg);
     }
 
-    shoulder.add(shoulderJoint, ua, elbow);
+    shoulder.add(shoulderJoint, pauldron, ua, elbow);
     return { shoulder, elbow };
   }
   const armL = makeArm(-0.38);
@@ -2078,20 +2225,27 @@ export function createPistolViewmodel() {
 
   const slide = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.06, 0.225), slideMat);
   slide.position.set(0, 0.018, -0.015);
+  slide.userData.liveryZone = 'wrap';
   const frame = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.155), bodyMat);
   frame.position.set(0, -0.012, 0.02);
+  frame.userData.liveryZone = 'hardware';
   const grip = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.1, 0.05), gripMat);
   grip.position.set(0, -0.078, 0.07);
   grip.rotation.x = 0.17;
+  grip.userData.liveryZone = 'hardware';
   const trigger = new THREE.Mesh(new THREE.TorusGeometry(0.016, 0.004, 6, 10), bodyMat);
   trigger.position.set(0, -0.028, 0.04);
+  trigger.userData.liveryZone = 'hardware';
   const frontSight = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.012, 0.006), slideMat);
   frontSight.position.set(0, 0.052, -0.118);
+  frontSight.userData.liveryZone = 'hardware';
   const rearSight = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.012, 0.006), slideMat);
   rearSight.position.set(0, 0.052, 0.08);
+  rearSight.userData.liveryZone = 'hardware';
   const barrelTip = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.02, 10), bodyMat);
   barrelTip.rotation.x = Math.PI / 2;
   barrelTip.position.set(0, 0.018, -0.133);
+  barrelTip.userData.liveryZone = 'hardware';
   const muzzleFlash = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.09, 8), flashMat);
   muzzleFlash.rotation.x = -Math.PI / 2;
   muzzleFlash.position.set(0, 0.018, -0.175);
@@ -2115,21 +2269,26 @@ export function createShotgunViewmodel() {
 
   const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.085, 0.24), darkSteel);
   receiver.position.set(0, 0, 0.06);
+  receiver.userData.liveryZone = 'wrap';
   const stock = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.09, 0.22), woodMat);
   stock.position.set(0, -0.03, 0.26);
   stock.rotation.x = 0.14;
+  stock.userData.liveryZone = 'wrap';
 
   const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.56, 12), steelMat);
   barrel.rotation.x = Math.PI / 2;
   barrel.position.set(0, 0.024, -0.32);
+  barrel.userData.liveryZone = 'hardware';
 
   const magTube = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.46, 10), darkSteel);
   magTube.rotation.x = Math.PI / 2;
   magTube.position.set(0, -0.014, -0.27);
+  magTube.userData.liveryZone = 'hardware';
 
   const pump = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.20, 12), woodMat);
   pump.rotation.x = Math.PI / 2;
   pump.position.set(0, -0.015, -0.26);
+  pump.userData.liveryZone = 'wrap';
 
   const frontSight = new THREE.Mesh(new THREE.SphereGeometry(0.008, 8, 8), sightMat);
   frontSight.position.set(0, 0.052, -0.58);
@@ -4117,21 +4276,100 @@ export function applyLiveryToViewmodel(vmObj, liveryId, TEX) {
   if (vmObj && vmObj.muzzleFlash) skipSet.add(vmObj.muzzleFlash);
   if (vmObj && vmObj.led) skipSet.add(vmObj.led);
 
+  // Pass 1: gather eligible meshes and measure geometry volume/dimensions so liveries wrap
+  // ONLY primary receiver/chassis/slide/handguard/stock/body panels — keeping barrels, rails,
+  // triggers, sights, grips, and small steel hardware in realistic contrasting finishes!
+  const candidates = [];
+  const tmpSize = new THREE.Vector3();
   group.traverse((obj) => {
     if (!obj.isMesh || !obj.material) return;
     if (skipSet.has(obj)) return;
     if (!obj.userData._origMat) obj.userData._origMat = obj.material;
     const orig = obj.userData._origMat;
-    // Preserve translucent muzzle flashes, glowing LEDs, and optic dots
-    if (orig.isMeshBasicMaterial && (orig.transparent || orig.blending === THREE.AdditiveBlending)) return;
+    if (orig.isMeshBasicMaterial) return;
+    if (orig.transparent && orig.opacity < 0.85) return;
+
     if (!livMat) {
       obj.material = orig;
-    } else if (!orig.isMeshBasicMaterial) {
-      // Preserve dark matte rubber grips/triggers (roughness >= 0.88 & very dark) for realistic 2-tone weapon contrast!
-      const isDarkGrip = orig.roughness >= 0.88 && orig.color && (orig.color.r + orig.color.g + orig.color.b) < 0.22;
-      obj.material = isDarkGrip ? orig : livMat;
+      return;
     }
+
+    let vol = 0.0001;
+    let minDim = 0.01;
+    let maxDim = 0.05;
+    let geoType = '';
+    if (obj.geometry) {
+      geoType = obj.geometry.type || '';
+      if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
+      if (obj.geometry.boundingBox) {
+        obj.geometry.boundingBox.getSize(tmpSize);
+        const sx = Math.abs(tmpSize.x * (obj.scale?.x || 1));
+        const sy = Math.abs(tmpSize.y * (obj.scale?.y || 1));
+        const sz = Math.abs(tmpSize.z * (obj.scale?.z || 1));
+        vol = sx * sy * sz;
+        minDim = Math.min(sx, sy, sz);
+        maxDim = Math.max(sx, sy, sz);
+      }
+    }
+    candidates.push({ obj, orig, vol, minDim, maxDim, geoType });
   });
+
+  if (!livMat || candidates.length === 0) return;
+
+  // Sort descending by volume to identify primary receiver/body chassis panels
+  const sorted = [...candidates].sort((a, b) => b.vol - a.vol);
+  const maxVol = sorted[0].vol || 0.0001;
+  let wrappedCount = 0;
+
+  for (const item of candidates) {
+    const { obj, orig, vol, minDim, maxDim, geoType } = item;
+    const zone = obj.userData.liveryZone;
+
+    if (zone === 'wrap') {
+      obj.material = livMat;
+      wrappedCount++;
+      continue;
+    }
+    if (zone === 'hardware') {
+      obj.material = orig;
+      continue;
+    }
+
+    // Automatic hardware preservation for untagged weapon viewmodels:
+    // 1. Triggers, rings, springs, and tiny screws/sights/pins
+    const isSmallHardware = geoType === 'TorusGeometry' || vol < maxVol * 0.14 || (minDim < 0.018 && maxDim < 0.14);
+    // 2. Thin barrels, magazine tubes, rods, prongs, and suppressors
+    const isThinBarrel =
+      geoType === 'CylinderGeometry' &&
+      minDim <= 0.044 &&
+      maxDim >= 0.14 &&
+      orig.metalness >= 0.65 &&
+      vol < maxVol * 0.72;
+    // 3. Dark matte polymer grips / rubber handles / lower triggers
+    const colSum = orig.color ? orig.color.r + orig.color.g + orig.color.b : 1;
+    const isMatteGrip = orig.roughness >= 0.72 && colSum < 0.34 && vol < maxVol * 0.55;
+    // 4. High-polish steel/chrome/brass accents (bolts, iron rails, rings) when secondary to main body
+    const isAccentMetal = orig.metalness >= 0.86 && vol < maxVol * 0.45;
+    // 5. Tilted pistol/foregrip handles
+    const isAngledGrip = Math.abs(obj.rotation?.x || 0) > 0.14 && vol < maxVol * 0.5 && obj.position.y < -0.04;
+
+    if (isSmallHardware || isThinBarrel || isMatteGrip || isAccentMetal || isAngledGrip) {
+      obj.material = orig;
+    } else {
+      obj.material = livMat;
+      wrappedCount++;
+    }
+  }
+
+  // Guarantee primary chassis panel(s) always showcase the livery cleanly
+  if (wrappedCount === 0) {
+    for (const top of sorted) {
+      if (top.obj.userData.liveryZone !== 'hardware') {
+        top.obj.material = livMat;
+        break;
+      }
+    }
+  }
 }
 
 export function createWeaponViewmodelById(id) {
