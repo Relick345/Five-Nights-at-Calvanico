@@ -415,7 +415,7 @@ const DROPPABLE_HIGH_FREQ = new Set(['FAST_TICK', 'PLAYER_MOVE', 'RACE_TICK', 'R
 
 function sanitizeCustom(c) {
   if (!c || typeof c !== 'object') {
-    return { hat: 'default', glasses: 'none', back: 'none', aura: 'none', color: 'default', pants: 'default', shoes: 'default' };
+    return { hat: 'default', glasses: 'none', back: 'none', aura: 'none', color: 'default', pants: 'default', shoes: 'default', jacket: 'none' };
   }
   return {
     hat: String(c.hat || 'default').slice(0, 20),
@@ -425,6 +425,7 @@ function sanitizeCustom(c) {
     color: String(c.color || 'default').slice(0, 20),
     pants: String(c.pants || 'default').slice(0, 24),
     shoes: String(c.shoes || 'default').slice(0, 28),
+    jacket: String(c.jacket || 'none').slice(0, 24),
   };
 }
 
@@ -1995,7 +1996,7 @@ function createCalvanicoServer(options = {}) {
       code: null,
       name: 'Giocatore',
       skin: 'guard',
-      custom: { hat: 'default', glasses: 'none', back: 'none', aura: 'none', color: 'default', pants: 'default', shoes: 'default' },
+      custom: { hat: 'default', glasses: 'none', back: 'none', aura: 'none', color: 'default', pants: 'default', shoes: 'default', jacket: 'none' },
       carConfig: sanitizeCarConfig(null),
       clearedNights: [],
       roomId: null,

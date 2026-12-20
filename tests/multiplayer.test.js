@@ -271,9 +271,9 @@ async function testMapAndAStar() {
   const movedDist = Math.hypot(prowler.x - startPX, prowler.z - startPZ);
   assert.ok(movedDist > 1.2, `Animatronic must stay active & keep moving when players are downed (moved ${movedDist.toFixed(2)}m)`);
 
-  // Verify 20-item armory config (10 weapons + 5 utilities + 5 items), 4-slot loadout, and buffed shotgun
-  assert.strictEqual(cfg.ALL_WEAPON_IDS.length, 20, 'Armory must define exactly 20 distinct items');
-  assert.strictEqual(cfg.WEAPON_IDS_BY_CAT.weapon.length, 10, 'Must have 10 main/melee weapons');
+  // Verify 21-item armory config (11 weapons + 5 utilities + 5 items), 4-slot loadout, and buffed shotgun
+  assert.strictEqual(cfg.ALL_WEAPON_IDS.length, 21, 'Armory must define exactly 21 distinct items');
+  assert.strictEqual(cfg.WEAPON_IDS_BY_CAT.weapon.length, 11, 'Must have 11 main/melee weapons');
   assert.strictEqual(cfg.WEAPON_IDS_BY_CAT.utility.length, 5, 'Must have 5 tactical utilities');
   assert.strictEqual(cfg.WEAPON_IDS_BY_CAT.item.length, 5, 'Must have 5 consumable items');
   assert.strictEqual(cfg.MAX_LOADOUT_SLOTS, 4, 'Max loadout slots must be 4 (2 weapons + 1 utility + 1 item)');
@@ -630,7 +630,7 @@ async function testMapAndAStar() {
     assert.strictEqual(extState.entities[0].yaw, 0.5, 'Frozen animatronic must stay locked in place without spinning');
   }
 
-  console.log('✓ Sound lure, 20-item armory, Night 1-6 maps, zone furniture, throwable physics, Giant Zio Benni & AI tests passed');
+  console.log('✓ Sound lure, 21-item armory, Night 1-6 maps, zone furniture, throwable physics, Giant Zio Benni & AI tests passed');
 }
 
 async function testMultiplayerServer() {
@@ -1930,12 +1930,15 @@ async function testPlaytestBugfixesSuite() {
     const ag2 = cfg.COSMETIC_SHOES.find((s) => s.id === 'air_gaudieri_2');
     assert.ok(ag4 && ag4.name === 'Air Gaudieri 4', 'Air Gaudieri 4 must exist in COSMETIC_SHOES');
     assert.ok(ag2 && ag2.name === 'Air Gaudieri 2', 'Air Gaudieri 2 must exist in COSMETIC_SHOES');
-    const san = lobbyUi.sanitizeCustom({ pants: 'tuta_calvanico', shoes: 'air_gaudieri_4', hat: 'crown' });
+    assert.ok(Array.isArray(cfg.COSMETIC_JACKETS) && cfg.COSMETIC_JACKETS.length >= 4, 'COSMETIC_JACKETS must have multiple options');
+    const san = lobbyUi.sanitizeCustom({ pants: 'tuta_calvanico', shoes: 'air_gaudieri_4', hat: 'crown', jacket: 'hi_vis' });
     assert.strictEqual(san.pants, 'tuta_calvanico');
     assert.strictEqual(san.shoes, 'air_gaudieri_4');
-    const sanBad = lobbyUi.sanitizeCustom({ pants: 'invalid_x', shoes: 'invalid_y' });
+    assert.strictEqual(san.jacket, 'hi_vis');
+    const sanBad = lobbyUi.sanitizeCustom({ pants: 'invalid_x', shoes: 'invalid_y', jacket: 'invalid_z' });
     assert.strictEqual(sanBad.pants, 'default');
     assert.strictEqual(sanBad.shoes, 'default');
+    assert.strictEqual(sanBad.jacket, 'none');
 
     // 2. Verify Adrenaline self-revive strictly requires adrenaline (inventory or selfRevives) and blocks at 0
     const st = gs.createInitialGameState(

@@ -38,6 +38,7 @@ import {
   playPropThrow,
   playRPGExplosion,
   playRPGLaunch,
+  playPistolShot,
   playSMGShot,
   playSelfReviveComplete,
   playShotgunBlast,
@@ -1067,6 +1068,7 @@ function playWeaponSound(weaponId) {
   else if (weaponId === 'auto_shotgun') playShotgunBlast();
   else if (weaponId === 'rpg') playRPGLaunch();
   else if (weaponId === 'smg') playSMGShot();
+  else if (weaponId === 'pistol') playPistolShot();
   else if (weaponId === 'bow') playBowRelease();
   else if (weaponId === 'dagger') playDaggerSlash();
   else if (weaponId === 'knuckles') playKnucklesPunch();
@@ -1266,6 +1268,7 @@ function refreshSkinAndLockerUI() {
     backsEl: $('locker-backs'),
     pantsEl: $('locker-pants'),
     shoesEl: $('locker-shoes'),
+    jacketsEl: $('locker-jackets'),
     aurasEl: $('locker-aura-grid'),
     colorsEl: $('locker-colors'),
     profile,

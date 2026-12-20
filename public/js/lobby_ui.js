@@ -4,6 +4,7 @@ import {
   COSMETIC_COLORS,
   COSMETIC_GLASSES,
   COSMETIC_HATS,
+  COSMETIC_JACKETS,
   COSMETIC_PANTS,
   COSMETIC_SHOES,
   DEFAULT_ARSENAL_PRESETS,
@@ -42,7 +43,8 @@ export function sanitizeCustom(c) {
   const aura = COSMETIC_AURAS.some((a) => a.id === c.aura) ? c.aura : 'none';
   const pants = COSMETIC_PANTS.some((p) => p.id === c.pants) ? c.pants : 'default';
   const shoes = COSMETIC_SHOES.some((s) => s.id === c.shoes) ? c.shoes : 'default';
-  return { hat, glasses, back, color, aura, pants, shoes };
+  const jacket = COSMETIC_JACKETS.some((j) => j.id === c.jacket) ? c.jacket : 'none';
+  return { hat, glasses, back, color, aura, pants, shoes, jacket };
 }
 
 export function sanitizeLoadoutConfig(cfg) {
@@ -105,6 +107,7 @@ export function renderLockerUI({
   backsEl,
   pantsEl,
   shoesEl,
+  jacketsEl,
   colorsEl,
   aurasEl,
   profile,
@@ -180,6 +183,16 @@ export function renderLockerUI({
       b.innerHTML = `<span class="cos-ic">${sh.icon}</span><span>${escapeHtml(sh.name)}</span>`;
       b.onclick = () => onSelectCustom({ ...profile.custom, shoes: sh.id });
       shoesEl.appendChild(b);
+    });
+  }
+  if (jacketsEl) {
+    jacketsEl.innerHTML = '';
+    COSMETIC_JACKETS.forEach((j) => {
+      const b = document.createElement('button');
+      b.className = 'cosmetic-btn' + ((profile.custom.jacket || 'none') === j.id ? ' active' : '');
+      b.innerHTML = `<span class="cos-ic">${j.icon}</span><span>${escapeHtml(j.name)}</span>`;
+      b.onclick = () => onSelectCustom({ ...profile.custom, jacket: j.id });
+      jacketsEl.appendChild(b);
     });
   }
   if (aurasEl) {

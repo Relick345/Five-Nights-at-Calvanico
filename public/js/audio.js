@@ -384,6 +384,13 @@ export function playSMGShot() {
   playTone(95, 0.06, 'triangle', 0.18);
 }
 
+export function playPistolShot() {
+  ensureAudio();
+  playNoiseBurst(0.065, 4200, 0.34, 'bandpass');
+  playTone(210 + Math.random() * 18, 0.05, 'sawtooth', 0.26);
+  playTone(78, 0.045, 'triangle', 0.14);
+}
+
 export function playCrowbarSwing() {
   ensureAudio();
   playNoiseBurst(0.18, 950, 0.26, 'bandpass');

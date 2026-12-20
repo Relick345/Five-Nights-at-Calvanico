@@ -26,6 +26,18 @@ export const WEAPON_SVGS = {
     <rect x="45" y="22" width="16" height="5" rx="1.5" fill="url(#db_wd)"/>
     <circle cx="89" cy="14" r="1.5" fill="#facc15"/>
   </svg>`,
+  pistol: `<svg viewBox="0 0 96 44" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="pt_sl" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#9aa3b2"/><stop offset="100%" stop-color="#2b303c"/></linearGradient>
+      <linearGradient id="pt_fr" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#3a4150"/><stop offset="100%" stop-color="#14161c"/></linearGradient>
+    </defs>
+    <rect x="30" y="14" width="46" height="9" rx="2" fill="url(#pt_sl)" stroke="#f8fafc" stroke-opacity="0.2" stroke-width="1"/>
+    <rect x="28" y="23" width="30" height="8" rx="1.5" fill="url(#pt_fr)"/>
+    <path d="M34 31l-4 11h9l3-11z" fill="#14161c" stroke="#333" stroke-width="1"/>
+    <rect x="22" y="17" width="4" height="4" fill="url(#pt_sl)"/>
+    <circle cx="76" cy="18.5" r="2.4" fill="#1b1d24"/>
+    <path d="M44 27l-2 4h6l-1-4" fill="none" stroke="#475569" stroke-width="1.4"/>
+  </svg>`,
   auto_shotgun: `<svg viewBox="0 0 96 44" fill="none" xmlns="http://www.w3.org/2000/svg">
     <defs>
       <linearGradient id="as_b" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#475569"/><stop offset="100%" stop-color="#0f172a"/></linearGradient>

@@ -60,6 +60,7 @@ import {
   createNarrowAlleyArch,
   createPartyChair,
   createPartyTable,
+  createPistolViewmodel,
   createPottedPlant,
   createRPGViewmodel,
   createRestaurantCounter,
@@ -264,6 +265,7 @@ export class CalvanicoEngine {
       shotgun: createShotgunViewmodel(),
       double_barrel: createDoubleBarrelViewmodel(),
       auto_shotgun: createAutoShotgunViewmodel(),
+      pistol: createPistolViewmodel(),
       rpg: createRPGViewmodel(),
       smg: createSMGViewmodel(),
       bow: createBowViewmodel(),
@@ -1937,6 +1939,17 @@ export class CalvanicoEngine {
         vm.flashMat.opacity = 0.95;
         vm.muzzleFlash.rotation.z = Math.random() * Math.PI;
       }
+    } else if (weaponId === 'pistol') {
+      this.weaponRecoil = 0.58;
+      this.weaponFlashLight.color.setHex(0xffe29a);
+      this.weaponFlashLight.intensity = 26;
+      this.weaponFlashTimer = 0.07;
+      const vm = this.weaponVMs.pistol;
+      if (vm && vm.flashMat) {
+        vm.flashMat.opacity = 1.0;
+        vm.muzzleFlash.scale.setScalar(0.9 + Math.random() * 0.2);
+        vm.muzzleFlash.rotation.z = Math.random() * Math.PI;
+      }
     } else if (weaponId === 'bow') {
       this.weaponRecoil = 0.65;
     } else if (weaponId === 'taser' || weaponId === 'emp') {
@@ -1977,7 +1990,7 @@ export class CalvanicoEngine {
       this.weaponFlashTimer = Math.max(0, this.weaponFlashTimer - dt);
       if (this.weaponFlashTimer <= 0) {
         this.weaponFlashLight.intensity = 0;
-        for (const id of ['shotgun', 'double_barrel', 'auto_shotgun', 'smg']) {
+        for (const id of ['shotgun', 'double_barrel', 'auto_shotgun', 'smg', 'pistol']) {
           const vm = this.weaponVMs[id];
           if (vm && vm.flashMat) vm.flashMat.opacity = 0;
         }
@@ -2043,6 +2056,9 @@ export class CalvanicoEngine {
         -0.05 - swayX * 1.15,
         (Math.random() - 0.5) * this.weaponRecoil * 0.05
       );
+    } else if (weaponId === 'pistol') {
+      vm.group.position.set(0.255 + bobX + swayX, -0.21 + bobY + swayY, -0.42 + rKickZ * 0.9);
+      vm.group.rotation.set(0.03 + swayY * 1.1 + rKickPitch * 1.1, -0.05 - swayX * 1.1, 0);
     } else if (weaponId === 'bow') {
       vm.group.position.set(0.26 + bobX + swayX, -0.18 + bobY + swayY, -0.48 + rKickZ);
       vm.group.rotation.set(0.02 + swayY + rKickPitch * 0.5, -0.08 - swayX, -0.18);

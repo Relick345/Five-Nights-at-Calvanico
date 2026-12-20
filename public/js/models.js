@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COSMETIC_COLORS, COSMETIC_PANTS, COSMETIC_SHOES, ENTITIES, SKINS, TILE_SIZE, WEAPON_LIVERIES, isVentNorthSouth } from './config.js';
+import { COSMETIC_COLORS, COSMETIC_JACKETS, COSMETIC_PANTS, COSMETIC_SHOES, ENTITIES, SKINS, TILE_SIZE, WEAPON_LIVERIES, isVentNorthSouth } from './config.js';
 
 export function makeTextSprite(text, color = '#ffffff') {
   const canvas = document.createElement('canvas');
@@ -325,6 +325,75 @@ export function buildBlenderGuard(
   const magPouchR = magPouchL.clone();
   magPouchR.position.x = 0.085;
   torsoGroup.add(chest, vestPlate, vestBack, strapL, strapR, scL, scR, padL, padR, badge, collar, magPouchL, magPouchM, magPouchR);
+
+  // Optional Jacket/Jacket overlay — wraps the same torso silhouette, worn over the tactical vest
+  const jacketEntry = COSMETIC_JACKETS.find((j) => j.id === cust.jacket) || COSMETIC_JACKETS[0];
+  if (jacketEntry.style !== 'none') {
+    const jacketMat = new THREE.MeshStandardMaterial({
+      color: jacketEntry.main,
+      roughness: jacketEntry.style === 'racer' ? 0.3 : jacketEntry.style === 'blazer' ? 0.42 : 0.6,
+      metalness: jacketEntry.style === 'racer' ? 0.25 : 0.08,
+    });
+    const jacketAccentMat = new THREE.MeshStandardMaterial({
+      color: jacketEntry.accent,
+      emissive: jacketEntry.style === 'hi_vis' ? jacketEntry.accent : 0x000000,
+      emissiveIntensity: jacketEntry.style === 'hi_vis' ? 0.55 : 0,
+      roughness: 0.4,
+      metalness: 0.15,
+    });
+    const jacketBody = new THREE.Mesh(new THREE.LatheGeometry(torsoPts, 18), jacketMat);
+    jacketBody.scale.set(1.16, 1.02, 0.78);
+    jacketBody.position.y = 0.01;
+    jacketBody.castShadow = true;
+    torsoGroup.add(jacketBody);
+
+    if (jacketEntry.style === 'hi_vis') {
+      [0.22, 0.4].forEach((hy) => {
+        const stripeF = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.045, 0.02), jacketAccentMat);
+        stripeF.position.set(0, hy, 0.2);
+        const stripeB = stripeF.clone();
+        stripeB.position.z = -0.2;
+        torsoGroup.add(stripeF, stripeB);
+      });
+    } else if (jacketEntry.style === 'hoodie') {
+      const hood = new THREE.Mesh(
+        new THREE.SphereGeometry(0.16, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.62),
+        jacketMat
+      );
+      hood.position.set(0, 0.58, -0.08);
+      hood.rotation.x = 0.3;
+      torsoGroup.add(hood);
+      const drawL = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.12, 6), jacketAccentMat);
+      drawL.position.set(-0.045, 0.45, 0.19);
+      const drawR = drawL.clone();
+      drawR.position.x = 0.045;
+      torsoGroup.add(drawL, drawR);
+    } else if (jacketEntry.style === 'blazer') {
+      [-1, 1].forEach((sx) => {
+        const lapel = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.22, 0.02), jacketAccentMat);
+        lapel.position.set(sx * 0.07, 0.44, 0.19);
+        lapel.rotation.z = sx * 0.3;
+        torsoGroup.add(lapel);
+      });
+    } else if (jacketEntry.style === 'racer') {
+      const zip = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.5, 0.015), jacketAccentMat);
+      zip.position.set(0, 0.3, 0.2);
+      torsoGroup.add(zip);
+      [0.1, 0.3].forEach((hy) => {
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.03, 0.02), jacketAccentMat);
+        stripe.position.set(0, hy, 0.19);
+        torsoGroup.add(stripe);
+      });
+    } else if (jacketEntry.style === 'bomber') {
+      const ribKnit = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.05, 16), jacketAccentMat);
+      ribKnit.position.y = 0.02;
+      torsoGroup.add(ribKnit);
+      const collarB = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.03, 8, 16), jacketAccentMat);
+      collarB.rotation.x = Math.PI / 2;
+      collarB.position.set(0, 0.565, 0);
+      torsoGroup.add(collarB);
+    }
+  }
 
   // Skin-specific high-detail visual accents
   if (sk.id === 'medic') {
@@ -1869,6 +1938,48 @@ export function createTaserViewmodel() {
       arc.rotation.z = Math.sin(now * 0.08) * 0.35;
       arcMat.color.setHex(hasAmmo ? 0x38bdf8 : 0xef4444);
     },
+  };
+}
+
+export function createPistolViewmodel() {
+  const root = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1e222c, roughness: 0.34, metalness: 0.7 });
+  const slideMat = new THREE.MeshStandardMaterial({ color: 0x2b303c, roughness: 0.26, metalness: 0.82 });
+  const gripMat = new THREE.MeshStandardMaterial({ color: 0x14161c, roughness: 0.72, metalness: 0.1 });
+  const flashMat = new THREE.MeshBasicMaterial({
+    color: 0xffe29a,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+  });
+
+  const slide = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.06, 0.225), slideMat);
+  slide.position.set(0, 0.018, -0.015);
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.155), bodyMat);
+  frame.position.set(0, -0.012, 0.02);
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.1, 0.05), gripMat);
+  grip.position.set(0, -0.078, 0.07);
+  grip.rotation.x = 0.17;
+  const trigger = new THREE.Mesh(new THREE.TorusGeometry(0.016, 0.004, 6, 10), bodyMat);
+  trigger.position.set(0, -0.028, 0.04);
+  const frontSight = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.012, 0.006), slideMat);
+  frontSight.position.set(0, 0.052, -0.118);
+  const rearSight = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.012, 0.006), slideMat);
+  rearSight.position.set(0, 0.052, 0.08);
+  const barrelTip = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.02, 10), bodyMat);
+  barrelTip.rotation.x = Math.PI / 2;
+  barrelTip.position.set(0, 0.018, -0.133);
+  const muzzleFlash = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.09, 8), flashMat);
+  muzzleFlash.rotation.x = -Math.PI / 2;
+  muzzleFlash.position.set(0, 0.018, -0.175);
+
+  root.add(slide, frame, grip, trigger, frontSight, rearSight, barrelTip, muzzleFlash);
+  root.position.set(0.255, -0.21, -0.42);
+  root.rotation.set(0.03, -0.05, 0);
+  return {
+    group: root,
+    flashMat,
+    muzzleFlash,
   };
 }
 
@@ -3527,7 +3638,7 @@ export function createCeilingVentGrate(TEX, x, z) {
 }
 
 // =========================================================
-// NUOVI VIEWMODEL ARMI, UTILITY & OGGETTI (ARSENALE 20 PEZZI)
+// NUOVI VIEWMODEL ARMI, UTILITY & OGGETTI (ARSENALE 21 PEZZI)
 // =========================================================
 export function createDoubleBarrelViewmodel() {
   const root = new THREE.Group();
@@ -3904,6 +4015,7 @@ export function createWeaponViewmodelById(id) {
   if (id === 'shotgun') return createShotgunViewmodel();
   if (id === 'double_barrel') return createDoubleBarrelViewmodel();
   if (id === 'auto_shotgun') return createAutoShotgunViewmodel();
+  if (id === 'pistol') return createPistolViewmodel();
   if (id === 'rpg') return createRPGViewmodel();
   if (id === 'smg') return createSMGViewmodel();
   if (id === 'bow') return createBowViewmodel();

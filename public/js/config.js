@@ -126,6 +126,15 @@ export const COSMETIC_SHOES = [
   { id: 'calvanico_runner', name: 'Calvanico Runner', icon: '⚡', main: 0x0ea5e9, sole: 0x22d3ee, accent: 0xfacc15, style: 'runner' },
 ];
 
+export const COSMETIC_JACKETS = [
+  { id: 'none', name: 'Nessuna (Gilet Base)', icon: '🚫', main: null, accent: null, style: 'none' },
+  { id: 'bomber_calvanico', name: 'Bomber Calvanico', icon: '🧥', main: 0x1c2b1f, accent: 0xf5c518, style: 'bomber' },
+  { id: 'hi_vis', name: 'Gilet Alta Visibilità', icon: '🦺', main: 0xf97316, accent: 0xfde047, style: 'hi_vis' },
+  { id: 'felpa_cappuccio', name: 'Felpa con Cappuccio', icon: '🧣', main: 0x1e293b, accent: 0x38bdf8, style: 'hoodie' },
+  { id: 'blazer_preside', name: 'Blazer del Preside', icon: '🎩', main: 0x111827, accent: 0xca8a04, style: 'blazer' },
+  { id: 'pilota_vanta', name: 'Giacca da Pilota VANTA', icon: '🏍️', main: 0x450a0a, accent: 0xf8fafc, style: 'racer' },
+];
+
 export const DEFAULT_CUSTOM = {
   hat: 'default',
   glasses: 'none',
@@ -134,10 +143,11 @@ export const DEFAULT_CUSTOM = {
   aura: 'none',
   pants: 'default',
   shoes: 'default',
+  jacket: 'none',
 };
 
 // =========================================================
-// ARSENALE COMPLETO: 10 ARMI (scegli 2) + 5 UTILITY (1) + 5 OGGETTI (1)
+// ARSENALE COMPLETO: 11 ARMI (scegli 2) + 5 UTILITY (1) + 5 OGGETTI (1)
 // =========================================================
 export const WEAPONS = {
   // --- ARMI (category: 'weapon') ---
@@ -207,6 +217,28 @@ export const WEAPONS = {
     ffMult: 0.32,
     magSize: 8,
     reloadTime: 2.7,
+  },
+  pistol: {
+    id: 'pistol',
+    category: 'weapon',
+    name: 'Pistola Calvanico 92FS',
+    shortName: 'PISTOLA 92FS',
+    icon: '🔫',
+    role: 'Sidearm Affidabile',
+    desc: 'Semi-automatica leggera e precisa: caricatore capiente, ricarica rapida, sempre affidabile.',
+    damage: 38,
+    pointBlankBonus: 0,
+    stunSec: 0,
+    range: 22.0,
+    cooldown: 0.22,
+    knockback: 2.4,
+    startAmmo: 12,
+    maxAmmo: 60,
+    ammoPerCrate: 12,
+    noiseRange: 30,
+    ffMult: 0.5,
+    magSize: 12,
+    reloadTime: 1.4,
   },
   rpg: {
     id: 'rpg',
@@ -530,7 +562,7 @@ export const WEAPONS = {
 };
 
 export const WEAPON_IDS_BY_CAT = {
-  weapon: ['shotgun', 'double_barrel', 'auto_shotgun', 'rpg', 'smg', 'bow', 'dagger', 'knuckles', 'bat', 'crowbar'],
+  weapon: ['shotgun', 'double_barrel', 'auto_shotgun', 'pistol', 'rpg', 'smg', 'bow', 'dagger', 'knuckles', 'bat', 'crowbar'],
   utility: ['taser', 'flashbang', 'trap', 'emp', 'decoy'],
   item: ['energy_drink', 'adrenaline', 'medkit_bag', 'battery_pack', 'ammo_pouch'],
 };
