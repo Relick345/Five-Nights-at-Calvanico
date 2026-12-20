@@ -22,6 +22,8 @@ import {
   playDraftTick,
   playEMPPulse,
   playEmoteWhoosh,
+  playDanceMusic,
+  stopDanceMusic,
   playEnergyDrinkPop,
   playEntityKO,
   playFlashbangBoom,
@@ -1473,6 +1475,7 @@ function getEmoteStickSvg(emoteId) {
   `;
 }
 
+let lastOwnDanceUntil = 0;
 function triggerLobbyEmoteChoice(emoteId) {
   if (screen !== 'lobby') return;
   const em = LOBBY_EMOTES.find((x) => x.id === emoteId);
@@ -1480,6 +1483,8 @@ function triggerLobbyEmoteChoice(emoteId) {
   engine?.triggerLobbyEmote(profile.code, em.id);
   net?.send({ type: 'LOBBY_EMOTE', emoteId: em.id });
   playEmoteWhoosh();
+  if (em.music) playDanceMusic(em.music, em.duration || 4, 1);
+  lastOwnDanceUntil = performance.now() + (em.duration || 4) * 1000;
   setEmoteWheelOpen(false);
 }
 
@@ -1494,7 +1499,7 @@ function buildEmoteWheel() {
     const angle = (idx / total) * Math.PI * 2 - Math.PI / 2;
     const xPct = 50 + Math.cos(angle) * radiusPct;
     const yPct = 50 + Math.sin(angle) * radiusPct;
-    const keyLabel = idx < 9 ? String(idx + 1) : '0';
+    const keyLabel = idx < 9 ? String(idx + 1) : idx === 9 ? '0' : '·';
     const shortLabel = em.short || em.name || em.id;
     const fullLabel = em.name || shortLabel;
 
@@ -2466,6 +2471,7 @@ function openDraftScreen(sec, settings) {
   draftLocalLocked = false;
   draftReadySet = new Set();
   screen = 'draft';
+  stopDanceMusic();
   setOptionDrawerOpen(false);
   lockerOpen = false;
   if ($('lobby-top-nav')) $('lobby-top-nav').style.display = 'none';
@@ -2695,6 +2701,7 @@ function startRacingMatch(initState, hostFlag = false) {
   if ($('race-hud')) $('race-hud').style.display = 'block';
 
   screen = 'race';
+  stopDanceMusic();
   gameStatus = 'playing';
   isSimHost = !!hostFlag;
   racingMode.start({ initState, localCode: profile.code, isSimHost, quality: profile.quality });
@@ -2785,6 +2792,7 @@ async function runSmoothLoadingAndStart(initState, spectateOnly = false) {
   $('hud').style.display = 'none';
 
   screen = 'loading';
+  stopDanceMusic();
   skipLoadingNow = false;
   const loadEl = $('match-loading-screen');
   const vid = $('match-loading-video');
@@ -2829,6 +2837,7 @@ async function runSmoothLoadingAndStart(initState, spectateOnly = false) {
   loadEl.style.display = 'none';
   $('hud').style.display = 'block';
   screen = 'game';
+  stopDanceMusic();
   gameStatus = 'playing';
 
   // Pointer Lock requires a direct user gesture; show the click-to-resume banner for active players
@@ -5309,6 +5318,11 @@ function handleNetworkMessage(msg) {
     const actorCode = msg.fromCode || msg.code;
     if (actorCode && msg.emoteId) {
       engine?.triggerLobbyEmote(actorCode, msg.emoteId);
+      // Hear squadmates dance too (quieter), unless our own dance music is playing
+      const em = LOBBY_EMOTES.find((x) => x.id === msg.emoteId);
+      if (em && em.music && screen === 'lobby' && !isSameCode(actorCode, profile.code) && performance.now() > lastOwnDanceUntil) {
+        playDanceMusic(em.music, em.duration || 4, 0.45);
+      }
     }
     return;
   }

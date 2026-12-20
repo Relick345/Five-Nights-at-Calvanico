@@ -8,6 +8,7 @@ import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   CCTV_CAMERAS,
+  LOBBY_EMOTES,
   CEILING_VENT_SPOTS,
   CHARGE_STATION,
   ENTITY_ORDER,
@@ -564,22 +565,13 @@ export class CalvanicoEngine {
 
   triggerLobbyEmote(memberCode, emoteId) {
     if (!memberCode || !emoteId) return;
-    const durMap = {
-      gaudieri_panic: 3.8,
-      victory: 3.2,
-      floss: 3.6,
-      salute: 2.8,
-      moonwalk: 3.6,
-      dab: 2.8,
-      electro_shock: 3.2,
-      vip_spin: 3.4,
-      backflip: 3.0,
-      guitar_solo: 3.6,
-    };
+    const em = LOBBY_EMOTES.find((x) => x.id === emoteId);
+    const durMap = { [emoteId]: em ? em.duration : 3.4 };
     this.lobbyEmoteStates.set(memberCode, {
       id: emoteId,
       startedAt: performance.now(),
       duration: durMap[emoteId] || 3.4,
+      bpm: (em && em.bpm) || 120,
     });
   }
 
@@ -668,7 +660,7 @@ export class CalvanicoEngine {
       u.armR.elbowPivot.rotation.set(0, 0, 0);
       u.torsoGroup.rotation.y = Math.sin(t * 6) * 0.22;
     } else if (state.id === 'floss' || state.id === 'dance') {
-      const beat = t * 9.2;
+      const beat = ((t * (state.bpm || 136)) / 60) * Math.PI * 2 * 0.5;
       const sway = Math.sin(beat);
       u.pelvis.position.y = 0.92 + Math.abs(Math.cos(beat)) * 0.08;
       u.pelvis.position.x = sway * 0.14;
@@ -681,7 +673,7 @@ export class CalvanicoEngine {
       u.legL.hipPivot.rotation.x = Math.sin(beat) * 0.18;
       u.legR.hipPivot.rotation.x = -Math.sin(beat) * 0.18;
     } else if (state.id === 'moonwalk') {
-      const glide = t * 5.5;
+      const glide = ((t * (state.bpm || 106)) / 60) * Math.PI;
       u.pelvis.position.y = 0.92 + Math.abs(Math.sin(glide)) * 0.05;
       u.pelvis.position.x = Math.sin(t * 1.8) * 0.38;
       u.torsoGroup.rotation.y = 0.55;
@@ -762,6 +754,81 @@ export class CalvanicoEngine {
       u.armR.elbowPivot.rotation.set(-1.25 + strum * 0.45, 0, 0);
       u.legL.hipPivot.rotation.set(-0.22, 0, -0.18);
       u.legR.hipPivot.rotation.set(0.18, 0, 0.18);
+    } else if (state.id === 'tarantella') {
+      // Campanian folk dance: hop on alternate feet, spin every 4 beats, tambourine hand overhead
+      const beat = (t * state.bpm) / 60;
+      const ph = beat * Math.PI;
+      const side = Math.sin(ph);
+      u.pelvis.position.y = 0.92 + Math.abs(Math.sin(ph)) * 0.13;
+      u.pelvis.rotation.y = Math.floor(beat / 4) % 2 === 1 ? ((beat % 4) / 4) * Math.PI * 2 : Math.sin(ph * 0.5) * 0.25;
+      u.torsoGroup.rotation.set(0.05, 0, -side * 0.12);
+      u.headGroup.rotation.set(-0.08, side * 0.2, side * 0.1);
+      u.armR.shoulderPivot.rotation.set(-2.7, 0, 0.35 + Math.sin(ph * 2) * 0.15);
+      u.armR.elbowPivot.rotation.set(-0.35 + Math.sin(ph * 4) * 0.25, 0, 0);
+      u.armL.shoulderPivot.rotation.set(-0.35, 0, -0.95);
+      u.armL.elbowPivot.rotation.set(-1.7, 0, 0);
+      const kick = Math.max(0, side);
+      const kick2 = Math.max(0, -side);
+      u.legL.hipPivot.rotation.x = -kick * 0.75;
+      u.legR.hipPivot.rotation.x = -kick2 * 0.75;
+      if (u.legL.kneePivot) u.legL.kneePivot.rotation.x = kick * 1.2;
+      if (u.legR.kneePivot) u.legR.kneePivot.rotation.x = kick2 * 1.2;
+    } else if (state.id === 'robot') {
+      // Stop-motion animatronic: poses snap on every beat with a tiny overshoot
+      const beat = (t * state.bpm) / 60;
+      const n = Math.floor(beat);
+      const f = beat - n;
+      const settle = f < 0.12 ? 1 + Math.sin((f / 0.12) * Math.PI) * 0.12 : 1;
+      const pose = n % 4;
+      const tz = [0.0, 0.35, 0.0, -0.35][pose];
+      const armA = [-1.57, -1.57, 0, -1.57][pose];
+      const armB = [0, -1.57, -1.57, -1.57][pose];
+      u.pelvis.position.y = 0.9 + (pose % 2) * 0.03;
+      u.torsoGroup.rotation.set(0, tz * settle, 0);
+      u.headGroup.rotation.set(0, -tz * 1.4 * settle, pose === 2 ? 0.18 : 0);
+      u.armL.shoulderPivot.rotation.set(armA * settle, 0, -0.1);
+      u.armL.elbowPivot.rotation.set(pose % 2 ? -1.57 : 0, 0, 0);
+      u.armR.shoulderPivot.rotation.set(armB * settle, 0, 0.1);
+      u.armR.elbowPivot.rotation.set(pose % 2 ? 0 : -1.57, 0, 0);
+      u.legL.hipPivot.rotation.x = pose === 1 ? -0.3 : 0;
+      u.legR.hipPivot.rotation.x = pose === 3 ? -0.3 : 0;
+    } else if (state.id === 'shuffle') {
+      // Running-man shuffle: knee lifts on the beat while the standing foot slides back
+      const beat = (t * state.bpm) / 60;
+      const ph = beat * Math.PI;
+      const a = Math.sin(ph);
+      const liftL = Math.max(0, a);
+      const liftR = Math.max(0, -a);
+      u.pelvis.position.y = 0.9 + Math.abs(Math.cos(ph)) * 0.05;
+      u.pelvis.position.x = Math.sin(ph * 0.25) * 0.12;
+      u.torsoGroup.rotation.set(0.16, Math.sin(ph * 0.5) * 0.15, 0);
+      u.headGroup.rotation.set(Math.abs(a) * 0.12 - 0.05, 0, 0);
+      u.legL.hipPivot.rotation.x = -liftL * 1.05 + liftR * 0.35;
+      u.legR.hipPivot.rotation.x = -liftR * 1.05 + liftL * 0.35;
+      if (u.legL.kneePivot) u.legL.kneePivot.rotation.x = liftL * 1.35;
+      if (u.legR.kneePivot) u.legR.kneePivot.rotation.x = liftR * 1.35;
+      u.armL.shoulderPivot.rotation.set(-0.5 - a * 0.55, 0, -0.18);
+      u.armR.shoulderPivot.rotation.set(-0.5 + a * 0.55, 0, 0.18);
+      u.armL.elbowPivot.rotation.set(-1.3, 0, 0);
+      u.armR.elbowPivot.rotation.set(-1.3, 0, 0);
+    } else if (state.id === 'disco') {
+      // 70s disco: point up-cross-down on the beat with hip sways
+      const beat = (t * state.bpm) / 60;
+      const ph = beat * Math.PI;
+      const up = (Math.floor(beat) % 2) === 0;
+      const sway = Math.sin(ph);
+      u.pelvis.position.y = 0.9 + Math.abs(Math.sin(ph)) * 0.05;
+      u.pelvis.position.x = sway * 0.1;
+      u.pelvis.rotation.y = 0.3;
+      u.torsoGroup.rotation.set(0, -0.15, -sway * 0.14);
+      u.headGroup.rotation.set(up ? -0.25 : 0.15, up ? 0.25 : -0.2, 0);
+      u.armR.shoulderPivot.rotation.set(up ? -2.75 : -0.5, 0, up ? 0.5 : -0.6);
+      u.armR.elbowPivot.rotation.set(0, 0, 0);
+      u.armL.shoulderPivot.rotation.set(-0.2, 0, -0.35);
+      u.armL.elbowPivot.rotation.set(-1.4, 0, 0);
+      u.legL.hipPivot.rotation.set(-0.12, 0, -0.12 - Math.max(0, sway) * 0.2);
+      u.legR.hipPivot.rotation.set(0.05, 0, 0.12);
+      if (u.legL.kneePivot) u.legL.kneePivot.rotation.x = 0.35 + Math.max(0, sway) * 0.3;
     } else {
       // Fallback wave
       u.armL.shoulderPivot.rotation.set(-0.15, 0, -2.55);

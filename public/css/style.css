@@ -6529,3 +6529,19 @@ input[type="range"]::-moz-range-thumb {
 }
 #controls-hint { transition: opacity 1.2s ease; }
 #controls-hint.hint-faded { opacity: 0; pointer-events: none; }
+
+/* New dance mini-icons for the emote wheel */
+.em-anim-tarantella .ew-body { transform-origin: 21px 30px; animation: ewTarHop 0.4s infinite ease-in-out; }
+.em-anim-tarantella .ew-arm-r { transform-origin: 21px 19px; animation: ewWaveR 0.2s infinite alternate; }
+.em-anim-tarantella .ew-leg-l { transform-origin: 21px 28px; animation: ewWalkL 0.4s infinite alternate; }
+@keyframes ewTarHop { 0%, 100% { transform: translateY(0) rotate(-4deg); } 50% { transform: translateY(-4px) rotate(4deg); } }
+.em-anim-robot .ew-body { transform-origin: 21px 26px; animation: ewRobot 1s infinite steps(4); }
+.em-anim-robot .ew-arm-l { transform-origin: 21px 19px; animation: ewRobotArm 1s infinite steps(4); }
+@keyframes ewRobot { 0% { transform: rotate(0); } 25% { transform: rotate(8deg); } 50% { transform: rotate(0); } 75% { transform: rotate(-8deg); } }
+@keyframes ewRobotArm { 0% { transform: rotate(-90deg); } 50% { transform: rotate(-30deg); } }
+.em-anim-shuffle .ew-leg-l { transform-origin: 21px 28px; animation: ewWalkL 0.25s infinite alternate; }
+.em-anim-shuffle .ew-leg-r { transform-origin: 21px 28px; animation: ewWalkR 0.25s infinite alternate; }
+.em-anim-shuffle .ew-body { transform-origin: 21px 30px; animation: ewJumpBounce 0.5s infinite ease-in-out; }
+.em-anim-disco .ew-arm-r { transform-origin: 21px 19px; animation: ewDiscoPoint 1s infinite ease-in-out; }
+.em-anim-disco .ew-body { transform-origin: 21px 28px; animation: ewFlossHip 1s infinite ease-in-out; }
+@keyframes ewDiscoPoint { 0%, 100% { transform: rotate(150deg); } 50% { transform: rotate(40deg); } }

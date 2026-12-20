@@ -2835,16 +2835,20 @@ export const DEFAULT_ARSENAL_PRESETS = [
 ];
 
 export const LOBBY_EMOTES = [
-  { id: 'gaudieri_panic', name: 'Appena Vedo Gaudieri', short: 'GAUDIERI!', icon: '😱', color: '#ef4444', duration: 3.8, desc: 'Salto di puro terrore e tremolio quando spunta il Preside!' },
-  { id: 'victory', name: 'Danza della Vittoria', short: 'VITTORIA', icon: '🙌', color: '#facc15', duration: 3.2, desc: 'Esultanza da campione dopo la fuga da Calvanico' },
-  { id: 'floss', name: 'Floss Notturno', short: 'FLOSS', icon: '🕺', color: '#22d3ee', duration: 3.6, desc: 'Passi rapidi e ritmo da sala giochi notturna' },
-  { id: 'salute', name: 'Saluto Militare', short: 'ATTENTI', icon: '🫡', color: '#4ade80', duration: 2.8, desc: 'Sull’attenti davanti alla squadra operativa' },
-  { id: 'moonwalk', name: 'Moonwalk Calvanico', short: 'MOONWALK', icon: '🪩', color: '#a855f7', duration: 3.6, desc: 'Scivolata leggendaria all’indietro sul palco' },
-  { id: 'dab', name: 'Dab del Preside', short: 'DAB VIP', icon: '🔥', color: '#f97316', duration: 2.8, desc: 'Posa leggendaria anti-interrogazione' },
-  { id: 'electro_shock', name: 'Scossa Elettrica', short: 'SCOSSA', icon: '⚡', color: '#38bdf8', duration: 3.2, desc: 'Ballo folgorante stile Taser Calvanico' },
-  { id: 'vip_spin', name: 'Riflettore VIP', short: 'VIP SPIN', icon: '🌟', color: '#f472b6', duration: 3.4, desc: 'Piroetta stellare al centro dei riflettori' },
-  { id: 'backflip', name: 'Acrobazia Backflip', short: 'BACKFLIP', icon: '🤸', color: '#10b981', duration: 3.0, desc: 'Salto mortale all’indietro con atterraggio perfetto!' },
-  { id: 'guitar_solo', name: 'Assolo Rockstar', short: 'ROCKSTAR', icon: '🎸', color: '#fb7185', duration: 3.6, desc: 'Assolo di chitarra invisibile a tutto volume!' },
+  { id: 'gaudieri_panic', name: 'Appena Vedo Gaudieri', short: 'GAUDIERI!', icon: '😱', color: '#ef4444', duration: 3.8, music: 'horror', bpm: 92, desc: 'Salto di puro terrore e tremolio quando spunta il Preside!' },
+  { id: 'victory', name: 'Danza della Vittoria', short: 'VITTORIA', icon: '🙌', color: '#facc15', duration: 4.4, music: 'fanfare', bpm: 112, desc: 'Esultanza da campione dopo la fuga da Calvanico' },
+  { id: 'floss', name: 'Floss Notturno', short: 'FLOSS', icon: '🕺', color: '#22d3ee', duration: 6.2, music: 'arcade', bpm: 136, desc: 'Passi rapidi e ritmo da sala giochi notturna' },
+  { id: 'tarantella', name: 'Tarantella di Calvanico', short: 'TARANTELLA', icon: '🪇', color: '#f43f5e', duration: 7.2, music: 'tarantella', bpm: 150, desc: 'Danza popolare campana: saltelli, giri e tamburello!' },
+  { id: 'moonwalk', name: 'Moonwalk Calvanico', short: 'MOONWALK', icon: '🪩', color: '#a855f7', duration: 6.0, music: 'funk', bpm: 106, desc: 'Scivolata leggendaria all’indietro sul palco' },
+  { id: 'robot', name: 'Robot Animatronico', short: 'ROBOT', icon: '🤖', color: '#94a3b8', duration: 6.2, music: 'electro', bpm: 126, desc: 'Movimenti a scatti come un animatronico difettoso' },
+  { id: 'shuffle', name: 'Shuffle del Corridoio', short: 'SHUFFLE', icon: '👟', color: '#34d399', duration: 6.4, music: 'house', bpm: 124, desc: 'Running man e passi incrociati a tempo house' },
+  { id: 'disco', name: 'Febbre del Sabato Notte', short: 'DISCO', icon: '✨', color: '#f472b6', duration: 6.6, music: 'disco', bpm: 118, desc: 'Dito al cielo, fianchi a tempo: anni ’70 puri' },
+  { id: 'dab', name: 'Dab del Preside', short: 'DAB VIP', icon: '🔥', color: '#f97316', duration: 4.0, music: 'trap', bpm: 140, desc: 'Posa leggendaria anti-interrogazione' },
+  { id: 'guitar_solo', name: 'Assolo Rockstar', short: 'ROCKSTAR', icon: '🎸', color: '#fb7185', duration: 6.0, music: 'rock', bpm: 132, desc: 'Assolo di chitarra invisibile a tutto volume!' },
+  { id: 'electro_shock', name: 'Scossa Elettrica', short: 'SCOSSA', icon: '⚡', color: '#38bdf8', duration: 4.6, music: 'electro', bpm: 126, desc: 'Ballo folgorante stile Taser Calvanico' },
+  { id: 'vip_spin', name: 'Riflettore VIP', short: 'VIP SPIN', icon: '🌟', color: '#e879f9', duration: 4.6, music: 'disco', bpm: 118, desc: 'Piroetta stellare al centro dei riflettori' },
+  { id: 'backflip', name: 'Acrobazia Backflip', short: 'BACKFLIP', icon: '🤸', color: '#10b981', duration: 3.0, music: 'arcade', bpm: 136, desc: 'Salto mortale all’indietro con atterraggio perfetto!' },
+  { id: 'salute', name: 'Saluto Militare', short: 'ATTENTI', icon: '🫡', color: '#4ade80', duration: 2.8, music: 'fanfare', bpm: 112, desc: 'Sull’attenti davanti alla squadra operativa' },
 ];
 
 // =========================================================

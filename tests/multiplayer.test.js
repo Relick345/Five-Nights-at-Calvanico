@@ -1514,9 +1514,15 @@ async function testRacingUpgradeAndVerifiedAdmin() {
   const persistFile = path.join(tmpDir, 'social_db.json');
   const accountsRoot = path.join(tmpDir, 'accounts');
 
-  // Verify config exports: 10 emotes, 5 progressive tracks with branches, 4 racing difficulties
+  // Verify config exports: 14 emotes with music, 5 progressive tracks with branches, 4 racing difficulties
   const cfgMod = await import(pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'config.js')).href);
-  assert.strictEqual(cfgMod.LOBBY_EMOTES.length, 10, 'Must have 10 clean lobby emotes');
+  assert.strictEqual(cfgMod.LOBBY_EMOTES.length, 14, 'Must have 14 lobby emotes/dances');
+  const audioSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'audio.js'), 'utf8');
+  for (const e of cfgMod.LOBBY_EMOTES) {
+    assert.ok(e.duration > 0 && e.bpm > 0, `Emote ${e.id} needs duration and bpm`);
+    assert.ok(e.music && audioSrc.includes(`  ${e.music}: {`), `Emote ${e.id} music style "${e.music}" must exist in audio.js`);
+  }
+  assert.strictEqual(new Set(cfgMod.LOBBY_EMOTES.map((e) => e.id)).size, cfgMod.LOBBY_EMOTES.length, 'Emote ids must be unique');
   assert.ok(cfgMod.LOBBY_EMOTES.every((e) => e.name && e.short && e.desc), 'All lobby emotes must have name, short, and desc');
   assert.strictEqual(cfgMod.RACE_TRACKS.length, 5, 'Must have 5 progressive Calvanico GP tracks');
   assert.ok(cfgMod.RACE_TRACKS.every((t) => Array.isArray(t.branches) && t.branches.length >= 1), 'Each GP track must include split alternate road branches');

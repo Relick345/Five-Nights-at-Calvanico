@@ -1025,3 +1025,217 @@ export function playAdminBroadcastChime() {
 
 
 
+
+// =========================================================
+// LOBBY DANCE MUSIC — procedural loops (drums, bass, lead) synced to each dance's BPM.
+// Everything is scheduled ahead on the AudioContext clock into one bus, so stopping is a
+// single gain fade and the cost is a few hundred short-lived nodes per dance.
+// =========================================================
+const midiHz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+const P = (str) => str.split('').map((c) => c === 'x' || c === 'X');
+
+export const DANCE_MUSIC_STYLES = {
+  disco: {
+    bpm: 118, steps: 16, root: 45, prog: [0, 5, 7, 3],
+    kick: P('x...x...x...x...'), snare: P('....x.......x...'), hat: P('..x...x...x...x.'), openHat: true, clap: P('....x.......x...'),
+    bass: [0, null, 12, null, 0, null, 12, null, 0, null, 12, null, 0, null, 12, 10],
+    lead: [12, null, null, 15, null, 19, null, null, 17, null, 15, null, 12, null, null, null], leadWave: 'triangle', leadOct: 24, chord: true,
+  },
+  funk: {
+    bpm: 106, steps: 16, root: 40, prog: [0, 0, 5, 7],
+    kick: P('x..x..x...x..x..'), snare: P('....x.......x..x'), hat: P('xxxxxxxxxxxxxxxx'),
+    bass: [0, null, null, 12, null, 10, 0, null, 3, null, 0, null, 7, 10, null, 12],
+    lead: [null, null, 7, null, 10, null, null, 12, null, null, 10, 7, null, null, 5, null], leadWave: 'square', leadOct: 24,
+  },
+  electro: {
+    bpm: 126, steps: 16, root: 38, prog: [0, 0, 3, 5],
+    kick: P('x...x...x...x...'), snare: P(''), hat: P('..x...x...x...x.'), clap: P('....x.......x...'),
+    bass: [0, 0, 12, 0, 0, 12, 0, 0, 0, 0, 12, 0, 0, 12, 3, 5],
+    lead: [0, 7, 12, 7, 3, 7, 15, 7, 0, 7, 12, 7, 5, 10, 17, 10], leadWave: 'square', leadOct: 24, leadVol: 0.05,
+  },
+  house: {
+    bpm: 124, steps: 16, root: 41, prog: [0, 3, 8, 7],
+    kick: P('x...x...x...x...'), snare: P(''), hat: P('..x...x...x...x.'), openHat: true, clap: P('....x.......x...'),
+    bass: [null, null, 0, null, null, null, 0, null, null, null, 0, null, null, null, 0, 12],
+    lead: [0, null, null, 0, null, null, 0, null, null, 0, null, null, 0, null, null, null], leadWave: 'triangle', leadOct: 24, chord: true,
+  },
+  trap: {
+    bpm: 140, steps: 16, root: 36, prog: [0, 0, 3, -2],
+    kick: P('x.....x...x.....'), snare: P('........x.......'), hat: P('x.x.x.xxx.x.x.xx'),
+    bass: [0, null, null, null, null, null, 0, null, null, null, 7, null, null, null, null, null], bassWave: 'sine', bassLen: 3,
+    lead: [12, null, null, 15, null, null, 19, null, 18, null, null, 15, null, 12, null, null], leadWave: 'triangle', leadOct: 24, leadVol: 0.045,
+  },
+  rock: {
+    bpm: 132, steps: 16, root: 40, prog: [0, 0, 5, 7],
+    kick: P('x.x.....x.x.....'), snare: P('....x.......x...'), hat: P('x.x.x.x.x.x.x.x.'),
+    bass: [0, null, 0, null, 0, null, 0, null, 0, null, 0, null, 0, null, 3, 5], bassWave: 'sawtooth', power: true,
+    lead: [12, 15, 17, 19, 17, 15, 12, 10, 12, null, 15, null, 17, 19, 22, 24], leadWave: 'sawtooth', leadOct: 24, leadVol: 0.04,
+  },
+  tarantella: {
+    bpm: 150, steps: 12, root: 45, prog: [0, 7, 7, 0],
+    kick: P('x.....x.....'), snare: P(''), hat: P('xxxxxxxxxxxx'), tambourine: true,
+    bass: [0, null, null, 7, null, null, 0, null, null, 7, null, null],
+    lead: [12, 14, 15, 14, 12, 11, 12, null, 7, 8, 11, null], leadWave: 'triangle', leadOct: 24, leadVol: 0.06,
+  },
+  arcade: {
+    bpm: 136, steps: 16, root: 43, prog: [0, 5, 3, 7],
+    kick: P('x...x...x...x...'), snare: P('....x.......x...'), hat: P('x.x.x.x.x.x.x.x.'),
+    bass: [0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12, 0, 12], bassWave: 'triangle',
+    lead: [24, null, 19, null, 22, 24, null, 27, null, 24, 22, null, 19, null, 17, null], leadWave: 'square', leadOct: 12, leadVol: 0.045,
+  },
+  fanfare: {
+    bpm: 112, steps: 16, root: 46, prog: [0, 5, 7, 0],
+    kick: P('x.......x.......'), snare: P('....x.x.....xxxx'), hat: P(''),
+    bass: [0, null, null, null, 7, null, null, null, 0, null, null, null, 7, null, 5, null], bassWave: 'sawtooth',
+    lead: [7, null, null, 7, 12, null, null, null, 11, null, 12, null, 14, null, null, null], leadWave: 'sawtooth', leadOct: 24, chord: true, leadVol: 0.04,
+  },
+  horror: {
+    bpm: 92, steps: 16, root: 38, prog: [0, 1, 0, 6],
+    kick: P('x..x............'), snare: P(''), hat: P(''),
+    bass: [0, null, null, null, null, null, null, null, 1, null, null, null, null, null, null, null], bassWave: 'sawtooth', bassLen: 6,
+    lead: [null, null, 13, null, null, 12, null, null, null, null, 18, null, 17, null, null, null], leadWave: 'triangle', leadOct: 36, leadVol: 0.05,
+  },
+};
+
+let danceSession = null;
+
+function danceVoice(bus, t, freq, dur, wave, vol, cutoff = 2400, attack = 0.005) {
+  const osc = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  const f = audioCtx.createBiquadFilter();
+  osc.type = wave;
+  osc.frequency.setValueAtTime(freq, t);
+  f.type = 'lowpass';
+  f.frequency.setValueAtTime(cutoff, t);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(vol, t + attack);
+  g.gain.exponentialRampToValueAtTime(0.0004, t + Math.max(0.04, dur));
+  osc.connect(f);
+  f.connect(g);
+  g.connect(bus);
+  osc.start(t);
+  osc.stop(t + dur + 0.03);
+  osc.onended = () => {
+    try { osc.disconnect(); f.disconnect(); g.disconnect(); } catch {}
+  };
+}
+
+function danceNoise(bus, t, dur, type, freq, vol, q = 0.8) {
+  const src = audioCtx.createBufferSource();
+  src.buffer = noiseBuf;
+  const f = audioCtx.createBiquadFilter();
+  f.type = type;
+  f.frequency.setValueAtTime(freq, t);
+  f.Q.value = q;
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.0004, t + dur);
+  src.connect(f);
+  f.connect(g);
+  g.connect(bus);
+  src.start(t);
+  src.stop(t + dur + 0.02);
+  src.onended = () => {
+    try { src.disconnect(); f.disconnect(); g.disconnect(); } catch {}
+  };
+}
+
+function danceKick(bus, t, vol = 0.55) {
+  const osc = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(155, t);
+  osc.frequency.exponentialRampToValueAtTime(44, t + 0.12);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.0005, t + 0.32);
+  osc.connect(g);
+  g.connect(bus);
+  osc.start(t);
+  osc.stop(t + 0.34);
+  osc.onended = () => {
+    try { osc.disconnect(); g.disconnect(); } catch {}
+  };
+}
+
+export function stopDanceMusic(fade = 0.35) {
+  if (!danceSession || !audioCtx) return;
+  const s = danceSession;
+  danceSession = null;
+  const t = audioCtx.currentTime;
+  try {
+    s.bus.gain.cancelScheduledValues(t);
+    s.bus.gain.setValueAtTime(s.bus.gain.value, t);
+    s.bus.gain.linearRampToValueAtTime(0.0001, t + fade);
+  } catch {}
+  setTimeout(() => {
+    try { s.bus.disconnect(); } catch {}
+  }, (fade + 0.1) * 1000);
+}
+
+export function isDanceMusicPlaying() {
+  return !!danceSession && audioCtx && audioCtx.currentTime < danceSession.endAt;
+}
+
+// Plays `durationSec` of the given style. volume 1 = own dance, lower for other players' dances.
+export function playDanceMusic(styleId, durationSec = 6, volume = 1) {
+  ensureAudio();
+  if (!audioCtx || isMuted || audioCtx.state !== 'running' || !noiseBuf) return;
+  const st = DANCE_MUSIC_STYLES[styleId] || DANCE_MUSIC_STYLES.disco;
+  stopDanceMusic(0.12);
+  const bus = audioCtx.createGain();
+  bus.gain.value = 0.0001;
+  bus.connect(masterGain);
+  if (reverbSend) {
+    const send = audioCtx.createGain();
+    send.gain.value = 0.18;
+    bus.connect(send);
+    send.connect(reverbSend);
+  }
+  const t0 = audioCtx.currentTime + 0.05;
+  const dur = Math.max(1.5, Math.min(12, durationSec));
+  const vol = Math.max(0.05, Math.min(1, volume)) * 0.9;
+  bus.gain.setValueAtTime(0.0001, t0);
+  bus.gain.linearRampToValueAtTime(vol, t0 + 0.08);
+  bus.gain.setValueAtTime(vol, t0 + dur - 0.5);
+  bus.gain.linearRampToValueAtTime(0.0001, t0 + dur);
+  danceSession = { bus, endAt: t0 + dur };
+
+  const stepDur = 60 / st.bpm / (st.steps === 12 ? 3 : 4);
+  const totalSteps = Math.floor(dur / stepDur);
+  const leadVol = st.leadVol || 0.055;
+  for (let i = 0; i < totalSteps; i++) {
+    const t = t0 + i * stepDur;
+    const k = i % st.steps;
+    const bar = Math.floor(i / st.steps);
+    const chordRoot = st.root + st.prog[bar % st.prog.length];
+    const accent = k === 0 ? 1.15 : 1;
+    if (st.kick[k]) danceKick(bus, t, 0.5 * accent);
+    if (st.snare[k]) {
+      danceNoise(bus, t, 0.16, 'highpass', 1400, 0.24);
+      danceVoice(bus, t, 190, 0.08, 'triangle', 0.1);
+    }
+    if (st.clap && st.clap[k]) {
+      for (let c = 0; c < 3; c++) danceNoise(bus, t + c * 0.011, 0.09, 'bandpass', 1250, 0.2, 1.4);
+    }
+    if (st.hat[k]) {
+      const open = st.openHat && k % 4 === 2;
+      danceNoise(bus, t, open ? 0.16 : 0.035, 'highpass', st.tambourine ? 5200 : 7600, st.tambourine ? (k % 3 === 0 ? 0.13 : 0.07) : open ? 0.075 : 0.05);
+      if (st.tambourine && k % 3 === 0) danceVoice(bus, t, 2900, 0.05, 'triangle', 0.02, 6000);
+    }
+    const b = st.bass[k];
+    if (b != null) {
+      const bLen = stepDur * (st.bassLen || 1.6);
+      danceVoice(bus, t, midiHz(chordRoot + b - 12), bLen, st.bassWave || 'sawtooth', 0.15, st.bassWave === 'sine' ? 900 : 520);
+      if (st.power) danceVoice(bus, t, midiHz(chordRoot + b + 7 - 12), bLen, 'sawtooth', 0.07, 900);
+    }
+    const l = st.lead[k];
+    if (l != null) {
+      const base = chordRoot + st.leadOct + l;
+      danceVoice(bus, t, midiHz(base), stepDur * 1.8, st.leadWave || 'square', leadVol, 3200);
+      if (st.chord) {
+        danceVoice(bus, t, midiHz(base + 4), stepDur * 1.6, st.leadWave || 'square', leadVol * 0.6, 2800);
+        danceVoice(bus, t, midiHz(base + 7), stepDur * 1.6, st.leadWave || 'square', leadVol * 0.6, 2800);
+      }
+    }
+  }
+}

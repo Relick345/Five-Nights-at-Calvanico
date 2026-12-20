@@ -38,6 +38,60 @@ export function createContactShadow(TEX, radius = 0.65) {
   return sh;
 }
 
+// Smooth organic limb (lathe profile with a muscle bulge), hanging down from y=0 to y=-len.
+// Shared per-profile geometry cache keeps lobbies with 8 players cheap.
+const LIMB_GEO_CACHE = new Map();
+function organicLimbGeo(rTop, rBulge, rBot, len, bulgeAt = 0.35, segs = 18) {
+  const key = [rTop, rBulge, rBot, len, bulgeAt, segs].join('|');
+  if (LIMB_GEO_CACHE.has(key)) return LIMB_GEO_CACHE.get(key);
+  const pts = [];
+  const steps = 10;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    let r;
+    if (t < bulgeAt) {
+      const k = t / bulgeAt;
+      r = rTop + (rBulge - rTop) * Math.sin((k * Math.PI) / 2);
+    } else {
+      const k = (t - bulgeAt) / (1 - bulgeAt);
+      r = rBulge + (rBot - rBulge) * (1 - Math.cos((k * Math.PI) / 2));
+    }
+    pts.push(new THREE.Vector2(r, -t * len));
+  }
+  // rounded caps so joints never show an open/flat edge
+  pts.unshift(new THREE.Vector2(rTop * 0.55, rTop * 0.32), new THREE.Vector2(0.001, rTop * 0.42));
+  pts.push(new THREE.Vector2(rBot * 0.55, -len - rBot * 0.32), new THREE.Vector2(0.001, -len - rBot * 0.42));
+  // Lathe wants bottom->top ordering for outward normals
+  pts.reverse();
+  const g = new THREE.LatheGeometry(pts, segs);
+  g.computeVertexNormals();
+  LIMB_GEO_CACHE.set(key, g);
+  return g;
+}
+
+// Gloved / bare hand: palm, four slightly curled fingers and an opposable thumb.
+function buildHand(mat, sideX) {
+  const g = new THREE.Group();
+  const palm = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 10), mat);
+  palm.scale.set(0.95, 1.18, 0.55);
+  palm.position.y = -0.04;
+  g.add(palm);
+  const fingerGeo = new THREE.CapsuleGeometry(0.0115, 0.045, 3, 8);
+  for (let i = 0; i < 4; i++) {
+    const f = new THREE.Mesh(fingerGeo, mat);
+    f.position.set(-0.03 + i * 0.02, -0.1 + Math.abs(i - 1.5) * 0.007, 0.006);
+    f.rotation.x = 0.32;
+    f.scale.y = i === 3 ? 0.78 : 1;
+    g.add(f);
+  }
+  const thumb = new THREE.Mesh(fingerGeo, mat);
+  thumb.scale.set(1.15, 0.85, 1.15);
+  thumb.position.set(sideX < 0 ? 0.045 : -0.045, -0.045, 0.024);
+  thumb.rotation.set(0.5, 0, sideX < 0 ? 0.75 : -0.75);
+  g.add(thumb);
+  return g;
+}
+
 // =========================================================
 // GUARDIA 3D SCOLPITA (Giocatori Squadra)
 // =========================================================
@@ -135,11 +189,13 @@ export function buildBlenderGuard(
     const hipPivot = new THREE.Group();
     hipPivot.position.set(sideX, -0.04, 0);
     const outDir = sideX < 0 ? -1 : 1;
-    const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.116, 0.094, 0.44, 14), pantsMat);
-    thigh.position.y = -0.22;
-    const thighStrap = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.106, 0.055, 12), darkMat);
-    thighStrap.position.y = -0.18;
-    const knee = new THREE.Mesh(new THREE.SphereGeometry(0.098, 12, 10), pantsEntry.id === 'default' ? darkMat : pantsMat);
+    const thigh = new THREE.Mesh(organicLimbGeo(0.112, 0.118, 0.084, 0.44, 0.22), pantsMat);
+    thigh.castShadow = true;
+    const thighStrap = new THREE.Mesh(new THREE.TorusGeometry(0.113, 0.012, 6, 20), darkMat);
+    thighStrap.rotation.x = Math.PI / 2;
+    thighStrap.position.y = -0.17;
+    thighStrap.visible = pantsEntry.id === 'default';
+    const knee = new THREE.Mesh(new THREE.SphereGeometry(0.082, 12, 10), pantsMat);
     knee.position.y = -0.44;
     const kneePad = new THREE.Mesh(
       new THREE.BoxGeometry(0.112, 0.116, 0.05),
@@ -148,8 +204,8 @@ export function buildBlenderGuard(
     kneePad.position.set(0, -0.44, 0.094);
     const shinPivot = new THREE.Group();
     shinPivot.position.y = -0.44;
-    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.094, 0.078, 0.38, 14), pantsMat);
-    shin.position.y = -0.19;
+    const shin = new THREE.Mesh(organicLimbGeo(0.084, 0.094, 0.066, 0.37, 0.3), pantsMat);
+    shin.castShadow = true;
     shinPivot.add(shin);
 
     // Pants style details (side stripes, cargo pockets, pajama bands, neon piping)
@@ -281,14 +337,18 @@ export function buildBlenderGuard(
   pelvis.add(torsoGroup);
   const torsoPts = [
     new THREE.Vector2(0.01, 0.0),
-    new THREE.Vector2(0.2, 0.02),
-    new THREE.Vector2(0.19, 0.16),
-    new THREE.Vector2(0.25, 0.38),
-    new THREE.Vector2(0.26, 0.5),
-    new THREE.Vector2(0.14, 0.56),
-    new THREE.Vector2(0.01, 0.57),
+    new THREE.Vector2(0.195, 0.015),
+    new THREE.Vector2(0.205, 0.06),
+    new THREE.Vector2(0.188, 0.15),
+    new THREE.Vector2(0.2, 0.25),
+    new THREE.Vector2(0.237, 0.36),
+    new THREE.Vector2(0.252, 0.44),
+    new THREE.Vector2(0.248, 0.5),
+    new THREE.Vector2(0.205, 0.545),
+    new THREE.Vector2(0.12, 0.568),
+    new THREE.Vector2(0.01, 0.575),
   ];
-  const chest = new THREE.Mesh(new THREE.LatheGeometry(torsoPts, 18), shirtMat);
+  const chest = new THREE.Mesh(new THREE.LatheGeometry(torsoPts, 28), shirtMat);
   chest.scale.set(1.08, 1, 0.68);
   chest.castShadow = true;
   // Sleek sculpted tactical vest chest rig & beveled shoulder armor pads
@@ -301,16 +361,18 @@ export function buildBlenderGuard(
   strapL.position.set(-0.12, 0.49, 0);
   const strapR = strapL.clone();
   strapR.position.x = 0.12;
-  const scL = new THREE.Mesh(new THREE.SphereGeometry(0.118, 12, 10), shirtMat);
-  scL.position.set(-0.27, 0.48, 0);
+  const scL = new THREE.Mesh(new THREE.SphereGeometry(0.104, 16, 12), shirtMat);
+  scL.scale.set(1, 0.86, 0.96);
+  scL.position.set(-0.312, 0.468, 0);
   const scR = scL.clone();
-  scR.position.x = 0.27;
+  scR.position.x = 0.312;
   const padL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.08, 0.15), vestMat);
   padL.position.set(-0.29, 0.51, 0);
   padL.rotation.z = 0.25;
   const padR = padL.clone();
   padR.position.x = 0.29;
   padR.rotation.z = -0.25;
+  padL.visible = padR.visible = sk.id === 'swat';
   const badge = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.054, 0.024, 8), goldMat);
   badge.rotation.x = Math.PI / 2;
   badge.position.set(0.13, 0.41, 0.186);
@@ -341,7 +403,7 @@ export function buildBlenderGuard(
       roughness: 0.4,
       metalness: 0.15,
     });
-    const jacketBody = new THREE.Mesh(new THREE.LatheGeometry(torsoPts, 18), jacketMat);
+    const jacketBody = new THREE.Mesh(new THREE.LatheGeometry(torsoPts, 28), jacketMat);
     jacketBody.scale.set(1.16, 1.02, 0.78);
     jacketBody.position.y = 0.01;
     jacketBody.castShadow = true;
@@ -468,54 +530,97 @@ export function buildBlenderGuard(
   neck.position.y = 0.05;
   // Sculpted Blender-style head profile (cranium + jawline + chin + ears + brows + nose)
   const headPts = [
-    new THREE.Vector2(0.008, 0.09),
-    new THREE.Vector2(0.11, 0.11),
-    new THREE.Vector2(0.165, 0.19),
-    new THREE.Vector2(0.186, 0.29),
-    new THREE.Vector2(0.178, 0.38),
-    new THREE.Vector2(0.125, 0.45),
-    new THREE.Vector2(0.01, 0.475),
+    new THREE.Vector2(0.008, 0.085),
+    new THREE.Vector2(0.06, 0.092),
+    new THREE.Vector2(0.115, 0.125),
+    new THREE.Vector2(0.15, 0.17),
+    new THREE.Vector2(0.172, 0.225),
+    new THREE.Vector2(0.184, 0.29),
+    new THREE.Vector2(0.183, 0.35),
+    new THREE.Vector2(0.168, 0.405),
+    new THREE.Vector2(0.132, 0.448),
+    new THREE.Vector2(0.07, 0.472),
+    new THREE.Vector2(0.008, 0.478),
   ];
-  const cranium = new THREE.Mesh(new THREE.LatheGeometry(headPts, 18), skinMat);
-  cranium.scale.set(0.95, 1.0, 1.02);
-  const earL = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 8), skinMat);
-  earL.scale.set(0.45, 1.15, 0.72);
-  earL.position.set(-0.175, 0.27, -0.01);
+  const cranium = new THREE.Mesh(new THREE.LatheGeometry(headPts, 30), skinMat);
+  cranium.scale.set(0.93, 1.0, 1.04);
+  cranium.castShadow = true;
+  const skinTone = isCyborg ? 0x94a3b8 : 0xe5b794;
+  const earL = new THREE.Mesh(new THREE.SphereGeometry(0.036, 10, 10), skinMat);
+  earL.scale.set(0.4, 1.2, 0.75);
+  earL.position.set(-0.17, 0.27, -0.012);
   const earR = earL.clone();
-  earR.position.x = 0.175;
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.072, 8), skinMat);
-  nose.rotation.x = Math.PI / 2.15;
-  nose.position.set(0, 0.255, 0.192);
-  const browL = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.016, 0.022), hairMat);
-  browL.position.set(-0.066, 0.335, 0.172);
-  browL.rotation.z = 0.08;
+  earR.position.x = 0.17;
+  // Nose: bridge + rounded tip + nostril wings
+  const noseMat = skinMat;
+  const nose = new THREE.Group();
+  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.07, 0.03), noseMat);
+  bridge.position.set(0, 0.268, 0.178);
+  bridge.rotation.x = -0.32;
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), noseMat);
+  tip.position.set(0, 0.235, 0.197);
+  const wingLm = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), noseMat);
+  wingLm.position.set(-0.019, 0.228, 0.186);
+  const wingRm = wingLm.clone();
+  wingRm.position.x = 0.019;
+  nose.add(bridge, tip, wingLm, wingRm);
+  const browL = new THREE.Mesh(new THREE.CapsuleGeometry(0.0065, 0.046, 3, 6), hairMat);
+  browL.rotation.z = Math.PI / 2 + 0.1;
+  browL.position.set(-0.064, 0.336, 0.176);
   const browR = browL.clone();
-  browR.position.x = 0.066;
-  browR.rotation.z = -0.08;
-  const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.012, 0.014), new THREE.MeshStandardMaterial({ color: 0x8b4a3e, roughness: 0.7 }));
-  mouth.position.set(0, 0.185, 0.168);
-  const eyeW = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-  const pupM = new THREE.MeshBasicMaterial({ color: isCyborg ? 0x22d3ee : 0x1e293b });
-  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 10), eyeW);
-  eyeL.position.set(-0.066, 0.295, 0.156);
-  const eyeR = eyeL.clone();
-  eyeR.position.x = 0.066;
-  const pupL = new THREE.Mesh(new THREE.SphereGeometry(0.017, 8, 8), pupM);
-  pupL.position.set(-0.066, 0.295, 0.178);
-  const pupR = pupL.clone();
-  pupR.position.x = 0.066;
+  browR.rotation.z = Math.PI / 2 - 0.1;
+  browR.position.x = 0.064;
+  // Lips: upper + lower in a natural lip tone
+  const lipMat = new THREE.MeshStandardMaterial({ color: isCyborg ? 0x475569 : 0xb4675a, roughness: 0.55 });
+  const mouth = new THREE.Group();
+  const lipU = new THREE.Mesh(new THREE.CapsuleGeometry(0.0085, 0.044, 3, 8), lipMat);
+  lipU.rotation.z = Math.PI / 2;
+  lipU.position.set(0, 0.188, 0.172);
+  const lipD = new THREE.Mesh(new THREE.CapsuleGeometry(0.0095, 0.036, 3, 8), lipMat);
+  lipD.rotation.z = Math.PI / 2;
+  lipD.position.set(0, 0.172, 0.168);
+  mouth.add(lipU, lipD);
+  // Eyes: sclera set into the head, coloured iris, pupil, and skin eyelids
+  const eyeW = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.2 });
+  const irisM = new THREE.MeshBasicMaterial({ color: isCyborg ? 0x22d3ee : 0x5b3a1f });
+  const pupM = new THREE.MeshBasicMaterial({ color: 0x0b0b0f });
+  const lidM = new THREE.MeshStandardMaterial({ color: skinTone, roughness: 0.55, metalness: isCyborg ? 0.6 : 0 });
+  const makeEye = (x) => {
+    const e = new THREE.Group();
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.026, 14, 12), eyeW);
+    ball.scale.set(1.15, 0.8, 0.7);
+    const iris = new THREE.Mesh(new THREE.CircleGeometry(0.0148, 18), irisM);
+    iris.position.z = 0.0185;
+    const pup = new THREE.Mesh(new THREE.CircleGeometry(0.0072, 12), pupM);
+    pup.position.z = 0.0188;
+    const lid = new THREE.Mesh(new THREE.SphereGeometry(0.029, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.34), lidM);
+    lid.scale.set(1.12, 0.85, 0.78);
+    lid.rotation.x = 0.12;
+    e.add(ball, iris, pup, lid);
+    e.position.set(x, 0.298, 0.166);
+    return e;
+  };
+  const eyeL = makeEye(-0.064);
+  const eyeR = makeEye(0.064);
+  const pupL = new THREE.Group();
+  const pupR = new THREE.Group();
   const hair = new THREE.Mesh(
-    new THREE.SphereGeometry(0.194, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    new THREE.SphereGeometry(0.194, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.47),
     hairMat
   );
-  hair.position.set(0, 0.295, -0.014);
-  const hairFringe = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.055, 0.075), hairMat);
-  hairFringe.position.set(0, 0.40, 0.145);
-  hairFringe.rotation.x = 0.28;
+  hair.position.set(0, 0.3, -0.016);
+  hair.scale.set(0.98, 1.02, 1.06);
+  hair.rotation.x = -0.42; // hairline lifts above the brow, nape drops at the back
+  // Swept fringe: a flattened hair lobe over the forehead (reads as hair, never as a visor bar)
+  const hairFringe = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 10), hairMat);
+  hairFringe.scale.set(1.45, 0.34, 0.62);
+  hairFringe.position.set(0.012, 0.418, 0.118);
+  hairFringe.rotation.set(0.35, 0, -0.12);
   headGroup.add(neck, cranium, earL, earR, nose, browL, browR, mouth, eyeL, eyeR, pupL, pupR, hair, hairFringe);
 
   const hatMat = new THREE.MeshStandardMaterial({ color: sk.hatCol, roughness: 0.45 });
   const activeHat = cust.hat && cust.hat !== 'default' ? cust.hat : sk.hat;
+  if (activeHat && activeHat !== 'none') hairFringe.visible = false; // the fringe would poke through hats
   if (activeHat === 'cap') {
     const dome = new THREE.Mesh(new THREE.SphereGeometry(0.205, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), hatMat);
     dome.position.set(0, 0.34, 0);
@@ -1024,20 +1129,28 @@ export function buildBlenderGuard(
   function makeArm(sideX, hasFlash) {
     const shoulderPivot = new THREE.Group();
     shoulderPivot.position.set(sideX, 0.48, 0);
-    const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.072, 0.3, 12), shirtMat);
-    upperArm.position.y = -0.15;
-    const elbowPad = new THREE.Mesh(new THREE.SphereGeometry(0.074, 10, 8), darkMat);
+    const upperArm = new THREE.Mesh(organicLimbGeo(0.078, 0.084, 0.064, 0.29, 0.38), shirtMat);
+    upperArm.castShadow = true;
+    // short sleeve hem sits on the bicep, the rest of the arm is skin
+    const sleeveHem = new THREE.Mesh(new THREE.TorusGeometry(0.077, 0.0065, 6, 20), shirtMat);
+    sleeveHem.rotation.x = Math.PI / 2;
+    sleeveHem.position.y = -0.17;
+    const bareUpper = new THREE.Mesh(organicLimbGeo(0.074, 0.074, 0.06, 0.13, 0.2), skinMat);
+    bareUpper.position.y = -0.17;
+    upperArm.scale.y = 0.62; // sleeve covers the top ~60% of the upper arm
+    const elbowPad = new THREE.Mesh(new THREE.SphereGeometry(0.058, 12, 10), skinMat);
     elbowPad.position.y = -0.3;
     const elbowPivot = new THREE.Group();
     elbowPivot.position.y = -0.3;
-    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.058, 0.24, 12), skinMat);
-    forearm.position.y = -0.12;
-    const wristCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.062, 0.045, 10), gloveMat);
-    wristCuff.position.y = -0.23;
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 10), gloveMat);
-    hand.scale.set(0.95, 1.08, 0.85);
-    hand.position.y = -0.28;
+    const forearm = new THREE.Mesh(organicLimbGeo(0.06, 0.066, 0.045, 0.23, 0.25), skinMat);
+    forearm.castShadow = true;
+    const wristCuff = new THREE.Mesh(new THREE.TorusGeometry(0.047, 0.012, 6, 16), gloveMat);
+    wristCuff.rotation.x = Math.PI / 2;
+    wristCuff.position.y = -0.225;
+    const hand = buildHand(gloveMat, sideX);
+    hand.position.y = -0.235;
     elbowPivot.add(forearm, wristCuff, hand);
+    shoulderPivot.add(sleeveHem, bareUpper);
     if (hasFlash) {
       const fl = new THREE.Group();
       fl.position.set(0, -0.28, 0.06);

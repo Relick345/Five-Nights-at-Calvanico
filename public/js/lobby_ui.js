@@ -273,7 +273,7 @@ export function populateNightSelect({
       hintEl.textContent = `🔒 Notte ${nextLocked}: ${info.reason}`;
     } else {
       hintEl.style.display = 'block';
-      hintEl.textContent = '🏆 Tutte le 5 Notti sbloccate per questa squadra!';
+      hintEl.textContent = `🏆 Tutte le ${MAX_NIGHT_NUMBER} Notti sbloccate per questa squadra!`;
     }
   }
 }
