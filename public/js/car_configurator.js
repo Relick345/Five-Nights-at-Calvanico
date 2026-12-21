@@ -1,12 +1,22 @@
+import * as THREE from 'three';
 import {
   VANTA_PAINTS,
   VANTA_WHEELS,
   VANTA_INTERIORS,
   VANTA_POWER_TIERS,
   VANTA_AERO_KITS,
+  BIKE_PAINTS,
+  BIKE_ENGINES,
+  BIKE_TIRES,
+  BIKE_SUSPENSIONS,
+  BIKE_EXHAUSTS,
   sanitizeCarConfig,
+  sanitizeBikeConfig,
+  sanitizeVehicleType,
   computeCarStats,
+  computeBikeStats,
 } from './config.js';
+import { createSuperbikeMesh } from './racing_engine.js';
 
 const STEP_KEYS = ['power', 'aero', 'colours', 'wheels', 'interior', 'finish'];
 const STEP_LABELS = ['Motori', 'Aero', 'Colori', 'Ruote', 'Interni', 'Riepilogo'];
@@ -669,18 +679,25 @@ function makeFallbackTopDataUrl(paint) {
 }
 
 export class VantaCarConfigurator {
-  constructor(rootEl, { initialConfig, onChange, onSaveAndClose, onCancel } = {}) {
+  constructor(rootEl, { initialConfig, initialBikeConfig, initialVehicleType, onChange, onSaveAndClose, onCancel } = {}) {
     this.root = rootEl;
     this.onChange = onChange || (() => {});
     this.onSaveAndClose = onSaveAndClose || (() => {});
     this.onCancel = onCancel || (() => {});
 
+    this.vehicleType = sanitizeVehicleType(initialVehicleType);
     this.cfg = sanitizeCarConfig(initialConfig);
+    this.bikeCfg = sanitizeBikeConfig(initialBikeConfig);
     this.paintIdx = Math.max(0, VANTA_PAINTS.findIndex((p) => p.id === this.cfg.paint));
     this.wheelIdx = Math.max(0, VANTA_WHEELS.findIndex((w) => w.id === this.cfg.wheel));
     this.matIdx = Math.max(0, VANTA_INTERIORS.findIndex((m) => m.id === this.cfg.interior));
     this.powerIdx = Math.max(0, VANTA_POWER_TIERS.findIndex((p) => p.id === this.cfg.power));
     this.aeroIdx = Math.max(0, VANTA_AERO_KITS.findIndex((a) => a.id === this.cfg.aero));
+
+    this.bikeStep = 'paint';
+    this._bikeStage = null;
+    this._bikeRafId = null;
+    this._bikeDrag = { active: false, lastX: 0, yaw: -0.68, vel: 0 };
 
     this.step = 'colours';
     this.isOpen = false;
@@ -735,6 +752,22 @@ export class VantaCarConfigurator {
     this._syncAllSelectionsImmediate();
   }
 
+  setVehicleState({ vehicleType, carConfig, bikeConfig } = {}) {
+    if (vehicleType) this.vehicleType = sanitizeVehicleType(vehicleType);
+    if (carConfig) this.setConfig(carConfig);
+    if (bikeConfig) this.bikeCfg = sanitizeBikeConfig(bikeConfig);
+    this._syncVehicleSwitchUI();
+    if (this.vehicleType === 'bike') this._renderBikeShowroomUI();
+  }
+
+  getVehicleState() {
+    return {
+      vehicleType: this.vehicleType,
+      carConfig: this.getConfig(),
+      bikeConfig: sanitizeBikeConfig(this.bikeCfg),
+    };
+  }
+
   getConfig() {
     return sanitizeCarConfig({
       paint: VANTA_PAINTS[this.paintIdx]?.id || 'crimson',
@@ -748,7 +781,12 @@ export class VantaCarConfigurator {
   _emitChange() {
     this.cfg = this.getConfig();
     this._updateLiveStatsAndSummary();
-    this.onChange(this.cfg);
+    this.onChange(this.cfg, this.getVehicleState());
+  }
+
+  _triggerSaveAndClose() {
+    this.cfg = this.getConfig();
+    this.onSaveAndClose(this.cfg, this.getVehicleState());
   }
 
   async open(initialStep = 'colours') {
@@ -776,6 +814,12 @@ export class VantaCarConfigurator {
     this._syncAllSelectionsImmediate();
     this.recomputeLayout();
     this._applyStepInstant(this.step);
+    this._syncVehicleSwitchUI();
+    if (this.vehicleType === 'bike') {
+      this._initBike3DStage();
+      this._renderBikeShowroomUI();
+      this._startBikeLoop();
+    }
     requestAnimationFrame(() => {
       if (this.isOpen) this.root.classList.add('ready');
     });
@@ -796,6 +840,7 @@ export class VantaCarConfigurator {
       cancelAnimationFrame(this._rafId);
       this._rafId = null;
     }
+    this._stopBikeLoop();
   }
 
   async _ensureAssetsLoaded() {
@@ -882,6 +927,10 @@ export class VantaCarConfigurator {
         <div class="vc-brand-wrap">
           <button type="button" class="vc-back-lobby" title="Torna alla Lobby">← Lobby</button>
           <span class="vc-brand">GARAGE</span>
+          <div class="vc-vehicle-switch" role="tablist" aria-label="Scegli veicolo">
+            <button type="button" class="vc-vs-btn" data-vtype="car">🏎️ Auto GT</button>
+            <button type="button" class="vc-vs-btn" data-vtype="bike">🏍️ Moto GP</button>
+          </div>
         </div>
         <div class="vc-tabbar">
           <div class="vc-pill"></div>
@@ -1121,11 +1170,96 @@ export class VantaCarConfigurator {
           </div>
         </div>
       </section>
+
+      <!-- SUPERBIKE SHOWROOM (HalvenMotos-inspired full-bleed color stage + live 3D turntable) -->
+      <section id="vc-bike-stage" class="vc-bike-stage" style="display:none;">
+        <div class="vc-bike-radial" id="vc-bike-radial"></div>
+        <div class="vc-bike-wordmark" id="vc-bike-wordmark">CALVANICO R1</div>
+
+        <header class="vc-bike-topbar">
+          <div class="vc-brand-wrap">
+            <button type="button" class="vc-back-lobby" title="Torna alla Lobby">← Lobby</button>
+            <span class="vc-brand">CALVANICO MOTOS</span>
+            <div class="vc-vehicle-switch" role="tablist" aria-label="Scegli veicolo">
+              <button type="button" class="vc-vs-btn" data-vtype="car">🏎️ Auto GT</button>
+              <button type="button" class="vc-vs-btn" data-vtype="bike">🏍️ Moto GP</button>
+            </div>
+          </div>
+          <div class="vc-bike-subtabs" id="vc-bike-subtabs">
+            <button type="button" class="vc-bs-tab active" data-bstep="paint">Colori</button>
+            <button type="button" class="vc-bs-tab" data-bstep="engine">Motore</button>
+            <button type="button" class="vc-bs-tab" data-bstep="tires">Ruote</button>
+            <button type="button" class="vc-bs-tab" data-bstep="suspension">Grip & Piega</button>
+            <button type="button" class="vc-bs-tab" data-bstep="exhaust">Scarico & Nitro</button>
+          </div>
+          <button type="button" class="vc-bike-save-btn" id="vc-bike-save-btn">
+            <span>Salva & Corri in Moto</span> →
+          </button>
+        </header>
+
+        <div class="vc-bike-center">
+          <!-- Always-visible Total Performance Telemetry Dock for Moto GP (matches Auto GT) -->
+          <aside id="vc-bike-stats-panel" class="vc-stats-panel vc-bike-stats-panel" aria-label="Prestazioni totali moto">
+            <div class="vc-sp-head">
+              <span class="vc-sp-kicker">PRESTAZIONI TOTALI MOTO</span>
+              <span id="vc-bsp-setup" class="vc-sp-setup">V4 Factory · Slick GP</span>
+            </div>
+            <div class="vc-sp-grid">
+              <div class="vc-sp-row">
+                <div class="vc-sp-lbl"><span>Potenza Tot.</span><span class="vc-sp-num"><strong id="vc-bsp-v-hp">218 CV</strong><em id="vc-bsp-d-hp" class="vc-sp-delta"></em></span></div>
+                <div class="vc-sp-bar"><i id="vc-bsp-b-hp" style="width:72%"></i></div>
+              </div>
+              <div class="vc-sp-row">
+                <div class="vc-sp-lbl"><span>Velocità Max</span><span class="vc-sp-num"><strong id="vc-bsp-v-speed">329 km/h</strong><em id="vc-bsp-d-speed" class="vc-sp-delta"></em></span></div>
+                <div class="vc-sp-bar"><i id="vc-bsp-b-speed" style="width:74%"></i></div>
+              </div>
+              <div class="vc-sp-row">
+                <div class="vc-sp-lbl"><span>Acceleraz.</span><span class="vc-sp-num"><strong id="vc-bsp-v-accel">99</strong><em id="vc-bsp-d-accel" class="vc-sp-delta"></em></span></div>
+                <div class="vc-sp-bar"><i id="vc-bsp-b-accel" style="width:76%"></i></div>
+              </div>
+              <div class="vc-sp-row">
+                <div class="vc-sp-lbl"><span>Grip Curva</span><span class="vc-sp-num"><strong id="vc-bsp-v-grip">94%</strong><em id="vc-bsp-d-grip" class="vc-sp-delta"></em></span></div>
+                <div class="vc-sp-bar"><i id="vc-bsp-b-grip" style="width:78%"></i></div>
+              </div>
+              <div class="vc-sp-row">
+                <div class="vc-sp-lbl"><span>Piega Max</span><span class="vc-sp-num"><strong id="vc-bsp-v-lean">56°</strong><em id="vc-bsp-d-lean" class="vc-sp-delta"></em></span></div>
+                <div class="vc-sp-bar"><i id="vc-bsp-b-lean" style="width:72%"></i></div>
+              </div>
+              <div class="vc-sp-row">
+                <div class="vc-sp-lbl"><span>Nitro</span><span class="vc-sp-num"><strong id="vc-bsp-v-boost">106%</strong><em id="vc-bsp-d-boost" class="vc-sp-delta"></em></span></div>
+                <div class="vc-sp-bar"><i id="vc-bsp-b-boost" style="width:70%"></i></div>
+              </div>
+            </div>
+          </aside>
+
+          <button type="button" class="vc-bike-arrow left is-prev" id="vc-bike-prev" title="Colore precedente">‹</button>
+          <div class="vc-bike-canvas-wrap" id="vc-bike-canvas-wrap" title="Trascina per ruotare la Superbike 3D"></div>
+          <button type="button" class="vc-bike-arrow right is-next" id="vc-bike-next" title="Colore successivo">›</button>
+
+          <aside class="vc-bike-drawer" id="vc-bike-drawer">
+            <div class="vc-bd-head">
+              <span class="vc-bd-kicker" id="vc-bd-kicker">VERNICIATURA SATINATA</span>
+              <strong class="vc-bd-title" id="vc-bd-title">Magenta Satin</strong>
+            </div>
+            <div class="vc-bd-list" id="vc-bd-list"></div>
+          </aside>
+        </div>
+
+        <footer class="vc-bike-specbar" id="vc-bike-specbar">
+          <div class="vc-bspec-cell vc-bsp-item"><span class="vc-bspec-label vc-bsp-l">POTENZA TOTALE</span><strong class="vc-bspec-val vc-bsp-v" id="vc-bm-hp">218 CV</strong><div class="vc-bspec-bar"><i id="vc-bm-bar-hp" style="width:72%"></i></div></div>
+          <div class="vc-bspec-cell vc-bsp-item"><span class="vc-bspec-label vc-bsp-l">VELOCITÀ MAX</span><strong class="vc-bspec-val vc-bsp-v" id="vc-bm-speed">329 km/h</strong><div class="vc-bspec-bar"><i id="vc-bm-bar-speed" style="width:74%"></i></div></div>
+          <div class="vc-bspec-cell vc-bsp-item"><span class="vc-bspec-label vc-bsp-l">ACCELERAZIONE</span><strong class="vc-bspec-val vc-bsp-v" id="vc-bm-accel">99 / 120</strong><div class="vc-bspec-bar"><i id="vc-bm-bar-accel" style="width:76%"></i></div></div>
+          <div class="vc-bspec-cell vc-bsp-item"><span class="vc-bspec-label vc-bsp-l">GRIP CURVA</span><strong class="vc-bspec-val vc-bsp-v" id="vc-bm-grip">94%</strong><div class="vc-bspec-bar"><i id="vc-bm-bar-grip" style="width:78%"></i></div></div>
+          <div class="vc-bspec-cell vc-bsp-item"><span class="vc-bspec-label vc-bsp-l">PIEGA MAX</span><strong class="vc-bspec-val vc-bsp-v" id="vc-bm-lean">56°</strong><div class="vc-bspec-bar"><i id="vc-bm-bar-lean" style="width:72%"></i></div></div>
+          <div class="vc-bspec-cell vc-bsp-item"><span class="vc-bspec-label vc-bsp-l">BOOST NITRO</span><strong class="vc-bspec-val vc-bsp-v" id="vc-bm-boost">106%</strong><div class="vc-bspec-bar"><i id="vc-bm-bar-boost" style="width:70%"></i></div></div>
+        </footer>
+      </section>
     `;
 
     // Cache DOM refs
     this.elDark = this.root.querySelector('#vc-dark');
     this.elLight = this.root.querySelector('#vc-light');
+    this.elBikeStage = this.root.querySelector('#vc-bike-stage');
     this.elWorld = this.root.querySelector('#vc-world');
     this.elLayers = Array.from(this.root.querySelectorAll('.vc-paint-layer'));
     this.elRimbox = this.root.querySelector('#vc-rimbox');
@@ -1199,7 +1333,7 @@ export class VantaCarConfigurator {
     this.root.querySelectorAll('.vc-next-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         if (this.step === 'finish') {
-          this.onSaveAndClose(this.getConfig());
+          this._triggerSaveAndClose();
           return;
         }
         const curIdx = STEP_KEYS.indexOf(this.step);
@@ -1210,9 +1344,61 @@ export class VantaCarConfigurator {
 
     this.root.querySelectorAll('.vc-back-lobby').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.onSaveAndClose(this.getConfig());
+        this._triggerSaveAndClose();
       });
     });
+
+    this.root.querySelectorAll('.vc-vs-btn').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const vt = sanitizeVehicleType(btn.dataset.vtype);
+        if (vt === this.vehicleType) return;
+        this.vehicleType = vt;
+        this._syncVehicleSwitchUI();
+        if (vt === 'bike') {
+          this._initBike3DStage();
+          this._renderBikeShowroomUI();
+          this._startBikeLoop();
+        } else {
+          this._stopBikeLoop();
+          this.recomputeLayout();
+        }
+        this._emitChange();
+      });
+    });
+
+    this.root.querySelectorAll('.vc-bs-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.bikeStep = btn.dataset.bstep || 'paint';
+        this.root.querySelectorAll('.vc-bs-tab').forEach((b) => b.classList.toggle('active', b === btn));
+        this._renderBikeShowroomUI();
+      });
+    });
+
+    this.root.querySelector('#vc-bike-prev')?.addEventListener('click', () => this._stepBikePaint(-1));
+    this.root.querySelector('#vc-bike-next')?.addEventListener('click', () => this._stepBikePaint(1));
+    this.root.querySelector('#vc-bike-save-btn')?.addEventListener('click', () => this._triggerSaveAndClose());
+
+    const bWrap = this.root.querySelector('#vc-bike-canvas-wrap');
+    if (bWrap) {
+      bWrap.addEventListener('pointerdown', (e) => {
+        this._bikeDrag.active = true;
+        this._bikeDrag.lastX = e.clientX;
+        bWrap.setPointerCapture?.(e.pointerId);
+      });
+      bWrap.addEventListener('pointermove', (e) => {
+        if (!this._bikeDrag.active) return;
+        const dx = e.clientX - this._bikeDrag.lastX;
+        this._bikeDrag.lastX = e.clientX;
+        this._bikeDrag.yaw += dx * 0.009;
+        this._bikeDrag.vel = dx * 0.0025;
+      });
+      const endDrag = () => {
+        this._bikeDrag.active = false;
+      };
+      bWrap.addEventListener('pointerup', endDrag);
+      bWrap.addEventListener('pointercancel', endDrag);
+    }
 
     this.elTkItems.forEach((item) => {
       item.addEventListener('click', (e) => {
@@ -1361,7 +1547,17 @@ export class VantaCarConfigurator {
     if (!this.isOpen) return;
     if (e.key === 'Escape') {
       e.preventDefault();
-      this.onSaveAndClose(this.getConfig());
+      this._triggerSaveAndClose();
+      return;
+    }
+    if (this.vehicleType === 'bike') {
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        this._stepBikePaint(-1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        this._stepBikePaint(1);
+      }
       return;
     }
     if (e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' ') {
@@ -2177,5 +2373,316 @@ export class VantaCarConfigurator {
         this._finishRequest();
       });
     }
+  }
+
+  // =========================================================
+  // HALVENMOTOS-INSPIRED 3D SUPERBIKE SHOWROOM METHODS
+  // =========================================================
+  _syncVehicleSwitchUI() {
+    const isBike = this.vehicleType === 'bike';
+    this.root.querySelectorAll('.vc-vs-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.vtype === this.vehicleType);
+    });
+    if (this.elDark) this.elDark.style.display = isBike ? 'none' : 'block';
+    if (this.elLight) this.elLight.style.display = isBike ? 'none' : 'block';
+    if (this.elBikeStage) this.elBikeStage.style.display = isBike ? 'flex' : 'none';
+  }
+
+  _stepBikePaint(dir) {
+    const idx = Math.max(0, BIKE_PAINTS.findIndex((p) => p.id === this.bikeCfg.paint));
+    const nextIdx = (idx + dir + BIKE_PAINTS.length) % BIKE_PAINTS.length;
+    this.bikeCfg = sanitizeBikeConfig({ ...this.bikeCfg, paint: BIKE_PAINTS[nextIdx].id });
+    this._rebuildBikeMesh();
+    this._renderBikeShowroomUI();
+    this._emitChange();
+  }
+
+  _initBike3DStage() {
+    const wrap = this.root.querySelector('#vc-bike-canvas-wrap');
+    if (!wrap) return;
+    if (this._bikeStage) {
+      this._resizeBikeStage();
+      this._rebuildBikeMesh();
+      return;
+    }
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(34, 1.6, 0.1, 40);
+    camera.position.set(0, 1.32, 4.15);
+    camera.lookAt(0, 0.72, 0);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.24;
+    wrap.innerHTML = '';
+    wrap.appendChild(renderer.domElement);
+
+    const hemi = new THREE.HemisphereLight(0xf8fafc, 0x1e1828, 1.35);
+    const key = new THREE.DirectionalLight(0xffffff, 2.2);
+    key.position.set(3.5, 5.2, 4.2);
+    const rim = new THREE.DirectionalLight(0xfde047, 1.15);
+    rim.position.set(-4.2, 2.8, -3.5);
+    const floorLight = new THREE.PointLight(0xffffff, 0.9, 9);
+    floorLight.position.set(0, 0.4, 2.2);
+    scene.add(hemi, key, rim, floorLight);
+
+    // Subtle reflective studio turntable disc
+    const plinth = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.75, 1.88, 0.08, 36),
+      new THREE.MeshStandardMaterial({ color: 0x0b0d14, metalness: 0.78, roughness: 0.22, transparent: true, opacity: 0.58 })
+    );
+    plinth.position.y = -0.04;
+    const plinthRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.76, 0.018, 8, 48),
+      new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.65 })
+    );
+    plinthRing.rotation.x = Math.PI / 2;
+    plinthRing.position.y = 0.01;
+    scene.add(plinth, plinthRing);
+
+    const pivot = new THREE.Group();
+    scene.add(pivot);
+
+    this._bikeStage = { scene, camera, renderer, pivot, rim, plinthRing, bikeMesh: null };
+    this._resizeBikeStage();
+    this._rebuildBikeMesh();
+  }
+
+  _resizeBikeStage() {
+    if (!this._bikeStage) return;
+    const wrap = this.root.querySelector('#vc-bike-canvas-wrap');
+    if (!wrap) return;
+    const w = Math.max(320, wrap.clientWidth || window.innerWidth * 0.62);
+    const h = Math.max(260, wrap.clientHeight || window.innerHeight * 0.62);
+    this._bikeStage.camera.aspect = w / h;
+    this._bikeStage.camera.updateProjectionMatrix();
+    this._bikeStage.renderer.setSize(w, h, false);
+  }
+
+  _rebuildBikeMesh() {
+    if (!this._bikeStage) return;
+    const { pivot, rim, plinthRing } = this._bikeStage;
+    if (this._bikeStage.bikeMesh) {
+      pivot.remove(this._bikeStage.bikeMesh);
+      this._bikeStage.bikeMesh = null;
+    }
+    const mesh = createSuperbikeMesh(this.bikeCfg, { showroomClean: true, quality: 'high' });
+    mesh.scale.setScalar(1.16);
+    pivot.add(mesh);
+    this._bikeStage.bikeMesh = mesh;
+
+    const paint = BIKE_PAINTS.find((p) => p.id === this.bikeCfg.paint) || BIKE_PAINTS[0];
+    if (rim) rim.color.setHex(paint.accent || 0xfde047);
+    if (plinthRing) plinthRing.material.color.setHex(paint.accent || 0xfde047);
+  }
+
+  _startBikeLoop() {
+    if (this._bikeRafId) return;
+    const step = (now) => {
+      if (!this.isOpen || this.vehicleType !== 'bike' || !this._bikeStage) {
+        this._bikeRafId = null;
+        return;
+      }
+      this._bikeRafId = requestAnimationFrame(step);
+      const { scene, camera, renderer, pivot, bikeMesh } = this._bikeStage;
+      if (!this._bikeDrag.active) {
+        this._bikeDrag.vel *= 0.92;
+        this._bikeDrag.yaw += 0.0045 + this._bikeDrag.vel;
+      }
+      pivot.rotation.y = this._bikeDrag.yaw;
+      if (bikeMesh?.userData?.wheels) {
+        for (const w of bikeMesh.userData.wheels) {
+          w.userData.spinGroup.rotation.x -= 0.032;
+        }
+      }
+      if (bikeMesh?.userData?.leanGroup) {
+        bikeMesh.userData.leanGroup.rotation.z = Math.sin(now * 0.0012) * 0.08;
+      }
+      renderer.render(scene, camera);
+    };
+    this._bikeRafId = requestAnimationFrame(step);
+  }
+
+  _stopBikeLoop() {
+    if (this._bikeRafId) {
+      cancelAnimationFrame(this._bikeRafId);
+      this._bikeRafId = null;
+    }
+  }
+
+  _renderBikeStatsPanel(previewOverride = null) {
+    const stage = this.elBikeStage;
+    if (!stage) return;
+    const base = computeBikeStats(this.bikeCfg);
+    const preview = previewOverride
+      ? computeBikeStats({ ...this.bikeCfg, ...previewOverride })
+      : base;
+
+    const setupEl = stage.querySelector('#vc-bsp-setup');
+    if (setupEl) {
+      setupEl.textContent = `${preview.engineObj.name} · ${preview.tiresObj.name}`;
+    }
+
+    const baseAccel = Math.round(base.accel * 10);
+    const prevAccel = Math.round(preview.accel * 10);
+    const baseGrip = Math.round(base.grip * 100);
+    const prevGrip = Math.round(preview.grip * 100);
+    const baseLean = Math.round((base.leanMaxRad || 0.48) * 114);
+    const prevLean = Math.round((preview.leanMaxRad || 0.48) * 114);
+    const baseBoost = Math.round(base.boostMult * 100);
+    const prevBoost = Math.round(preview.boostMult * 100);
+
+    const rows = [
+      {
+        key: 'hp',
+        cur: base.hp,
+        nxt: preview.hp,
+        txt: `${preview.hp} CV`,
+        pct: Math.max(14, Math.min(100, Math.round(((preview.hp - 165) / 145) * 100))),
+        unit: ' CV',
+      },
+      {
+        key: 'speed',
+        cur: base.topSpeedKmh,
+        nxt: preview.topSpeedKmh,
+        txt: `${preview.topSpeedKmh} km/h`,
+        pct: Math.max(14, Math.min(100, Math.round(((preview.topSpeedKmh - 275) / 135) * 100))),
+        unit: '',
+      },
+      {
+        key: 'accel',
+        cur: baseAccel,
+        nxt: prevAccel,
+        txt: String(prevAccel),
+        pct: Math.max(14, Math.min(100, Math.round(((preview.accelMult - 0.85) / 0.52) * 100))),
+        unit: '',
+      },
+      {
+        key: 'grip',
+        cur: baseGrip,
+        nxt: prevGrip,
+        txt: `${prevGrip}%`,
+        pct: Math.max(14, Math.min(100, Math.round(((preview.gripMult - 0.86) / 0.55) * 100))),
+        unit: '%',
+      },
+      {
+        key: 'lean',
+        cur: baseLean,
+        nxt: prevLean,
+        txt: `${prevLean}°`,
+        pct: Math.max(14, Math.min(100, Math.round(((prevLean - 38) / 30) * 100))),
+        unit: '°',
+      },
+      {
+        key: 'boost',
+        cur: baseBoost,
+        nxt: prevBoost,
+        txt: `${prevBoost}%`,
+        pct: Math.max(14, Math.min(100, Math.round(((preview.boostMult - 0.88) / 0.48) * 100))),
+        unit: '%',
+      },
+    ];
+
+    for (const r of rows) {
+      const vEl = stage.querySelector(`#vc-bsp-v-${r.key}`);
+      const dEl = stage.querySelector(`#vc-bsp-d-${r.key}`);
+      const bEl = stage.querySelector(`#vc-bsp-b-${r.key}`);
+      if (vEl) vEl.textContent = r.txt;
+      if (bEl) bEl.style.width = `${r.pct}%`;
+      if (dEl) {
+        const diff = r.nxt - r.cur;
+        if (diff > 0) {
+          dEl.textContent = `+${diff}${r.unit}`;
+          dEl.className = 'vc-sp-delta pos';
+        } else if (diff < 0) {
+          dEl.textContent = `${diff}${r.unit}`;
+          dEl.className = 'vc-sp-delta neg';
+        } else {
+          dEl.textContent = '';
+          dEl.className = 'vc-sp-delta';
+        }
+      }
+      const footBar = stage.querySelector(`#vc-bm-bar-${r.key}`);
+      if (footBar) footBar.style.width = `${r.pct}%`;
+    }
+
+    const setT = (id, v) => {
+      const el = stage.querySelector(id);
+      if (el) el.textContent = v;
+    };
+    setT('#vc-bm-hp', `${preview.hp} CV`);
+    setT('#vc-bm-speed', `${preview.topSpeedKmh} km/h`);
+    setT('#vc-bm-accel', `${prevAccel} / 120`);
+    setT('#vc-bm-grip', `${prevGrip}%`);
+    setT('#vc-bm-lean', `${prevLean}°`);
+    setT('#vc-bm-boost', `${prevBoost}%`);
+  }
+
+  _renderBikeShowroomUI() {
+    const stats = computeBikeStats(this.bikeCfg);
+    const paint = stats.paintObj;
+    const stage = this.elBikeStage;
+    if (!stage) return;
+
+    stage.style.background = `radial-gradient(circle at 46% 48%, ${paint.bgHex} 0%, ${paint.stage} 68%, #07080d 100%)`;
+    const wm = stage.querySelector('#vc-bike-wordmark');
+    if (wm) wm.textContent = paint.modelName || 'CALVANICO GP';
+
+    this._renderBikeStatsPanel(null);
+
+    const setT = (id, v) => {
+      const el = stage.querySelector(id);
+      if (el) el.textContent = v;
+    };
+
+    const catalogMap = {
+      paint: { kicker: 'VERNICIATURA SATINATA', title: paint.name, list: BIKE_PAINTS, field: 'paint' },
+      engine: { kicker: 'MOTORE · VELOCITÀ & POTENZA', title: stats.engineObj.name, list: BIKE_ENGINES, field: 'engine' },
+      tires: { kicker: 'RUOTE & GOMME DA GARA', title: stats.tiresObj.name, list: BIKE_TIRES, field: 'tires' },
+      suspension: { kicker: 'CICLISTICA · GRIP & PIEGA', title: stats.suspObj.name, list: BIKE_SUSPENSIONS, field: 'suspension' },
+      exhaust: { kicker: 'SCARICO · POTENZA & NITRO', title: stats.exhaustObj.name, list: BIKE_EXHAUSTS, field: 'exhaust' },
+    };
+    const active = catalogMap[this.bikeStep] || catalogMap.paint;
+    setT('#vc-bd-kicker', active.kicker);
+    setT('#vc-bd-title', active.title);
+
+    const listEl = stage.querySelector('#vc-bd-list');
+    if (!listEl) return;
+    listEl.innerHTML = active.list
+      .map((item) => {
+        const isSel = this.bikeCfg[active.field] === item.id;
+        const swatch = item.dot
+          ? `<span class="vc-bd-swatch" style="background:${item.dot};"></span>`
+          : `<span class="vc-bd-num">${item.num || ''}</span>`;
+        return `
+          <button type="button" class="vc-bd-card${isSel ? ' selected is-selected' : ''}" data-field="${active.field}" data-val="${item.id}">
+            <div class="vc-bd-card-top">
+              ${swatch}
+              <strong>${item.name}</strong>
+              ${item.badge ? `<span class="vc-bd-badge">${item.badge}</span>` : ''}
+            </div>
+            ${item.subtitle ? `<div class="vc-bd-sub">${item.subtitle}</div>` : ''}
+            ${item.proCon ? `<div class="vc-bd-procon">${item.proCon}</div>` : ''}
+          </button>`;
+      })
+      .join('');
+
+    listEl.querySelectorAll('.vc-bd-card').forEach((btn) => {
+      const field = btn.dataset.field;
+      const val = btn.dataset.val;
+      btn.addEventListener('pointerenter', () => {
+        if (field && val) this._renderBikeStatsPanel({ [field]: val });
+      });
+      btn.addEventListener('pointerleave', () => {
+        this._renderBikeStatsPanel(null);
+      });
+      btn.addEventListener('click', () => {
+        if (!field || !val || this.bikeCfg[field] === val) return;
+        this.bikeCfg = sanitizeBikeConfig({ ...this.bikeCfg, [field]: val });
+        this._rebuildBikeMesh();
+        this._renderBikeShowroomUI();
+        this._emitChange();
+      });
+    });
   }
 }

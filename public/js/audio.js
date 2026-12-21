@@ -22,6 +22,7 @@ let lastHeartbeat = 0;
 let activePadVoices = 0;
 const MAX_PAD_VOICES = 8;
 let unlockListenerBound = false;
+let externalLobbyMusicActive = false;
 
 // Dark cinematic 3-note chord voicings (Hz) for Lobby noir soundtrack (rich sound, low CPU)
 const LOBBY_CHORDS = [
@@ -178,6 +179,15 @@ export function toggleMute() {
     smoothParam(masterGain.gain, isMuted ? 0 : 0.78, audioCtx.currentTime, 0.04);
   }
   return isMuted;
+}
+
+export function setExternalLobbyMusicActive(active) {
+  externalLobbyMusicActive = !!active;
+  if (audioCtx && lastMusicScreen === 'lobby') {
+    const t = audioCtx.currentTime;
+    if (droneGain) smoothParam(droneGain.gain, externalLobbyMusicActive ? 0.002 : 0.024, t, 0.28);
+    if (windGain) smoothParam(windGain.gain, externalLobbyMusicActive ? 0.002 : 0.008, t, 0.28);
+  }
 }
 
 export function playTone(freq, duration, type = 'sine', vol = 0.2, detune = 0) {
@@ -705,9 +715,10 @@ export function updateHorrorMusic(now, screen, gameStatus, chaseIntensity = 0, e
         smoothParam(droneFilter.frequency, 150, t, 0.22);
       } else {
         const breath = 0.5 + 0.5 * Math.sin(now * 0.00055);
+        const lobbySilenced = externalLobbyMusicActive || isDanceMusicPlaying();
         const targetDroneVol =
           screen === 'lobby'
-            ? 0.024 + breath * 0.008
+            ? (lobbySilenced ? 0.001 : 0.024 + breath * 0.008)
             : 0.028 + clampedChase * 0.062 + (blackout ? 0.02 : 0);
         const targetCutoff =
           screen === 'lobby'
@@ -727,7 +738,11 @@ export function updateHorrorMusic(now, screen, gameStatus, chaseIntensity = 0, e
         smoothParam(windGain.gain, 0.002, t, 0.22);
       } else {
         const sweep = 210 + Math.sin(now * 0.00042) * 95 + clampedChase * 210;
-        const wVol = screen === 'lobby' ? 0.008 : 0.013 + (blackout ? 0.012 : 0) + clampedChase * 0.012;
+        const lobbySilenced = externalLobbyMusicActive || isDanceMusicPlaying();
+        const wVol =
+          screen === 'lobby'
+            ? (lobbySilenced ? 0.001 : 0.008)
+            : 0.013 + (blackout ? 0.012 : 0) + clampedChase * 0.012;
         smoothParam(windFilter.frequency, sweep, t, 0.32);
         smoothParam(windGain.gain, wVol, t, 0.32);
       }
@@ -751,6 +766,7 @@ export function updateHorrorMusic(now, screen, gameStatus, chaseIntensity = 0, e
 
   // 1) LOBBY: Smooth dark-noir cinematic synth chord progression (sample-accurate scheduling, no setTimeout!)
   if (screen === 'lobby') {
+    if (externalLobbyMusicActive || isDanceMusicPlaying()) return;
     if (lastMusicTick !== 0 && now - lastMusicTick < 4200) return;
     lastMusicTick = now;
     const chord = LOBBY_CHORDS[musicStep % LOBBY_CHORDS.length];
@@ -1182,6 +1198,11 @@ export function playDanceMusic(styleId, durationSec = 6, volume = 1) {
   if (!audioCtx || isMuted || audioCtx.state !== 'running' || !noiseBuf) return;
   const st = DANCE_MUSIC_STYLES[styleId] || DANCE_MUSIC_STYLES.disco;
   stopDanceMusic(0.12);
+  if (lastMusicScreen === 'lobby') {
+    const now = audioCtx.currentTime;
+    if (droneGain) smoothParam(droneGain.gain, 0.001, now, 0.06);
+    if (windGain) smoothParam(windGain.gain, 0.001, now, 0.06);
+  }
   const bus = audioCtx.createGain();
   bus.gain.value = 0.0001;
   bus.connect(masterGain);

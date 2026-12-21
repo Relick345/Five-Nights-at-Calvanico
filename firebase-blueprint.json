@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Owner-only compact player account profile storing display name, cosmetics, liveries, and cleared nights tied permanently to an immutable Firebase UID.",
+      "description": "Owner-only compact player account profile storing display name, cosmetics, liveries, car configuration, weapon presets, cleared nights, endless records, lobby music, and user settings tied permanently to an immutable Firebase UID.",
       "type": "object",
       "properties": {
         "uid": {
@@ -68,6 +68,27 @@
           "pattern": "^[a-z0-9_]+$",
           "description": "Selected uniform color ID."
         },
+        "pants": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Optional selected pants cosmetic ID."
+        },
+        "shoes": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Optional selected shoes cosmetic ID."
+        },
+        "jacket": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Optional selected jacket cosmetic ID."
+        },
         "liveryW1": {
           "type": "string",
           "minLength": 1,
@@ -102,7 +123,113 @@
         },
         "clearedNights": {
           "type": "array",
-          "description": "Bounded list (max 5 integers 1..5) of completed nights."
+          "description": "Bounded list (max 6 integers 1..6) of completed nights."
+        },
+        "arsenalPresetsJson": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Optional serialized JSON string of saved weapon presets."
+        },
+        "carConfig": {
+          "type": "object",
+          "description": "Optional racing car configuration (paint, wheel, interior, power, aero).",
+          "properties": {
+            "paint": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+            "wheel": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+            "interior": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+            "power": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+            "aero": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" }
+          }
+        },
+        "vehicleType": {
+          "type": "string",
+          "enum": ["car", "bike"],
+          "description": "Optional selected Calvanico GP vehicle class (Auto GT or Superbike)."
+        },
+        "bikeConfig": {
+          "type": "object",
+          "description": "Optional Superbike GP configuration (paint, engine, tires, suspension, exhaust).",
+          "properties": {
+            "paint": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+            "engine": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+            "tires": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+            "suspension": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+            "exhaust": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" }
+          }
+        },
+        "uiStudioJson": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "Optional serialized JSON string of UI Studio theme, lobby block layout, topbar order, and Spicetify lyrics style."
+        },
+        "hudConfigJson": {
+          "type": "string",
+          "maxLength": 4096,
+          "description": "Optional serialized JSON string of Survival and Calvanico GP in-game HUD layout presets and tactical tools."
+        },
+        "radioPrefsJson": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Optional serialized JSON string of opt-in in-game radio settings."
+        },
+        "spotifyPrefsJson": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Optional serialized JSON string of non-secret Spotify UI preferences (selected playlist ID/name and shuffle only; never OAuth tokens)."
+        },
+        "quality": {
+          "type": "string",
+          "enum": ["potato", "low", "medium", "high"],
+          "description": "Optional graphics quality preset."
+        },
+        "groupClearedJson": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Optional serialized JSON string of squad-cleared nights."
+        },
+        "endlessRecordsJson": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "Optional serialized JSON string of best endless survival records."
+        },
+        "lobbyMusic": {
+          "type": "object",
+          "description": "Optional Record Wall lobby music settings.",
+          "properties": {
+            "mode": { "type": "string", "enum": ["track", "shuffle", "classic", "off"] },
+            "trackId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+            "volume": { "type": "number" }
+          }
+        },
+        "userSettings": {
+          "type": "object",
+          "description": "Optional user preferences (auto quality, audio mute, preferred game mode/difficulty/track/laps).",
+          "properties": {
+            "qualityAuto": { "type": "boolean" },
+            "muted": { "type": "boolean" },
+            "preferredMode": { "type": "string", "enum": ["survival", "racing"] },
+            "preferredDifficulty": { "type": "string", "enum": ["easy", "normal", "hard", "nightmare"] },
+            "preferredRaceTrack": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-z0-9_]+$" },
+            "preferredRaceLaps": { "type": "integer" }
+          }
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional account email (owner/admin only)."
+        },
+        "lastOnline": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional last online timestamp."
+        },
+        "isOnline": {
+          "type": "boolean",
+          "description": "Optional online presence flag."
+        },
+        "adminAliases": {
+          "type": "object",
+          "description": "Optional admin-only custom player alias map (max 500 entries)."
         },
         "createdAt": {
           "type": "string",
@@ -137,7 +264,7 @@
     },
     "PublicProfile": {
       "title": "PublicProfile",
-      "description": "Minimal non-PII public card allowing friends to resolve current display name and skin by immutable UID even after renames.",
+      "description": "Minimal non-PII public card allowing friends to resolve current display name, skin, and online presence by immutable UID even after renames.",
       "type": "object",
       "properties": {
         "uid": {
@@ -168,6 +295,15 @@
           "pattern": "^[a-z0-9_]+$",
           "description": "Public uniform skin ID."
         },
+        "lastOnline": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional last online timestamp."
+        },
+        "isOnline": {
+          "type": "boolean",
+          "description": "Optional online presence flag."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -183,7 +319,7 @@
     },
     "NicknameClaim": {
       "title": "NicknameClaim",
-      "description": "Direct O(1) lookup document mapping a unique normalized nickname slug to an immutable account UID. Hard-deleted on rename to keep storage lean.",
+      "description": "Direct O(1) lookup document mapping a unique normalized nickname slug to an immutable account UID. Hard-deleted on rename or account deletion to keep storage lean and guarantee strict username uniqueness.",
       "type": "object",
       "properties": {
         "uid": {
@@ -197,7 +333,7 @@
           "type": "string",
           "minLength": 2,
           "maxLength": 16,
-          "pattern": "^[a-zA-Z0-9 _\\-]{2,16}$",
+          "pattern": "^[a-zA-Z0-9 _\\-\\.]{2,16}$",
           "description": "Original casing display name."
         },
         "createdAt": {
@@ -260,6 +396,66 @@
         }
       },
       "required": ["pairId", "users", "requesterUid", "receiverUid", "status", "createdAt", "updatedAt"]
+    },
+    "Invite": {
+      "title": "Invite",
+      "description": "Ephemeral squad/room invite sent between authenticated players, deleted once accepted, declined, or expired.",
+      "type": "object",
+      "properties": {
+        "fromUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Sender Firebase Auth UID."
+        },
+        "fromName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Sender display name."
+        },
+        "toUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Recipient Firebase Auth UID."
+        },
+        "roomId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Target room ID."
+        },
+        "mode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Optional target game mode."
+        },
+        "night": {
+          "type": "integer",
+          "description": "Optional target night number (1..6)."
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "description": "Optional host display name."
+        },
+        "isAdminInvite": {
+          "type": "boolean",
+          "description": "Optional flag, true only when sent by verified admin."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp."
+        }
+      },
+      "required": ["fromUid", "fromName", "toUid", "roomId", "createdAt"]
     }
   },
   "firestore": {
@@ -278,6 +474,10 @@
     "/friendships/{pairId}": {
       "schema": { "$ref": "#/entities/Friendship" },
       "description": "UID-anchored mutual friendships and pending requests, hard-deleted on decline/remove."
+    },
+    "/invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/Invite" },
+      "description": "Ephemeral squad room invites scoped to sender and recipient."
     }
   }
 }

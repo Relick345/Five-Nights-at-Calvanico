@@ -445,6 +445,28 @@ function sanitizeCarConfig(cfg) {
   };
 }
 
+function sanitizeVehicleType(v) {
+  return v === 'bike' ? 'bike' : 'car';
+}
+
+function sanitizeBikeConfig(cfg) {
+  const src = cfg && typeof cfg === 'object' ? cfg : {};
+  const clean = (val, fb) => String(val || fb).replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 32) || fb;
+  return {
+    paint: clean(src.paint, 'halven_teal'),
+    engine: clean(src.engine, 'twin_998'),
+    tires: clean(src.tires, 'sport_street'),
+    suspension: clean(src.suspension, 'street_ohlins'),
+    exhaust: clean(src.exhaust, 'titanium_twin'),
+  };
+}
+
+function sanitizeBoundedJsonField(val, fallback, maxLen) {
+  if (typeof val === 'string' && val.trim()) return val.trim().slice(0, maxLen);
+  if (typeof fallback === 'string' && fallback.trim()) return fallback.trim().slice(0, maxLen);
+  return undefined;
+}
+
 function sanitizeClearedNights(arr) {
   if (!Array.isArray(arr)) return [];
   const set = new Set();
@@ -495,6 +517,50 @@ function sanitizeGroupCleared(gc) {
   return out;
 }
 
+function sanitizeLobbyMusic(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const mode = ['track', 'shuffle', 'classic', 'off'].includes(raw.mode) ? raw.mode : 'track';
+  const trackId = String(raw.trackId || '').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 64);
+  const rawVol = Number(raw.volume);
+  const volume = Number.isFinite(rawVol) ? Math.max(0, Math.min(1, Math.round(rawVol * 100) / 100)) : 0.7;
+  return { mode, trackId, volume };
+}
+
+function sanitizeUserSettings(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out = {};
+  if (typeof raw.qualityAuto === 'boolean') out.qualityAuto = raw.qualityAuto;
+  if (typeof raw.muted === 'boolean') out.muted = raw.muted;
+  if (['survival', 'racing'].includes(raw.preferredMode)) out.preferredMode = raw.preferredMode;
+  if (['easy', 'normal', 'hard', 'nightmare'].includes(raw.preferredDifficulty)) {
+    out.preferredDifficulty = raw.preferredDifficulty;
+  }
+  if (typeof raw.preferredRaceTrack === 'string' && raw.preferredRaceTrack) {
+    out.preferredRaceTrack = raw.preferredRaceTrack.toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 32) || 'calvanico_gp';
+  }
+  if (raw.preferredRaceLaps !== undefined) {
+    const laps = parseInt(raw.preferredRaceLaps, 10);
+    if (Number.isFinite(laps)) out.preferredRaceLaps = Math.max(1, Math.min(10, laps));
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizeEndlessRecords(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (count >= 24) break;
+    const key = String(k || '').replace(/[^a-zA-Z0-9_\-]/g, '').slice(0, 32);
+    const num = Number(v);
+    if (key && Number.isFinite(num) && num > 0) {
+      out[key] = Math.round(num * 10) / 10;
+      count++;
+    }
+  }
+  return count > 0 ? out : undefined;
+}
+
 function sanitizeFullProfileData(body = {}, prev = {}) {
   const base = prev && typeof prev === 'object' ? prev : {};
   const src = body && typeof body === 'object' ? body : {};
@@ -518,11 +584,20 @@ function sanitizeFullProfileData(body = {}, prev = {}) {
       : sanitizeClearedNights(base.clearedNights),
     groupCleared: src.groupCleared ? sanitizeGroupCleared(src.groupCleared) : base.groupCleared || undefined,
     carConfig: src.carConfig ? sanitizeCarConfig(src.carConfig) : sanitizeCarConfig(base.carConfig),
+    vehicleType: src.vehicleType ? sanitizeVehicleType(src.vehicleType) : sanitizeVehicleType(base.vehicleType),
+    bikeConfig: src.bikeConfig ? sanitizeBikeConfig(src.bikeConfig) : sanitizeBikeConfig(base.bikeConfig),
     quality: ['potato', 'low', 'medium', 'high'].includes(src.quality)
       ? src.quality
       : ['potato', 'low', 'medium', 'high'].includes(base.quality)
       ? base.quality
       : undefined,
+    lobbyMusic: src.lobbyMusic ? sanitizeLobbyMusic(src.lobbyMusic) : sanitizeLobbyMusic(base.lobbyMusic),
+    userSettings: src.userSettings ? sanitizeUserSettings(src.userSettings) : sanitizeUserSettings(base.userSettings),
+    endlessRecords: src.endlessRecords ? sanitizeEndlessRecords(src.endlessRecords) : sanitizeEndlessRecords(base.endlessRecords),
+    uiStudioJson: sanitizeBoundedJsonField(src.uiStudioJson, base.uiStudioJson, 4096),
+    hudConfigJson: sanitizeBoundedJsonField(src.hudConfigJson, base.hudConfigJson, 4096),
+    radioPrefsJson: sanitizeBoundedJsonField(src.radioPrefsJson, base.radioPrefsJson, 512),
+    spotifyPrefsJson: sanitizeBoundedJsonField(src.spotifyPrefsJson, base.spotifyPrefsJson, 512),
     updatedAt: Date.now(),
   };
   return merged;
@@ -555,6 +630,16 @@ function nickKey(str) {
   return normNick(str).toUpperCase();
 }
 
+function nickSlug(str) {
+  const s = String(str || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 24);
+  return s.length >= 2 ? s : '';
+}
+
 function normAccountId(str) {
   const s = String(str || '').trim().slice(0, 128);
   return /^[a-zA-Z0-9_\-]+$/.test(s) ? s : '';
@@ -576,6 +661,7 @@ function createCalvanicoServer(options = {}) {
   // Accounts keyed by immutable accountId (Firebase UID or ACC_...) OR legacy uppercase nickKey
   const accounts = new Map();
   const displayNameIndex = new Map(); // nickKey(displayName) -> account.key
+  const nickSlugIndex = new Map(); // nickSlug(displayName) -> account.key (strict cross-separator uniqueness)
   const usernameIndex = new Map(); // usernameLower -> account.key
   const emailIndex = new Map(); // emailLower -> account.key
   const googleUidIndex = new Map(); // firebaseUid -> account.key
@@ -636,6 +722,8 @@ function createCalvanicoServer(options = {}) {
     if (!acc || !acc.key) return;
     const nk = nickKey(acc.name || acc.key);
     if (nk) displayNameIndex.set(nk, acc.key);
+    const ns = nickSlug(acc.name || acc.key);
+    if (ns) nickSlugIndex.set(ns, acc.key);
     if (acc.usernameLower) usernameIndex.set(acc.usernameLower, acc.key);
     if (acc.emailLower) emailIndex.set(acc.emailLower, acc.key);
     if (acc.googleUid) googleUidIndex.set(acc.googleUid, acc.key);
@@ -644,6 +732,29 @@ function createCalvanicoServer(options = {}) {
         if (typeof h === 'string' && h.length === 64) sessionHashIndex.set(h, acc.key);
       }
     }
+  }
+
+  function releaseAccountNickIndexes(acc) {
+    if (!acc || !acc.key) return;
+    const oldNk = nickKey(acc.name);
+    if (oldNk && displayNameIndex.get(oldNk) === acc.key) displayNameIndex.delete(oldNk);
+    const oldNs = nickSlug(acc.name);
+    if (oldNs && nickSlugIndex.get(oldNs) === acc.key) nickSlugIndex.delete(oldNs);
+  }
+
+  function findNickOwner(rawName) {
+    const nk = nickKey(rawName);
+    if (nk) {
+      const byNk = displayNameIndex.get(nk);
+      if (byNk && accounts.has(byNk)) return byNk;
+      if (accounts.has(nk)) return nk;
+    }
+    const ns = nickSlug(rawName);
+    if (ns) {
+      const byNs = nickSlugIndex.get(ns);
+      if (byNs && accounts.has(byNs)) return byNs;
+    }
+    return null;
   }
 
   function issuePersistentSession(acc) {
@@ -738,13 +849,8 @@ function createCalvanicoServer(options = {}) {
     }
     for (const cand of candidates) {
       if (!cand || cand.length < 2) continue;
-      const nk = nickKey(cand);
-      const owner = displayNameIndex.get(nk);
-      const directAcc = accounts.get(nk);
-      const takenByOther =
-        (owner && owner !== excludeKey && accounts.has(owner)) ||
-        (directAcc && directAcc.key !== excludeKey);
-      if (!takenByOther) return cand;
+      const owner = findNickOwner(cand);
+      if (!owner || owner === excludeKey) return cand;
     }
     return normNick(`Op_${crypto.randomBytes(3).toString('hex')}`);
   }
@@ -760,6 +866,8 @@ function createCalvanicoServer(options = {}) {
     if (accounts.has(nk)) return nk;
     if (clientsByCode.has(nk)) return nk;
     if (displayNameIndex.has(nk)) return displayNameIndex.get(nk);
+    const ns = nickSlug(trimmed);
+    if (ns && nickSlugIndex.has(ns)) return nickSlugIndex.get(ns);
     const ul = trimmed.toLowerCase();
     if (emailIndex.has(ul)) return emailIndex.get(ul);
     if (usernameIndex.has(ul)) return usernameIndex.get(ul);
@@ -919,8 +1027,7 @@ function createCalvanicoServer(options = {}) {
         dirty = true;
       }
       if (name && acc.name !== name) {
-        const oldNk = nickKey(acc.name);
-        if (oldNk && displayNameIndex.get(oldNk) === acc.key) displayNameIndex.delete(oldNk);
+        releaseAccountNickIndexes(acc);
         acc.name = name;
         indexAccount(acc);
         dirty = true;
@@ -1232,18 +1339,30 @@ function createCalvanicoServer(options = {}) {
           sendHttpJson(res, 409, { ok: false, error: `Il nome utente "${username}" è già registrato.` });
           return;
         }
-        const dKey = nickKey(displayName);
-        if (displayNameIndex.has(dKey) || accounts.has(dKey)) {
+        if (findNickOwner(displayName)) {
           sendHttpJson(res, 409, { ok: false, error: `Il nickname "${displayName}" è già in uso da un altro account.` });
           return;
         }
 
-        const accountId = `ACC_${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+        let verifiedFbUid = '';
+        if (typeof body.firebaseIdToken === 'string' && body.firebaseIdToken.trim().length > 20) {
+          const fbClaims = await verifyFirebaseTokenFn(body.firebaseIdToken.trim()).catch(() => null);
+          if (fbClaims?.uid) {
+            const candidateUid = normAccountId(fbClaims.uid);
+            const fbClaimEmail = normEmail(fbClaims.email);
+            if (candidateUid && (!email || !fbClaimEmail || fbClaimEmail === email)) {
+              verifiedFbUid = candidateUid;
+            }
+          }
+        }
+
+        const accountId = verifiedFbUid || `ACC_${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
         const acc = getOrCreateAccount(accountId, displayName, accountId, {
           immutableId: true,
-          authType: 'local',
+          authType: verifiedFbUid ? 'firebase' : 'local',
           username: username || null,
           email: email || null,
+          googleUid: verifiedFbUid || null,
           passHash: hashPassword(password),
           profileData: sanitizeFullProfileData(body),
         });
@@ -1340,6 +1459,8 @@ function createCalvanicoServer(options = {}) {
           }
         }
 
+        const hasCloudSetupDone = Boolean(body.hasFirebasePassword || body.hasCloudProfile);
+
         if (acc) {
           // Permanently link Google UID & verified email to this unified account
           let dirty = false;
@@ -1362,9 +1483,8 @@ function createCalvanicoServer(options = {}) {
             schedulePersist();
           }
 
-          // MANDATORY PASSWORD POLICY: If account has NO password yet, ALWAYS require setting one first (both Login & Register tabs)!
-          // Once saved, future Google sign-ins skip this step completely and log straight in.
-          if (!acc.passHash) {
+          // Ask for password ONLY on first-ever setup (neither local passHash nor Firebase password/cloud profile yet)
+          if (!acc.passHash && !hasCloudSetupDone) {
             sendHttpJson(res, 200, {
               ok: true,
               needsPasswordSetup: true,
@@ -1393,7 +1513,38 @@ function createCalvanicoServer(options = {}) {
           return;
         }
 
-        // Brand-new Google user: ALWAYS require setting a password on first Google sign-in
+        // Returning Google user whose Firestore profile/password already exists (e.g. new device or server restart):
+        // Rehydrate unified account immediately without re-prompting for password!
+        if (hasCloudSetupDone) {
+          const preferredName = normNick(
+            body.cloudDisplayName || body.displayName || (fbEmail ? fbEmail.split('@')[0] : '') || 'Operatore'
+          );
+          const safeName = pickUniqueDisplayName(preferredName);
+          acc = getOrCreateAccount(fbUid, safeName, fbUid, {
+            immutableId: true,
+            authType: 'firebase',
+            email: fbEmail || null,
+            googleUid: fbUid,
+            profileData: sanitizeFullProfileData(body),
+          });
+          writeAccountFolder(acc);
+          const sessionToken = issuePersistentSession(acc);
+          sendHttpJson(
+            res,
+            200,
+            {
+              ok: true,
+              linkedExisting: false,
+              isNewAccount: false,
+              sessionToken,
+              account: serializeAccountForClient(acc),
+            },
+            { 'Set-Cookie': buildSessionCookieHeader(req, sessionToken, false) }
+          );
+          return;
+        }
+
+        // Brand-new Google user: require setting a password ONLY on first-ever Google sign-in
         // so both Google (1-click next time) and Email+Password login work seamlessly!
         const preferredName = normNick(
           body.displayName || (fbEmail ? fbEmail.split('@')[0] : '') || 'Operatore'
@@ -1452,17 +1603,15 @@ function createCalvanicoServer(options = {}) {
         }
 
         const excludeKey = acc ? acc.key : fbUid;
-        const dKey = nickKey(desiredName);
-        const ownerOfNick = displayNameIndex.get(dKey);
-        if ((ownerOfNick && ownerOfNick !== excludeKey && accounts.has(ownerOfNick)) || (accounts.has(dKey) && dKey !== excludeKey)) {
+        const ownerOfNick = findNickOwner(desiredName);
+        if (ownerOfNick && ownerOfNick !== excludeKey) {
           sendHttpJson(res, 409, { ok: false, error: `Il nickname "${desiredName}" è già in uso da un altro account.` });
           return;
         }
 
         if (acc) {
           if (acc.name !== desiredName) {
-            const oldNk = nickKey(acc.name);
-            if (oldNk && displayNameIndex.get(oldNk) === acc.key) displayNameIndex.delete(oldNk);
+            releaseAccountNickIndexes(acc);
             acc.name = desiredName;
           }
           acc.googleUid = fbUid;
@@ -1576,7 +1725,8 @@ function createCalvanicoServer(options = {}) {
         }
         const fbUid = normAccountId(fbClaims.uid);
         const fbEmail = normEmail(fbClaims.email);
-        const canMatchByEmail = Boolean(fbEmail && (fbClaims.email_verified || fbClaims.sign_in_provider === 'password'));
+        const signInProv = fbClaims.sign_in_provider || fbClaims.firebase?.sign_in_provider || '';
+        const canMatchByEmail = Boolean(fbEmail && (fbClaims.email_verified || signInProv === 'password'));
 
         let acc = null;
         const byGoogleKey = googleUidIndex.get(fbUid) || (accounts.has(fbUid) ? fbUid : '');
@@ -1735,6 +1885,416 @@ function createCalvanicoServer(options = {}) {
       return;
     }
 
+    // Public Spotify PKCE Client ID (public OAuth identifier only — NEVER exposes Client Secret)
+    if (
+      (reqUrl.pathname === '/spotify-config.json' || reqUrl.pathname === '/public/spotify-config.json') &&
+      req.method === 'GET'
+    ) {
+      let clientId = String(process.env.SPOTIFY_CLIENT_ID || '').trim();
+      if (!clientId) {
+        try {
+          const cfgPath = path.join(PUBLIC_DIR, 'spotify-config.json');
+          if (fs.existsSync(cfgPath)) {
+            const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+            clientId = String(parsed?.clientId || '').trim();
+          }
+        } catch {}
+      }
+      sendHttpJson(res, 200, { clientId });
+      return;
+    }
+
+    // =========================================================
+    // SPOTIFY 3P OAUTH 2.0 + PKCE (S256) & WEB API PROXY ROUTES
+    // Tokens are strictly kept server-side in bounded memory (never sent to client or Firestore).
+    // =========================================================
+    if (
+      reqUrl.pathname === '/api/spotify/auth-url' ||
+      reqUrl.pathname === '/api/spotify/status' ||
+      reqUrl.pathname === '/api/spotify/playlists' ||
+      reqUrl.pathname === '/api/spotify/logout' ||
+      reqUrl.pathname.startsWith('/api/spotify/playlists/') ||
+      reqUrl.pathname === '/auth/spotify/callback' ||
+      reqUrl.pathname === '/auth/spotify/callback/'
+    ) {
+      if (!globalThis.__spotifyOauthStates) globalThis.__spotifyOauthStates = new Map();
+      if (!globalThis.__spotifySessions) globalThis.__spotifySessions = new Map();
+
+      const spotifyClientId = String(process.env.SPOTIFY_CLIENT_ID || '').trim();
+      const spotifyClientSecret = String(process.env.SPOTIFY_CLIENT_SECRET || '').trim();
+      const spotifyConfigured = Boolean(spotifyClientId && spotifyClientSecret);
+
+      const getPublicOrigin = () => {
+        const envUrl = String(process.env.APP_URL || '').trim().replace(/\/+$/, '');
+        if (envUrl && envUrl !== 'MY_APP_URL' && /^https?:\/\//i.test(envUrl)) return envUrl;
+        const xfProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+        const xfHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+        const host = xfHost || String(req.headers.host || 'localhost:3000').trim();
+        const proto = xfProto || (req.socket?.encrypted ? 'https' : host.startsWith('localhost') || host.startsWith('127.') ? 'http' : 'https');
+        return `${proto}://${host}`;
+      };
+
+      const expectedOrigin = getPublicOrigin();
+      const callbackUrl = `${expectedOrigin}/auth/spotify/callback`;
+
+      const parseCookiesLocal = () => {
+        const out = {};
+        const raw = String(req.headers.cookie || '');
+        for (const part of raw.split(';')) {
+          const idx = part.indexOf('=');
+          if (idx <= 0) continue;
+          const k = part.slice(0, idx).trim();
+          const v = part.slice(idx + 1).trim();
+          try {
+            out[k] = decodeURIComponent(v);
+          } catch {
+            out[k] = v;
+          }
+        }
+        return out;
+      };
+
+      const makeSpotifyCookie = (name, value, cookiePath, maxAgeSec) => {
+        const isHttps = expectedOrigin.startsWith('https://');
+        const sameSite = isHttps ? 'SameSite=None; Secure' : 'SameSite=Lax';
+        return `${name}=${encodeURIComponent(value)}; HttpOnly; ${sameSite}; Path=${cookiePath}; Max-Age=${maxAgeSec}`;
+      };
+
+      const spotifyFetchJson = (targetUrl, { method = 'GET', headers = {}, body = null } = {}) =>
+        new Promise((resolve, reject) => {
+          const parsed = new URL(targetUrl);
+          const reqOpts = {
+            hostname: parsed.hostname,
+            port: parsed.port || 443,
+            path: parsed.pathname + parsed.search,
+            method,
+            headers,
+            timeout: 8000,
+          };
+          const hReq = https.request(reqOpts, (hRes) => {
+            const chunks = [];
+            hRes.on('data', (c) => chunks.push(c));
+            hRes.on('end', () => {
+              const txt = Buffer.concat(chunks).toString('utf8');
+              let data = null;
+              try {
+                data = txt ? JSON.parse(txt) : null;
+              } catch {
+                data = { raw: txt };
+              }
+              resolve({ status: hRes.statusCode || 500, data });
+            });
+          });
+          hReq.on('timeout', () => {
+            hReq.destroy(new Error('Spotify request timeout'));
+          });
+          hReq.on('error', reject);
+          if (body) hReq.write(body);
+          hReq.end();
+        });
+
+      const pruneSpotifyMaps = () => {
+        const now = Date.now();
+        for (const [k, v] of globalThis.__spotifyOauthStates.entries()) {
+          if (!v || v.expiresAt < now) globalThis.__spotifyOauthStates.delete(k);
+        }
+        while (globalThis.__spotifyOauthStates.size > 500) {
+          const firstKey = globalThis.__spotifyOauthStates.keys().next().value;
+          globalThis.__spotifyOauthStates.delete(firstKey);
+        }
+        for (const [k, v] of globalThis.__spotifySessions.entries()) {
+          if (!v || v.sessionExpiresAt < now) globalThis.__spotifySessions.delete(k);
+        }
+        while (globalThis.__spotifySessions.size > 2000) {
+          const firstKey = globalThis.__spotifySessions.keys().next().value;
+          globalThis.__spotifySessions.delete(firstKey);
+        }
+      };
+
+      const resolveSpotifySession = async () => {
+        pruneSpotifyMaps();
+        const cookies = parseCookiesLocal();
+        const sid = cookies.spotify_session;
+        if (!sid) return null;
+        const sess = globalThis.__spotifySessions.get(sid);
+        if (!sess) return null;
+        if (sess.expiresAt - Date.now() < 60000 && sess.refreshToken && spotifyConfigured) {
+          try {
+            const basic = Buffer.from(`${spotifyClientId}:${spotifyClientSecret}`).toString('base64');
+            const form = new URLSearchParams({
+              grant_type: 'refresh_token',
+              refresh_token: sess.refreshToken,
+            }).toString();
+            const refreshed = await spotifyFetchJson('https://accounts.spotify.com/api/token', {
+              method: 'POST',
+              headers: {
+                Authorization: `Basic ${basic}`,
+                'Content-Type': 'application/x-www-form-urlencoded',
+                'Content-Length': Buffer.byteLength(form),
+              },
+              body: form,
+            });
+            if (refreshed.status === 200 && refreshed.data?.access_token) {
+              sess.accessToken = refreshed.data.access_token;
+              if (refreshed.data.refresh_token) sess.refreshToken = refreshed.data.refresh_token;
+              sess.expiresAt = Date.now() + (Number(refreshed.data.expires_in) || 3600) * 1000;
+            }
+          } catch {}
+        }
+        return { sid, sess };
+      };
+
+      const renderCallbackHtml = (payloadObj) => {
+        const safeJson = JSON.stringify(payloadObj).replace(/</g, '\\u003c');
+        return `<!doctype html><html lang="it"><head><meta charset="utf-8"><title>Spotify Auth</title></head><body style="background:#0b0e16;color:#f8fafc;font-family:system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><p>Connessione Spotify completata. Puoi chiudere questa finestra.</p></div><script>
+try {
+  if (window.opener && !window.opener.closed) {
+    window.opener.postMessage(${safeJson}, window.location.origin);
+  }
+} catch (e) {}
+try { window.close(); } catch (e) {}
+</script></body></html>`;
+      };
+
+      // 1. GET /api/spotify/auth-url
+      if (reqUrl.pathname === '/api/spotify/auth-url' && req.method === 'GET') {
+        if (!spotifyConfigured) {
+          sendHttpJson(res, 200, { ok: true, configured: false, callbackUrl });
+          return;
+        }
+        pruneSpotifyMaps();
+        const state = crypto.randomBytes(24).toString('base64url');
+        const nonce = crypto.randomBytes(24).toString('base64url');
+        const codeVerifier = crypto.randomBytes(48).toString('base64url');
+        const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+        globalThis.__spotifyOauthStates.set(state, {
+          nonce,
+          codeVerifier,
+          expiresAt: Date.now() + 10 * 60 * 1000,
+        });
+        const params = new URLSearchParams({
+          response_type: 'code',
+          client_id: spotifyClientId,
+          scope: 'user-read-private user-read-email playlist-read-private playlist-read-collaborative user-library-read',
+          redirect_uri: callbackUrl,
+          state,
+          code_challenge_method: 'S256',
+          code_challenge: codeChallenge,
+          show_dialog: 'true',
+        });
+        const authUrl = `https://accounts.spotify.com/authorize?${params.toString()}`;
+        sendHttpJson(
+          res,
+          200,
+          { ok: true, configured: true, url: authUrl, callbackUrl },
+          { 'Set-Cookie': makeSpotifyCookie('spotify_oauth_state_nonce', nonce, '/auth/spotify/callback', 600) }
+        );
+        return;
+      }
+
+      // 2. GET /auth/spotify/callback (both with and without trailing slash)
+      if ((reqUrl.pathname === '/auth/spotify/callback' || reqUrl.pathname === '/auth/spotify/callback/') && req.method === 'GET') {
+        const clearStateCookie = makeSpotifyCookie('spotify_oauth_state_nonce', '', '/auth/spotify/callback', 0);
+        const errParam = reqUrl.searchParams.get('error');
+        const code = reqUrl.searchParams.get('code');
+        const state = reqUrl.searchParams.get('state');
+        if (errParam || !code || !state || !spotifyConfigured) {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Set-Cookie': clearStateCookie });
+          res.end(renderCallbackHtml({ type: 'SPOTIFY_AUTH_ERROR', error: errParam || 'Autorizzazione annullata.' }));
+          return;
+        }
+        const entry = globalThis.__spotifyOauthStates.get(state);
+        globalThis.__spotifyOauthStates.delete(state);
+        const cookies = parseCookiesLocal();
+        const cookieNonce = String(cookies.spotify_oauth_state_nonce || '');
+        const validState =
+          entry &&
+          entry.expiresAt >= Date.now() &&
+          cookieNonce.length === entry.nonce.length &&
+          crypto.timingSafeEqual(Buffer.from(cookieNonce), Buffer.from(entry.nonce));
+
+        if (!validState) {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Set-Cookie': clearStateCookie });
+          res.end(renderCallbackHtml({ type: 'SPOTIFY_AUTH_ERROR', error: 'Stato OAuth non valido o scaduto.' }));
+          return;
+        }
+        try {
+          const basic = Buffer.from(`${spotifyClientId}:${spotifyClientSecret}`).toString('base64');
+          const form = new URLSearchParams({
+            grant_type: 'authorization_code',
+            code,
+            redirect_uri: callbackUrl,
+            code_verifier: entry.codeVerifier,
+          }).toString();
+          const tokenRes = await spotifyFetchJson('https://accounts.spotify.com/api/token', {
+            method: 'POST',
+            headers: {
+              Authorization: `Basic ${basic}`,
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'Content-Length': Buffer.byteLength(form),
+            },
+            body: form,
+          });
+          if (tokenRes.status !== 200 || !tokenRes.data?.access_token) {
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Set-Cookie': clearStateCookie });
+            res.end(renderCallbackHtml({ type: 'SPOTIFY_AUTH_ERROR', error: 'Scambio token Spotify fallito.' }));
+            return;
+          }
+          const accessToken = tokenRes.data.access_token;
+          const refreshToken = tokenRes.data.refresh_token || '';
+          const expiresAt = Date.now() + (Number(tokenRes.data.expires_in) || 3600) * 1000;
+
+          let userProfile = { id: 'spotify', displayName: 'Utente Spotify', image: null };
+          try {
+            const meRes = await spotifyFetchJson('https://api.spotify.com/v1/me', {
+              headers: { Authorization: `Bearer ${accessToken}` },
+            });
+            if (meRes.status === 200 && meRes.data) {
+              userProfile = {
+                id: String(meRes.data.id || 'spotify'),
+                displayName: String(meRes.data.display_name || meRes.data.id || 'Utente Spotify').slice(0, 64),
+                image: Array.isArray(meRes.data.images) && meRes.data.images[0]?.url ? meRes.data.images[0].url : null,
+                product: String(meRes.data.product || 'free'),
+              };
+            }
+          } catch {}
+
+          const sid = crypto.randomBytes(28).toString('base64url');
+          globalThis.__spotifySessions.set(sid, {
+            accessToken,
+            refreshToken,
+            expiresAt,
+            sessionExpiresAt: Date.now() + 7 * 24 * 3600 * 1000,
+            user: userProfile,
+          });
+          res.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Set-Cookie': [
+              clearStateCookie,
+              makeSpotifyCookie('spotify_session', sid, '/', 7 * 24 * 3600),
+            ],
+          });
+          res.end(renderCallbackHtml({ type: 'SPOTIFY_AUTH_SUCCESS', user: userProfile }));
+        } catch {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Set-Cookie': clearStateCookie });
+          res.end(renderCallbackHtml({ type: 'SPOTIFY_AUTH_ERROR', error: 'Errore di rete durante la connessione Spotify.' }));
+        }
+        return;
+      }
+
+      // 3. GET /api/spotify/status
+      if (reqUrl.pathname === '/api/spotify/status' && req.method === 'GET') {
+        const resolved = await resolveSpotifySession();
+        sendHttpJson(res, 200, {
+          ok: true,
+          configured: spotifyConfigured,
+          connected: Boolean(resolved?.sess),
+          user: resolved?.sess?.user || null,
+          callbackUrl,
+        });
+        return;
+      }
+
+      // 4. GET /api/spotify/playlists
+      if (reqUrl.pathname === '/api/spotify/playlists' && req.method === 'GET') {
+        const resolved = await resolveSpotifySession();
+        if (!resolved?.sess) {
+          sendHttpJson(res, 401, { ok: false, error: 'Spotify non connesso.' });
+          return;
+        }
+        try {
+          const plRes = await spotifyFetchJson('https://api.spotify.com/v1/me/playlists?limit=30', {
+            headers: { Authorization: `Bearer ${resolved.sess.accessToken}` },
+          });
+          const items = Array.isArray(plRes.data?.items) ? plRes.data.items : [];
+          const playlists = [
+            {
+              id: '__liked__',
+              name: 'Brani che ti piacciono',
+              trackCount: null,
+              cover: null,
+              isLiked: true,
+            },
+            ...items
+              .filter((p) => p && p.id)
+              .map((p) => ({
+                id: String(p.id),
+                name: String(p.name || 'Playlist').slice(0, 80),
+                trackCount: typeof p.tracks?.total === 'number' ? p.tracks.total : null,
+                cover: Array.isArray(p.images) && p.images[0]?.url ? p.images[0].url : null,
+                isLiked: false,
+              })),
+          ];
+          sendHttpJson(res, 200, { ok: true, playlists });
+        } catch {
+          sendHttpJson(res, 502, { ok: false, error: 'Impossibile leggere le playlist Spotify.' });
+        }
+        return;
+      }
+
+      // 5. GET /api/spotify/playlists/:id/tracks
+      if (reqUrl.pathname.startsWith('/api/spotify/playlists/') && reqUrl.pathname.endsWith('/tracks') && req.method === 'GET') {
+        const resolved = await resolveSpotifySession();
+        if (!resolved?.sess) {
+          sendHttpJson(res, 401, { ok: false, error: 'Spotify non connesso.' });
+          return;
+        }
+        const rawId = decodeURIComponent(reqUrl.pathname.slice('/api/spotify/playlists/'.length, -'/tracks'.length));
+        if (!rawId || !/^[a-zA-Z0-9_-]{1,80}$/.test(rawId)) {
+          sendHttpJson(res, 400, { ok: false, error: 'ID playlist non valido.' });
+          return;
+        }
+        const endpoint =
+          rawId === '__liked__'
+            ? 'https://api.spotify.com/v1/me/tracks?limit=50'
+            : `https://api.spotify.com/v1/playlists/${encodeURIComponent(rawId)}/tracks?limit=50`;
+        try {
+          const trRes = await spotifyFetchJson(endpoint, {
+            headers: { Authorization: `Bearer ${resolved.sess.accessToken}` },
+          });
+          const rawItems = Array.isArray(trRes.data?.items) ? trRes.data.items : [];
+          const tracks = rawItems
+            .map((entry) => entry?.track || entry)
+            .filter((t) => t && t.id && t.name)
+            .map((t) => ({
+              id: String(t.id),
+              title: String(t.name).slice(0, 100),
+              artist: Array.isArray(t.artists) ? t.artists.map((a) => a.name).filter(Boolean).join(', ').slice(0, 100) : 'Spotify',
+              album: String(t.album?.name || '').slice(0, 90),
+              cover: Array.isArray(t.album?.images) && t.album.images[0]?.url ? t.album.images[0].url : null,
+              durationMs: Number(t.duration_ms) || 0,
+              previewUrl: typeof t.preview_url === 'string' && t.preview_url.startsWith('https://') ? t.preview_url : null,
+              externalUrl: typeof t.external_urls?.spotify === 'string' ? t.external_urls.spotify : null,
+              uri: typeof t.uri === 'string' ? t.uri : null,
+            }));
+          sendHttpJson(res, 200, { ok: true, tracks });
+        } catch {
+          sendHttpJson(res, 502, { ok: false, error: 'Impossibile caricare i brani Spotify.' });
+        }
+        return;
+      }
+
+      // 6. POST /api/spotify/logout (strict CSRF Origin validation)
+      if (reqUrl.pathname === '/api/spotify/logout' && req.method === 'POST') {
+        const reqOrigin = String(req.headers.origin || '').trim().replace(/\/+$/, '');
+        if (!reqOrigin || reqOrigin !== expectedOrigin) {
+          sendHttpJson(res, 403, { ok: false, error: 'Origine non autorizzata.' });
+          return;
+        }
+        const cookies = parseCookiesLocal();
+        if (cookies.spotify_session) {
+          globalThis.__spotifySessions.delete(cookies.spotify_session);
+        }
+        sendHttpJson(
+          res,
+          200,
+          { ok: true },
+          { 'Set-Cookie': makeSpotifyCookie('spotify_session', '', '/', 0) }
+        );
+        return;
+      }
+    }
+
     let relPath = decodeURIComponent(reqUrl.pathname);
     if (relPath === '/public' || relPath === '/public/') relPath = '/index.html';
     else if (relPath.startsWith('/public/')) relPath = relPath.slice('/public'.length);
@@ -1807,11 +2367,12 @@ function createCalvanicoServer(options = {}) {
   const wss = new WebSocketServer({
     server: httpServer,
     maxPayload: 512 * 1024,
+    perMessageDeflate: false,
   });
 
   function sendJson(ws, payload, droppable = false) {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    if (droppable && ws.bufferedAmount > 24576) return;
+    if (droppable && ws.bufferedAmount > 16384) return;
     try {
       ws.send(JSON.stringify(payload));
     } catch {}
@@ -1824,7 +2385,7 @@ function createCalvanicoServer(options = {}) {
       if (excludeCode && member.code === excludeCode) continue;
       const client = clientsByCode.get(member.code);
       if (client && client.readyState === WebSocket.OPEN) {
-        if (droppable && client.bufferedAmount > 24576) continue;
+        if (droppable && client.bufferedAmount > 16384) continue;
         try {
           client.send(raw);
         } catch {}
@@ -1883,6 +2444,8 @@ function createCalvanicoServer(options = {}) {
           skin: meta.skin || 'guard',
           custom: sanitizeCustom(meta.custom),
           carConfig: sanitizeCarConfig(meta.carConfig),
+          vehicleType: sanitizeVehicleType(meta.vehicleType),
+          bikeConfig: sanitizeBikeConfig(meta.bikeConfig),
           clearedNights: sanitizeClearedNights(meta.clearedNights),
           ready: true,
           isHost: true,
@@ -1992,6 +2555,9 @@ function createCalvanicoServer(options = {}) {
   wss.on('connection', (ws, req) => {
     ws.isAlive = true;
     const wsCookies = parseCookies(req);
+    if (ws._socket && typeof ws._socket.setNoDelay === 'function') {
+      try { ws._socket.setNoDelay(true); } catch {}
+    }
     ws._cookieSessionToken = wsCookies[SESSION_COOKIE_NAME] || '';
     ws._meta = {
       code: null,
@@ -2106,9 +2672,9 @@ function createCalvanicoServer(options = {}) {
           clientToken = String(msg.token || requestedAccountId).slice(0, 128);
           immutable = true;
 
-          // Ensure display name isn't actively claimed by another distinct account
-          const ownerOfNick = displayNameIndex.get(nameKey);
-          if (ownerOfNick && ownerOfNick !== key && accounts.has(ownerOfNick)) {
+          // Ensure display name (and canonical slug) isn't actively claimed by another distinct account
+          const ownerOfNick = findNickOwner(name);
+          if (ownerOfNick && ownerOfNick !== key) {
             const ownerAcc = accounts.get(ownerOfNick);
             // If legacy account has same token, migrate cleanly; otherwise reject duplicate display name
             if (!ownerAcc || ownerAcc.token !== clientToken) {
@@ -2125,7 +2691,7 @@ function createCalvanicoServer(options = {}) {
           key = nameKey;
           clientToken = String(msg.token || msg.code || key).slice(0, 64);
           const existingAcc = accounts.get(key);
-          const ownerOfNick = displayNameIndex.get(key);
+          const ownerOfNick = findNickOwner(name);
           if (existingAcc && existingAcc.token !== clientToken) {
             sendJson(ws, {
               type: 'NICK_TAKEN',
@@ -2134,13 +2700,16 @@ function createCalvanicoServer(options = {}) {
             });
             return;
           }
-          if (ownerOfNick && ownerOfNick !== key && accounts.has(ownerOfNick)) {
-            sendJson(ws, {
-              type: 'NICK_TAKEN',
-              name,
-              reason: `Il nickname "${name}" è già in uso da un altro giocatore! Scegline un altro.`,
-            });
-            return;
+          if (ownerOfNick && ownerOfNick !== key) {
+            const ownerAcc = accounts.get(ownerOfNick);
+            if (!ownerAcc || ownerAcc.token !== clientToken) {
+              sendJson(ws, {
+                type: 'NICK_TAKEN',
+                name,
+                reason: `Il nickname "${name}" è già in uso da un altro giocatore! Scegline un altro.`,
+              });
+              return;
+            }
           }
         }
 
@@ -2156,6 +2725,8 @@ function createCalvanicoServer(options = {}) {
         const folderProf = readAccountFolderProfile(key);
         if (folderProf && !acc.profileData) acc.profileData = folderProf;
         const carConfig = sanitizeCarConfig(msg.carConfig || acc.profileData?.carConfig);
+        const vehicleType = sanitizeVehicleType(msg.vehicleType || acc.profileData?.vehicleType);
+        const bikeConfig = sanitizeBikeConfig(msg.bikeConfig || acc.profileData?.bikeConfig);
         meta.code = key;
         meta.name = acc.name || name;
         meta.token = clientToken;
@@ -2165,6 +2736,8 @@ function createCalvanicoServer(options = {}) {
         meta.skin = acc.profileData?.skin || skin;
         meta.custom = acc.profileData?.custom ? sanitizeCustom(acc.profileData.custom) : custom;
         meta.carConfig = carConfig;
+        meta.vehicleType = vehicleType;
+        meta.bikeConfig = bikeConfig;
         meta.clearedNights =
           Array.isArray(acc.profileData?.clearedNights) && acc.profileData.clearedNights.length > 0
             ? sanitizeClearedNights([...acc.profileData.clearedNights, ...clearedNights])
@@ -2188,6 +2761,8 @@ function createCalvanicoServer(options = {}) {
               skin: meta.skin,
               custom: meta.custom,
               carConfig: meta.carConfig,
+              vehicleType: meta.vehicleType,
+              bikeConfig: meta.bikeConfig,
               clearedNights: meta.clearedNights,
               ready: false,
               isHost: false,
@@ -2214,6 +2789,13 @@ function createCalvanicoServer(options = {}) {
         });
         if (joinedRoom) {
           broadcastRoom(room, buildLobbyStatePayload(room));
+          if (joinedRoom.state === 'playing') {
+            const simHostKey = joinedRoom.simHostCode || joinedRoom.hostCode;
+            const hostWs = simHostKey ? clientsByCode.get(simHostKey) : null;
+            if (hostWs && hostWs !== ws && hostWs.readyState === WebSocket.OPEN) {
+              sendJson(hostWs, { type: 'RESYNC_REQUEST', fromCode: key });
+            }
+          }
         } else {
           sendJson(ws, buildLobbyStatePayload(room));
         }
@@ -2252,8 +2834,8 @@ function createCalvanicoServer(options = {}) {
         // IMMUTABLE ACCOUNT PATH: accountId (meta.code) NEVER changes!
         // Friends, pending requests, room membership, and invites stay 100% linked forever!
         if (isImmutableAccount(acc)) {
-          const ownerOfNewNick = displayNameIndex.get(newNickKey);
-          if (ownerOfNewNick && ownerOfNewNick !== oldKey && accounts.has(ownerOfNewNick)) {
+          const ownerOfNewNick = findNickOwner(newName);
+          if (ownerOfNewNick && ownerOfNewNick !== oldKey) {
             sendJson(ws, {
               type: 'NICK_TAKEN',
               name: newName,
@@ -2261,13 +2843,10 @@ function createCalvanicoServer(options = {}) {
             });
             return;
           }
-          const oldNickKey = nickKey(acc.name);
-          if (oldNickKey && displayNameIndex.get(oldNickKey) === oldKey) {
-            displayNameIndex.delete(oldNickKey);
-          }
+          releaseAccountNickIndexes(acc);
           acc.name = newName;
           meta.name = newName;
-          displayNameIndex.set(newNickKey, oldKey);
+          indexAccount(acc);
 
           const curRoom = rooms.get(meta.roomId);
           if (curRoom) {
@@ -2286,8 +2865,8 @@ function createCalvanicoServer(options = {}) {
         // LEGACY NICKNAME-KEYED PATH (backward-compatible)
         if (newNickKey !== oldKey) {
           const taken = accounts.get(newNickKey);
-          const takenIdx = displayNameIndex.get(newNickKey);
-          if ((taken && taken.token !== meta.token) || (takenIdx && takenIdx !== oldKey && accounts.has(takenIdx))) {
+          const takenIdx = findNickOwner(newName);
+          if ((taken && taken.token !== meta.token) || (takenIdx && takenIdx !== oldKey)) {
             sendJson(ws, {
               type: 'NICK_TAKEN',
               name: newName,
@@ -2297,7 +2876,7 @@ function createCalvanicoServer(options = {}) {
           }
           const oldAcc = accounts.get(oldKey);
           if (oldAcc) {
-            displayNameIndex.delete(nickKey(oldAcc.name));
+            releaseAccountNickIndexes(oldAcc);
             accounts.delete(oldKey);
             oldAcc.key = newNickKey;
             oldAcc.name = newName;
@@ -2369,6 +2948,8 @@ function createCalvanicoServer(options = {}) {
           meta.skin = acc.profileData.skin;
           meta.custom = acc.profileData.custom;
           meta.carConfig = acc.profileData.carConfig;
+          meta.vehicleType = acc.profileData.vehicleType;
+          meta.bikeConfig = acc.profileData.bikeConfig;
           meta.clearedNights = acc.profileData.clearedNights;
           writeAccountFolder(acc);
           schedulePersist();
@@ -2379,6 +2960,8 @@ function createCalvanicoServer(options = {}) {
               m.skin = meta.skin;
               m.custom = meta.custom;
               m.carConfig = meta.carConfig;
+              m.vehicleType = meta.vehicleType;
+              m.bikeConfig = meta.bikeConfig;
               m.clearedNights = meta.clearedNights;
             }
             broadcastRoom(room, buildLobbyStatePayload(room));
@@ -2389,17 +2972,30 @@ function createCalvanicoServer(options = {}) {
       }
 
       if (msg.type === 'UPDATE_CAR_CONFIG') {
-        meta.carConfig = sanitizeCarConfig(msg.carConfig);
+        if (msg.carConfig) meta.carConfig = sanitizeCarConfig(msg.carConfig);
+        if (msg.vehicleType) meta.vehicleType = sanitizeVehicleType(msg.vehicleType);
+        if (msg.bikeConfig) meta.bikeConfig = sanitizeBikeConfig(msg.bikeConfig);
         const acc = accounts.get(meta.code);
         if (acc) {
-          acc.profileData = sanitizeFullProfileData({ carConfig: meta.carConfig }, acc.profileData);
+          acc.profileData = sanitizeFullProfileData(
+            {
+              carConfig: meta.carConfig,
+              vehicleType: meta.vehicleType,
+              bikeConfig: meta.bikeConfig,
+            },
+            acc.profileData
+          );
           writeAccountFolder(acc);
           schedulePersist();
         }
         const room = rooms.get(meta.roomId);
         if (room) {
           const m = room.members.find((x) => x.code === meta.code);
-          if (m) m.carConfig = meta.carConfig;
+          if (m) {
+            m.carConfig = meta.carConfig;
+            m.vehicleType = meta.vehicleType;
+            m.bikeConfig = meta.bikeConfig;
+          }
           broadcastRoom(room, buildLobbyStatePayload(room));
         }
         return;
@@ -2409,6 +3005,8 @@ function createCalvanicoServer(options = {}) {
         if (msg.skin) meta.skin = String(msg.skin);
         if (msg.custom) meta.custom = sanitizeCustom(msg.custom);
         if (msg.carConfig) meta.carConfig = sanitizeCarConfig(msg.carConfig);
+        if (msg.vehicleType) meta.vehicleType = sanitizeVehicleType(msg.vehicleType);
+        if (msg.bikeConfig) meta.bikeConfig = sanitizeBikeConfig(msg.bikeConfig);
         if (msg.clearedNights) meta.clearedNights = sanitizeClearedNights(msg.clearedNights);
         const acc = accounts.get(meta.code);
         if (acc) {
@@ -2417,6 +3015,8 @@ function createCalvanicoServer(options = {}) {
               skin: meta.skin,
               custom: meta.custom,
               carConfig: meta.carConfig,
+              vehicleType: meta.vehicleType,
+              bikeConfig: meta.bikeConfig,
               clearedNights: meta.clearedNights,
               liveries: msg.liveries,
               arsenalPresets: msg.arsenalPresets,
@@ -2436,6 +3036,8 @@ function createCalvanicoServer(options = {}) {
             m.skin = meta.skin;
             m.custom = meta.custom;
             m.carConfig = meta.carConfig;
+            m.vehicleType = meta.vehicleType;
+            m.bikeConfig = meta.bikeConfig;
             m.clearedNights = meta.clearedNights;
           }
           broadcastRoom(room, buildLobbyStatePayload(room));
@@ -2540,17 +3142,14 @@ function createCalvanicoServer(options = {}) {
               sendJson(ws, { type: 'ADMIN_ERROR', reason: 'Nome non valido (minimo 2 caratteri).' });
               return;
             }
-            const existingOwner = displayNameIndex.get(nextNk);
-            if (existingOwner && existingOwner !== targetKey && accounts.has(existingOwner)) {
+            const existingOwner = findNickOwner(nextName);
+            if (existingOwner && existingOwner !== targetKey) {
               sendJson(ws, { type: 'ADMIN_ERROR', reason: `Il nome "${nextName}" è già in uso da un altro account.` });
               return;
             }
-            const prevNk = nickKey(targetAcc.name);
-            if (prevNk && displayNameIndex.get(prevNk) === targetKey) {
-              displayNameIndex.delete(prevNk);
-            }
+            releaseAccountNickIndexes(targetAcc);
             targetAcc.name = nextName;
-            displayNameIndex.set(nextNk, targetKey);
+            indexAccount(targetAcc);
           }
 
           const patch = {};
@@ -2605,8 +3204,7 @@ function createCalvanicoServer(options = {}) {
           const deletedName = targetAcc?.name || targetWs?._meta?.name || targetKey;
 
           if (targetAcc) {
-            const prevNk = nickKey(targetAcc.name);
-            if (prevNk && displayNameIndex.get(prevNk) === targetKey) displayNameIndex.delete(prevNk);
+            releaseAccountNickIndexes(targetAcc);
             if (targetAcc.usernameLower && usernameIndex.get(targetAcc.usernameLower) === targetKey) {
               usernameIndex.delete(targetAcc.usernameLower);
             }
@@ -2908,6 +3506,8 @@ function createCalvanicoServer(options = {}) {
           skin: meta.skin,
           custom: meta.custom,
           carConfig: sanitizeCarConfig(meta.carConfig),
+          vehicleType: sanitizeVehicleType(meta.vehicleType),
+          bikeConfig: sanitizeBikeConfig(meta.bikeConfig),
           clearedNights: meta.clearedNights,
           ready: false,
           isHost: false,

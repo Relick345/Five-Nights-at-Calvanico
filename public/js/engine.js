@@ -24,7 +24,7 @@ import {
   getSquadColorHex,
   isVentNorthSouth,
 } from './config.js';
-import { createVantaCarMesh } from './racing_engine.js';
+import { createVantaCarMesh, createSuperbikeMesh } from './racing_engine.js';
 import {
   applyLiveryToViewmodel,
   buildBlenderGuard,
@@ -559,17 +559,26 @@ export class CalvanicoEngine {
     }
   }
 
-  setLobbyCarShowcase(visible, carConfig = null) {
+  setLobbyCarShowcase(visible, carConfig = null, vehicleType = 'car', bikeConfig = null) {
     this.showLobbyCar = !!visible;
-    if (carConfig && this.lobbyCarGroup) {
-      while (this.lobbyCarGroup.children.length > 0) {
-        this.lobbyCarGroup.remove(this.lobbyCarGroup.children[0]);
+    const isBike = vehicleType === 'bike';
+    if ((carConfig || bikeConfig) && this.lobbyCarGroup) {
+      const sig = isBike
+        ? `bike:${JSON.stringify(bikeConfig || {})}`
+        : `car:${JSON.stringify(carConfig || {})}`;
+      if (this._lobbyVehicleSig !== sig || !this.lobbyCarMesh) {
+        this._lobbyVehicleSig = sig;
+        while (this.lobbyCarGroup.children.length > 0) {
+          this.lobbyCarGroup.remove(this.lobbyCarGroup.children[0]);
+        }
+        const vehicle = isBike
+          ? createSuperbikeMesh(bikeConfig, { scale: 1.05, showroomClean: true })
+          : createVantaCarMesh(carConfig, { scale: 0.72 });
+        vehicle.position.set(0, 0.04, -2.55);
+        vehicle.rotation.y = isBike ? Math.PI * 0.28 : Math.PI * 0.22;
+        this.lobbyCarGroup.add(vehicle);
+        this.lobbyCarMesh = vehicle;
       }
-      const car = createVantaCarMesh(carConfig, { scale: 0.72 });
-      car.position.set(0, 0.04, -2.55);
-      car.rotation.y = Math.PI * 0.22;
-      this.lobbyCarGroup.add(car);
-      this.lobbyCarMesh = car;
     }
     this._syncLobbyViewVisibility();
   }
@@ -1138,6 +1147,62 @@ export class CalvanicoEngine {
     }
   }
 
+  updateSingleLobbyAvatar(member) {
+    if (!member) return false;
+    const targetLower = String(member.code || '').trim().toLowerCase();
+    let oldAv = null;
+    for (const ch of this.lobbyAvatarsGroup.children) {
+      const cCode = String(ch.userData?.memberCode || '').trim().toLowerCase();
+      if ((targetLower && cCode === targetLower) || ch === this.localLobbyAvatar) {
+        oldAv = ch;
+        if (targetLower && cCode === targetLower) break;
+      }
+    }
+    if (!oldAv) {
+      this.rebuildLobbyAvatars([member], member.code);
+      return true;
+    }
+
+    const displayName = member.inMatch ? `${member.name} [IN PARTITA]` : member.name;
+    const av = buildBlenderGuard(
+      this.TEX,
+      displayName,
+      member.inMatch ? false : member.ready,
+      member.isHost,
+      member.skin || 'guard',
+      true,
+      member.custom || null,
+      member.inMatch ? '#64748b' : getSquadColorHex(member)
+    );
+    av.position.copy(oldAv.position);
+    av.rotation.copy(oldAv.rotation);
+    av.userData.baseRotY = oldAv.userData.baseRotY ?? oldAv.rotation.y;
+    av.userData.memberCode = member.code;
+    av.userData.memberName = member.name;
+    av.userData.inMatch = !!member.inMatch;
+    const oldSpriteY = (() => {
+      let y = 2.48;
+      oldAv.traverse((ch) => {
+        if (ch.isSprite && ch.position.y > 2.2) y = ch.position.y;
+      });
+      return y;
+    })();
+    av.traverse((ch) => {
+      if (ch.isSprite && ch.position.y > 2.2) {
+        ch.scale.set(1.62, 0.40, 1);
+        ch.position.y = oldSpriteY;
+      }
+      ch.userData.lobbyMemberCode = member.code;
+      ch.userData.lobbyMemberName = member.name;
+    });
+
+    const isLocal = oldAv === this.localLobbyAvatar || (targetLower && String(oldAv.userData?.memberCode || '').trim().toLowerCase() === targetLower);
+    this.lobbyAvatarsGroup.remove(oldAv);
+    this.lobbyAvatarsGroup.add(av);
+    if (isLocal) this.localLobbyAvatar = av;
+    return true;
+  }
+
   pickLobbyAvatarAt(clientX, clientY) {
     if (!this.lobbyGroup.visible || !this.lobbyAvatarsGroup.children.length) return null;
     if (!this._lobbyRaycaster) {
@@ -1676,6 +1741,16 @@ export class CalvanicoEngine {
     crownInst.frustumCulled = false;
 
     const dummy = new THREE.Object3D();
+    const railInst =
+      this.perfTier !== 'potato'
+        ? new THREE.InstancedMesh(
+            new THREE.BoxGeometry(TILE_SIZE + 0.06, 0.11, TILE_SIZE + 0.06),
+            new THREE.MeshStandardMaterial({ color: 0x3b1f24, roughness: 0.52, metalness: 0.32 }),
+            wallPositions.length
+          )
+        : null;
+    if (railInst) railInst.frustumCulled = false;
+
     wallPositions.forEach((wp, idx) => {
       dummy.position.set(wp.cx, 1.9, wp.cz);
       dummy.updateMatrix();
@@ -1686,16 +1761,31 @@ export class CalvanicoEngine {
       dummy.position.set(wp.cx, 3.71, wp.cz);
       dummy.updateMatrix();
       crownInst.setMatrixAt(idx, dummy.matrix);
+      if (railInst) {
+        dummy.position.set(wp.cx, 1.18, wp.cz);
+        dummy.updateMatrix();
+        railInst.setMatrixAt(idx, dummy.matrix);
+      }
     });
     this.gameGroup.add(wallInst, baseInst, crownInst);
+    if (railInst) this.gameGroup.add(railInst);
 
-    // Overhead pipes scaled to current map width/height
-    const pipeMat = new THREE.MeshStandardMaterial({ color: 0x3b424d, roughness: 0.4, metalness: 0.75 });
+    // Overhead industrial pipes & structural ceiling beams scaled to map width/height
+    const pipeMat = new THREE.MeshStandardMaterial({ color: 0x3b424d, roughness: 0.38, metalness: 0.78 });
+    const beamMat = new THREE.MeshStandardMaterial({ color: 0x171b24, roughness: 0.7, metalness: 0.35 });
     for (let z = 10; z < worldH - 6; z += 18) {
       const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, worldW - 8, 8), pipeMat);
       pipe.rotation.z = Math.PI / 2;
       pipe.position.set(worldW / 2, 3.58, z);
       this.gameGroup.add(pipe);
+      if (this.perfTier !== 'potato') {
+        const pipe2 = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, worldW - 8, 6), pipeMat);
+        pipe2.rotation.z = Math.PI / 2;
+        pipe2.position.set(worldW / 2, 3.52, z + 0.36);
+        const beam = new THREE.Mesh(new THREE.BoxGeometry(worldW - 8, 0.24, 0.32), beamMat);
+        beam.position.set(worldW / 2, 3.68, z - 0.65);
+        this.gameGroup.add(pipe2, beam);
+      }
     }
 
     // Battery Recharger in Security Office
@@ -2062,9 +2152,20 @@ export class CalvanicoEngine {
     }
   }
 
+  setMobileMode(isMobile) {
+    const next = !!isMobile;
+    if (this.isMobileDevice === next) return;
+    this.isMobileDevice = next;
+    this.setQuality(this.qualityLevel || 'medium');
+  }
+
   setQuality(level) {
     const valid = ['potato', 'low', 'medium', 'high'].includes(level) ? level : 'medium';
     this.qualityLevel = valid;
+    const isMob =
+      typeof this.isMobileDevice === 'boolean'
+        ? this.isMobileDevice
+        : typeof document !== 'undefined' && document.body?.classList?.contains('is-mobile');
     const isPotato = valid === 'potato';
     const isLow = valid === 'low' || this.isSoftwareGl;
 
@@ -2074,60 +2175,62 @@ export class CalvanicoEngine {
     }
 
     if (isPotato) {
-      // "PC Scrauso" — keeps image sharp (0.85 DPR) while cutting expensive GPU work:
+      // "PC Scrauso" — keeps image sharp while cutting expensive GPU work:
       // disables IBL cubemap lookups, shadow maps, post-processing, dust, and tightens frustum culling!
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.85));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMob ? 0.78 : 0.85));
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
       this.scene.environment = null;
-      this.camera.far = this.gameGroup?.visible ? 68 : 260;
+      this.camera.far = this.gameGroup?.visible ? (isMob ? 58 : 68) : isMob ? 220 : 260;
       this.camera.updateProjectionMatrix();
       if (this.corridorDust) this.corridorDust.visible = false;
       if (this.lobbyDust) this.lobbyDust.visible = false;
       if (this.flashlight) this.flashlight.castShadow = false;
     } else if (isLow) {
-      // "Prestazioni" — crisp native-ish 0.95 DPR, zero shadows/post-FX/IBL overhead, tighter frustum culling
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.95));
+      // "Prestazioni" — crisp native-ish DPR, zero shadows/post-FX/IBL overhead, tighter frustum culling
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMob ? 0.88 : 0.95));
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
       this.scene.environment = null;
-      this.camera.far = this.gameGroup?.visible ? 92 : 320;
+      this.camera.far = this.gameGroup?.visible ? (isMob ? 78 : 92) : isMob ? 270 : 320;
       this.camera.updateProjectionMatrix();
       if (this.corridorDust) this.corridorDust.visible = false;
       if (this.lobbyDust) this.lobbyDust.visible = false;
       if (this.flashlight) this.flashlight.castShadow = false;
     } else if (valid === 'medium') {
-      // Balanced crisp 1.0 pixel ratio with IBL enabled, without expensive shadow/bloom passes
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
+      // Balanced crisp pixel ratio with IBL enabled, without expensive shadow/bloom passes
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMob ? 1.0 : 1.0));
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
       if (this._savedEnvMap) this.scene.environment = this._savedEnvMap;
-      this.camera.far = 480;
+      this.camera.far = isMob ? 360 : 480;
       this.camera.updateProjectionMatrix();
-      if (this.corridorDust) this.corridorDust.visible = true;
-      if (this.lobbyDust) this.lobbyDust.visible = true;
+      if (this.corridorDust) this.corridorDust.visible = !isMob;
+      if (this.lobbyDust) this.lobbyDust.visible = !isMob;
       if (this.flashlight) this.flashlight.castShadow = false;
     } else {
-      // High quality — capped at 1.25 DPR & 512px shadow map so it stays smooth even on laptops
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
-      this.renderer.shadowMap.enabled = true;
-      this.useComposer = !!this.composer;
+      // High quality — capped at 1.12 DPR on phones (1.25 desktop) and skips multi-pass bloom on mobile GPUs
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMob ? 1.12 : 1.25));
+      this.renderer.shadowMap.enabled = !isMob;
+      this.useComposer = !!this.composer && !isMob;
       if (this._savedEnvMap) this.scene.environment = this._savedEnvMap;
-      if (this.bloomPass) this.bloomPass.enabled = true;
-      this.camera.far = 620;
+      if (this.bloomPass) this.bloomPass.enabled = !isMob;
+      this.camera.far = isMob ? 460 : 620;
       this.camera.updateProjectionMatrix();
-      if (this.corridorDust) this.corridorDust.visible = true;
+      if (this.corridorDust) this.corridorDust.visible = !isMob;
       if (this.lobbyDust) this.lobbyDust.visible = true;
       if (this.flashlight) {
-        this.flashlight.castShadow = !this.isSoftwareGl;
+        this.flashlight.castShadow = !this.isSoftwareGl && !isMob;
         this.flashlight.shadow.mapSize.set(512, 512);
       }
     }
-    // Disable lobby shadow casters on potato/low/medium so lobby stays 60fps
+    // Disable lobby shadow casters on potato/low/medium/mobile so lobby stays 60fps
     if (this.lobbyGroup) {
-      const castLobbyShadows = valid === 'high' && !this.isSoftwareGl;
+      const castLobbyShadows = valid === 'high' && !this.isSoftwareGl && !isMob;
       this.lobbyGroup.traverse((ch) => {
-        if (ch.isLight && 'castShadow' in ch) ch.castShadow = castLobbyShadows;
+        if (ch.isLight && ch.shadow && (ch.isSpotLight || ch.isDirectionalLight)) {
+          ch.castShadow = castLobbyShadows;
+        }
       });
     }
     this.onResize();

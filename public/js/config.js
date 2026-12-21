@@ -3376,6 +3376,7 @@ export function computeCarStats(cfg) {
 
   return {
     config: safe,
+    vehicleType: 'car',
     paintObj,
     wheelObj,
     intObj,
@@ -3396,6 +3397,388 @@ export function computeCarStats(cfg) {
     driftMult,
     boostMult,
   };
+}
+
+// =========================================================
+// CALVANICO GP SUPERBIKE (MOTO) SHOWROOM & PERFORMANCE SPECS
+// =========================================================
+export const BIKE_PAINTS = [
+  {
+    id: 'magenta',
+    num: '01',
+    name: 'Magenta Satin',
+    modelName: 'CALVANICO R1',
+    dot: '#782956',
+    bgHex: '#782956',
+    stage: '#381028',
+    hex: 0x8a245e,
+    sheen: 0xe879b9,
+    accent: 0xfde047,
+    metalness: 0.72,
+    roughness: 0.22,
+  },
+  {
+    id: 'sapphire',
+    num: '02',
+    name: 'Deep Sapphire',
+    modelName: 'VANTA S-1000',
+    dot: '#033878',
+    bgHex: '#033878',
+    stage: '#051a3b',
+    hex: 0x0a499c,
+    sheen: 0x38bdf8,
+    accent: 0x38bdf8,
+    metalness: 0.78,
+    roughness: 0.18,
+  },
+  {
+    id: 'copper',
+    num: '03',
+    name: 'Cocoa Copper',
+    modelName: 'BRONZO CORSA',
+    dot: '#593429',
+    bgHex: '#593429',
+    stage: '#2b1610',
+    hex: 0x7c4534,
+    sheen: 0xf59e0b,
+    accent: 0xfbbf24,
+    metalness: 0.82,
+    roughness: 0.2,
+  },
+  {
+    id: 'violet',
+    num: '04',
+    name: 'Violet Pearl',
+    modelName: 'NEBULA GP',
+    dot: '#5b44a7',
+    bgHex: '#5b44a7',
+    stage: '#24184a',
+    hex: 0x6c4ed1,
+    sheen: 0xc084fc,
+    accent: 0xe879f9,
+    metalness: 0.76,
+    roughness: 0.17,
+  },
+  {
+    id: 'rosso',
+    num: '05',
+    name: 'Rosso Calvanico',
+    modelName: 'DESMO GP',
+    dot: '#c42a2a',
+    bgHex: '#8a1419',
+    stage: '#300709',
+    hex: 0xb91c1c,
+    sheen: 0xf87171,
+    accent: 0xfacc15,
+    metalness: 0.78,
+    roughness: 0.15,
+  },
+  {
+    id: 'carbon',
+    num: '06',
+    name: 'Carbon Stealth',
+    modelName: 'PHANTOM RR',
+    dot: '#232833',
+    bgHex: '#181c24',
+    stage: '#0b0d12',
+    hex: 0x202530,
+    sheen: 0x94a3b8,
+    accent: 0x22d3ee,
+    metalness: 0.88,
+    roughness: 0.24,
+  },
+];
+
+export const BIKE_ENGINES = [
+  {
+    id: 'v4_factory',
+    num: '01',
+    name: 'V4 999cc Factory',
+    badge: 'BILANCIATO',
+    subtitle: 'Erogazione fluida e piega precisa su ogni pista',
+    proCon: '+ Equilibrio totale · +4% Agilità',
+    hp: 218,
+    speedMult: 1.01,
+    accelMult: 1.04,
+    boostMult: 1.03,
+    handlingBonus: 0.04,
+    driftBonus: 0.03,
+    flameHex: 0x38bdf8,
+  },
+  {
+    id: 'inline4_sprint',
+    num: '02',
+    name: '4-In-Linea 16.500 RPM',
+    badge: 'ACCELERAZIONE',
+    subtitle: 'Scatto fulmineo in uscita curva · Meno punta sul dritto',
+    proCon: '++ Scatto & Ripresa · − Vel. Max',
+    hp: 224,
+    speedMult: 0.95,
+    accelMult: 1.22,
+    boostMult: 1.06,
+    handlingBonus: 0.05,
+    driftBonus: 0.05,
+    flameHex: 0xf97316,
+  },
+  {
+    id: 'v4_gp_topspeed',
+    num: '03',
+    name: 'V4 Desmo MotoGP',
+    badge: 'VELOCITÀ MAX',
+    subtitle: 'Mostro da rettilineo 365+ km/h · Richiede precisione',
+    proCon: '++ Velocità Massima · − Agilità Stretti',
+    hp: 268,
+    speedMult: 1.14,
+    accelMult: 0.94,
+    boostMult: 1.0,
+    handlingBonus: -0.04,
+    driftBonus: -0.02,
+    flameHex: 0xfacc15,
+  },
+  {
+    id: 'electric_hyper',
+    num: '04',
+    name: 'Hyper-EV Direct Drive',
+    badge: 'COPPIA ISTANTANEA',
+    subtitle: '0-100 bruciante senza cambio · Silenziosa e reattiva',
+    proCon: '++ Accelerazione & Grip · − Punta & Nitro',
+    hp: 235,
+    speedMult: 0.93,
+    accelMult: 1.26,
+    boostMult: 0.94,
+    handlingBonus: 0.08,
+    driftBonus: 0.06,
+    flameHex: 0x22d3ee,
+  },
+  {
+    id: 'turbo_nitros',
+    num: '05',
+    name: 'Supercharged H2R Nitro',
+    badge: 'OVERBOOST',
+    subtitle: 'Compressore volumetrico + Nitro esplosivo da gara',
+    proCon: '++ Nitro & Vel. Max · − Grip Base',
+    hp: 310,
+    speedMult: 1.07,
+    accelMult: 1.0,
+    boostMult: 1.26,
+    handlingBonus: -0.03,
+    driftBonus: 0.07,
+    flameHex: 0xe11d48,
+  },
+];
+
+export const BIKE_TIRES = [
+  {
+    id: 'slick_gp',
+    num: '01',
+    name: 'Slick Mescola Morbida',
+    subtitle: '++Grip in Piega · Massima tenuta nei tornanti',
+    proCon: '+11% Grip · +4% Drift · −2% Vel',
+    rimColor: 0x1e2430,
+    caliperColor: 0xef4444,
+    gripBonus: 0.11,
+    accelBonus: 0.02,
+    speedBonus: -0.02,
+    driftBonus: 0.04,
+  },
+  {
+    id: 'forged_carbon',
+    num: '02',
+    name: 'Cerchi Carbonio Forgiato',
+    subtitle: '++Velocità & Cambio Direzione · Leggerezza estrema',
+    proCon: '+6% Vel · +5% Acc · −3% Grip',
+    rimColor: 0x14171f,
+    caliperColor: 0xfacc15,
+    gripBonus: -0.03,
+    accelBonus: 0.05,
+    speedBonus: 0.06,
+    driftBonus: 0.02,
+  },
+  {
+    id: 'magnesium_sprint',
+    num: '03',
+    name: 'Magnesio Oro GP',
+    subtitle: '++Accelerazione & Stabilità · Equilibrio da gara',
+    proCon: '+8% Acc · +4% Grip · +1% Vel',
+    rimColor: 0xd4af37,
+    caliperColor: 0xc42a2a,
+    gripBonus: 0.04,
+    accelBonus: 0.08,
+    speedBonus: 0.01,
+    driftBonus: 0.03,
+  },
+  {
+    id: 'supermoto_drift',
+    num: '04',
+    name: 'Gomme Supermoto Slide',
+    subtitle: '++Derapata & Carica Nitro · Perfette sui circuiti tecnici',
+    proCon: '+14% Drift · +6% Grip · −4% Vel',
+    rimColor: 0x38bdf8,
+    caliperColor: 0xf97316,
+    gripBonus: 0.06,
+    accelBonus: 0.04,
+    speedBonus: -0.04,
+    driftBonus: 0.14,
+  },
+];
+
+export const BIKE_SUSPENSIONS = [
+  {
+    id: 'ohlins_balanced',
+    num: '01',
+    name: 'Forcella Öhlins GP',
+    subtitle: 'Assetto bilanciato · Piega fluida fino a 56°',
+    proCon: '+5% Grip · +2% Vel · Stabilità',
+    forkColor: 0xeab308,
+    gripBonus: 0.05,
+    driftBonus: 0.03,
+    speedBonus: 0.02,
+    leanMaxRad: 0.48,
+  },
+  {
+    id: 'track_stiff',
+    num: '02',
+    name: 'Kit Pista Carbon-Race',
+    subtitle: '++Grip Curva Estremo · Piega fino a 62°',
+    proCon: '+12% Grip · +5% Drift · −2% Vel',
+    forkColor: 0xc42a2a,
+    gripBonus: 0.12,
+    driftBonus: 0.05,
+    speedBonus: -0.02,
+    leanMaxRad: 0.56,
+  },
+  {
+    id: 'aero_low',
+    num: '03',
+    name: 'Assetto Ribassato Aero',
+    subtitle: '++Velocità sul Dritto · Minima resistenza aria',
+    proCon: '+6% Vel · +3% Acc · −4% Grip',
+    forkColor: 0x38bdf8,
+    gripBonus: -0.04,
+    driftBonus: 0.0,
+    speedBonus: 0.06,
+    leanMaxRad: 0.42,
+  },
+];
+
+export const BIKE_EXHAUSTS = [
+  {
+    id: 'akrapovic_ti',
+    num: '01',
+    name: 'Titanio Racing Laterale',
+    subtitle: 'Bilanciato · Risposta pronta e suono pieno',
+    proCon: '+3% Acc · +3% Nitro · +2% Vel',
+    exhaustStyle: 'side',
+    accelBonus: 0.03,
+    boostBonus: 0.03,
+    speedBonus: 0.02,
+  },
+  {
+    id: 'underbelly_gp',
+    num: '02',
+    name: 'Scarico Sotto-Coda MotoGP',
+    subtitle: '++Velocità & Aerodinamica · Centro di massa basso',
+    proCon: '+5% Vel · +4% Grip · −1% Nitro',
+    exhaustStyle: 'undertail',
+    accelBonus: 0.02,
+    boostBonus: -0.01,
+    speedBonus: 0.05,
+  },
+  {
+    id: 'twin_nitro',
+    num: '03',
+    name: 'Doppio Scarico Nitro-Flow',
+    subtitle: '++Boost & Fiammate · Spinta Nitro potenziata',
+    proCon: '+14% Nitro · +6% Acc · −2% Vel',
+    exhaustStyle: 'twin',
+    accelBonus: 0.06,
+    boostBonus: 0.14,
+    speedBonus: -0.02,
+  },
+];
+
+export const DEFAULT_BIKE_CONFIG = {
+  paint: 'magenta',
+  engine: 'v4_factory',
+  tires: 'slick_gp',
+  suspension: 'ohlins_balanced',
+  exhaust: 'akrapovic_ti',
+};
+
+export function sanitizeVehicleType(t) {
+  return t === 'bike' ? 'bike' : 'car';
+}
+
+export function sanitizeBikeConfig(cfg) {
+  const src = cfg && typeof cfg === 'object' ? cfg : {};
+  const paint = BIKE_PAINTS.some((p) => p.id === src.paint) ? src.paint : DEFAULT_BIKE_CONFIG.paint;
+  const engine = BIKE_ENGINES.some((e) => e.id === src.engine) ? src.engine : DEFAULT_BIKE_CONFIG.engine;
+  const tires = BIKE_TIRES.some((w) => w.id === src.tires) ? src.tires : DEFAULT_BIKE_CONFIG.tires;
+  const suspension = BIKE_SUSPENSIONS.some((s) => s.id === src.suspension) ? src.suspension : DEFAULT_BIKE_CONFIG.suspension;
+  const exhaust = BIKE_EXHAUSTS.some((x) => x.id === src.exhaust) ? src.exhaust : DEFAULT_BIKE_CONFIG.exhaust;
+  return { paint, engine, tires, suspension, exhaust };
+}
+
+export function computeBikeStats(cfg) {
+  const safe = sanitizeBikeConfig(cfg);
+  const paintObj = BIKE_PAINTS.find((p) => p.id === safe.paint) || BIKE_PAINTS[0];
+  const engineObj = BIKE_ENGINES.find((e) => e.id === safe.engine) || BIKE_ENGINES[0];
+  const tiresObj = BIKE_TIRES.find((w) => w.id === safe.tires) || BIKE_TIRES[0];
+  const suspObj = BIKE_SUSPENSIONS.find((s) => s.id === safe.suspension) || BIKE_SUSPENSIONS[0];
+  const exhaustObj = BIKE_EXHAUSTS.find((x) => x.id === safe.exhaust) || BIKE_EXHAUSTS[0];
+
+  const speedMult = Math.max(
+    0.86,
+    Math.min(1.26, engineObj.speedMult + (tiresObj.speedBonus || 0) + (suspObj.speedBonus || 0) + (exhaustObj.speedBonus || 0))
+  );
+  const accelMult = Math.max(
+    0.88,
+    Math.min(1.36, engineObj.accelMult + (tiresObj.accelBonus || 0) + (exhaustObj.accelBonus || 0) + 0.04)
+  );
+  const gripMult = Math.max(
+    0.88,
+    Math.min(1.40, 1.04 + (tiresObj.gripBonus || 0) + (suspObj.gripBonus || 0) + (engineObj.handlingBonus || 0))
+  );
+  const driftMult = Math.max(
+    0.88,
+    Math.min(1.36, 1.02 + (tiresObj.driftBonus || 0) + (suspObj.driftBonus || 0) + (engineObj.driftBonus || 0))
+  );
+  const boostMult = Math.max(
+    0.9,
+    Math.min(1.36, engineObj.boostMult + (exhaustObj.boostBonus || 0))
+  );
+  const topSpeedKmh = Math.round(326 * speedMult);
+  const exhaustHpBonus = Math.round(((exhaustObj.speedBonus || 0) * 260) + ((exhaustObj.accelBonus || 0) * 180) + ((exhaustObj.boostBonus || 0) * 90));
+  const totalHp = Math.max(150, Math.round((engineObj.hp || 210) + exhaustHpBonus));
+
+  return {
+    config: safe,
+    vehicleType: 'bike',
+    paintObj,
+    engineObj,
+    tiresObj,
+    suspObj,
+    exhaustObj,
+    hp: totalHp,
+    baseHp: engineObj.hp,
+    topSpeedKmh,
+    maxSpeedKmh: topSpeedKmh,
+    accel: accelMult * 9.0,
+    grip: gripMult / 1.32,
+    drift: driftMult / 1.3,
+    leanMaxRad: suspObj.leanMaxRad || 0.48,
+    speedMult,
+    accelMult,
+    gripMult,
+    driftMult,
+    boostMult,
+  };
+}
+
+export function computeVehicleStats(vehicleType, carConfig, bikeConfig) {
+  return sanitizeVehicleType(vehicleType) === 'bike'
+    ? computeBikeStats(bikeConfig)
+    : computeCarStats(carConfig);
 }
 
 // =========================================================
@@ -3918,7 +4301,9 @@ export const RACE_AI_DRIVERS = [
     id: 'ai_gaudieri',
     entityId: 'gaudieri',
     name: 'Prof. Gaudieri',
+    vehicleType: 'car',
     carConfig: { paint: 'crimson', wheel: 'turbine', interior: 'carbon', power: 'twin_turbo', aero: 'gt_wing' },
+    bikeConfig: { paint: 'rosso', engine: 'v4_gp_topspeed', tires: 'slick_gp', suspension: 'track_stiff', exhaust: 'twin_nitro' },
     scale: 1.0,
     skill: 0.96,
     throwItem: 'manhole',
@@ -3928,7 +4313,9 @@ export const RACE_AI_DRIVERS = [
     id: 'ai_votozero',
     entityId: 'votozero',
     name: 'Prof. Voto=0',
+    vehicleType: 'bike',
     carConfig: { paint: 'carbon', wheel: 'mesh', interior: 'alcantara', power: 'hyper_hybrid', aero: 'time_attack' },
+    bikeConfig: { paint: 'sapphire', engine: 'v4_gp_topspeed', tires: 'forged_carbon', suspension: 'track_stiff', exhaust: 'underbelly_gp' },
     scale: 1.0,
     skill: 1.0,
     throwItem: 'manhole',
@@ -3938,7 +4325,9 @@ export const RACE_AI_DRIVERS = [
     id: 'ai_ziobenni',
     entityId: 'ziobenni',
     name: 'Zio Benni GIGANTE',
+    vehicleType: 'car',
     carConfig: { paint: 'ember', wheel: 'turbine', interior: 'leather', power: 'twin_turbo', aero: 'street' },
+    bikeConfig: { paint: 'copper', engine: 'turbo_nitros', tires: 'supermoto_drift', suspension: 'ohlins_balanced', exhaust: 'twin_nitro' },
     scale: 1.38,
     skill: 0.93,
     throwItem: 'manhole',
@@ -3948,9 +4337,11 @@ export const RACE_AI_DRIVERS = [
     id: 'ai_neko',
     entityId: 'neko',
     name: 'Neko Gaudieri',
+    vehicleType: 'bike',
     carConfig: { paint: 'bone', wheel: 'aero', interior: 'mix', power: 'v8_track', aero: 'gt_wing' },
+    bikeConfig: { paint: 'magenta', engine: 'inline4_sprint', tires: 'slick_gp', suspension: 'track_stiff', exhaust: 'akrapovic_ti' },
     scale: 0.96,
-    skill: 0.95,
+    skill: 0.97,
     throwItem: 'extinguisher_trap',
     accent: '#ec4899',
   },
@@ -3958,7 +4349,9 @@ export const RACE_AI_DRIVERS = [
     id: 'ai_diva',
     entityId: 'diva',
     name: 'Diva Gaudieri',
+    vehicleType: 'car',
     carConfig: { paint: 'crimson', wheel: 'mesh', interior: 'nappa', power: 'hyper_hybrid', aero: 'time_attack' },
+    bikeConfig: { paint: 'violet', engine: 'electric_hyper', tires: 'magnesium_sprint', suspension: 'ohlins_balanced', exhaust: 'underbelly_gp' },
     scale: 1.0,
     skill: 0.98,
     throwItem: 'rpg_shell',
@@ -3984,7 +4377,9 @@ export function buildRaceInitState({ members, settings }) {
       id: m.code,
       name: m.name,
       isAI: false,
+      vehicleType: sanitizeVehicleType(m.vehicleType),
       carConfig: sanitizeCarConfig(m.carConfig),
+      bikeConfig: sanitizeBikeConfig(m.bikeConfig),
       scale: 1,
       accent: SQUAD_COLORS[(m.colorIdx ?? idx) % SQUAD_COLORS.length].hex,
     });
@@ -3998,7 +4393,9 @@ export function buildRaceInitState({ members, settings }) {
       entityId: ai.entityId,
       name: ai.name,
       isAI: true,
+      vehicleType: sanitizeVehicleType(ai.vehicleType),
       carConfig: sanitizeCarConfig(ai.carConfig),
+      bikeConfig: sanitizeBikeConfig(ai.bikeConfig),
       scale: ai.scale,
       skill: ai.skill,
       throwItem: ai.throwItem,

@@ -4,12 +4,15 @@ import {
   RACE_ITEMS,
   RACE_DIFFICULTIES,
   SQUAD_COLORS,
-  computeCarStats,
+  computeVehicleStats,
   sanitizeCarConfig,
+  sanitizeBikeConfig,
+  sanitizeVehicleType,
 } from './config.js';
 import {
   CalvanicoRacingWorld,
   createVantaCarMesh,
+  createSuperbikeMesh,
   createManholeProjectileMesh,
   createRpgProjectileMesh,
   createBlueShellProjectileMesh,
@@ -221,8 +224,10 @@ export class CalvanicoRacingMode {
       const s = this.world.sampleAt(startT);
       const x = s.x + s.rx * col;
       const z = s.z + s.rz * col;
+      const vehicleType = sanitizeVehicleType(entry.vehicleType);
       const carCfg = sanitizeCarConfig(entry.carConfig);
-      const stats = computeCarStats(carCfg);
+      const bikeCfg = sanitizeBikeConfig(entry.bikeConfig);
+      const stats = computeVehicleStats(vehicleType, carCfg, bikeCfg);
       const isLocal = !entry.isAI && String(entry.id || '').trim().toLowerCase() === localLower;
       if (isLocal) {
         this.localCode = entry.id;
@@ -235,7 +240,9 @@ export class CalvanicoRacingMode {
         stuckTimer: 0,
         lastProgressSnap: -1,
         entityId: entry.entityId || null,
+        vehicleType,
         carConfig: carCfg,
+        bikeConfig: bikeCfg,
         stats,
         scale: entry.scale || 1,
         skill: entry.skill || 0.95,
@@ -278,7 +285,7 @@ export class CalvanicoRacingMode {
       };
       this.racers.set(racer.id, racer);
 
-      const mesh = createVantaCarMesh(carCfg, {
+      const meshOpts = {
         quality,
         animatronicId: racer.isAI ? racer.entityId : null,
         TEX: this.TEX,
@@ -286,7 +293,11 @@ export class CalvanicoRacingMode {
         label: racer.name,
         labelColor: racer.accent,
         isLocal,
-      });
+      };
+      const mesh =
+        vehicleType === 'bike'
+          ? createSuperbikeMesh(bikeCfg, meshOpts)
+          : createVantaCarMesh(carCfg, meshOpts);
       mesh.position.set(x, 0, z);
       mesh.rotation.y = s.yaw;
       this.world.group.add(mesh);
@@ -472,6 +483,24 @@ export class CalvanicoRacingMode {
             rec.place = r.pl ?? rec.place;
             continue;
           }
+          const dtTick = rec.lastNetTickAt ? (now - rec.lastNetTickAt) / 1000 : 0;
+          if (dtTick > 0.015 && dtTick < 0.45 && typeof rec.targetX === 'number' && typeof rec.targetZ === 'number') {
+            const dx = r.x - rec.targetX;
+            const dz = r.z - rec.targetZ;
+            if (Math.hypot(dx, dz) < 22) {
+              rec.netVx = dx / dtTick;
+              rec.netVz = dz / dtTick;
+            } else {
+              rec.netVx = 0;
+              rec.netVz = 0;
+              rec.x = r.x;
+              rec.z = r.z;
+            }
+          } else {
+            rec.netVx = 0;
+            rec.netVz = 0;
+          }
+          rec.lastNetTickAt = now;
           rec.targetX = r.x;
           rec.targetZ = r.z;
           rec.targetY = r.h ?? 0;
@@ -531,13 +560,28 @@ export class CalvanicoRacingMode {
     if (msg.type === 'RACE_STATE' && msg.code) {
       const r = this._findRacer(msg.code);
       if (r && !r.isAI) {
+        const dtTick = r.lastRemoteStateAt ? (now - r.lastRemoteStateAt) / 1000 : 0;
+        if (dtTick > 0.015 && dtTick < 0.45 && typeof r.targetX === 'number' && typeof r.targetZ === 'number') {
+          const dx = msg.x - r.targetX;
+          const dz = msg.z - r.targetZ;
+          if (Math.hypot(dx, dz) < 22) {
+            r.netVx = dx / dtTick;
+            r.netVz = dz / dtTick;
+          } else {
+            r.netVx = 0;
+            r.netVz = 0;
+          }
+        } else {
+          r.netVx = 0;
+          r.netVz = 0;
+        }
         r.targetX = msg.x;
         r.targetZ = msg.z;
         r.targetY = msg.h ?? 0;
         r.targetPitch = msg.p ?? 0;
         r.targetYaw = msg.yaw;
-        // Snap if far (>18m), otherwise let host update loop interpolate smoothly so dropped packets never freeze!
-        if (Math.hypot((msg.x || 0) - r.x, (msg.z || 0) - r.z) > 18) {
+        // Snap if far (>20m), otherwise let host update loop interpolate smoothly so dropped packets never freeze!
+        if (Math.hypot((msg.x || 0) - r.x, (msg.z || 0) - r.z) > 20) {
           r.x = msg.x;
           r.z = msg.z;
           r.y = msg.h ?? 0;
@@ -545,6 +589,7 @@ export class CalvanicoRacingMode {
         }
         r.speed = msg.speed || 0;
         r.lastRemoteStateAt = now;
+        r.lastNetTickAt = now;
         r.drifting = !!msg.drifting;
         r.lap = msg.lap || r.lap;
         r.progress = msg.progress ?? r.progress;
@@ -1197,7 +1242,7 @@ export class CalvanicoRacingMode {
   // =========================================================
   // MAIN RACING UPDATE LOOP
   // =========================================================
-  update(now, dt, keysPressed) {
+  update(now, dt, keysPressed, mobileInput = null) {
     if (!this.active || !this.world) return;
     const clampedDt = Math.min(0.05, dt);
 
@@ -1267,7 +1312,7 @@ export class CalvanicoRacingMode {
     const me = this._getLocalRacer();
     if (me) {
       if (this.phase === 'racing' && !me.finished) {
-        this._stepLocalCarPhysics(me, clampedDt, now, keysPressed || {});
+        this._stepLocalCarPhysics(me, clampedDt, now, keysPressed || {}, mobileInput);
       } else {
         me.speed *= Math.max(0, 1 - 1.8 * clampedDt);
         me.drifting = false;
@@ -1276,15 +1321,18 @@ export class CalvanicoRacingMode {
       }
     }
 
-    // 3. Authoritative Host Simulation vs Client Interpolation (interpolate during countdown too!)
-    const lerpK = 1 - Math.exp(-14 * clampedDt);
+    // 3. Authoritative Host Simulation vs Client Interpolation (velocity-assisted dead-reckoning!)
+    const lerpK = 1 - Math.exp(-16 * clampedDt);
     if (this.isSimHost) {
-      // Smoothly interpolate remote human players on Host so dropped packets never freeze!
+      // Smoothly interpolate & extrapolate remote human players on Host so dropped packets never freeze!
       for (const r of this.racers.values()) {
         if (r.isAI || r.id === this.localCode) continue;
         if (typeof r.targetX === 'number' && typeof r.targetZ === 'number') {
-          r.x += (r.targetX - r.x) * lerpK;
-          r.z += (r.targetZ - r.z) * lerpK;
+          const extrap = r.lastNetTickAt ? Math.min(0.11, Math.max(0, (now - r.lastNetTickAt) / 1000)) : 0;
+          const goalX = r.targetX + (r.netVx || 0) * extrap;
+          const goalZ = r.targetZ + (r.netVz || 0) * extrap;
+          r.x += (goalX - r.x) * lerpK;
+          r.z += (goalZ - r.z) * lerpK;
           r.y = (r.y || 0) + ((r.targetY || 0) - (r.y || 0)) * lerpK;
           r.pitch = (r.pitch || 0) + ((r.targetPitch || 0) - (r.pitch || 0)) * lerpK;
           r.yaw = wrapAngle(r.yaw + wrapAngle((r.targetYaw ?? r.yaw) - r.yaw) * lerpK);
@@ -1311,15 +1359,18 @@ export class CalvanicoRacingMode {
         this._checkRaceCompletion(now);
       }
 
-      if (now - this.lastHostBroadcastAt >= 55) {
+      if (now - this.lastHostBroadcastAt >= 50) {
         this.lastHostBroadcastAt = now;
         this._broadcastRaceTick(now);
       }
     } else {
       for (const r of this.racers.values()) {
         if (r.id === this.localCode) continue;
-        r.x += (r.targetX - r.x) * lerpK;
-        r.z += (r.targetZ - r.z) * lerpK;
+        const extrap = r.lastNetTickAt ? Math.min(0.11, Math.max(0, (now - r.lastNetTickAt) / 1000)) : 0;
+        const goalX = r.targetX + (r.netVx || 0) * extrap;
+        const goalZ = r.targetZ + (r.netVz || 0) * extrap;
+        r.x += (goalX - r.x) * lerpK;
+        r.z += (goalZ - r.z) * lerpK;
         r.y = (r.y || 0) + ((r.targetY || 0) - (r.y || 0)) * lerpK;
         r.pitch = (r.pitch || 0) + ((r.targetPitch || 0) - (r.pitch || 0)) * lerpK;
         r.yaw = wrapAngle(r.yaw + wrapAngle(r.targetYaw - r.yaw) * lerpK);
@@ -1350,20 +1401,31 @@ export class CalvanicoRacingMode {
 
       const u = m.userData;
       if (u) {
-        const targetRoll = (r.steer || 0) * (r.drifting ? 0.12 : 0.06);
-        u.chassis.rotation.z += (targetRoll - u.chassis.rotation.z) * Math.min(1, clampedDt * 10);
+        const isBoost = now < r.boostUntil || r.nitroActive;
+        if (u.isBike && u.leanGroup) {
+          // Authentic MotoGP corner lean banking proportional to speed & steer!
+          const maxLean = r.stats?.leanMaxRad || 0.50;
+          const speedLeanFrac = Math.min(1, Math.abs(r.speed) / 24);
+          const targetLean = (r.steer || 0) * speedLeanFrac * (r.drifting ? maxLean * 1.08 : maxLean);
+          u.leanGroup.rotation.z += (targetLean - u.leanGroup.rotation.z) * Math.min(1, clampedDt * 9.5);
+          // Subtle front-end wheelie lift under Nitro boost!
+          const targetWheelie = isBoost && r.speed > 14 && (r.y || 0) < 0.15 ? 0.14 : 0;
+          u.chassis.rotation.x += (targetWheelie - u.chassis.rotation.x) * Math.min(1, clampedDt * 8);
+        } else {
+          const targetRoll = (r.steer || 0) * (r.drifting ? 0.12 : 0.06);
+          u.chassis.rotation.z += (targetRoll - u.chassis.rotation.z) * Math.min(1, clampedDt * 10);
+        }
 
-        r.wheelSpin = (r.wheelSpin || 0) - r.speed * clampedDt * 2.1;
+        r.wheelSpin = (r.wheelSpin || 0) - r.speed * clampedDt * (u.isBike ? 2.4 : 2.1);
         for (const w of u.wheels) {
-          if (w.userData.isFront) w.rotation.y = (r.steer || 0) * 0.42;
+          if (w.userData.isFront) w.rotation.y = (r.steer || 0) * (u.isBike ? 0.32 : 0.42);
           w.userData.spinGroup.rotation.x = r.wheelSpin;
         }
 
-        const isBoost = now < r.boostUntil || r.nitroActive;
         for (const fl of u.exhaustFlames) {
           fl.visible = isBoost;
           if (isBoost && !isPotato) {
-            fl.scale.set(1, 0.8 + Math.random() * 0.65, 1);
+            fl.scale.set(u.isBike ? 0.78 : 1, 0.8 + Math.random() * 0.65, u.isBike ? 0.78 : 1);
           }
         }
 
@@ -1468,11 +1530,13 @@ export class CalvanicoRacingMode {
   // =========================================================
   // PROGRESSIVE CAR PHYSICS + SEPARATE DRIFT [SHIFT] & NITRO [F]
   // =========================================================
-  _stepLocalCarPhysics(me, dt, now, keys) {
-    const accelIn = (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0);
-    const steerIn = (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0) - (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0);
+  _stepLocalCarPhysics(me, dt, now, keys, mobileInput = null) {
+    const keyAccel = (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0);
+    const keySteer = (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0) - (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0);
+    const accelIn = keyAccel !== 0 ? keyAccel : Math.max(-1, Math.min(1, Number(mobileInput?.accel) || 0));
+    const steerIn = keySteer !== 0 ? keySteer : Math.max(-1, Math.min(1, Number(mobileInput?.steer) || 0));
     // Strict control separation: [SHIFT] = Drift, [F/Q] = Single-press Nitro toggle (>=50%), [SPAZIO/E/Click] = Item!
-    const driftKey = !!(keys['ShiftLeft'] || keys['ShiftRight']);
+    const driftKey = !!(keys['ShiftLeft'] || keys['ShiftRight'] || mobileInput?.drift);
     const isSpin = now < me.spinUntil;
 
     const speedMult = me.stats?.speedMult || 1.0;
@@ -1710,12 +1774,14 @@ export class CalvanicoRacingMode {
       const turnSkill = this.diffSpec.aiTurnSkill || 0.95;
       const errRate = this.diffSpec.aiErrorRate ?? 0.06;
 
-      // Multi-point curvature lookahead: detect sharp corners early and brake smoothly BEFORE entering!
+      // Multi-point curvature lookahead: detect sharp corners early, hug inside apex, and brake smoothly!
       const s4 = this.world.samples[(closest.idx + 4) % N];
       const s10 = this.world.samples[(closest.idx + 10) % N];
       const s18 = this.world.samples[(closest.idx + 18) % N];
-      const turnNear = Math.abs(wrapAngle(s10.yaw - closest.sample.yaw));
-      const turnFar = Math.abs(wrapAngle(s18.yaw - s4.yaw));
+      const signedTurnNear = wrapAngle(s10.yaw - closest.sample.yaw);
+      const signedTurnFar = wrapAngle(s18.yaw - s4.yaw);
+      const turnNear = Math.abs(signedTurnNear);
+      const turnFar = Math.abs(signedTurnFar);
       const upcomingTurn = Math.max(turnNear, turnFar * 0.9);
 
       // Shorter lookahead in tight corners so AI never cuts across the inside guardrail!
@@ -1724,14 +1790,37 @@ export class CalvanicoRacingMode {
       const lookIdx = (closest.idx + lookAheadSteps) % N;
       const tgtS = this.world.samples[lookIdx];
 
-      // Center racing line on corners & pull away from walls proactively
+      // Smart Apex-Hugging Racing Line + proactive wall clearance
       const wallProximity = Math.abs(closest.lateral) / Math.max(4, this.world.roadWidth * 0.5);
       const curveCentering = Math.max(0.08, (1 - upcomingTurn * 1.55) * (wallProximity > 0.68 ? 0.25 : 1));
       let desiredLane = Math.max(-halfSafeLane, Math.min(halfSafeLane, ai.laneTarget)) * curveCentering;
+      if (upcomingTurn > 0.24 && wallProximity < 0.72) {
+        const apexSign = Math.sign(Math.abs(signedTurnNear) > Math.abs(signedTurnFar) ? signedTurnNear : signedTurnFar);
+        // Positive yaw change turns left (-rx), negative turns right (+rx)
+        desiredLane = -apexSign * halfSafeLane * Math.min(0.62, upcomingTurn * 0.85);
+      }
 
-      // TRAINED AI: Scan ahead for Chasm Jump Ramps, Moving Barriers, Static Obstacles & Mud/Ice!
+      // Dynamic Overtaking: detect slower vehicle directly ahead and shift into open passing lane!
       const fxAI = -Math.sin(ai.yaw);
       const fzAI = -Math.cos(ai.yaw);
+      let overtakingBias = 0;
+      for (const other of this.racers.values()) {
+        if (other.id === ai.id || other.finished) continue;
+        const dx = other.x - ai.x;
+        const dz = other.z - ai.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 2.4 && d < 18.5) {
+          const fDot = (dx * fxAI + dz * fzAI) / d;
+          if (fDot > 0.78 && other.speed < ai.speed + 4.5) {
+            const latDiff = (dx * closest.sample.rx + dz * closest.sample.rz);
+            overtakingBias = latDiff >= 0 ? -halfSafeLane * 0.72 : halfSafeLane * 0.72;
+            break;
+          }
+        }
+      }
+      if (overtakingBias !== 0) {
+        desiredLane = Math.max(-halfSafeLane, Math.min(halfSafeLane, overtakingBias));
+      }
       let approachingJump = false;
 
       // A) Prioritize dead-center alignment + speed boost for upcoming Chasm Jump Ramps!
