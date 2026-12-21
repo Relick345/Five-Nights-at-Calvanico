@@ -1239,3 +1239,134 @@ export function playDanceMusic(styleId, durationSec = 6, volume = 1) {
     }
   }
 }
+
+// =========================================================
+// FOOTSTEPS — procedural, per floor surface (hard tiles click, parquet knocks and creaks,
+// linoleum squeaks, vents clang). `vol` already includes crouch/sprint scaling.
+// =========================================================
+let footAlt = 0;
+export function playFootstep(surface = 'tile', vol = 0.5) {
+  if (!audioCtx || isMuted || audioCtx.state !== 'running' || !noiseBuf) return;
+  footAlt ^= 1;
+  const pitch = (footAlt ? 1 : 0.93) * (0.94 + Math.random() * 0.12);
+  const v = Math.max(0.02, Math.min(1, vol));
+  const t = audioCtx.currentTime;
+  const noise = (dur, type, freq, gain, q = 0.9) => {
+    const src = audioCtx.createBufferSource();
+    src.buffer = noiseBuf;
+    src.playbackRate.value = pitch;
+    const f = audioCtx.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = freq * pitch;
+    f.Q.value = q;
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(gain * v, t);
+    g.gain.exponentialRampToValueAtTime(0.0003, t + dur);
+    src.connect(f);
+    f.connect(g);
+    g.connect(masterGain);
+    if (reverbSend && (surface === 'marble' || surface === 'tile' || surface === 'kitchen_tile' || surface === 'metal')) {
+      const s = audioCtx.createGain();
+      s.gain.value = 0.25 * v;
+      g.connect(s);
+      s.connect(reverbSend);
+    }
+    src.start(t, Math.random() * 0.4);
+    src.stop(t + dur + 0.02);
+    src.onended = () => {
+      try { src.disconnect(); f.disconnect(); g.disconnect(); } catch {}
+    };
+  };
+  const tone = (freq, dur, type, gain, endFreq = null) => {
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq * pitch, t);
+    if (endFreq) o.frequency.exponentialRampToValueAtTime(endFreq * pitch, t + dur);
+    g.gain.setValueAtTime(gain * v, t);
+    g.gain.exponentialRampToValueAtTime(0.0003, t + dur);
+    o.connect(g);
+    g.connect(masterGain);
+    o.start(t);
+    o.stop(t + dur + 0.02);
+    o.onended = () => {
+      try { o.disconnect(); g.disconnect(); } catch {}
+    };
+  };
+  switch (surface) {
+    case 'parquet':
+      tone(150, 0.09, 'triangle', 0.22, 90);
+      noise(0.06, 'bandpass', 650, 0.2);
+      if (Math.random() < 0.18) tone(310, 0.22, 'sawtooth', 0.018, 250); // old boards creak
+      break;
+    case 'linoleum':
+      noise(0.06, 'lowpass', 750, 0.26);
+      if (Math.random() < 0.1) tone(1900, 0.06, 'sine', 0.025, 2300); // rubber sole squeak
+      break;
+    case 'epoxy':
+      noise(0.07, 'bandpass', 1300, 0.22, 0.7);
+      tone(110, 0.07, 'sine', 0.14, 70);
+      break;
+    case 'metal':
+      tone(420, 0.14, 'square', 0.035, 380);
+      tone(655, 0.11, 'square', 0.025, 600);
+      noise(0.08, 'bandpass', 3000, 0.16, 2);
+      break;
+    case 'marble':
+    case 'kitchen_tile':
+    case 'pastry_tile':
+    case 'tile':
+    default:
+      noise(0.035, 'highpass', 2600, 0.24);
+      noise(0.07, 'bandpass', 950, 0.18);
+      tone(140, 0.05, 'sine', 0.1, 90);
+      break;
+  }
+}
+
+// How loud each surface is for the animatronics (1 = normal floor)
+export const FOOTSTEP_NOISE_MULT = {
+  tile: 1, marble: 1.15, kitchen_tile: 1.12, pastry_tile: 1.1, parquet: 1.08, linoleum: 0.85, epoxy: 1, metal: 1.3,
+};
+
+// Animatronic footstep, panned left/right toward where it comes from (pan -1..1).
+// Heavier and lower than the player's own steps so they are easy to tell apart.
+export function playEntityFootstep(surface = 'tile', vol = 0.4, pan = 0, chasing = false) {
+  if (!audioCtx || isMuted || audioCtx.state !== 'running' || !noiseBuf) return;
+  const t = audioCtx.currentTime;
+  const v = Math.max(0.02, Math.min(0.9, vol));
+  const out = audioCtx.createStereoPanner ? audioCtx.createStereoPanner() : audioCtx.createGain();
+  if (out.pan) out.pan.value = Math.max(-1, Math.min(1, pan));
+  out.connect(masterGain);
+  const hard = surface === 'marble' || surface === 'tile' || surface === 'kitchen_tile' || surface === 'pastry_tile' || surface === 'metal';
+  // heavy thud
+  const o = audioCtx.createOscillator();
+  const og = audioCtx.createGain();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(chasing ? 95 : 80, t);
+  o.frequency.exponentialRampToValueAtTime(42, t + 0.14);
+  og.gain.setValueAtTime(0.5 * v, t);
+  og.gain.exponentialRampToValueAtTime(0.0003, t + 0.18);
+  o.connect(og);
+  og.connect(out);
+  o.start(t);
+  o.stop(t + 0.2);
+  // servo/metal clink of the animatronic foot on hard floors, muffled knock on soft ones
+  const src = audioCtx.createBufferSource();
+  src.buffer = noiseBuf;
+  const f = audioCtx.createBiquadFilter();
+  f.type = 'bandpass';
+  f.frequency.value = hard ? 2200 : 520;
+  f.Q.value = hard ? 3 : 0.8;
+  const ng = audioCtx.createGain();
+  ng.gain.setValueAtTime((hard ? 0.22 : 0.3) * v, t);
+  ng.gain.exponentialRampToValueAtTime(0.0003, t + (hard ? 0.09 : 0.07));
+  src.connect(f);
+  f.connect(ng);
+  ng.connect(out);
+  src.start(t, Math.random() * 0.4);
+  src.stop(t + 0.12);
+  setTimeout(() => {
+    try { o.disconnect(); og.disconnect(); src.disconnect(); f.disconnect(); ng.disconnect(); out.disconnect(); } catch {}
+  }, 400);
+}

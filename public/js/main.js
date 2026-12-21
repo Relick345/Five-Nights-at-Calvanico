@@ -23,6 +23,9 @@ import {
   playEMPPulse,
   playEmoteWhoosh,
   playDanceMusic,
+  playFootstep,
+  playEntityFootstep,
+  FOOTSTEP_NOISE_MULT,
   stopDanceMusic,
   playEnergyDrinkPop,
   playEntityKO,
@@ -72,6 +75,7 @@ import {
   ENTITY_ORDER,
   GAME_DIFFICULTIES,
   LOBBY_EMOTES,
+  getFloorSurfaceAt,
   LOCKERS,
   MAP_COLS,
   MAP_ROWS,
@@ -5850,6 +5854,8 @@ function stepAutoQuality(rawDtMs, now) {
 // MAIN 60 FPS RENDER & GAMEPLAY LOOP
 // =========================================================
 let prevFrameTime = performance.now();
+let footstepDist = 0;
+const entityStepState = {};
 
 function animate(now) {
   requestAnimationFrame(animate);
@@ -6015,6 +6021,8 @@ function animate(now) {
       moveVelZ = 0;
     }
 
+    const stepFromX = localPlayer.x;
+    const stepFromZ = localPlayer.z;
     if (moveVelX !== 0 || moveVelZ !== 0) {
       const nx = localPlayer.x + moveVelX * dt;
       const nz = localPlayer.z + moveVelZ * dt;
@@ -6024,8 +6032,21 @@ function animate(now) {
       if (!isSolidAt(localPlayer.x, nz, canCrouch)) localPlayer.z = nz;
       else moveVelZ = 0;
     }
+    // Footsteps: one step per stride actually walked, sound + loudness depend on the floor
+    const surface = getFloorSurfaceAt(localPlayer.x, localPlayer.z);
+    const sprinting = speed > 6;
+    footstepDist += Math.hypot(localPlayer.x - stepFromX, localPlayer.z - stepFromZ);
+    const stride = localPlayer.crouching ? 0.95 : sprinting ? 1.75 : 1.3;
+    if (footstepDist >= stride) {
+      footstepDist = 0;
+      if (!localPlayer.downed) {
+        playFootstep(surface, localPlayer.crouching ? 0.14 : sprinting ? 0.62 : 0.36);
+      }
+    }
     if (mag > 0) {
-      localPlayer.noise = localPlayer.downed ? 12 : localPlayer.crouching ? 18 : speed > 6 ? 88 : 42;
+      const surfMult = FOOTSTEP_NOISE_MULT[surface] || 1;
+      const baseNoise = localPlayer.downed ? 12 : localPlayer.crouching ? 18 : sprinting ? 88 : 42;
+      localPlayer.noise = Math.min(100, Math.round(baseNoise * surfMult));
       updateZoneLabel();
     } else {
       localPlayer.noise = Math.max(0, localPlayer.noise - 60 * dt);
@@ -6179,6 +6200,28 @@ function animate(now) {
     const d = Math.hypot(ent.x - localPlayer.x, ent.z - localPlayer.z);
     if (!ent.ko && d < closestDist) closestDist = d;
     if (ent.mode === 'CHASE' && d < 22) maxChase = Math.max(maxChase, 1 - d / 22);
+
+    // Animatronic footsteps you can hear (and locate) before you see them: only while it actually moves
+    if (ent.id !== 'ziobenni' && !ent.ko && !ent.stunned && !ent.frozen && d < 17 && localPlayer.alive) {
+      const st = entityStepState[ent.id] || (entityStepState[ent.id] = { x: ent.x, z: ent.z, acc: 0 });
+      st.acc += Math.hypot(ent.x - st.x, ent.z - st.z);
+      st.x = ent.x;
+      st.z = ent.z;
+      const stride = ent.mode === 'CHASE' ? 1.45 : 1.15;
+      if (st.acc >= stride) {
+        st.acc = 0;
+        const dx = ent.x - localPlayer.x;
+        const dz = ent.z - localPlayer.z;
+        const len = Math.hypot(dx, dz) || 1;
+        // camera right vector = (cos yaw, -sin yaw)
+        const pan = (dx / len) * Math.cos(localPlayer.yaw) - (dz / len) * Math.sin(localPlayer.yaw);
+        const fall = 1 - d / 17;
+        playEntityFootstep(getFloorSurfaceAt(ent.x, ent.z), 0.08 + fall * fall * 0.55, pan * 0.85, ent.mode === 'CHASE');
+      }
+    } else if (entityStepState[ent.id]) {
+      entityStepState[ent.id].x = ent.x;
+      entityStepState[ent.id].z = ent.z;
+    }
 
     // Giant Zio Benni heavy stomps & screen shake!
     if (ent.id === 'ziobenni' && !ent.ko && !ent.stunned && !ent.frozen && d < 18 && now - lastStompAt > 680) {

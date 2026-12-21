@@ -15,6 +15,7 @@ import {
   ENTITY_ORDER,
   FURNITURE_SPOTS,
   DECOR_SPOTS,
+  FLOOR_SURFACES,
   LOCKERS,
   MAP_COLS,
   MAP_ROWS,
@@ -1447,6 +1448,55 @@ export class CalvanicoEngine {
     floor.position.set(worldW / 2, 0, worldH / 2);
     floor.receiveShadow = true;
     this.gameGroup.add(floor);
+
+    // Themed room floors: one merged quad mesh per finish, laid just above the base checkerboard
+    const FLOOR_LOOK = {
+      parquet: { roughness: 0.52, metalness: 0.0 },
+      kitchen_tile: { roughness: 0.34, metalness: 0.02 },
+      pastry_tile: { roughness: 0.3, metalness: 0.0 },
+      linoleum: { roughness: 0.46, metalness: 0.0 },
+      marble: { roughness: 0.16, metalness: 0.04 },
+      epoxy: { roughness: 0.28, metalness: 0.06 },
+    };
+    const bySurface = new Map();
+    for (const f of FLOOR_SURFACES || []) {
+      if (!f.overlay || !TEX.floorThemes || !TEX.floorThemes[f.surface]) continue;
+      if (!bySurface.has(f.surface)) bySurface.set(f.surface, []);
+      bySurface.get(f.surface).push(f);
+    }
+    for (const [surface, tiles] of bySurface) {
+      const pos = new Float32Array(tiles.length * 18);
+      const uv = new Float32Array(tiles.length * 12);
+      const nrm = new Float32Array(tiles.length * 18);
+      tiles.forEach((t, i) => {
+        const x0 = t.col * TILE_SIZE, x1 = x0 + TILE_SIZE, z0 = t.row * TILE_SIZE, z1 = z0 + TILE_SIZE;
+        // two triangles, counter-clockwise seen from above (normal +Y)
+        pos.set([x0, 0, z0, x0, 0, z1, x1, 0, z1, x0, 0, z0, x1, 0, z1, x1, 0, z0], i * 18);
+        uv.set([0, 1, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1], i * 12);
+        for (let k = 0; k < 6; k++) nrm.set([0, 1, 0], i * 18 + k * 3);
+      });
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      g.computeBoundingSphere();
+      const look = FLOOR_LOOK[surface] || { roughness: 0.5, metalness: 0 };
+      const m = new THREE.Mesh(
+        g,
+        new THREE.MeshStandardMaterial({
+          map: TEX.floorThemes[surface],
+          roughness: look.roughness,
+          metalness: look.metalness,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -2,
+        })
+      );
+      m.position.y = 0.003;
+      m.receiveShadow = true;
+      m.name = `floor_${surface}`;
+      this.gameGroup.add(m);
+    }
 
     const dustCount = this.isSoftwareGl ? 130 : Math.min(420, Math.round(MAP_COLS * MAP_ROWS * 0.72));
     const dustGeo = new THREE.BufferGeometry();

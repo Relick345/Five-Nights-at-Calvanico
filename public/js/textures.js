@@ -178,6 +178,152 @@ export async function createAllTextures(onProgress) {
     }
   }, { repeat: [20, 20], srgb: false });
 
+  // =========================================================
+  // THEMED ROOM FLOORS — one texture spans one 4 m tile
+  // =========================================================
+  TEX.floorThemes = {};
+  TEX.floorThemes.parquet = makeCanvasTex(512, 512, (ctx) => {
+    const rnd = seededRand(4242);
+    const rowH = 64;
+    for (let r = 0; r < 8; r++) {
+      let x = -Math.floor(rnd() * 200);
+      while (x < 512) {
+        const len = 150 + Math.floor(rnd() * 170);
+        const tone = 0.82 + rnd() * 0.3;
+        ctx.fillStyle = `rgb(${Math.round(132 * tone)},${Math.round(84 * tone)},${Math.round(46 * tone)})`;
+        ctx.fillRect(x, r * rowH, len, rowH);
+        // wood grain
+        for (let g = 0; g < 9; g++) {
+          const gy = r * rowH + 4 + rnd() * (rowH - 8);
+          ctx.strokeStyle = `rgba(${rnd() > 0.5 ? '60,34,16' : '196,140,88'},${0.12 + rnd() * 0.14})`;
+          ctx.lineWidth = 1 + rnd() * 1.4;
+          ctx.beginPath();
+          ctx.moveTo(x, gy);
+          ctx.bezierCurveTo(x + len * 0.33, gy + (rnd() - 0.5) * 8, x + len * 0.66, gy + (rnd() - 0.5) * 8, x + len, gy + (rnd() - 0.5) * 6);
+          ctx.stroke();
+        }
+        if (rnd() > 0.7) {
+          ctx.fillStyle = 'rgba(70,40,18,0.35)';
+          ctx.beginPath();
+          ctx.ellipse(x + len * rnd(), r * rowH + rowH * (0.3 + rnd() * 0.4), 5 + rnd() * 5, 3, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = 'rgba(20,10,4,0.75)';
+        ctx.fillRect(x + len - 2, r * rowH, 2, rowH);
+        x += len;
+      }
+      ctx.fillStyle = 'rgba(20,10,4,0.8)';
+      ctx.fillRect(0, r * rowH + rowH - 2, 512, 2);
+    }
+    const sheen = ctx.createLinearGradient(0, 0, 512, 512);
+    sheen.addColorStop(0, 'rgba(255,230,200,0.06)');
+    sheen.addColorStop(1, 'rgba(0,0,0,0.08)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, 0, 512, 512);
+  }, { srgb: true });
+
+  const drawTileGrid = (ctx, n, colors, grout, rnd, dots = false) => {
+    const sz = 512 / n;
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const base = colors[(x + y) % colors.length];
+        const j = Math.floor(rnd() * 10) - 5;
+        ctx.fillStyle = `rgb(${base[0] + j},${base[1] + j},${base[2] + j})`;
+        ctx.fillRect(x * sz, y * sz, sz, sz);
+        const gl = ctx.createLinearGradient(x * sz, y * sz, x * sz + sz, y * sz + sz);
+        gl.addColorStop(0, 'rgba(255,255,255,0.10)');
+        gl.addColorStop(1, 'rgba(0,0,0,0.07)');
+        ctx.fillStyle = gl;
+        ctx.fillRect(x * sz, y * sz, sz, sz);
+        if (dots) {
+          ctx.fillStyle = 'rgba(0,0,0,0.10)';
+          for (let dy = 0; dy < 3; dy++) for (let dx = 0; dx < 3; dx++) ctx.fillRect(x * sz + sz * (0.2 + dx * 0.3), y * sz + sz * (0.2 + dy * 0.3), 2, 2);
+        }
+      }
+    }
+    ctx.strokeStyle = grout;
+    ctx.lineWidth = Math.max(2, sz * 0.07);
+    for (let i = 0; i <= n; i++) {
+      ctx.beginPath(); ctx.moveTo(i * sz, 0); ctx.lineTo(i * sz, 512); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, i * sz); ctx.lineTo(512, i * sz); ctx.stroke();
+    }
+    // grime collects in the grout
+    for (let i = 0; i < 700; i++) {
+      ctx.fillStyle = `rgba(40,36,30,${0.04 + rnd() * 0.06})`;
+      ctx.fillRect(rnd() * 512, rnd() * 512, 2 + rnd() * 3, 2 + rnd() * 3);
+    }
+  };
+  TEX.floorThemes.kitchen_tile = makeCanvasTex(512, 512, (ctx) => {
+    drawTileGrid(ctx, 16, [[188, 190, 186], [178, 181, 178]], '#5d5a54', seededRand(77), true);
+  }, { srgb: true });
+  TEX.floorThemes.pastry_tile = makeCanvasTex(512, 512, (ctx) => {
+    drawTileGrid(ctx, 8, [[236, 196, 204], [244, 236, 222]], '#8d7a76', seededRand(91));
+  }, { srgb: true });
+  TEX.floorThemes.linoleum = makeCanvasTex(512, 512, (ctx) => {
+    const rnd = seededRand(555);
+    ctx.fillStyle = '#4f5d6e';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 5200; i++) {
+      const v = rnd();
+      ctx.fillStyle = v > 0.66 ? 'rgba(210,220,232,0.22)' : v > 0.33 ? 'rgba(20,28,40,0.25)' : 'rgba(120,140,160,0.2)';
+      ctx.fillRect(rnd() * 512, rnd() * 512, 1 + rnd() * 3, 1 + rnd() * 2);
+    }
+    ctx.fillStyle = 'rgba(18,24,34,0.55)';
+    ctx.fillRect(0, 254, 512, 2); // sheet seam
+    const g = ctx.createRadialGradient(256, 256, 40, 256, 256, 360);
+    g.addColorStop(0, 'rgba(255,255,255,0.05)');
+    g.addColorStop(1, 'rgba(0,0,0,0.12)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 512);
+  }, { srgb: true });
+  TEX.floorThemes.marble = makeCanvasTex(512, 512, (ctx) => {
+    const rnd = seededRand(2024);
+    for (let y = 0; y < 2; y++) {
+      for (let x = 0; x < 2; x++) {
+        const t = 212 + Math.floor(rnd() * 14);
+        ctx.fillStyle = `rgb(${t},${t - 4},${t - 10})`;
+        ctx.fillRect(x * 256, y * 256, 256, 256);
+        for (let v = 0; v < 7; v++) {
+          ctx.strokeStyle = `rgba(${90 + rnd() * 40},${92 + rnd() * 40},${100 + rnd() * 40},${0.18 + rnd() * 0.3})`;
+          ctx.lineWidth = 0.8 + rnd() * 2.4;
+          ctx.beginPath();
+          let px = x * 256 + rnd() * 256;
+          let py = y * 256;
+          ctx.moveTo(px, py);
+          for (let k = 0; k < 6; k++) {
+            px += (rnd() - 0.35) * 70;
+            py += 256 / 6;
+            ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.strokeStyle = 'rgba(120,112,100,0.7)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, 254, 254);
+    ctx.strokeRect(257, 1, 254, 254);
+    ctx.strokeRect(1, 257, 254, 254);
+    ctx.strokeRect(257, 257, 254, 254);
+  }, { srgb: true });
+  TEX.floorThemes.epoxy = makeCanvasTex(512, 512, (ctx) => {
+    const rnd = seededRand(808);
+    ctx.fillStyle = '#6b7075';
+    ctx.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 260; i++) {
+      ctx.fillStyle = `rgba(${rnd() > 0.5 ? '40,44,48' : '150,154,158'},${0.05 + rnd() * 0.07})`;
+      ctx.beginPath();
+      ctx.arc(rnd() * 512, rnd() * 512, 8 + rnd() * 40, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (let i = 0; i < 2600; i++) {
+      const v = rnd();
+      ctx.fillStyle = v > 0.5 ? 'rgba(230,230,225,0.35)' : 'rgba(25,25,28,0.35)';
+      ctx.fillRect(rnd() * 512, rnd() * 512, 1.5, 1.5);
+    }
+  }, { srgb: true });
+  for (const t of Object.values(TEX.floorThemes)) t.anisotropy = 8;
+
   // Calvanico institutional brick + dark wainscoting
   TEX.wall = makeCanvasTex(512, 512, (ctx) => {
     const rnd = seededRand(4242);

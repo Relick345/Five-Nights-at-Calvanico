@@ -1196,6 +1196,15 @@ export let AMMO_SPOTS = [];
 export let MEDKIT_SPOTS = [];
 export let THROWABLE_SPOTS = [];
 export let DECOR_SPOTS = []; // static (non-interactive) copies of throwable models
+export let FLOOR_SURFACES = []; // [{ col, row, surface, overlay }] themed floor finish per tile
+let FLOOR_SURFACE_MAP = new Map();
+
+// Floor finish under a world position: themed rooms, 'metal' in vents, else the checker 'tile'
+export function getFloorSurfaceAt(x, z) {
+  const col = Math.floor(x / TILE_SIZE);
+  const row = Math.floor(z / TILE_SIZE);
+  return FLOOR_SURFACE_MAP.get(col + ',' + row) || 'tile';
+}
 export let FURNITURE_SPOTS = [];
 export let SURFACE_SUPPLY_POOL = [];
 export let CCTV_CAMERAS = [];
@@ -1237,6 +1246,22 @@ const ZONE_THEMES = {
   'SALA FESTE ZIO BENNI': 'restaurant',
   'ALA SUD': 'cafeteria',
   CORRIDOIO: 'corridor',
+};
+
+// Room theme -> floor finish (drives the floor texture and the footstep sound)
+const THEME_FLOOR_SURFACE = {
+  restaurant: 'parquet',
+  banquet: 'parquet',
+  kitchen: 'kitchen_tile',
+  pastry: 'pastry_tile',
+  classroom: 'linoleum',
+  office: 'linoleum',
+  cafeteria: 'linoleum',
+  atrium: 'marble',
+  exit_hall: 'marble',
+  pantry: 'epoxy',
+  lockers: 'epoxy',
+  lab: 'epoxy',
 };
 
 function buildDynamicLayoutForMap(rawMap, night) {
@@ -2189,7 +2214,23 @@ function buildDynamicLayoutForMap(rawMap, night) {
     zone: getZoneForTile(t.col, t.row),
   }));
 
-  return { zones, lockers, bats, coffees, ammos, medkits, throwables, decor, furniture, supplyPool, cctvs, ceilingVents };
+  // Floor finish per tile, from the room theme (corridors keep the classic checkerboard)
+  const floorSurfaces = [];
+  for (let r = 1; r < rows - 1; r++) {
+    for (let c = 1; c < cols - 1; c++) {
+      const ch = rawMap[r][c];
+      if (ch === '#' || ch === 'R' || ch === 'B' || ch === 'G' || ch === 'E') continue;
+      if (ch === 'V') {
+        floorSurfaces.push({ col: c, row: r, surface: 'metal', overlay: false });
+        continue;
+      }
+      const zn = getZoneForTile(c, r);
+      const surface = THEME_FLOOR_SURFACE[themeOfZone(zn)];
+      if (surface) floorSurfaces.push({ col: c, row: r, surface, overlay: true });
+    }
+  }
+
+  return { zones, lockers, bats, coffees, ammos, medkits, throwables, decor, furniture, supplyPool, cctvs, ceilingVents, floorSurfaces };
 }
 
 export function setActiveNightMap(night = 3) {
@@ -2208,6 +2249,8 @@ export function setActiveNightMap(night = 3) {
   MEDKIT_SPOTS = built.medkits;
   THROWABLE_SPOTS = built.throwables;
   DECOR_SPOTS = built.decor || [];
+  FLOOR_SURFACES = built.floorSurfaces || [];
+  FLOOR_SURFACE_MAP = new Map(FLOOR_SURFACES.map((f) => [f.col + ',' + f.row, f.surface]));
   FURNITURE_SPOTS = built.furniture;
   SURFACE_SUPPLY_POOL = built.supplyPool;
   CCTV_CAMERAS = built.cctvs;
