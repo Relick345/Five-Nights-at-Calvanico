@@ -11865,3 +11865,152 @@ body.is-mobile html {
 
 
 
+
+/* Live blur over a WebGL canvas is re-computed every frame: only the "Alta" preset can afford it */
+body:not(.perf-high) *,
+body:not(.perf-high) *::before,
+body:not(.perf-high) *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* ===== Final Taad Freddie Song Playlist ===== */
+.vp-strip {
+  flex: none; display: flex; align-items: center; gap: 9px; width: calc(100% - 16px); margin: 0 8px 8px; padding: 8px 10px; text-align: left; cursor: pointer;
+  color: #fff; background: rgba(0, 0, 0, 0.42); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 10px; font: inherit; transition: background .15s, border-color .15s;
+}
+.vp-strip:hover { background: rgba(245, 197, 24, 0.14); border-color: rgba(245, 197, 24, 0.6); }
+.vp-strip svg { width: 26px; height: 26px; flex: none; fill: #f5c518; }
+.vp-strip span { flex: 1; min-width: 0; }
+.vp-strip b { display: block; font-size: 0.76rem; line-height: 1.25; }
+.vp-strip small { display: block; font-size: 0.68rem; color: rgba(255, 255, 255, 0.72); }
+.vp-strip em { flex: none; font-style: normal; font-weight: 800; font-size: 0.72rem; color: #14110a; background: #f5c518; border-radius: 7px; padding: 5px 9px; }
+.vp-strip.is-on em { background: rgba(255, 255, 255, 0.16); color: #fff; }
+
+.vp-panel {
+  --vp-a: #f5c518; display: none; position: fixed; z-index: 60; right: 14px; bottom: 14px; width: min(440px, calc(100vw - 16px)); max-height: calc(100dvh - 16px);
+  flex-direction: column; color: #fff; background: #11131b; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 14px; box-shadow: 0 26px 60px -18px rgba(0, 0, 0, 0.9); overflow: hidden;
+  font-family: 'Plus Jakarta Sans', Inter, system-ui, sans-serif;
+}
+.vp-panel.is-on { display: flex; animation: vp-in .22s ease-out; }
+.vp-panel.is-wall { z-index: 1000000; }
+.vp-panel.is-big { width: min(820px, calc(100vw - 16px)); }
+.vp-panel.is-drag { user-select: none; margin: 0; }
+.vp-panel.is-drag .vp-frame { pointer-events: none; }
+@keyframes vp-in { from { opacity: 0; transform: translateY(14px) scale(.98); } }
+@media (prefers-reduced-motion: reduce) { .vp-panel.is-on { animation: none; } }
+.vp-head { flex: none; display: flex; align-items: center; gap: 9px; padding: 8px 8px 8px 12px; cursor: grab; touch-action: none; }
+.vp-grip { width: 10px; height: 16px; flex: none; background: radial-gradient(circle, rgba(255,255,255,.45) 1.3px, transparent 1.5px) 0 0 / 5px 5px; }
+.vp-name { flex: 1; min-width: 0; }
+.vp-name b { display: block; font-size: 0.82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vp-name small { font-size: 0.7rem; color: rgba(255, 255, 255, 0.66); font-variant-numeric: tabular-nums; }
+.vp-ib { flex: none; padding: 0; width: 34px; height: 34px; border-radius: 9px; border: 0; color: #fff; background: rgba(255, 255, 255, 0.1); font-size: 1rem; line-height: 1; cursor: pointer; }
+.vp-ib:hover { background: rgba(255, 255, 255, 0.2); }
+.vp-frame { position: relative; flex: 0 1 auto; width: 100%; aspect-ratio: 16 / 9; min-height: 200px; background: #000; }
+.vp-slot, .vp-slot iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.vp-msg { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; text-align: center; padding: 16px; background: #0a0b10; font-size: 0.86rem; }
+.vp-msg[hidden] { display: none; }
+.vp-msg p { margin: 0; }
+.vp-now { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 12px 6px; }
+.vp-meta { flex: 1; min-width: 0; }
+.vp-meta b { display: block; font-size: 1.02rem; line-height: 1.25; }
+.vp-meta span { font-size: 0.78rem; color: rgba(255, 255, 255, 0.74); }
+.vp-ctl { flex: none; display: flex; gap: 6px; align-items: center; }
+.vp-ctl button { padding: 0; width: 36px; height: 36px; border: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, 0.1); cursor: pointer; }
+.vp-ctl button:hover { background: rgba(255, 255, 255, 0.2); }
+.vp-ctl svg { width: 18px; height: 18px; fill: #fff; }
+.vp-ctl .is-pp { width: 42px; height: 42px; background: var(--vp-a); }
+.vp-ctl .is-pp svg { fill: #0d0e14; }
+.vp-opts { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 12px 10px; }
+.vp-chip { border: 1px solid rgba(255, 255, 255, 0.2); background: transparent; color: #fff; border-radius: 8px; padding: 6px 11px; font-family: inherit; font-weight: 700; font-size: 0.74rem; line-height: 1.2; text-decoration: none; cursor: pointer; }
+.vp-chip:hover { border-color: rgba(255, 255, 255, 0.5); }
+.vp-chip.is-active { background: var(--vp-a); border-color: var(--vp-a); color: #0d0e14; }
+.vp-chip.is-main { background: #f5c518; border-color: #f5c518; color: #14110a; }
+.vp-yt { margin-left: auto; }
+.vp-list { flex: 1 1 auto; min-height: 0; margin: 0; padding: 4px 6px 8px; list-style: none; overflow-y: auto; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.vp-list button { width: 100%; display: flex; gap: 10px; align-items: center; padding: 7px 8px; border: 0; border-radius: 9px; background: transparent; color: #fff; text-align: left; font: inherit; cursor: pointer; }
+.vp-list button:hover { background: rgba(255, 255, 255, 0.07); }
+.vp-list button.is-active { background: rgba(255, 255, 255, 0.11); }
+.vp-list i { flex: none; width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; font-family: inherit; font-weight: 800; font-size: 0.78rem; line-height: 1; font-style: normal; background: rgba(255, 255, 255, 0.1); }
+.vp-list .is-active i { background: var(--vp-a); color: #0d0e14; }
+.vp-list b { display: block; font-size: 0.82rem; line-height: 1.25; }
+.vp-list small { font-size: 0.7rem; color: rgba(255, 255, 255, 0.66); }
+.vp-panel button:focus-visible, .vp-panel a:focus-visible, .vp-strip:focus-visible { outline: 2px solid #f5c518; outline-offset: 2px; }
+.vp-panel.is-big .vp-list { display: none; }
+/* phones held sideways: video on the left, list on the right */
+@media (max-height: 520px) and (orientation: landscape) {
+  .vp-panel, .vp-panel.is-wall { width: min(720px, calc(100vw - 16px)); left: auto; right: 8px; bottom: 8px; margin: 0; display: none; grid-template-columns: minmax(300px, 1.25fr) 1fr; grid-template-rows: auto auto auto minmax(0, 1fr); }
+  .vp-panel.is-on { display: grid; }
+  .vp-head { grid-column: 1 / -1; }
+  .vp-frame { grid-column: 1; grid-row: 2 / 5; aspect-ratio: auto; height: min(62dvh, 260px); min-height: 200px; }
+  .vp-now { grid-column: 2; grid-row: 2; }
+  .vp-opts { grid-column: 2; grid-row: 3; }
+  .vp-list { grid-column: 2; grid-row: 4; }
+  .vp-panel.is-big .vp-list { display: block; }
+  .vp-panel [data-vp='size'] { display: none; }
+  .vp-head { padding: 4px 6px 4px 12px; }
+  .vp-now { padding: 6px 10px 4px; }
+  .vp-meta b { font-size: 0.92rem; }
+  .vp-frame { height: calc(100dvh - 74px); max-height: 280px; }
+  .ia-overlay { place-items: start center; }
+}
+
+/* ===== Spotify: link player + account ===== */
+.rw-sp-embed { flex: none; padding: 12px 14px 0; }
+.rw-sp-embed iframe, #radio-spotify-embed iframe { display: block; width: 100%; border: 0; border-radius: 12px; }
+.rw-sp-linkform { display: flex; gap: 8px; width: 100%; max-width: 520px; }
+.rw-sp-linkform input { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 9px; border: 1px solid rgba(255, 255, 255, 0.24); background: rgba(0, 0, 0, 0.4); color: #fff; font: inherit; font-size: 0.82rem; }
+.rw-sp-linkform button { flex: none; padding: 9px 14px; border-radius: 9px; border: 0; background: #1ed760; color: #04140a; font-weight: 800; font-size: 0.8rem; cursor: pointer; }
+.rw-sp-acc { width: 100%; max-width: 520px; text-align: left; font-size: 0.8rem; color: rgba(226, 232, 240, 0.86); }
+.rw-sp-acc summary { cursor: pointer; padding: 8px 0; font-weight: 700; }
+.rw-sp-acc ol { margin: 0 0 10px; padding-left: 20px; line-height: 1.6; }
+.rw-sp-acc code { color: #86efac; word-break: break-all; }
+.rw-spotify-panel .rw-sp-body { overflow-y: auto; }
+#rw-room.is-spotify-hub .rw-player, #rw-room.is-video-disc .rw-player { display: none; }
+
+/* ===== Install the game ===== */
+.splash-install { padding: 13px 20px; font: 700 0.92rem/1.2 'Plus Jakarta Sans', Inter, sans-serif; color: #fff; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.34); border-radius: 9px; cursor: pointer; }
+.splash-install:hover { background: rgba(255, 255, 255, 0.17); }
+.ia-overlay { display: none; position: fixed; inset: 0; z-index: 1000001; background: rgba(4, 4, 8, 0.78); place-items: center; padding: 12px; overflow-y: auto; }
+.ia-overlay.is-on { display: grid; }
+.ia-sheet { width: min(500px, 100%); background: #14161f; color: #fff; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 16px; padding: 18px; font-family: 'Plus Jakarta Sans', Inter, system-ui, sans-serif; }
+.ia-top { display: flex; gap: 14px; align-items: center; }
+.ia-top img { border-radius: 13px; flex: none; }
+.ia-top div { flex: 1; min-width: 0; }
+.ia-top h2 { margin: 0 0 3px; font-size: 1.24rem; line-height: 1.2; }
+.ia-top p { margin: 0; font-size: 0.86rem; line-height: 1.4; color: rgba(255, 255, 255, 0.78); }
+.ia-x { padding: 0; align-self: flex-start; width: 38px; height: 38px; border: 0; border-radius: 10px; background: rgba(255, 255, 255, 0.1); color: #fff; font-size: 1rem; cursor: pointer; }
+.ia-main { width: 100%; margin-top: 16px; padding: 14px; border: 0; border-radius: 11px; background: #f5c518; color: #14110a; font-family: inherit; font-weight: 800; font-size: 1rem; line-height: 1.2; cursor: pointer; }
+.ia-or { margin: 12px 0 0; font-size: 0.82rem; color: rgba(255, 255, 255, 0.66); }
+.ia-sheet ol { list-style: none; margin: 14px 0 16px; padding: 0; counter-reset: s; display: grid; gap: 12px; }
+.ia-sheet li { counter-increment: s; display: flex; gap: 12px; align-items: flex-start; font-size: 0.95rem; line-height: 1.5; }
+.ia-sheet li::before { content: counter(s); flex: none; width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; background: #d01f2e; font-weight: 800; font-size: 0.88rem; }
+.ia-ico { width: 1.25em; height: 1.25em; vertical-align: -0.26em; fill: currentColor; color: #f5c518; }
+.ia-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 13px; border-top: 1px solid rgba(255, 255, 255, 0.12); }
+.ia-tabs button { padding: 7px 11px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.2); background: transparent; color: #fff; font-family: inherit; font-weight: 600; font-size: 0.78rem; line-height: 1.2; cursor: pointer; }
+.ia-tabs button[aria-pressed='true'] { background: #fff; color: #14161f; border-color: #fff; }
+.ia-sheet button:focus-visible, .splash-install:focus-visible { outline: 2px solid #f5c518; outline-offset: 2px; }
+@media (max-width: 1180px) { .nav-install-btn span:last-child { display: none; } }
+
+/* the night bar must not run under the right column (it covered the music block) */
+#survival-settings-bar #night-select { max-width: clamp(120px, 13vw, 260px); }
+
+/* Spotify on phones: the library takes the whole room, the big sleeve steps aside */
+@media (max-width: 820px), (max-height: 560px) {
+  #rw-room.is-spotify-hub .rw-vinyl-wrap { display: none; }
+  #rw-room.is-spotify-hub .rw-deck { bottom: 0; z-index: 9; background: #0a0d13; padding: 8px 12px; }
+  #rw-room.is-spotify-hub .rw-stage-center { max-width: none; align-items: stretch; }
+  .rw-spotify-panel { flex: 1 1 auto; width: 100%; max-width: none; }
+  .rw-sp-head { flex-wrap: wrap; padding: 6px 12px; }
+  .rw-spotify-panel .rw-sp-empty { padding: 12px 14px; justify-content: flex-start; height: auto; }
+}
+/* room for the playlist strip under the lyrics */
+#lobby-ui .panel-box.lobby-lyrics-card, [data-ui-density="compact"] #lobby-ui .panel-box.lobby-lyrics-card { min-height: 268px; max-height: 318px; }
+.lobby-lyrics-card .llw-inner, [data-ui-density="compact"] .lobby-lyrics-card .llw-inner { min-height: 268px; }
+@media (max-width: 820px), (max-height: 560px) {
+  #rw-room.is-spotify-hub .rw-shelf-wrap { display: none; } /* "Parete" brings the discs back */
+  #rw-room.is-spotify-hub .rw-deck { top: 82px; }
+  .rw-spotify-panel { overflow-y: auto; }
+}
+@media (max-height: 560px) { .rw-sp-embed { padding: 8px 10px; } .rw-sp-embed iframe { height: 152px; } .rw-spotify-panel .rw-sp-body { overflow: visible; flex: none; } }
+@media (max-width: 960px) { .nav-install-btn { display: none !important; } } /* the opening screen has the button too */

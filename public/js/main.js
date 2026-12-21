@@ -1,3 +1,4 @@
+import './install_app.js';
 import * as THREE from 'three';
 import { applySoundLure, createEntityState, stepEntitiesAI } from './ai.js';
 import { createPodiumCelebration } from './podium3d.js';
@@ -1117,6 +1118,7 @@ let activePings = [];
 const teammateMarkerPool = new Map();
 const seenChatIds = new Set();
 let chatSeq = 0;
+let _lastLobbyDraw = 0;
 const _camTargetPos = new THREE.Vector3();
 
 // 30s Draft state
@@ -6516,6 +6518,7 @@ function applyAutoQuality(level, announce = true) {
   autoQ.time = 0;
   autoQ.goodWindows = 0;
   engine.setQuality(level);
+  if (screen === 'royale') royaleMode?.onQuality?.(level);
   if (profile.quality !== level) {
     profile.quality = level;
     saveProfile();
@@ -6526,27 +6529,70 @@ function applyAutoQuality(level, announce = true) {
   }
 }
 
+// Two knobs keep the frame rate up: first the internal resolution (instant, nearly invisible),
+// then the quality level. If a change does not help (the CPU or a 30 Hz screen is the limit) it is undone.
+const dynRes = { frames: 0, time: 0, since: 0, triedFrom: 0, blocked: false, good: 0, ceil: 1, noGain: 0 };
 function stepAutoQuality(rawDtMs, now) {
-  if (!qualityAuto || !engine) return;
-  if (autoQ.level === null) {
+  if (!engine) return;
+  if (qualityAuto && autoQ.level === null) {
     applyAutoQuality(pickInitialAutoQuality(), false);
+    dynRes.since = now;
     return;
   }
   if (rawDtMs > 250 || document.hidden) return; // tab switch / loading hitch: not a real frame rate
-  if (now - autoQ.lastChange < 5000) return; // let shaders compile and the new level settle
-  autoQ.frames++;
-  autoQ.time += rawDtMs;
-  if (autoQ.time < 2500) return;
-  const fps = (autoQ.frames * 1000) / autoQ.time;
-  autoQ.frames = 0;
-  autoQ.time = 0;
+  if (now - Math.max(autoQ.lastChange + 3000, dynRes.since) < 0) return; // let shaders compile and the new level settle
+  const D = dynRes;
+  D.frames++;
+  D.time += rawDtMs;
+  if (D.time < 1500) return;
+  const fps = (D.frames * 1000) / D.time;
+  D.frames = 0;
+  D.time = 0;
+  const scale = engine.resScale || 1;
+  const minScale = qualityAuto ? (mobileControls?.isMobileActive() ? 0.6 : 0.65) : 0.8;
+
+  if (D.triedFrom) {
+    // did the last resolution cut help?
+    const gain = fps / D.triedFrom;
+    D.triedFrom = 0;
+    if (gain < 1.05 && fps < 50) {
+      D.blocked = true;
+      engine.setResolutionScale(1);
+      D.since = now + 700;
+      if (!qualityAuto) return;
+    }
+  }
+  if (fps < 50 && !D.blocked && scale > minScale + 0.01) {
+    D.good = 0;
+    D.triedFrom = fps;
+    D.ceil = Math.min(D.ceil, scale);
+    engine.setResolutionScale(Math.max(minScale, scale - (fps < 36 ? 0.2 : 0.1)));
+    D.since = now + 500;
+    return;
+  }
+  if (fps > 57) {
+    D.good++;
+    D.noGain = 0;
+    if (D.good >= 5 && scale < D.ceil - 0.01) {
+      D.good = 0;
+      engine.setResolutionScale(Math.min(D.ceil, scale + 0.1));
+      D.since = now + 500;
+    }
+  } else D.good = 0;
+  if (!qualityAuto) return;
+
   const idx = QUALITY_LADDER.indexOf(autoQ.level);
-  if (fps < 33 && idx > 0) {
-    applyAutoQuality(QUALITY_LADDER[idx - 1]);
-  } else if (fps > 57) {
+  if (fps < (D.blocked ? 40 : 44) && idx > 0 && D.noGain < 2) {
+    if (autoQ.dropFps && fps / autoQ.dropFps < 1.05) D.noGain++;
+    autoQ.dropFps = fps;
+    if (D.noGain < 2) {
+      D.blocked = false;
+      applyAutoQuality(QUALITY_LADDER[idx - 1]);
+    }
+  } else if (fps > 57 && scale > 0.98) {
     autoQ.goodWindows++;
     const ceilIdx = QUALITY_LADDER.indexOf(autoQ.ceiling);
-    if (autoQ.goodWindows >= 6 && idx < ceilIdx && autoQ.ups < 2) {
+    if (autoQ.goodWindows >= 10 && idx < ceilIdx && autoQ.ups < 2) {
       autoQ.ups++;
       applyAutoQuality(QUALITY_LADDER[idx + 1]);
     }
@@ -6668,6 +6714,11 @@ function animate(now) {
         }
       });
     }
+    // The lobby is nearly still: weak devices draw it ~30 times a second, and
+    // hardly at all while the record wall covers it. Less heat, smoother menus.
+    const gap = recordWall?.isOpen ? 400 : engine.qualityLevel === 'low' || engine.qualityLevel === 'potato' ? 27 : 0;
+    if (gap && now - _lastLobbyDraw < gap) return;
+    _lastLobbyDraw = now;
     engine.render();
     return;
   }
@@ -8764,13 +8815,13 @@ function initInputsAndUI() {
   // In-Game Radio & Spotify Quick Controls inside Option Drawer
   if ($('radio-survival-toggle')) {
     $('radio-survival-toggle').onchange = (e) => {
-      recordWall?.setRadioPrefs({ enableSurvival: !!e.target.checked });
+      recordWall?.setRadioPrefs({ enabledSurvival: !!e.target.checked });
       syncRadioDrawerUI();
     };
   }
   if ($('radio-racing-toggle')) {
     $('radio-racing-toggle').onchange = (e) => {
-      recordWall?.setRadioPrefs({ enableRacing: !!e.target.checked });
+      recordWall?.setRadioPrefs({ enabledRacing: !!e.target.checked });
       syncRadioDrawerUI();
     };
   }
@@ -8809,6 +8860,13 @@ function initInputsAndUI() {
     $('radio-next-btn').onclick = () => {
       recordWall?.radioNextTrack(1);
       setTimeout(syncRadioDrawerUI, 80);
+    };
+  }
+  if ($('radio-spotify-form')) {
+    $('radio-spotify-form').onsubmit = (e) => {
+      e.preventDefault();
+      const v = $('radio-spotify-link').value.trim();
+      recordWall?.toggleRadioSpotifyEmbed(recordWall.radioEmbedOn ? '' : v);
     };
   }
   if ($('radio-open-spotify-wall-btn')) {

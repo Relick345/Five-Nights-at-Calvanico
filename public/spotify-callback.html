@@ -50,27 +50,19 @@
           : 'Autorizzazione Spotify annullata. Puoi chiudere questa finestra.';
       }
 
-      var posted = false;
+      // the login window may have lost its link with the game: leave the answer in both places
       try {
-        if (window.opener && !window.opener.closed) {
-          window.opener.postMessage(payload, window.location.origin);
-          posted = true;
-        }
+        payload.ts = Date.now();
+        localStorage.setItem('fnac_spotify_pkce_callback_v1', JSON.stringify(payload));
       } catch (e) {}
-
-      if (posted) {
-        try { window.close(); } catch (e) {}
-      } else {
-        try {
-          sessionStorage.setItem('fnac_spotify_pkce_callback_v1', JSON.stringify({
-            ...payload,
-            ts: Date.now()
-          }));
-        } catch (e) {}
-        try {
-          window.location.replace('./');
-        } catch (e) {}
-      }
+      try {
+        if (window.opener && !window.opener.closed) window.opener.postMessage(payload, window.location.origin);
+      } catch (e) {}
+      try { window.close(); } catch (e) {}
+      // still here: the login happened in the same tab, go back to the game
+      setTimeout(function () {
+        try { window.location.replace('./'); } catch (e) {}
+      }, 1200);
     })();
   </script>
 </body>

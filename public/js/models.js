@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { bakeJoints } from './perf.js';
 import { COSMETIC_COLORS, COSMETIC_JACKETS, COSMETIC_PANTS, COSMETIC_SHOES, ENTITIES, SKINS, TILE_SIZE, WEAPON_LIVERIES, isVentNorthSouth } from './config.js';
 
 export function makeTextSprite(text, color = '#ffffff') {
@@ -1231,7 +1232,7 @@ export function buildBlenderGuard(
   }
 
   root.userData = { pelvis, torsoGroup, headGroup, legL, legR, armL, armR, walkPhase: 0, sosSprite, auraGroup };
-  return root;
+  return bakeJoints(root, [auraGroup]);
 }
 
 // =========================================================
@@ -2126,7 +2127,7 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     setEyesOpen,
     setCombatState,
   };
-  return root;
+  return bakeJoints(root);
 }
 
 // =========================================================

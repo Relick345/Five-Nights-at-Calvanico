@@ -6,6 +6,15 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Calvanico" />
+  <meta name="theme-color" content="#050508" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="./assets/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./assets/icons/apple-touch-icon.png" />
+  <script>
+    // the browser announces "you can install me" very early: keep the event for the Installa app button
+    window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); window.__installPrompt = e; });
+  </script>
   <title>Five Nights at Calvanico</title>
   <meta name="description" content="Five Nights at Calvanico - Co-op 3D Horror Survival" />
   <meta property="og:title" content="Five Nights at Calvanico" />
@@ -13,41 +22,48 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css?v=20261222a" />
-  <link rel="stylesheet" href="./css/royale.css?v=20261222a" />
+  <link rel="stylesheet" href="./css/style.css?v=20261222b" />
+  <link rel="stylesheet" href="./css/royale.css?v=20261222b" />
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./js/ai.js": "./js/ai.js?v=20261222a",
-        "./js/audio.js": "./js/audio.js?v=20261222a",
-        "./js/car_configurator.js": "./js/car_configurator.js?v=20261222a",
-        "./js/cctv.js": "./js/cctv.js?v=20261222a",
-        "./js/config.js": "./js/config.js?v=20261222a",
-        "./js/engine.js": "./js/engine.js?v=20261222a",
-        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261222a",
-        "./js/game_state.js": "./js/game_state.js?v=20261222a",
-        "./js/hud_editor.js": "./js/hud_editor.js?v=20261222a",
-        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261222a",
-        "./js/minimap.js": "./js/minimap.js?v=20261222a",
-        "./js/mobile_controls.js": "./js/mobile_controls.js?v=20261222a",
-        "./js/models.js": "./js/models.js?v=20261222a",
-        "./js/podium3d.js": "./js/podium3d.js?v=20261222a",
-        "./js/network.js": "./js/network.js?v=20261222a",
-        "./js/props_combat.js": "./js/props_combat.js?v=20261222a",
-        "./js/racing_engine.js": "./js/racing_engine.js?v=20261222a",
-        "./js/racing_mode.js": "./js/racing_mode.js?v=20261222a",
-        "./js/record_wall.js": "./js/record_wall.js?v=20261222a",
-        "./js/royale_data.js": "./js/royale_data.js?v=20261222a",
-        "./js/royale_lobby.js": "./js/royale_lobby.js?v=20261222a",
-        "./js/royale_mode.js": "./js/royale_mode.js?v=20261222a",
-        "./js/royale_models.js": "./js/royale_models.js?v=20261222a",
-        "./js/royale_world.js": "./js/royale_world.js?v=20261222a",
-        "./js/textures.js": "./js/textures.js?v=20261222a",
-        "./js/ui_customizer.js": "./js/ui_customizer.js?v=20261222a",
-        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261222a"
+        "./js/ai.js": "./js/ai.js?v=20261222b",
+        "./js/audio.js": "./js/audio.js?v=20261222b",
+        "./js/car_configurator.js": "./js/car_configurator.js?v=20261222b",
+        "./js/cctv.js": "./js/cctv.js?v=20261222b",
+        "./js/config.js": "./js/config.js?v=20261222b",
+        "./js/engine.js": "./js/engine.js?v=20261222b",
+        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261222b",
+        "./js/game_state.js": "./js/game_state.js?v=20261222b",
+        "./js/hud_editor.js": "./js/hud_editor.js?v=20261222b",
+        "./js/install_app.js": "./js/install_app.js?v=20261222b",
+        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261222b",
+        "./js/minimap.js": "./js/minimap.js?v=20261222b",
+        "./js/mobile_controls.js": "./js/mobile_controls.js?v=20261222b",
+        "./js/models.js": "./js/models.js?v=20261222b",
+        "./js/podium3d.js": "./js/podium3d.js?v=20261222b",
+        "./js/network.js": "./js/network.js?v=20261222b",
+        "./js/perf.js": "./js/perf.js?v=20261222b",
+        "./js/props_combat.js": "./js/props_combat.js?v=20261222b",
+        "./js/racing_engine.js": "./js/racing_engine.js?v=20261222b",
+        "./js/racing_mode.js": "./js/racing_mode.js?v=20261222b",
+        "./js/record_wall.js": "./js/record_wall.js?v=20261222b",
+        "./js/royale_data.js": "./js/royale_data.js?v=20261222b",
+        "./js/royale_lobby.js": "./js/royale_lobby.js?v=20261222b",
+        "./js/royale_mode.js": "./js/royale_mode.js?v=20261222b",
+        "./js/royale_batch.js": "./js/royale_batch.js?v=20261222b",
+        "./js/royale_cars.js": "./js/royale_cars.js?v=20261222b",
+        "./js/royale_fx.js": "./js/royale_fx.js?v=20261222b",
+        "./js/royale_play.js": "./js/royale_play.js?v=20261222b",
+        "./js/royale_models.js": "./js/royale_models.js?v=20261222b",
+        "./js/royale_world.js": "./js/royale_world.js?v=20261222b",
+        "./js/textures.js": "./js/textures.js?v=20261222b",
+        "./js/ui_customizer.js": "./js/ui_customizer.js?v=20261222b",
+        "./js/video_playlist.js": "./js/video_playlist.js?v=20261222b",
+        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261222b"
       }
     }
   </script>
@@ -74,6 +90,7 @@
       </div>
       <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center;">
         <button id="enter-game-btn" class="btn-red" style="padding:13px 32px; font-size:1.05rem;">&gt;&gt; ENTRA NEL TURNO</button>
+        <button type="button" class="splash-install js-install-app">⤓ Installa il gioco</button>
         <button id="splash-mute-btn" class="btn-dark">🔇 Audio Video: OFF</button>
       </div>
     </div>
@@ -325,6 +342,10 @@
         👑 ADMIN
       </button>
       <span id="nav-ping-chip" class="nav-ping-chip mono-num">-- ms</span>
+      <button type="button" class="nav-studio-btn nav-install-btn js-install-app" title="Installa il gioco su questo dispositivo">
+        <span aria-hidden="true">⤓</span>
+        <span>Installa app</span>
+      </button>
       <button id="open-option-drawer-btn" class="nav-option-btn" title="Apri Menu Option &amp; Amici [P]">
         <span>☰ OPTION</span>
         <span class="nav-key-hint">[P]</span>
@@ -656,7 +677,7 @@
         Disattivata di default per mantenere la tensione horror. Attivala se vuoi ascoltare i tuoi dischi o Spotify mentre giochi o corri su Calvanico GP.
       </div>
       <div class="ig-row">
-        <span>Radio in Survival (Five Nights)</span>
+        <span>Radio in Five Nights e Royale</span>
         <label class="switch-inline"><input type="checkbox" id="radio-survival-toggle" /> <span>ON</span></label>
       </div>
       <div class="ig-row">
@@ -688,8 +709,13 @@
           <button id="radio-next-btn" class="btn-dark" style="flex:1; padding:6px; font-size:0.74rem;">Succ ⏭</button>
         </div>
       </div>
-      <div class="ig-sec-title" style="margin-top:14px;">ACCOUNT SPOTIFY</div>
+      <div class="ig-sec-title" style="margin-top:14px;">SPOTIFY</div>
       <div id="radio-spotify-status" style="font-size:0.76rem; color:#cbd5e1; margin-bottom:8px;">Non connesso</div>
+      <form id="radio-spotify-form" class="rw-sp-linkform" style="margin-bottom:8px;">
+        <input id="radio-spotify-link" placeholder="https://open.spotify.com/playlist/…" autocomplete="off" spellcheck="false" aria-label="Link di Spotify" />
+        <button type="submit" id="radio-spotify-embed-btn">Ascolta</button>
+      </form>
+      <div id="radio-spotify-embed" style="margin-bottom:8px;"></div>
       <div style="display:flex; gap:6px;">
         <button id="radio-open-spotify-wall-btn" class="btn-green" style="flex:1; padding:7px 10px; font-size:0.76rem;">♫ Apri Album Spotify</button>
       </div>
@@ -1330,6 +1356,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js?v=20261222a"></script>
+  <script type="module" src="./js/main.js?v=20261222b"></script>
 </body>
 </html>

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LightBudget, setCheapShading } from './perf.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -303,6 +304,7 @@ export class CalvanicoEngine {
     });
 
     this.useComposer = !this.isSoftwareGl;
+    this.lightBudget = new LightBudget(this.scene, this.camera);
     this.composer = null;
     this.bloomPass = null;
     this.cinemaPass = null;
@@ -953,7 +955,9 @@ export class CalvanicoEngine {
 
   buildLobbyEnvironment() {
     const TEX = this.TEX;
-    this.lobbyGroup.add(new THREE.HemisphereLight(0x2d385e, 0x0b0910, 0.85));
+    this.lobbyHemi = new THREE.HemisphereLight(0x2d385e, 0x0b0910, 0.85);
+    this.lobbyHemi.userData.base = 0.85;
+    this.lobbyGroup.add(this.lobbyHemi);
 
     const spotRed = new THREE.SpotLight(0xff2a44, 118, 26, Math.PI / 4, 0.55, 1.5);
     spotRed.position.set(-4.5, 7.5, 4.5);
@@ -1705,6 +1709,7 @@ export class CalvanicoEngine {
     // Single permanent reusable explosion/flash FX PointLight (ZERO runtime shader recompilations!)
     this.fxLight = new THREE.PointLight(0xff6b00, 0, 22, 1.3);
     this.fxLight.position.set(6, 2, 6);
+    this.lightBudget.pinned = new Set([this.fxLight, this.weaponFlashLight, this.flashlight]);
     this.fxLightUntil = 0;
     this.gameGroup.add(this.fxLight);
     if (!this._shardMatCache) this._shardMatCache = new Map();
@@ -2167,6 +2172,15 @@ export class CalvanicoEngine {
         ? this.isMobileDevice
         : typeof document !== 'undefined' && document.body?.classList?.contains('is-mobile');
     const isPotato = valid === 'potato';
+    if (typeof document !== 'undefined') {
+      for (const q of ['potato', 'low', 'medium', 'high']) document.body.classList.toggle(`perf-${q}`, q === valid);
+    }
+    const LB = this.lightBudget;
+    [LB.points, LB.spots] = { potato: [4, 1], low: [5, 2], medium: isMob ? [6, 2] : [8, 3], high: isMob ? [7, 3] : [12, 5] }[valid] || [8, 3];
+    LB.scanAt = -1e9;
+    // without the reflection map the lobby would be too dark
+    if (this.lobbyHemi) this.lobbyHemi.intensity = isPotato || valid === 'low' ? 3.4 : 0.85;
+    setCheapShading(isPotato || valid === 'low' || (isMob && valid === 'medium'), this.scene);
     const isLow = valid === 'low' || this.isSoftwareGl;
 
     // Preserve original IBL envMap so toggling back to medium/high restores it cleanly
@@ -2177,7 +2191,7 @@ export class CalvanicoEngine {
     if (isPotato) {
       // "PC Scrauso" — keeps image sharp while cutting expensive GPU work:
       // disables IBL cubemap lookups, shadow maps, post-processing, dust, and tightens frustum culling!
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMob ? 0.78 : 0.85));
+      this._setBaseRatio(isMob ? 0.78 : 0.85);
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
       this.scene.environment = null;
@@ -2188,7 +2202,7 @@ export class CalvanicoEngine {
       if (this.flashlight) this.flashlight.castShadow = false;
     } else if (isLow) {
       // "Prestazioni" — crisp native-ish DPR, zero shadows/post-FX/IBL overhead, tighter frustum culling
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMob ? 0.88 : 0.95));
+      this._setBaseRatio(isMob ? 0.88 : 0.95);
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
       this.scene.environment = null;
@@ -2199,7 +2213,7 @@ export class CalvanicoEngine {
       if (this.flashlight) this.flashlight.castShadow = false;
     } else if (valid === 'medium') {
       // Balanced crisp pixel ratio with IBL enabled, without expensive shadow/bloom passes
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMob ? 1.0 : 1.0));
+      this._setBaseRatio(isMob ? 1.0 : 1.0);
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
       if (this._savedEnvMap) this.scene.environment = this._savedEnvMap;
@@ -2210,7 +2224,7 @@ export class CalvanicoEngine {
       if (this.flashlight) this.flashlight.castShadow = false;
     } else {
       // High quality — capped at 1.12 DPR on phones (1.25 desktop) and skips multi-pass bloom on mobile GPUs
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMob ? 1.12 : 1.25));
+      this._setBaseRatio(isMob ? 1.12 : 1.25);
       this.renderer.shadowMap.enabled = !isMob;
       this.useComposer = !!this.composer && !isMob;
       if (this._savedEnvMap) this.scene.environment = this._savedEnvMap;
@@ -3243,8 +3257,30 @@ export class CalvanicoEngine {
     }
   }
 
+  // Base sharpness of the quality level x automatic resolution scale (see stepAutoQuality in main.js)
+  _setBaseRatio(r) {
+    this._baseRatio = r;
+    this._applyRatio();
+  }
+
+  setResolutionScale(k) {
+    k = Math.max(0.5, Math.min(1, k));
+    if (Math.abs(k - (this.resScale || 1)) < 0.01) return;
+    this.resScale = k;
+    this._applyRatio();
+  }
+
+  _applyRatio() {
+    if (!this._baseRatio) return;
+    const r = Math.min(window.devicePixelRatio || 1, this._baseRatio) * (this.resScale || 1);
+    if (Math.abs(this.renderer.getPixelRatio() - r) < 0.005) return;
+    this.renderer.setPixelRatio(r);
+    this.composer?.setPixelRatio(r);
+  }
+
   render() {
     if (this.contextLost) return;
+    this.lightBudget.update(performance.now());
     if (this.useComposer && this.composer) {
       this.composer.render();
     } else {

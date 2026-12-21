@@ -6,8 +6,8 @@
 import * as THREE from 'three';
 import { RARITIES, ROYALE_WEAPONS, ROYALE_CONSUMABLES, AMMO_TYPES, getPickaxe } from './royale_data.js';
 import { buildCalvanicoEntity, buildBlenderGuard } from './models.js';
-import { bakeStaticBatches } from './engine.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { makeBatchMaterial } from './royale_batch.js';
 
 const matCache = new Map();
 function M(hex, rough = 0.6, metal = 0.2, emissive = 0) {
@@ -43,12 +43,85 @@ function cyl(g, rt, rb, h, mat, x = 0, y = 0, z = 0, axis = 'z', seg = 12) {
   return m;
 }
 
+// Collapse a group of plain-coloured meshes into ONE vertex-coloured mesh (one draw call).
+// Textured parts are kept as separate meshes. Shared Lambert material, cached geometry.
+let _flatMat = null;
+function flatMat() {
+  if (!_flatMat) _flatMat = makeBatchMaterial({ detail: false });
+  return _flatMat;
+}
+function collectColored(root, meshes, inv) {
+  const pos = [];
+  const nor = [];
+  const col = [];
+  const det = [];
+  const m4 = new THREE.Matrix4();
+  const n3 = new THREE.Matrix3();
+  const v = new THREE.Vector3();
+  for (const o of meshes) {
+    const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry;
+    const p = g.attributes.position;
+    const n = g.attributes.normal;
+    m4.multiplyMatrices(inv, o.matrixWorld);
+    n3.getNormalMatrix(m4);
+    const c = o.material.color || new THREE.Color(1, 1, 1);
+    const e = o.material.emissive;
+    const ei = e && e.r + e.g + e.b > 0 ? Math.min(3, o.material.emissiveIntensity || 0) : 0;
+    const flip = m4.determinant() < 0;
+    for (let k = 0; k < p.count; k++) {
+      const i = flip ? k - (k % 3) + [0, 2, 1][k % 3] : k;
+      v.fromBufferAttribute(p, i).applyMatrix4(m4);
+      pos.push(v.x, v.y, v.z);
+      if (n) v.fromBufferAttribute(n, i).applyMatrix3(n3).normalize();
+      else v.set(0, 1, 0);
+      nor.push(v.x, v.y, v.z);
+      if (ei) col.push(Math.max(c.r, e.r * 0.8), Math.max(c.g, e.g * 0.8), Math.max(c.b, e.b * 0.8));
+      else col.push(c.r, c.g, c.b);
+      det.push(0, ei * 40, 0, 0);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('aDet', new THREE.Float32BufferAttribute(det, 4));
+  g.setAttribute('aUv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+  g.computeBoundingSphere();
+  return g;
+}
+const plain = (o) => o.isMesh && !Array.isArray(o.material) && !o.material.transparent && !o.material.map && !o.isInstancedMesh && !o.isSkinnedMesh;
+export function mergeColored(group, castShadow = true) {
+  group.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const list = [];
+  group.traverse((o) => {
+    if (plain(o)) list.push(o);
+  });
+  if (!list.length) return group;
+  const out = new THREE.Mesh(collectColored(group, list, inv), flatMat());
+  out.castShadow = castShadow;
+  out.userData.shared = true;
+  return out;
+}
+const mergedCache = new Map();
+function cached(key, make) {
+  let g = mergedCache.get(key);
+  if (!g) {
+    g = mergeColored(make());
+    mergedCache.set(key, g);
+  }
+  return g.clone();
+}
+
 export function rarityHex(r) {
   return parseInt((RARITIES[r] || RARITIES[0]).color.slice(1), 16);
 }
 
 // Weapon model: barrel points to -Z (forward), grip at origin. ~real-world scale in metres.
 export function buildWeaponMesh(weaponId, rarity = 0) {
+  return cached(`w|${weaponId}|${rarity}`, () => rawWeaponMesh(weaponId, rarity));
+}
+function rawWeaponMesh(weaponId, rarity = 0) {
   const g = new THREE.Group();
   const dark = M(0x1f2328, 0.45, 0.6);
   const metal = M(0x4b5563, 0.35, 0.8);
@@ -107,6 +180,9 @@ export function buildWeaponMesh(weaponId, rarity = 0) {
 
 // Pickaxe: handle along +Y from the grip at origin, head on top
 export function buildPickaxeMesh(pickId) {
+  return cached(`p|${pickId}`, () => rawPickaxeMesh(pickId));
+}
+function rawPickaxeMesh(pickId) {
   const p = getPickaxe(pickId);
   const g = new THREE.Group();
   const head = M(parseInt(p.head.slice(1), 16), 0.35, 0.6, p.glow ? 0.6 : 0);
@@ -198,6 +274,9 @@ export function buildPickaxeMesh(pickId) {
 }
 
 export function buildConsumableMesh(itemId) {
+  return cached(`c|${itemId}`, () => rawConsumableMesh(itemId));
+}
+function rawConsumableMesh(itemId) {
   const g = new THREE.Group();
   const c = ROYALE_CONSUMABLES[itemId];
   switch (itemId) {
@@ -242,6 +321,9 @@ export function buildConsumableMesh(itemId) {
 }
 
 export function buildAmmoMesh(ammoType) {
+  return cached(`a|${ammoType}`, () => rawAmmoMesh(ammoType));
+}
+function rawAmmoMesh(ammoType) {
   const g = new THREE.Group();
   const col = parseInt((AMMO_TYPES[ammoType]?.color || '#ffffff').slice(1), 16);
   box(g, 0.32, 0.16, 0.2, M(0x4d5a3a, 0.7, 0.2), 0, 0.08, 0);
@@ -250,14 +332,17 @@ export function buildAmmoMesh(ammoType) {
 }
 
 // floating loot pickup with a rarity-coloured light beam + base ring
-const beamGeo = new THREE.CylinderGeometry(0.05, 0.22, 2.6, 8, 1, true);
-beamGeo.translate(0, 1.3, 0);
-const ringGeo = new THREE.RingGeometry(0.34, 0.44, 24);
-ringGeo.rotateX(-Math.PI / 2);
+const beamGeo = (() => {
+  const a = new THREE.CylinderGeometry(0.05, 0.22, 2.6, 8, 1, true).toNonIndexed();
+  a.translate(0, 1.3, 0);
+  const b = new THREE.RingGeometry(0.3, 0.44, 20).toNonIndexed();
+  b.rotateX(-Math.PI / 2);
+  b.translate(0, 0.04, 0);
+  return mergeGeometries([a, b], false);
+})();
 const beamMats = RARITIES.map((r) =>
   new THREE.MeshBasicMaterial({ color: r.color, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })
 );
-const ringMats = RARITIES.map((r) => new THREE.MeshBasicMaterial({ color: r.color, transparent: true, opacity: 0.7, depthWrite: false }));
 
 export function buildLootVisual(item) {
   const root = new THREE.Group();
@@ -279,10 +364,8 @@ export function buildLootVisual(item) {
   if (item.kind !== 'ammo') {
     const beam = new THREE.Mesh(beamGeo, beamMats[rarity]);
     beam.renderOrder = 3;
+    beam.userData.shared = true;
     root.add(beam);
-    const ring = new THREE.Mesh(ringGeo, ringMats[rarity]);
-    ring.position.y = 0.03;
-    root.add(ring);
   }
   return root;
 }
@@ -291,29 +374,50 @@ export function buildChestMesh() {
   const g = new THREE.Group();
   const wood = M(0x8b5a2b, 0.7, 0.05);
   const gold = M(0xf5c518, 0.3, 0.8, 0.35);
+  if (chestParts) return assembleChest();
   box(g, 0.95, 0.5, 0.6, wood, 0, 0.25, 0);
   const lid = new THREE.Group();
-  lid.position.set(0, 0.5, -0.3);
   const lidMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.95, 14, 1, false, 0, Math.PI), wood);
   lidMesh.rotation.z = Math.PI / 2;
   lidMesh.position.set(0, 0, 0.3);
   lid.add(lidMesh);
-  g.add(lid);
+  for (const x of [-0.42, 0, 0.42]) {
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.312, 0.312, 0.06, 14, 1, false, 0, Math.PI), gold);
+    b.rotation.z = Math.PI / 2;
+    b.position.set(x, 0, 0.3);
+    lid.add(b);
+  }
   for (const x of [-0.42, 0, 0.42]) box(g, 0.06, 0.52, 0.62, gold, x, 0.25, 0);
   box(g, 0.14, 0.16, 0.04, gold, 0, 0.45, 0.31);
-  const glow = new THREE.PointLight(0xffc94a, 1.2, 6, 2);
-  glow.position.set(0, 0.9, 0);
+  chestParts = { body: mergeColored(g), lid: mergeColored(lid) };
+  return assembleChest();
+}
+let chestParts = null;
+let glowMat = null;
+function assembleChest() {
+  const g = new THREE.Group();
+  g.add(chestParts.body.clone());
+  const lid = chestParts.lid.clone();
+  lid.position.set(0, 0.5, -0.3);
+  g.add(lid);
+  // no dynamic light: a light entering the view recompiles every shader in the scene (visible hitch)
+  if (!glowMat) glowMat = new THREE.MeshBasicMaterial({ color: 0xffc94a, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+  const glow = new THREE.Mesh(beamGeo, glowMat);
+  glow.scale.set(1.6, 0.6, 1.6);
+  glow.userData.shared = true;
   g.add(glow);
   g.userData.lid = lid;
   g.userData.glow = glow;
   return g;
 }
 
+let ammoBoxMesh = null;
 export function buildAmmoBoxMesh() {
+  if (ammoBoxMesh) return ammoBoxMesh.clone();
   const g = new THREE.Group();
   box(g, 0.8, 0.45, 0.5, M(0x4d5a3a, 0.7, 0.2), 0, 0.22, 0);
   box(g, 0.82, 0.06, 0.52, M(0x22c55e, 0.5, 0.2, 0.3), 0, 0.42, 0);
-  return g;
+  return (ammoBoxMesh = mergeColored(g)).clone();
 }
 
 // Flying school bus with four drone rotors
@@ -361,8 +465,21 @@ export function buildRoyaleBus() {
     p.rotation.y = sx * Math.PI / 2;
     g.add(p);
   }
-  g.userData.rotors = rotors;
-  return g;
+  // one mesh for the body, one per rotor
+  g.updateMatrixWorld(true);
+  const out = new THREE.Group();
+  const rot = rotors.map((r) => {
+    g.remove(r);
+    const m = mergeColored(r, false);
+    m.position.copy(r.position);
+    out.add(m);
+    return m;
+  });
+  const banners = g.children.filter((o) => o.isMesh && o.material.map);
+  for (const b of banners) g.remove(b);
+  out.add(mergeColored(g, false), ...banners);
+  out.userData.rotors = rot;
+  return out;
 }
 
 const gliderCache = new Map();
@@ -462,10 +579,29 @@ function nameRigNodes(root, ud) {
 // Merge every mesh into its nearest rig pivot (one mesh per material per pivot)
 function bakeRig(root, pivots) {
   root.updateMatrixWorld(true);
+  // plain-coloured parts: a single vertex-coloured mesh per joint instead of one per material
+  const perPivot = new Map();
+  root.traverse((o) => {
+    if (!plain(o)) return;
+    let pv = o.parent;
+    while (pv && pv !== root && !pivots.has(pv)) pv = pv.parent;
+    pv = pv || root;
+    if (!perPivot.has(pv)) perPivot.set(pv, []);
+    perPivot.get(pv).push(o);
+  });
+  for (const [pv, list] of perPivot) {
+    const geo = collectColored(pv, list, new THREE.Matrix4().copy(pv.matrixWorld).invert());
+    for (const o of list) o.parent && o.parent.remove(o);
+    const mesh = new THREE.Mesh(geo, flatMat());
+    mesh.castShadow = true;
+    mesh.userData.shared = true;
+    mesh.userData.merged = true;
+    pv.add(mesh);
+  }
   const buckets = new Map();
   const victims = [];
   root.traverse((o) => {
-    if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh) return;
+    if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || o.userData.merged) return;
     const m = o.material;
     if (!m || Array.isArray(m) || m.transparent) return;
     let pv = o.parent;
@@ -500,6 +636,91 @@ function measureHeight(obj) {
   return Math.max(0.5, bb.max.y - bb.min.y);
 }
 
+function mergeFar(list, cell = 0.06) {
+  const pos = [];
+  const nor = [];
+  const col = [];
+  const det = [];
+  const n3 = new THREE.Matrix3();
+  const v = new THREE.Vector3();
+  for (const o of list) {
+    const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry;
+    const p = g.attributes.position;
+    const n = g.attributes.normal;
+    const vc = g.attributes.aDet ? g.attributes.color : null;
+    const c = o.material.map ? averageColor(o.material) : o.material.color;
+    n3.getNormalMatrix(o.matrixWorld);
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld);
+      pos.push(v.x, v.y, v.z);
+      v.fromBufferAttribute(n, i).applyMatrix3(n3).normalize();
+      nor.push(v.x, v.y, v.z);
+      if (vc) col.push(vc.getX(i), vc.getY(i), vc.getZ(i));
+      else col.push(c.r, c.g, c.b);
+      det.push(0, vc ? g.attributes.aDet.getY(i) : 0, 0, 0);
+    }
+  }
+  return clusterDecimate(pos, nor, col, det, cell);
+}
+
+// Cheap simplification: snap vertices to a grid and drop the triangles that collapse.
+function clusterDecimate(pos, nor, col, det, cell) {
+  const P = [];
+  const N = [];
+  const C = [];
+  const D = [];
+  const seen = new Set();
+  const key = [0, 0, 0];
+  for (let t = 0; t < pos.length; t += 9) {
+    const q = [];
+    for (let k = 0; k < 9; k++) q.push(Math.round(pos[t + k] / cell));
+    for (let k = 0; k < 3; k++) key[k] = `${q[k * 3]},${q[k * 3 + 1]},${q[k * 3 + 2]}`;
+    if (key[0] === key[1] || key[1] === key[2] || key[0] === key[2]) continue;
+    const id = [...key].sort().join('|');
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (let k = 0; k < 9; k++) {
+      P.push(q[k] * cell);
+      N.push(nor[t + k]);
+      C.push(col[t + k]);
+    }
+    const o = (t / 3) * 4;
+    for (let k = 0; k < 12; k++) D.push(det[o + k]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3));
+  g.setAttribute('aDet', new THREE.Float32BufferAttribute(D, 4));
+  g.setAttribute('aUv', new THREE.Float32BufferAttribute(new Float32Array((P.length / 3) * 2), 2));
+  g.computeBoundingSphere();
+  return g;
+}
+
+const avgCache = new Map();
+function averageColor(m) {
+  if (avgCache.has(m.map.uuid)) return avgCache.get(m.map.uuid);
+  const out = new THREE.Color(0.5, 0.5, 0.5);
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = 8;
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.drawImage(m.map.image, 0, 0, 8, 8);
+    const d = x.getImageData(0, 0, 8, 8).data;
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      r += d[i];
+      g += d[i + 1];
+      b += d[i + 2];
+    }
+    out.setRGB(r / 64 / 255, g / 64 / 255, b / 64 / 255, THREE.SRGBColorSpace).multiply(m.color);
+  } catch {}
+  avgCache.set(m.map.uuid, out);
+  return out;
+}
+
 const entityTemplates = new Map();
 export function getAnimatronicTemplates(entityId, TEX) {
   if (entityTemplates.has(entityId)) return entityTemplates.get(entityId);
@@ -519,7 +740,16 @@ export function getAnimatronicTemplates(entityId, TEX) {
   const far = near.clone(true);
   const farRoot = new THREE.Group();
   farRoot.add(far);
-  bakeStaticBatches(farRoot, 1000);
+  // the far version is one single mesh: textured parts take their material colour
+  farRoot.updateMatrixWorld(true);
+  const all = [];
+  farRoot.traverse((o) => {
+    if (o.isMesh && !Array.isArray(o.material)) all.push(o);
+  });
+  const one = new THREE.Mesh(mergeFar(all, 0.055 / scale), flatMat());
+  one.userData.shared = true;
+  farRoot.clear();
+  farRoot.add(one);
   farRoot.traverse((o) => {
     if (o.isMesh) o.castShadow = false;
   });
@@ -549,6 +779,9 @@ export function buildPlayerAvatar(TEX, name, skin, custom, squadHex) {
   const g = buildBlenderGuard(TEX, name, false, false, skin || 'guard', false, custom || null, squadHex || null);
   const pivots = nameRigNodes(g, g.userData);
   g.userData = { pivots };
+  try {
+    bakeRig(g, pivots);
+  } catch {}
   return g;
 }
 

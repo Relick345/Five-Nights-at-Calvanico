@@ -30,6 +30,8 @@ import {
   makeBotName,
 } from './royale_data.js';
 import { RoyaleIsland, terrainHeight, isLand } from './royale_world.js';
+import { RoyaleFx, SoundRadar } from './royale_fx.js';
+import { RoyalePlay, PIECE_LABEL } from './royale_play.js';
 import {
   buildWeaponMesh,
   buildPickaxeMesh,
@@ -50,7 +52,7 @@ import {
   playRoyaleShot,
   playRoyaleHitMarker,
   playRoyaleUiBlip,
-  playRPGExplosion,
+  playPropShatter,
   playAmmoPickup,
   playItemPickup,
   playMedkitUse,
@@ -165,6 +167,15 @@ export function computeStormCircles(seed) {
 // ---------------------------------------------------------------------------
 // mode
 // ---------------------------------------------------------------------------
+const PROJ = {
+  rocket: new THREE.CylinderGeometry(0.07, 0.07, 0.6, 8),
+  flame: new THREE.ConeGeometry(0.1, 0.5, 8),
+  nade: new THREE.SphereGeometry(0.09, 10, 8),
+  metal: new THREE.MeshLambertMaterial({ color: 0x4b5563 }),
+  fire: new THREE.MeshBasicMaterial({ color: 0xffa31a }),
+  green: new THREE.MeshLambertMaterial({ color: 0x3f6212 }),
+};
+
 export class CalvanicoRoyaleMode {
   constructor({ engine, TEX, net, onFeed, onFinish, getPickaxeId, isMobile }) {
     this.engine = engine;
@@ -214,9 +225,7 @@ export class CalvanicoRoyaleMode {
     this.pendingEvents = [];
     this.killFeed = [];
     this.dmgNumbers = [];
-    this.tracers = [];
     this.projectiles = [];
-    this.explosions = [];
     this.teamsPlaced = new Map(); // team -> place
     this.nextDynId = 1;
     this.mapOpen = false;
@@ -239,7 +248,7 @@ export class CalvanicoRoyaleMode {
     this.myKills = 0;
 
     this._setupScene();
-    this.world = new RoyaleIsland({ seed: this.seed, quality: this.quality, TEX: this.TEX });
+    this.world = new RoyaleIsland({ seed: this.seed, quality: this.quality, isMobile: this.isMobile() });
     this.engine.scene.add(this.world.group);
 
     this.bus = buildRoyaleBus();
@@ -248,6 +257,8 @@ export class CalvanicoRoyaleMode {
     this.world.group.add(this.storm);
     this.fxGroup = new THREE.Group();
     this.world.group.add(this.fxGroup);
+    this.fx = new RoyaleFx(this.fxGroup, { low: this.quality === 'potato' || this.quality === 'low' || this.isMobile() });
+    this._initPlay();
     this.lootGroup = new THREE.Group();
     this.world.group.add(this.lootGroup);
 
@@ -255,6 +266,13 @@ export class CalvanicoRoyaleMode {
     this._spawnLoot();
     this._buildHud();
     this._resetInventory();
+
+    // models are prepared one per frame during the bus ride, so nothing is built in the middle of a fight
+    const q = [];
+    for (const id of new Set([...this.actors.values()].filter((a) => a.isAI).map((a) => a.entityId || 'gaudieri'))) q.push(() => getAnimatronicTemplates(id, this.TEX));
+    q.push(() => buildChestMesh(), () => buildAmmoBoxMesh());
+    for (const [id, w] of Object.entries(ROYALE_WEAPONS)) for (const r of w.rarities) q.push(() => buildWeaponMesh(id, r));
+    this._warm = q;
 
     const me = this.actors.get(this.localId);
     if (me) this.camYaw = Math.atan2(-(bus.bx - bus.ax), -(bus.bz - bus.az));
@@ -271,6 +289,7 @@ export class CalvanicoRoyaleMode {
       try { this._netTicker(); } catch {}
       this._netTicker = null;
     }
+    this._stopEngine?.();
     if (this.world) {
       this.engine.scene.remove(this.world.group);
       try { this.world.dispose(); } catch {}
@@ -324,40 +343,65 @@ export class CalvanicoRoyaleMode {
       lobbyVis: e.lobbyGroup.visible,
       gameVis: e.gameGroup.visible,
       exposure: e.renderer.toneMappingExposure,
+      bloom: e.bloomPass?.enabled,
     };
+    if (e.bloomPass) e.bloomPass.enabled = false; // daylight: bloom only costs frames here
     e.lobbyGroup.visible = false;
     e.gameGroup.visible = false;
     if (e.liveryPreviewGroup) e.liveryPreviewGroup.visible = false;
     if (e.lobbyCarGroup) e.lobbyCarGroup.visible = false;
     e.scene.background = new THREE.Color(0x9cc8ec);
-    const potato = this.quality === 'potato';
-    e.scene.fog = new THREE.Fog(0xcfe0ee, potato ? 140 : 260, potato ? 650 : 1500);
+    const mob = this.isMobile();
+    // draw distance on the ground; from the bus / while gliding it opens up a little (see _updateView)
+    this.viewDist = { potato: 230, low: 300, medium: mob ? 340 : 460, high: mob ? 420 : 680 }[this.quality] || 400;
+    this._viewNow = this.viewDist;
+    e.scene.fog = new THREE.Fog(0xc9dcea, this.viewDist * 0.35, this.viewDist);
     e.scene.environmentIntensity = 0.55;
     e.camera.fov = 72;
-    e.camera.near = 0.1;
-    e.camera.far = potato ? 900 : 2600;
+    e.camera.near = 0.12;
+    e.camera.far = 1000;
     e.camera.updateProjectionMatrix();
     e.renderer.toneMappingExposure = 1.0;
-    const hemi = new THREE.HemisphereLight(0xd8ecff, 0x6b7a3c, 1.25);
-    const sun = new THREE.DirectionalLight(0xfff1d8, 2.7);
+    const hemi = new THREE.HemisphereLight(0xcfe4ff, 0x7a7552, 1.55);
+    const sun = new THREE.DirectionalLight(0xffeccb, 2.9);
     sun.position.set(180, 260, 120);
-    const shadows = e.renderer.shadowMap.enabled && !potato;
+    const shadows = e.renderer.shadowMap.enabled && this.quality === 'high' && !mob;
     sun.castShadow = shadows;
     if (shadows) {
       sun.shadow.mapSize.set(this.quality === 'high' ? 2048 : 1024, this.quality === 'high' ? 2048 : 1024);
       const s = sun.shadow.camera;
-      s.left = -55;
-      s.right = 55;
-      s.top = 55;
-      s.bottom = -55;
-      s.near = 10;
-      s.far = 700;
+      s.left = -62;
+      s.right = 62;
+      s.top = 62;
+      s.bottom = -62;
+      s.near = 60;
+      s.far = 560;
+      // the shadow map is refreshed a few times per second, not every frame (see _updateView)
+      this._shadowAuto = e.renderer.shadowMap.autoUpdate;
+      e.renderer.shadowMap.autoUpdate = false;
+      e.renderer.shadowMap.needsUpdate = true;
       sun.shadow.bias = -0.0006;
       sun.shadow.normalBias = 0.04;
     }
     e.scene.add(hemi, sun, sun.target);
     this.sun = sun;
     this.lights = [hemi, sun];
+  }
+
+  // the automatic quality changed in the middle of a match
+  onQuality(level) {
+    if (!this.active || !this.world || !this._saved) return;
+    const e = this.engine;
+    const mob = this.isMobile();
+    this.quality = level;
+    this.viewDist = { potato: 230, low: 300, medium: mob ? 340 : 460, high: mob ? 420 : 680 }[level] || 400;
+    e.camera.far = 1000;
+    e.camera.updateProjectionMatrix();
+    if (e.bloomPass) e.bloomPass.enabled = false;
+    if (this.sun && level !== 'high') this.sun.castShadow = false;
+    this.fx.low = level === 'potato' || level === 'low' || mob;
+    this.world.grassOff = level === 'potato' || level === 'low';
+    this._cullAt = 0;
   }
 
   _restoreScene() {
@@ -372,6 +416,11 @@ export class CalvanicoRoyaleMode {
     e.camera.near = s.near;
     e.camera.updateProjectionMatrix();
     e.renderer.toneMappingExposure = s.exposure;
+    if (this._shadowAuto !== undefined) {
+      e.renderer.shadowMap.autoUpdate = this._shadowAuto;
+      this._shadowAuto = undefined;
+    }
+    if (e.bloomPass && s.bloom !== undefined) e.bloomPass.enabled = s.bloom;
     e.lobbyGroup.visible = s.lobbyVis;
     e.gameGroup.visible = s.gameVis;
     this._saved = null;
@@ -426,56 +475,65 @@ export class CalvanicoRoyaleMode {
   }
 
   _ensureActorMesh(a, lod) {
-    // lod 0 = near (animated), 1 = far (static), 2 = hidden
-    if (a.lod === lod && a.mesh) return a.mesh;
-    if (a.mesh) {
-      a.mesh.parent && a.mesh.parent.remove(a.mesh);
-    }
+    // lod 0 = near (animated), 1 = far (one static mesh), 2 = hidden.
+    // Each version is built once and then only shown/hidden: rebuilding on every distance change caused hitches
+    if (a.lod === lod) return lod === 2 ? null : a.mesh;
+    if (a.mesh) a.mesh.visible = false;
     a.lod = lod;
     if (lod === 2) {
       a.mesh = null;
       return null;
     }
-    let root;
-    if (a.isAI) {
-      const t = getAnimatronicTemplates(a.entityId || 'gaudieri', this.TEX);
-      const inner = (lod === 0 ? t.near : t.far).clone(true);
-      inner.scale.setScalar(t.scale);
-      root = new THREE.Group();
-      root.add(inner);
-      a.rig = lod === 0 ? rigFromNamed(inner) : null;
-    } else {
-      if (!a.avatar) {
+    a.lods = a.lods || [null, null];
+    let L = a.lods[lod];
+    if (!L) {
+      const root = new THREE.Group();
+      let rig = null;
+      if (a.isAI) {
+        const t = getAnimatronicTemplates(a.entityId || 'gaudieri', this.TEX);
+        const inner = (lod === 0 ? t.near : t.far).clone(true);
+        inner.scale.setScalar(t.scale);
+        root.add(inner);
+        rig = lod === 0 ? rigFromNamed(inner) : null;
+      } else {
         const isMate = a.team === this.myTeam && a.id !== this.localId;
-        a.avatar = buildPlayerAvatar(this.TEX, a.name, a.skin, a.custom, isMate ? 0x38bdf8 : null);
+        const avatar = buildPlayerAvatar(this.TEX, a.name, a.skin, a.custom, isMate ? 0x38bdf8 : null);
+        root.add(avatar);
+        rig = rigFromNamed(avatar);
       }
-      root = new THREE.Group();
-      root.add(a.avatar);
-      a.rig = rigFromNamed(a.avatar);
+      const held = new THREE.Group();
+      held.position.set(-0.24, 1.3, 0.42);
+      root.add(held);
+      if (a.team === this.myTeam && a.id !== this.localId) {
+        const tag = makeTag(a.name, TEAM_COLORS[0]);
+        tag.position.y = 2.45;
+        root.add(tag);
+      }
+      this.world.group.add(root);
+      L = a.lods[lod] = { root, rig, held, heldKey: '', glider: null };
     }
-    // held item
-    a.heldKey = '';
-    a.held = new THREE.Group();
-    a.held.position.set(-0.24, 1.3, 0.42);
-    root.add(a.held);
-    // glider
-    a.glider = buildGlider(a.isAI ? 0x7c3aed : a.team === this.myTeam ? 0x0ea5e9 : 0xef4444);
-    a.glider.visible = false;
-    a.glider.position.y = 0.6;
-    root.add(a.glider);
-    if (a.team === this.myTeam && a.id !== this.localId) {
-      const tag = makeTag(a.name, TEAM_COLORS[0]);
-      tag.position.y = 2.45;
-      root.add(tag);
+    L.root.visible = true;
+    a.mesh = L.root;
+    a.rig = L.rig;
+    a.held = L.held;
+    a.L = L;
+    return L.root;
+  }
+
+  _showGlider(a, on) {
+    const L = a.L;
+    if (!L || (!on && !L.glider)) return;
+    if (!L.glider) {
+      L.glider = buildGlider(a.isAI ? 0x7c3aed : a.team === this.myTeam ? 0x0ea5e9 : 0xef4444);
+      L.glider.position.y = 0.6;
+      L.root.add(L.glider);
     }
-    a.mesh = root;
-    this.world.group.add(root);
-    return root;
+    L.glider.visible = on;
   }
 
   _setHeld(a, key) {
-    if (!a.held || a.heldKey === key) return;
-    a.heldKey = key;
+    if (!a.held || a.L.heldKey === key) return;
+    a.L.heldKey = key;
     while (a.held.children.length) a.held.remove(a.held.children[0]);
     if (!key) return;
     if (key.startsWith('pk:')) {
@@ -802,6 +860,15 @@ export class CalvanicoRoyaleMode {
         this._damage(t, d, p, a.w || '', !!a.hs);
         break;
       }
+      case 'brk':
+        if (p.alive) this._hostBreakHit(p, a);
+        break;
+      case 'drive':
+        this._hostDrive(p, a.id);
+        break;
+      case 'exitcar':
+        this._hostExitCar(p);
+        break;
       case 'shotfx':
         this.fxQueue.push([+a.sx, +a.sy, +a.sz, +a.ex, +a.ey, +a.ez, String(a.c || 'ar').slice(0, 10), fromId]);
         if (fromId === this.localId) break;
@@ -962,7 +1029,25 @@ export class CalvanicoRoyaleMode {
         break;
       case 'boom':
         this._explosionFx(ev.x, ev.y, ev.z, ev.s || 4.8);
+        this.radar.push('boom', `b${Math.round(ev.x)}`, ev.x, ev.y, ev.z, this._listener(), performance.now());
         break;
+      case 'broken':
+        this._applyBroken(ev.ids || []);
+        break;
+      case 'carin':
+        this._applyCarIn(ev);
+        break;
+      case 'carout':
+        this._applyCarOut(ev);
+        break;
+      case 'carboom':
+        this._applyCarBoom(ev);
+        break;
+      case 'carhp': {
+        const v = this.vehicles.get(ev.id);
+        if (v && !this.isSimHost) v.hp = ev.hp;
+        break;
+      }
       case 'teamOut':
         this.teamsPlaced.set(ev.team, ev.place);
         if (ev.team === this.myTeam) this._onTeamOut(ev.place);
@@ -1118,6 +1203,7 @@ export class CalvanicoRoyaleMode {
     const sens = (this.input.ads ? 0.6 : 1) * (scoped ? 0.32 : 1) * 0.0022;
     this.camYaw -= dx * sens;
     this.camPitch = clamp(this.camPitch - dy * sens, -1.35, 1.2);
+    this._carLookAt = performance.now();
     if (me && me.phase === 'ground') me.yaw = this.camYaw;
   }
 
@@ -1158,7 +1244,12 @@ export class CalvanicoRoyaleMode {
         return true;
       }
       if (code === 'Space') {
-        this._jump();
+        if (me && me.veh) this.input.brake = true;
+        else this._jump();
+        return true;
+      }
+      if (code === 'KeyV') {
+        this.toggleVisualSound();
         return true;
       }
       if (code === 'KeyF') {
@@ -1197,7 +1288,7 @@ export class CalvanicoRoyaleMode {
     } else if (code === 'KeyE') {
       this.input.use = false;
       this.reviveTarget = null;
-    }
+    } else if (code === 'Space') this.input.brake = false;
     return false;
   }
 
@@ -1206,6 +1297,7 @@ export class CalvanicoRoyaleMode {
     if (name === 'fire') return down ? this._fireDown() : (this.input.fire = false);
     if (name === 'use') return this.onKey('KeyE', down);
     if (name === 'jump' && down) return this._jump();
+    if (name === 'brake') return (this.input.brake = down);
     if (name === 'reload' && down) return this._reload();
     if (name === 'crouch' && down) return this.onKey('KeyC', true);
     if (name === 'map' && down) return this.onKey('KeyM', true);
@@ -1259,6 +1351,7 @@ export class CalvanicoRoyaleMode {
       }
       return;
     }
+    if (me.veh) return;
     if (me.phase === 'ground' && me.onGround && !me.knocked) {
       me.vy = ROYALE_MOVE.jumpVel;
       me.onGround = false;
@@ -1312,15 +1405,29 @@ export class CalvanicoRoyaleMode {
   _interact(pressed) {
     const me = this.actors.get(this.localId);
     if (!me || !me.alive || me.knocked || me.phase !== 'ground') return;
+    if (me.veh) {
+      this._sendAction({ k: 'exitcar' });
+      return;
+    }
     const tgt = this._interactTarget(me);
     if (!tgt) return;
-    if (tgt.type === 'loot') this._sendAction({ k: 'pick', id: tgt.it.id });
+    if (tgt.type === 'car') this._sendAction({ k: 'drive', id: tgt.id });
+    else if (tgt.type === 'loot') this._sendAction({ k: 'pick', id: tgt.it.id });
     else if (tgt.type === 'chest') this._sendAction({ k: 'chest', id: tgt.c.id });
     else if (tgt.type === 'abox') this._sendAction({ k: 'abox', id: tgt.c.id });
     else if (tgt.type === 'revive' && pressed) {
       this.reviveTarget = tgt.a.id;
       this.reviveStart = performance.now();
     }
+  }
+
+  // the prompt only needs a fresh answer a few times per second
+  _interactCached(me, now) {
+    if (!this._itAt || now - this._itAt > 80) {
+      this._itAt = now;
+      this._it = this._interactTarget(me);
+    }
+    return this._it;
   }
 
   _interactTarget(me) {
@@ -1368,6 +1475,10 @@ export class CalvanicoRoyaleMode {
         best = { type: 'revive', a };
       }
     }
+    if (!best) {
+      const c = this._carNear(me);
+      if (c) return { type: 'car', id: c.id, name: c.name };
+    }
     return best;
   }
 
@@ -1395,20 +1506,48 @@ export class CalvanicoRoyaleMode {
     if (this.isSimHost) this._hostStep(now, dt, t);
     this._stepRemoteActors(now, dt);
     this._stepProjectiles(now, dt);
+    this._stepVehicles(now, dt);
+    this._stepSounds(now, me);
     this._updateBus(t, dt);
     this._updateStormVisual(t, now);
     this._updateLootVisuals(now, me);
     this._updateActorVisuals(now, dt);
     this._updateFx(now, dt);
+    if (this._warm?.length) this._warm.shift()();
     this._updateCamera(me, now, dt, t);
-    this.world.update(now, dt);
-    if (this.sun && this.engine.camera) {
-      const c = this.engine.camera.position;
-      this.sun.position.set(c.x + 180, c.y + 260, c.z + 120);
-      this.sun.target.position.set(c.x, c.y - 20, c.z);
-      this.sun.target.updateMatrixWorld();
-    }
+    this._updateView(now, dt, me);
     this._renderHud(now, t, me);
+  }
+
+  // Draw distance, chunk culling and shadow refresh
+  _updateView(now, dt, me) {
+    const e = this.engine;
+    const c = e.camera.position;
+    this.world.update(now, dt, c);
+    const high = Math.max(0, Math.min(1, (c.y - terrainHeight(c.x, c.z) - 25) / 120));
+    const want = this.viewDist * (1 + high * (this.quality === 'potato' ? 0.5 : 0.9));
+    this._viewNow += (want - this._viewNow) * Math.min(1, dt * 1.5);
+    const v = this._viewNow;
+    e.scene.fog.near = v * 0.38;
+    e.scene.fog.far = v;
+    if (!this._cullAt || now - this._cullAt > 120) {
+      this._cullAt = now;
+      this.world.cull(c, v, this.viewDist * (high > 0.4 ? 0.12 : 0.3));
+    }
+    if (this.sun) {
+      const sh = this.sun.castShadow;
+      if (!sh || !this._shAt || now - this._shAt > 90) {
+        this._shAt = now;
+        // snap to whole shadow texels so edges do not crawl
+        const k = 124 / 2048;
+        const x = Math.round(c.x / k) * k;
+        const z = Math.round(c.z / k) * k;
+        this.sun.position.set(x + 180, c.y + 260, z + 120);
+        this.sun.target.position.set(x, c.y - 4, z);
+        this.sun.target.updateMatrixWorld();
+        if (sh) e.renderer.shadowMap.needsUpdate = true;
+      }
+    }
   }
 
   _stepLocal(me, now, dt, t) {
@@ -1462,7 +1601,15 @@ export class CalvanicoRoyaleMode {
       me.moving = true;
       return;
     }
-    // on foot
+    if (me.veh && me.knocked) this._sendAction({ k: 'exitcar' });
+    if (me.veh && this._stepInCar(me, now, dt)) return;
+    if (!me.veh) this._stepOnFoot(me, now, dt, wx, wz);
+    if (me.knocked) return;
+    this._stepHands(me, now, dt);
+  }
+
+  _stepOnFoot(me, now, dt, wx, wz) {
+    const M = ROYALE_MOVE;
     const crawling = me.knocked;
     let speed = crawling ? 1.6 : me.crouch ? M.crouch : this.input.sprint && this.input.fwd > 0.3 && !this.input.ads ? M.sprint : M.walk;
     if (this.input.ads && !crawling) speed *= M.adsMult;
@@ -1511,8 +1658,10 @@ export class CalvanicoRoyaleMode {
         playFootstep(inWater ? 'epoxy' : this._surfaceAt(me.x, me.z, me.y), me.crouch ? 0.12 : speed > 6 ? 0.5 : 0.3);
       }
     }
-    if (me.knocked) return;
+  }
 
+  // pickups, reload, consumables, revive, fire
+  _stepHands(me, now, dt) {
     // auto pickup ammo you walk over
     for (const it of this.loot.values()) {
       if (it.kind !== 'ammo' || it.pending) continue;
@@ -1571,16 +1720,15 @@ export class CalvanicoRoyaleMode {
   }
 
   _surfaceAt(x, z, y) {
-    const g = terrainHeight(x, z);
-    if (y > g + 0.3) return 'parquet';
-    return 'linoleum';
+    const s = this.world.surfaceAt(x, z, y);
+    return s === 'tile' ? 'parquet' : s === 'asphalt' ? 'tile' : 'linoleum';
   }
 
   // =========================================================
   // SHOOTING (local)
   // =========================================================
   _tryFire(me, now) {
-    if (now < this.nextFireAt || this.reloadUntil || this.useUntil || me.phase !== 'ground') return;
+    if (now < this.nextFireAt || this.reloadUntil || this.useUntil || me.phase !== 'ground' || (me.veh && me.seat === 0)) return;
     if (this.sel === 0) {
       this._swingPickaxe(me, now);
       return;
@@ -1624,6 +1772,7 @@ export class CalvanicoRoyaleMode {
     }
     const pellets = w.pellets || 1;
     const perTarget = new Map();
+    const brk = new Map();
     let endPt = null;
     for (let i = 0; i < pellets; i++) {
       const d = this._spreadDir(dir, spread);
@@ -1636,9 +1785,17 @@ export class CalvanicoRoyaleMode {
         rec.d += dmg;
         rec.hs = rec.hs || hit.head;
         perTarget.set(hit.actor.id, rec);
-      } else if (hit.point && i < 3) {
-        this._impactFx(hit.point);
+      } else {
+        const dmg = (weaponDamage(s.id, s.r, Math.min(hit.dist, 60), false) / pellets) * 0.9;
+        if (hit.vehicle !== undefined) brk.set(hit.vehicle, (brk.get(hit.vehicle) || 0) + dmg);
+        else if (hit.piece) brk.set(hit.piece, (brk.get(hit.piece) || 0) + dmg);
+        if (hit.dist < 599 && i < 4) this._impactFx(hit.point, hit.piece?.color);
       }
+      for (const g of hit.glass) brk.set(g, 99);
+    }
+    for (const [k, d] of brk) {
+      if (typeof k === 'number') this._sendAction({ k: 'brk', id: k, d: Math.round(d) });
+      else this._hitPiece(k, d, null);
     }
     for (const rec of perTarget.values()) {
       this._sendAction({ k: 'hit', t: rec.a.id, d: Math.round(rec.d), hs: rec.hs ? 1 : 0, w: w.name });
@@ -1672,8 +1829,28 @@ export class CalvanicoRoyaleMode {
         if (!this.isSimHost) this._spawnDmgNumber(a.id, 20, false, a.sh > 0 ? 1 : 0);
         playRoyaleHitMarker(false, a.sh > 0);
         this.hitMarkerAt = now;
-        break;
+        return;
       }
+    }
+    // no enemy in reach: hit the wall / tree / car in front of us
+    const dir = new THREE.Vector3();
+    this.engine.camera.getWorldDirection(dir);
+    const ey = me.y + (me.crouch ? 1.0 : 1.45);
+    const h = this.world.raycast(me.x, ey, me.z, dir.x, dir.y, dir.z, 2.9);
+    const o = { x: me.x, y: ey, z: me.z };
+    const v = this._rayVehicles(o, dir, h.dist, null);
+    if (v || h.box?.vehicle !== undefined) {
+      const id = v ? v.v.id : h.box.vehicle;
+      const D = v ? v.dist : h.dist;
+      this.fx.impact(o.x + dir.x * D, o.y + dir.y * D, o.z + dir.z * D, 0xffd27a);
+      this._sendAction({ k: 'brk', id, d: 50 });
+      playPropShatter('metal');
+    } else if (h.box?.piece) {
+      const p = h.box.piece;
+      this._hitPiece(p, p.kind === 'tree' || p.kind === 'rock' ? 65 : 55, { x: o.x + dir.x * h.dist, y: o.y + dir.y * h.dist, z: o.z + dir.z * h.dist });
+      this.hitMarkerAt = now;
+      this.hitMarkerHead = false;
+      playTone(p.kind === 'tree' ? 130 : 210, 0.08, 'square', 0.07);
     }
   }
 
@@ -1707,12 +1884,24 @@ export class CalvanicoRoyaleMode {
 
   _traceShot(o, d, me) {
     const maxD = 600;
-    const wh = this.world.raycast(o.x, o.y, o.z, d.x, d.y, d.z, maxD);
+    const glass = [];
+    let wh = this.world.raycast(o.x, o.y, o.z, d.x, d.y, d.z, maxD);
+    // windows shatter and the bullet goes on
+    let from = 0;
+    while (wh.box?.tag === 'glass' && glass.length < 4) {
+      glass.push(wh.box.piece);
+      from += wh.dist + 0.12;
+      wh = this.world.raycast(o.x + d.x * from, o.y + d.y * from, o.z + d.z * from, d.x, d.y, d.z, maxD - from);
+    }
+    wh.dist += from;
     let best = wh.dist;
+    const car = this._rayVehicles(o, d, best, me.veh || null);
+    let vehicle = wh.box?.vehicle;
+    let piece = wh.box?.piece || null;
     let actor = null;
     let head = false;
     for (const a of this.actors.values()) {
-      if (a === me || !a.alive || a.team === me.team || !a.mesh) continue;
+      if (a === me || !a.alive || a.team === me.team || !a.mesh || a.phase === 'bus') continue;
       const p = a.mesh.position;
       const toX = p.x - o.x;
       const toZ = p.z - o.z;
@@ -1736,8 +1925,14 @@ export class CalvanicoRoyaleMode {
         head = false;
       }
     }
+    if (car && car.dist < best && !(actor && actor.veh === car.v.id && best - car.dist < 2.2)) {
+      best = car.dist;
+      actor = null;
+      vehicle = car.v.id;
+      piece = null;
+    }
     const point = new THREE.Vector3(o.x + d.x * best, o.y + d.y * best, o.z + d.z * best);
-    return { actor, head, dist: best, point };
+    return { actor, head, dist: best, point, piece: actor ? null : piece, vehicle: actor ? undefined : vehicle, glass };
   }
 
   // =========================================================
@@ -1746,16 +1941,16 @@ export class CalvanicoRoyaleMode {
   _spawnProjectile(ev) {
     const mesh = new THREE.Group();
     if (ev.t === 'rocket') {
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.6, 8), new THREE.MeshStandardMaterial({ color: 0x4b5563 }));
+      const body = new THREE.Mesh(PROJ.rocket, PROJ.metal);
       body.rotation.x = Math.PI / 2;
       mesh.add(body);
-      const flame = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.5, 8), new THREE.MeshBasicMaterial({ color: 0xffa31a }));
+      const flame = new THREE.Mesh(PROJ.flame, PROJ.fire);
       flame.rotation.x = -Math.PI / 2;
       flame.position.z = 0.5;
       mesh.add(flame);
       if (this._near(ev.x, ev.z, 120)) playRoyaleShot('rocket', 0.6, 0);
     } else {
-      mesh.add(new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), new THREE.MeshStandardMaterial({ color: 0x3f6212 })));
+      mesh.add(new THREE.Mesh(PROJ.nade, PROJ.green));
     }
     mesh.position.set(ev.x, ev.y, ev.z);
     this.fxGroup.add(mesh);
@@ -1773,7 +1968,14 @@ export class CalvanicoRoyaleMode {
       const sp = Math.hypot(p.vx, p.vy, p.vz) || 1;
       const hit = this.world.raycast(p.x, p.y, p.z, p.vx / sp, p.vy / sp, p.vz / sp, sp * dt + 0.1);
       let explode = false;
-      if (hit.dist < sp * dt + 0.05) {
+      if (p.t === 'rocket' && this.vehicles.size && this._rayVehicles(p, { x: p.vx / sp, y: p.vy / sp, z: p.vz / sp }, sp * dt + 0.1, null)) explode = true;
+      if (hit.box?.tag === 'glass') {
+        // rockets and grenades go through windows
+        if (this.isSimHost) this._hostBreak([hit.box.piece.id], p.by);
+        p.x = nx;
+        p.y = ny;
+        p.z = nz;
+      } else if (hit.dist < sp * dt + 0.05) {
         if (p.t === 'rocket') explode = true;
         else {
           // grenade bounce
@@ -1809,6 +2011,7 @@ export class CalvanicoRoyaleMode {
     const rad = isRocket ? ROYALE_WEAPONS.rocket.splash : 5.5;
     const base = isRocket ? ROYALE_WEAPONS.rocket.dmg[clamp(p.r, 3, 4)] : 100;
     this._emit({ k: 'boom', x: r2(p.x), y: r2(p.y), z: r2(p.z), s: rad });
+    this._hostBlast(p.x, p.y, p.z, rad * 0.85, isRocket ? 420 : 260, p.by);
     for (const a of this.actors.values()) {
       if (!a.alive) continue;
       const d = Math.hypot(a.x - p.x, a.y + 0.9 - p.y, a.z - p.z);
@@ -1841,16 +2044,28 @@ export class CalvanicoRoyaleMode {
       }
     }
     // spatial hash of actors for bot perception
-    this._hash = new Map();
-    for (const a of this.actors.values()) {
-      if (!a.alive || a.phase === 'bus') continue;
-      const k = Math.floor(a.x / 40) * 1000 + Math.floor(a.z / 40);
-      let arr = this._hash.get(k);
-      if (!arr) this._hash.set(k, (arr = []));
-      arr.push(a);
+    if (!this._hash || now - this._hashAt > 100) {
+      this._hashAt = now;
+      this._hash = this._hash || new Map();
+      for (const arr of this._hash.values()) arr.length = 0;
+      for (const a of this.actors.values()) {
+        if (!a.alive || a.phase === 'bus') continue;
+        const k = Math.floor(a.x / 40) * 1000 + Math.floor(a.z / 40);
+        const arr = this._hash.get(k);
+        if (arr) arr.push(a);
+        else this._hash.set(k, [a]);
+      }
     }
+    // bots nobody can see are simulated every third frame with the accumulated time
+    this._frame = (this._frame || 0) + 1;
+    let n = 0;
     for (const a of this.actors.values()) {
-      if (a.ai && a.alive) this._botStep(a, now, dt, t, st);
+      if (!a.ai || !a.alive) continue;
+      const ai = a.ai;
+      ai.acc = (ai.acc || 0) + dt;
+      if (ai.farAway && (this._frame + n++) % 3) continue;
+      this._botStep(a, now, Math.min(0.1, ai.acc), t, st);
+      ai.acc = 0;
     }
   }
 
@@ -2006,6 +2221,13 @@ export class CalvanicoRoyaleMode {
       ai.detourZ = a.z + Math.sin(ang) * 6;
       ai.detourUntil = now + 1500;
       ai.stuckCount = (ai.stuckCount || 0) + 1;
+      // blocked again and again: break through with the pickaxe
+      const bp = col.box?.piece;
+      if (ai.stuckCount > 1 && bp && !bp.dead && bp.kind !== 'rock') {
+        a.lastFireAt = now;
+        bp.hp -= 90;
+        if (bp.hp <= 0) this._hostBreak([bp.id], a.id);
+      }
       if (ai.lootTarget && ai.stuckCount > 4) {
         ai.ignoreLoot.add(ai.lootTarget);
         ai.lootTarget = null;
@@ -2041,6 +2263,7 @@ export class CalvanicoRoyaleMode {
     let nearHuman = 9999;
     for (const h of this.actors.values()) if (!h.isAI && h.alive) nearHuman = Math.min(nearHuman, Math.abs(h.x - a.x) + Math.abs(h.z - a.z));
     ai.nextThink = now + (nearHuman < 200 ? 220 : 650) + Math.random() * 120;
+    ai.farAway = nearHuman > 170;
     if (a.knocked) {
       // crawl toward a teammate
       const mate = this._teammates(a).find((m) => m.alive && !m.knocked);
@@ -2151,7 +2374,7 @@ export class CalvanicoRoyaleMode {
         if (it.kind === 'item' && !['shield', 'minishield', 'medkit', 'bandage', 'espresso'].includes(it.wid)) continue;
         const dx = Math.abs(it.x - a.x);
         const dz = Math.abs(it.z - a.z);
-        if (dx > bd || dz > bd) continue;
+        if (dx > bd || dz > bd || it.y > a.y + 1.8 + (dx + dz) * 0.3) continue; // not the ones upstairs
         const d = Math.hypot(dx, dz) + Math.abs(it.y - a.y) * 3;
         if (d < bd) {
           bd = d;
@@ -2286,7 +2509,7 @@ export class CalvanicoRoyaleMode {
     if (this.isSimHost) return;
     const k = Math.min(1, dt * 10);
     for (const a of this.actors.values()) {
-      if (a.id === this.localId || !a.seen) continue;
+      if (a.id === this.localId || !a.seen || (a.veh && a.seat)) continue;
       if (Math.hypot(a.tx - a.x, a.tz - a.z) > 30) {
         a.x = a.tx;
         a.y = a.ty;
@@ -2335,11 +2558,11 @@ export class CalvanicoRoyaleMode {
 
   _updateLootVisuals(now, me) {
     const cam = this.engine.camera.position;
-    const R = this.quality === 'potato' ? 45 : 70;
+    const R = this.quality === 'potato' ? 34 : this.quality === 'low' || this.isMobile() ? 44 : 62;
     if (now - this.lastLootCullAt > 300) {
       this.lastLootCullAt = now;
       for (const it of this.loot.values()) {
-        const near = Math.abs(it.x - cam.x) < R && Math.abs(it.z - cam.z) < R;
+        const near = Math.abs(it.x - cam.x) < R && Math.abs(it.z - cam.z) < R && Math.abs(it.y - cam.y) < 40;
         if (near && !it.mesh) {
           it.mesh = buildLootVisual({ kind: it.kind, id: it.wid, rarity: it.r });
           it.mesh.position.set(it.x, it.y + 0.02, it.z);
@@ -2387,7 +2610,7 @@ export class CalvanicoRoyaleMode {
       }
     }
     for (const c of this.chests) {
-      if (c.mesh && !c.opened && c.mesh.userData.glow) c.mesh.userData.glow.intensity = 1 + Math.sin(now * 0.006) * 0.5;
+      if (c.mesh && !c.opened && c.mesh.userData.glow) c.mesh.userData.glow.rotation.y = now * 0.0012;
     }
   }
 
@@ -2407,13 +2630,32 @@ export class CalvanicoRoyaleMode {
       m.position.set(a.x, a.y, a.z);
       m.rotation.y = a.yaw + Math.PI;
       const gl = a.phase === 'glide';
-      if (a.glider) a.glider.visible = gl;
+      this._showGlider(a, gl);
       // held item
       const heldKey = a.id === this.localId ? a.heldKeyNet || '' : a.isAI ? (a.wid ? `${a.wid}:${a.wr}` : a.netHeld || '') : a.netHeld || '';
       if (lod === 0) this._setHeld(a, a.phase === 'ground' && !a.knocked ? heldKey || (a.isAI ? '' : `pk:${a.pick}`) : '');
       if (a.held) a.held.visible = lod === 0 && a.phase === 'ground' && !a.knocked;
       if (lod !== 0 || !a.rig) {
         m.rotation.x = 0;
+        continue;
+      }
+      if (a.veh) {
+        // seated
+        const r = a.rig;
+        const v = this.vehicles.get(a.veh);
+        if (a.seat === 0 && v) {
+          this._seatPos(v, 0, m.position);
+          m.rotation.y = v.yaw + Math.PI;
+        }
+        m.position.y = a.y - 0.42;
+        m.rotation.x = 0;
+        if (a.held) a.held.visible = false;
+        if (r.legLHip) r.legLHip.rotation.x = -1.45;
+        if (r.legRHip) r.legRHip.rotation.x = -1.45;
+        if (r.legLKnee) r.legLKnee.rotation.x = 1.2;
+        if (r.legRKnee) r.legRKnee.rotation.x = 1.2;
+        if (r.armRSh) r.armRSh.rotation.x = -1.1;
+        if (r.armLSh) r.armLSh.rotation.x = -1.1;
         continue;
       }
       // animation
@@ -2479,6 +2721,11 @@ export class CalvanicoRoyaleMode {
       right = 0.48;
       fov = 72 / z;
     }
+    if (target.veh) {
+      dist = this.input.ads && target === me && me.seat ? 3.4 : 7.4;
+      right = 0;
+      height = 2.1;
+    }
     if (target === me && me.knocked) {
       dist = 3.6;
       height = 0.9;
@@ -2531,15 +2778,12 @@ export class CalvanicoRoyaleMode {
 
   // ---------------- fx ----------------
   _tracer(from, to, cls) {
-    const geo = new THREE.BufferGeometry().setFromPoints([from.clone ? from.clone() : new THREE.Vector3(from.x, from.y, from.z), to.clone ? to.clone() : new THREE.Vector3(to.x, to.y, to.z)]);
-    const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: cls === 'sniper' ? 0xbfe9ff : 0xffe7a3, transparent: true, opacity: 0.85 }));
-    this.fxGroup.add(line);
-    this.tracers.push({ obj: line, until: performance.now() + (cls === 'sniper' ? 260 : 80) });
-    // muzzle flash light
-    const fl = new THREE.Mesh(new THREE.SphereGeometry(0.12, 6, 4), new THREE.MeshBasicMaterial({ color: 0xffd27a }));
-    fl.position.copy(from);
-    this.fxGroup.add(fl);
-    this.tracers.push({ obj: fl, until: performance.now() + 50 });
+    this.fx.tracer(from.x, from.y, from.z, to.x, to.y, to.z, cls);
+  }
+
+  _listener() {
+    const me = this.actors.get(this.localId);
+    return me && me.alive ? me : (this.spectateId && this.actors.get(this.spectateId)) || me;
   }
 
   _playFx(f) {
@@ -2547,7 +2791,13 @@ export class CalvanicoRoyaleMode {
     if (who === this.localId) return;
     const cam = this.engine.camera.position;
     const d = Math.hypot(sx - cam.x, sz - cam.z);
-    if (d < 260) this._tracer(new THREE.Vector3(sx, sy, sz), new THREE.Vector3(ex, ey, ez), cls);
+    if (d < 260) {
+      this.fx.tracer(sx, sy, sz, ex, ey, ez, cls);
+      if (Math.hypot(ex - cam.x, ez - cam.z) < 60) this.fx.impact(ex, ey, ez);
+    }
+    const src = this.actors.get(who);
+    const L = this._listener();
+    if (L && src !== L && (!src || src.team !== L.team)) this.radar.push('shot', who || `${Math.round(sx)}`, sx, sy, sz, L, performance.now());
     if (d < 320) {
       const dx = sx - cam.x;
       const dz = sz - cam.z;
@@ -2558,58 +2808,22 @@ export class CalvanicoRoyaleMode {
     }
   }
 
-  _impactFx(p) {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 4), new THREE.MeshBasicMaterial({ color: 0xd6d3d1 }));
-    m.position.copy(p);
-    this.fxGroup.add(m);
-    this.tracers.push({ obj: m, until: performance.now() + 400 });
+  _impactFx(p, hex) {
+    this.fx.impact(p.x, p.y, p.z, hex);
   }
 
   _sparkleAt(x, y, z, color) {
-    for (let i = 0; i < 10; i++) {
-      const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.07), new THREE.MeshBasicMaterial({ color }));
-      m.position.set(x, y, z);
-      m.userData.v = new THREE.Vector3((Math.random() - 0.5) * 3, 2 + Math.random() * 3, (Math.random() - 0.5) * 3);
-      this.fxGroup.add(m);
-      this.explosions.push({ obj: m, until: performance.now() + 900, particle: true });
-    }
+    this.fx.sparkle(x, y, z, color);
   }
 
   _explosionFx(x, y, z, s) {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0xff8a1f, transparent: true, opacity: 0.9 }));
-    m.position.set(x, y, z);
-    this.fxGroup.add(m);
-    this.explosions.push({ obj: m, until: performance.now() + 500, born: performance.now(), s });
-    if (this._near(x, z, 200)) playRPGExplosion();
+    this.fx.explosion(x, y, z, s);
+    this._boomSound(x, z);
   }
 
   _updateFx(now, dt) {
-    for (let i = this.tracers.length - 1; i >= 0; i--) {
-      const tr = this.tracers[i];
-      if (now >= tr.until) {
-        this.fxGroup.remove(tr.obj);
-        tr.obj.geometry?.dispose();
-        tr.obj.material?.dispose();
-        this.tracers.splice(i, 1);
-      }
-    }
-    for (let i = this.explosions.length - 1; i >= 0; i--) {
-      const ex = this.explosions[i];
-      if (ex.particle) {
-        ex.obj.userData.v.y -= 9 * dt;
-        ex.obj.position.addScaledVector(ex.obj.userData.v, dt);
-      } else {
-        const k = (now - ex.born) / 500;
-        ex.obj.scale.setScalar(0.5 + k * ex.s);
-        ex.obj.material.opacity = Math.max(0, 0.9 - k);
-      }
-      if (now >= ex.until) {
-        this.fxGroup.remove(ex.obj);
-        ex.obj.geometry?.dispose();
-        ex.obj.material?.dispose();
-        this.explosions.splice(i, 1);
-      }
-    }
+    const cam = this.engine.camera;
+    this.fx.step(dt, (this.engine.renderer.domElement.height || 700) / (2 * Math.tan((cam.fov * Math.PI) / 360)));
   }
 
   _near(x, z, r) {
@@ -2701,6 +2915,9 @@ export class CalvanicoRoyaleMode {
       <div class="ry-team" id="ry-team"></div>
       <div class="ry-banner" id="ry-banner"></div>
       <div class="ry-cross" id="ry-cross"><span></span><span></span><span></span><span></span><i class="ry-hitmark" id="ry-hitmark"></i></div>
+      <canvas class="ry-radar" id="ry-radar" width="380" height="380"></canvas>
+      <div class="ry-brk" id="ry-brk"><span id="ry-brk-n"></span><div><i id="ry-brk-f"></i></div></div>
+      <div class="ry-speed" id="ry-speed"><b id="ry-kmh">0</b><small>km/h</small><div><i id="ry-carhp"></i></div></div>
       <div class="ry-scope" id="ry-scope"></div>
       <div class="ry-dmglayer" id="ry-dmglayer"></div>
       <div class="ry-dmgdirs" id="ry-dmgdirs"></div>
@@ -2715,17 +2932,24 @@ export class CalvanicoRoyaleMode {
       </div>
       <div class="ry-hotbar" id="ry-hotbar"></div>
       <div class="ry-ammo" id="ry-ammo"></div>
-      <div class="ry-map" id="ry-map"><canvas id="ry-bigmap" width="640" height="640"></canvas><div class="ry-map-hint">[M] chiudi mappa</div></div>
+      <div class="ry-map" id="ry-map"><canvas id="ry-bigmap" width="640" height="640"></canvas><div class="ry-map-hint">[M] chiudi mappa · [V] visualizza suoni sì/no</div></div>
       <div class="ry-result" id="ry-result"></div>
       <div class="ry-touch" id="ry-touch">
         <button class="ry-tbtn ry-t-jump" data-act="jump">⤒<small>SALTA</small></button>
         <button class="ry-tbtn ry-t-ads" data-act="ads">◎<small>MIRA</small></button>
         <button class="ry-tbtn ry-t-map" data-act="map">🗺<small>MAPPA</small></button>
+        <button class="ry-tbtn ry-t-brake" data-act="brake">⛔<small>FRENO</small></button>
       </div>
     `;
     document.body.appendChild(root);
     this.hudRoot = root;
-    this.$ = (id) => root.querySelector(`#${id}`);
+    const refs = new Map();
+    this.$ = (id) => {
+      let el = refs.get(id);
+      if (el === undefined) refs.set(id, (el = root.querySelector(`#${id}`)));
+      return el;
+    };
+    this.radar = new SoundRadar(this.$('ry-radar'));
     this.mmCanvas = this.$('ry-minimap');
     this.bigCanvas = this.$('ry-bigmap');
     root.querySelectorAll('.ry-tbtn').forEach((b) => {
@@ -2734,6 +2958,7 @@ export class CalvanicoRoyaleMode {
         e.stopPropagation();
         this.touchAction(b.dataset.act, true);
       });
+      for (const e2 of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(e2, () => b.dataset.act === 'brake' && this.touchAction('brake', false));
     });
     this.$('ry-hotbar').addEventListener('pointerdown', (e) => {
       const slot = e.target.closest('[data-slot]');
@@ -2758,6 +2983,14 @@ export class CalvanicoRoyaleMode {
     this._hudCache[id] = v;
     const el = this.$(id);
     if (el) el.textContent = v;
+  }
+
+  _style(id, prop, v) {
+    const k = `${id}~${prop}`;
+    if (this._hudCache[k] === v) return;
+    this._hudCache[k] = v;
+    const el = this.$(id);
+    if (el) el.style[prop] = v;
   }
 
   _banner(text, color = '#fff', ms = 2000) {
@@ -2857,9 +3090,8 @@ export class CalvanicoRoyaleMode {
 
     // hotbar + ammo
     const s = this._selSlot();
-    const hbKey = JSON.stringify([this.sel, this.slots, this.getPickaxeId()]);
-    if (this._hudDirty || this._hudCache.hb !== hbKey) {
-      this._hudCache.hb = hbKey;
+    if (this._hudDirty || this._hudCache.sel !== this.sel) {
+      this._hudCache.sel = this.sel;
       const pk = getPickaxe(this.getPickaxeId());
       let html = `<div class="ry-slot ry-slot-pick${this.sel === 0 ? ' sel' : ''}" data-slot="0" style="--rc:${RARITIES[pk.rarity].color}"><span class="ry-ico">⛏</span><span class="ry-key">F</span></div>`;
       this.slots.forEach((sl, i) => {
@@ -2902,20 +3134,21 @@ export class CalvanicoRoyaleMode {
       this.$('ry-cross').style.setProperty('--gap', `${gap}px`);
     }
     const crossVis = me && me.alive && me.phase === 'ground' && !this._isScoped() && !this.mapOpen;
-    this.$('ry-cross').style.display = crossVis ? 'block' : 'none';
-    this.$('ry-scope').style.display = this._isScoped() ? 'block' : 'none';
+    this._style('ry-cross', 'display', crossVis && !(me.veh && me.seat === 0) ? 'block' : 'none');
+    this._style('ry-scope', 'display', this._isScoped() ? 'block' : 'none');
     const hm = this.$('ry-hitmark');
     const hmOn = this.hitMarkerAt && now - this.hitMarkerAt < 180;
-    hm.style.opacity = hmOn ? '1' : '0';
-    hm.classList.toggle('head', !!this.hitMarkerHead);
+    this._style('ry-hitmark', 'opacity', hmOn ? '1' : '0');
+    if (hmOn) hm.classList.toggle('head', !!this.hitMarkerHead);
 
     // prompt
     let prompt = '';
-    if (me && me.alive && me.phase === 'ground' && !me.knocked) {
-      const tgt = this._interactTarget(me);
+    if (me && me.alive && me.phase === 'ground' && !me.knocked && !me.veh) {
+      const tgt = this._interactCached(me, now);
       const key = this.isMobile() ? '' : '[E] ';
       if (tgt) {
         if (tgt.type === 'loot') prompt = `${key}Raccogli <b style="color:${tgt.it.kind === 'weapon' ? RARITIES[tgt.it.r].color : tgt.it.kind === 'item' ? RARITIES[ROYALE_CONSUMABLES[tgt.it.wid].rarity].color : '#e5e7eb'}">${esc(this._lootLabel(tgt.it))}</b>`;
+        else if (tgt.type === 'car') prompt = `${key}${tgt.name}`;
         else if (tgt.type === 'chest') prompt = `${key}Apri il forziere`;
         else if (tgt.type === 'abox') prompt = `${key}Apri la cassa munizioni`;
         else if (tgt.type === 'revive') prompt = `${this.isMobile() ? 'Tieni USA' : 'Tieni premuto [E]'}: rianima ${esc(tgt.a.name)}`;
@@ -2943,7 +3176,7 @@ export class CalvanicoRoyaleMode {
       plbl = 'Rianimazione';
     }
     const pEl = this.$('ry-progress');
-    pEl.style.display = prog > 0 ? 'flex' : 'none';
+    if (pEl) this._style('ry-progress', 'display', prog > 0 ? 'flex' : 'none');
     if (prog > 0) {
       this.$('ry-progress-fg').style.strokeDashoffset = String(107 * (1 - clamp(prog, 0, 1)));
       this._text('ry-progress-lbl', plbl);
@@ -2951,9 +3184,33 @@ export class CalvanicoRoyaleMode {
 
     // storm tint + hit flash
     const outside = me && me.alive && me.phase !== 'bus' && Math.hypot(me.x - st.cur.x, me.z - st.cur.z) > st.cur.r;
-    this.$('ry-storm-tint').style.opacity = outside ? '1' : '0';
+    this._style('ry-storm-tint', 'opacity', outside ? '1' : '0');
     this.hitFlash = Math.max(0, this.hitFlash - 0.05);
-    this.$('ry-hitflash').style.opacity = String(this.hitFlash * 0.6);
+    this._style('ry-hitflash', 'opacity', (this.hitFlash * 0.6).toFixed(2));
+
+    // structure under attack
+    const bb = this.breakBar;
+    const bbOn = bb && now < bb.until;
+    this._style('ry-brk', 'display', bbOn ? 'block' : 'none');
+    if (bbOn) {
+      const left = bb.piece.dead ? 0 : clamp((bb.piece.shown ?? bb.piece.maxHp) / bb.piece.maxHp, 0.04, 1);
+      this._text('ry-brk-n', PIECE_LABEL[bb.piece.kind] || 'Struttura');
+      this._style('ry-brk-f', 'width', `${Math.round(left * 100)}%`);
+    }
+    // speedometer
+    const veh = me && me.veh ? this.vehicles.get(me.veh) : null;
+    this._style('ry-speed', 'display', veh ? 'flex' : 'none');
+    if (this._hudCache.inCar !== !!veh) {
+      this._hudCache.inCar = !!veh;
+      this.hudRoot.classList.toggle('ry-incar', !!veh && me.seat === 0);
+    }
+    if (veh) {
+      this._text('ry-kmh', String(Math.round(Math.abs(veh.speed) * 3.6)));
+      this._style('ry-carhp', 'width', `${Math.round(clamp(veh.hp / veh.T.hp, 0, 1) * 100)}%`);
+    }
+    // sound ring
+    const focus = this._listener();
+    if (focus) this.radar.draw(now, focus, this.engine.camera.rotation.y, Math.min(400, Math.min(window.innerWidth, window.innerHeight) * 0.62));
 
     // damage numbers
     const layer = this.$('ry-dmglayer');
@@ -3018,17 +3275,17 @@ export class CalvanicoRoyaleMode {
     }
 
     // maps
-    if (!this._mmAt || now - this._mmAt > 66) {
+    if (!this._mmAt || now - this._mmAt > (this.isMobile() ? 130 : 80)) {
       this._mmAt = now;
       this._drawMinimap(me, st, t);
     }
     const mapEl = this.$('ry-map');
-    mapEl.style.display = this.mapOpen ? 'flex' : 'none';
+    if (mapEl) this._style('ry-map', 'display', this.mapOpen ? 'flex' : 'none');
     if (this.mapOpen && (!this._bmAt || now - this._bmAt > 120)) {
       this._bmAt = now;
       this._drawBigMap(me, st, t);
     }
-    this.$('ry-touch').style.display = this.isMobile() ? 'block' : 'none';
+    this._style('ry-touch', 'display', this.isMobile() ? 'block' : 'none');
   }
 
   _drawMinimap(me, st, t) {
@@ -3107,7 +3364,21 @@ export class CalvanicoRoyaleMode {
     ctx.fill();
     ctx.stroke();
     ctx.restore();
-    // footsteps / gunshots radar: recent shots shown as small arcs
+    // recent noises on the minimap
+    if (this.radar.on) {
+      const now = performance.now();
+      for (const e of this.radar.list.values()) {
+        if (e.kind === 'chest' || e.until < now) continue;
+        ctx.globalAlpha = Math.min(1, (e.until - now) / e.life + 0.15);
+        ctx.fillStyle = e.kind === 'step' ? '#ffffff' : e.kind === 'car' ? '#fbbf24' : '#ff4a3a';
+        const x = clamp(toX(e.x), 6, N - 6);
+        const y = clamp(toY(e.z), 6, N - 6);
+        ctx.beginPath();
+        ctx.arc(x, y, e.kind === 'step' ? 3 : 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
   }
 
   _drawBigMap(me, st, t) {
@@ -3270,6 +3541,8 @@ export class CalvanicoRoyaleMode {
     }
   }
 }
+
+Object.assign(CalvanicoRoyaleMode.prototype, RoyalePlay);
 
 // ---------------------------------------------------------------------------
 // helpers

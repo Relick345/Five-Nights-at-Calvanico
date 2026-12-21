@@ -119,15 +119,15 @@ export const ROYALE_TEAM_MODES = {
 // Points of interest: x/z in metres, r radius, kind drives the building style
 export const ROYALE_POIS = [
   { id: 'scuola', name: 'Scuola Calvanico', x: -40, z: -30, r: 70, kind: 'school', houses: 4, big: 2 },
-  { id: 'piazza', name: 'Piazza Municipio', x: 140, z: 60, r: 60, kind: 'town', houses: 9, big: 1 },
+  { id: 'piazza', name: 'Calvanico Centro', x: 140, z: 60, r: 96, kind: 'city', houses: 0, big: 2 },
   { id: 'castello', name: 'Castello Diruto', x: -260, z: -250, r: 55, kind: 'castle', houses: 3, big: 1 },
-  { id: 'pizzeria', name: 'Pizzeria Zio Benni', x: 270, z: -160, r: 45, kind: 'town', houses: 5, big: 1 },
+  { id: 'pizzeria', name: 'Pizzeria Zio Benni', x: 270, z: -160, r: 58, kind: 'city', houses: 0, big: 1 },
   { id: 'cava', name: 'Cava dei Fossi', x: -330, z: 140, r: 60, kind: 'quarry', houses: 4, big: 0 },
-  { id: 'porto', name: 'Porto Vecchio', x: 300, z: 300, r: 60, kind: 'harbor', houses: 6, big: 1 },
+  { id: 'porto', name: 'Porto Vecchio', x: 300, z: 300, r: 66, kind: 'harbor', houses: 6, big: 1 },
   { id: 'fattoria', name: 'Fattoria Gaudieri', x: -130, z: 300, r: 55, kind: 'farm', houses: 3, big: 1 },
-  { id: 'chiesa', name: 'San Michele', x: 60, z: -300, r: 45, kind: 'town', houses: 4, big: 1 },
+  { id: 'chiesa', name: 'San Michele', x: 60, z: -300, r: 58, kind: 'city', houses: 0, big: 1 },
   { id: 'benzina', name: 'Stazione di Servizio', x: 380, z: 20, r: 35, kind: 'gas', houses: 2, big: 1 },
-  { id: 'villette', name: 'Villette Fiorite', x: -250, z: -40, r: 55, kind: 'suburb', houses: 8, big: 0 },
+  { id: 'villette', name: 'Villette Fiorite', x: -250, z: -40, r: 60, kind: 'suburb', houses: 9, big: 0 },
   { id: 'officina', name: 'Officina GP', x: 120, z: 230, r: 45, kind: 'garage', houses: 2, big: 2 },
   { id: 'faro', name: 'Faro di Punta Nera', x: -60, z: -460, r: 35, kind: 'lighthouse', houses: 2, big: 0 },
 ];
