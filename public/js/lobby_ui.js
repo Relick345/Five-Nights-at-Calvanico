@@ -101,6 +101,28 @@ export function renderSkinGrid(containerEl, activeSkinId, onSelect) {
   });
 }
 
+function syncLockerGrid(containerEl, items, activeId, renderBtn, onPick) {
+  if (!containerEl) return;
+  containerEl._onPick = onPick;
+  if (containerEl.dataset.lockerInit !== '1' || containerEl.children.length !== items.length) {
+    containerEl.innerHTML = '';
+    const frag = document.createDocumentFragment();
+    items.forEach((item) => {
+      const b = renderBtn(item);
+      b.dataset.lockerVal = String(item.id);
+      b.onclick = () => containerEl._onPick?.(item.id);
+      frag.appendChild(b);
+    });
+    containerEl.appendChild(frag);
+    containerEl.dataset.lockerInit = '1';
+  }
+  const activeStr = String(activeId);
+  for (let i = 0; i < containerEl.children.length; i++) {
+    const ch = containerEl.children[i];
+    ch.classList.toggle('active', ch.dataset.lockerVal === activeStr);
+  }
+}
+
 export function renderLockerUI({
   skinsEl,
   hatsEl,
@@ -115,97 +137,125 @@ export function renderLockerUI({
   onSelectSkin,
   onSelectCustom,
 }) {
-  if (skinsEl) {
-    skinsEl.innerHTML = '';
-    SKINS.forEach((sk) => {
+  const custom = profile.custom || {};
+  syncLockerGrid(
+    skinsEl,
+    SKINS,
+    profile.skin || 'guard',
+    (sk) => {
       const b = document.createElement('button');
-      b.className = 'cosmetic-btn' + (profile.skin === sk.id ? ' active' : '');
+      b.type = 'button';
+      b.className = 'cosmetic-btn';
       b.innerHTML = `<span>${escapeHtml(sk.name)}</span>`;
-      b.onclick = () => onSelectSkin(sk.id);
-      skinsEl.appendChild(b);
-    });
-  }
-  if (hatsEl) {
-    hatsEl.innerHTML = '';
-    COSMETIC_HATS.forEach((h) => {
+      return b;
+    },
+    (id) => onSelectSkin(id)
+  );
+  syncLockerGrid(
+    hatsEl,
+    COSMETIC_HATS,
+    custom.hat || 'default',
+    (h) => {
       const b = document.createElement('button');
-      b.className = 'cosmetic-btn' + (profile.custom.hat === h.id ? ' active' : '');
+      b.type = 'button';
+      b.className = 'cosmetic-btn';
       b.innerHTML = `<span class="cos-ic">${h.icon}</span><span>${escapeHtml(h.name)}</span>`;
-      b.onclick = () => onSelectCustom({ ...profile.custom, hat: h.id });
-      hatsEl.appendChild(b);
-    });
-  }
-  if (glassesEl) {
-    glassesEl.innerHTML = '';
-    COSMETIC_GLASSES.forEach((g) => {
+      return b;
+    },
+    (id) => onSelectCustom({ ...profile.custom, hat: id })
+  );
+  syncLockerGrid(
+    glassesEl,
+    COSMETIC_GLASSES,
+    custom.glasses || 'none',
+    (g) => {
       const b = document.createElement('button');
-      b.className = 'cosmetic-btn' + (profile.custom.glasses === g.id ? ' active' : '');
+      b.type = 'button';
+      b.className = 'cosmetic-btn';
       b.innerHTML = `<span class="cos-ic">${g.icon}</span><span>${escapeHtml(g.name)}</span>`;
-      b.onclick = () => onSelectCustom({ ...profile.custom, glasses: g.id });
-      glassesEl.appendChild(b);
-    });
-  }
-  if (backsEl) {
-    backsEl.innerHTML = '';
-    COSMETIC_BACKS.forEach((bk) => {
+      return b;
+    },
+    (id) => onSelectCustom({ ...profile.custom, glasses: id })
+  );
+  syncLockerGrid(
+    backsEl,
+    COSMETIC_BACKS,
+    custom.back || 'none',
+    (bk) => {
       const b = document.createElement('button');
-      b.className = 'cosmetic-btn' + ((profile.custom.back || 'none') === bk.id ? ' active' : '');
+      b.type = 'button';
+      b.className = 'cosmetic-btn';
       b.innerHTML = `<span class="cos-ic">${bk.icon}</span><span>${escapeHtml(bk.name)}</span>`;
-      b.onclick = () => onSelectCustom({ ...profile.custom, back: bk.id });
-      backsEl.appendChild(b);
-    });
-  }
-  if (colorsEl) {
-    colorsEl.innerHTML = '';
-    COSMETIC_COLORS.forEach((c) => {
+      return b;
+    },
+    (id) => onSelectCustom({ ...profile.custom, back: id })
+  );
+  syncLockerGrid(
+    colorsEl,
+    COSMETIC_COLORS,
+    custom.color || 'default',
+    (c) => {
       const b = document.createElement('button');
-      b.className = 'color-swatch' + (profile.custom.color === c.id ? ' active' : '');
+      b.type = 'button';
+      b.className = 'color-swatch';
       b.style.background = c.css;
       b.title = c.name;
-      b.onclick = () => onSelectCustom({ ...profile.custom, color: c.id });
-      colorsEl.appendChild(b);
-    });
-  }
-  if (pantsEl) {
-    pantsEl.innerHTML = '';
-    COSMETIC_PANTS.forEach((pt) => {
+      return b;
+    },
+    (id) => onSelectCustom({ ...profile.custom, color: id })
+  );
+  syncLockerGrid(
+    pantsEl,
+    COSMETIC_PANTS,
+    custom.pants || 'default',
+    (pt) => {
       const b = document.createElement('button');
-      b.className = 'cosmetic-btn' + ((profile.custom.pants || 'default') === pt.id ? ' active' : '');
+      b.type = 'button';
+      b.className = 'cosmetic-btn';
       b.innerHTML = `<span class="cos-ic">${pt.icon}</span><span>${escapeHtml(pt.name)}</span>`;
-      b.onclick = () => onSelectCustom({ ...profile.custom, pants: pt.id });
-      pantsEl.appendChild(b);
-    });
-  }
-  if (shoesEl) {
-    shoesEl.innerHTML = '';
-    COSMETIC_SHOES.forEach((sh) => {
+      return b;
+    },
+    (id) => onSelectCustom({ ...profile.custom, pants: id })
+  );
+  syncLockerGrid(
+    shoesEl,
+    COSMETIC_SHOES,
+    custom.shoes || 'default',
+    (sh) => {
       const b = document.createElement('button');
-      b.className = 'cosmetic-btn' + ((profile.custom.shoes || 'default') === sh.id ? ' active' : '');
+      b.type = 'button';
+      b.className = 'cosmetic-btn';
       b.innerHTML = `<span class="cos-ic">${sh.icon}</span><span>${escapeHtml(sh.name)}</span>`;
-      b.onclick = () => onSelectCustom({ ...profile.custom, shoes: sh.id });
-      shoesEl.appendChild(b);
-    });
-  }
-  if (jacketsEl) {
-    jacketsEl.innerHTML = '';
-    COSMETIC_JACKETS.forEach((j) => {
+      return b;
+    },
+    (id) => onSelectCustom({ ...profile.custom, shoes: id })
+  );
+  syncLockerGrid(
+    jacketsEl,
+    COSMETIC_JACKETS,
+    custom.jacket || 'none',
+    (j) => {
       const b = document.createElement('button');
-      b.className = 'cosmetic-btn' + ((profile.custom.jacket || 'none') === j.id ? ' active' : '');
+      b.type = 'button';
+      b.className = 'cosmetic-btn';
       b.innerHTML = `<span class="cos-ic">${j.icon}</span><span>${escapeHtml(j.name)}</span>`;
-      b.onclick = () => onSelectCustom({ ...profile.custom, jacket: j.id });
-      jacketsEl.appendChild(b);
-    });
-  }
-  if (aurasEl) {
-    aurasEl.innerHTML = '';
-    COSMETIC_AURAS.forEach((au) => {
+      return b;
+    },
+    (id) => onSelectCustom({ ...profile.custom, jacket: id })
+  );
+  syncLockerGrid(
+    aurasEl,
+    COSMETIC_AURAS,
+    custom.aura || 'none',
+    (au) => {
       const b = document.createElement('button');
-      b.className = 'cosmetic-btn' + ((profile.custom.aura || 'none') === au.id ? ' active' : '');
+      b.type = 'button';
+      b.className = 'cosmetic-btn';
       b.innerHTML = `<span class="cos-ic">${au.icon}</span><span>${escapeHtml(au.name)}</span>`;
-      b.onclick = () => onSelectCustom({ ...profile.custom, aura: au.id });
-      aurasEl.appendChild(b);
-    });
-  }
+      return b;
+    },
+    (id) => onSelectCustom({ ...profile.custom, aura: id })
+  );
 }
 
 export function renderRosterCards(containerEl, activeEntities, isHost, onToggle) {

@@ -59,10 +59,12 @@ import {
 import { VantaCarConfigurator } from './car_configurator.js';
 import { LiveCCTVSystem } from './cctv.js';
 import { HudEditorManager } from './hud_editor.js';
+import { MobileTouchController, computeMobileQualityRecommendation } from './mobile_controls.js';
 import { RecordWallManager } from './record_wall.js';
 import { UiCustomizerManager } from './ui_customizer.js';
 let uiCustomizer = null;
 let hudEditor = null;
+let mobileControls = null;
 let lastMeasuredRttMs = 0;
 let smoothedFps = 60;
 import {
@@ -169,6 +171,7 @@ import {
   adminDeleteCloudUser,
   adminUpdateCloudUser,
   checkCloudNicknameAvailable,
+  checkCloudUserProfileExists,
   currentFirebaseUserHasPasswordProvider,
   deleteCloudFriendship,
   deleteCloudInvite,
@@ -186,6 +189,7 @@ import {
   loadCachedCloudSocialGraph,
   loadLocalAdminAliases,
   pollCloudInvites,
+  reloadCurrentFirebaseUser,
   renameCloudDisplayName,
   saveAdminAliases,
   scheduleCloudProfileSave,
@@ -196,6 +200,7 @@ import {
   signInWithGoogleAccount,
   signOutGoogleAccount,
   updateCloudPresence,
+  waitForInitialFirebaseAuth,
 } from './firebase_cloud.js';
 
 let adminAliases = loadLocalAdminAliases();
@@ -203,6 +208,7 @@ let cloudPresenceInterval = null;
 let cloudSocialPollInterval = null;
 let cloudPendingInvites = [];
 const seenCloudInviteIds = new Set();
+let authBootPromise = Promise.resolve();
 
 function getAdminDisplayName(code, fallbackName) {
   if (authSession.isAdmin && code && adminAliases && adminAliases[code]) {
@@ -1229,6 +1235,7 @@ function refreshHotbar(now = performance.now()) {
 }
 
 function safeRequestPointerLock() {
+  if (mobileControls?.isMobileActive()) return;
   const el = engine?.renderer?.domElement;
   if (!el || typeof el.requestPointerLock !== 'function') return;
   try {
@@ -1526,12 +1533,39 @@ function refreshLobbyPresetSummary() {
   renderPresetMiniSummary($('lobby-preset-summary'), preset, profile.liveries);
 }
 
+function applyInstantLocalLockerAvatar() {
+  const myCodeLow = String(profile.code || '').trim().toLowerCase();
+  let me = null;
+  if (Array.isArray(lobbyMembers) && lobbyMembers.length > 0) {
+    me = lobbyMembers.find((m) => String(m.code || '').trim().toLowerCase() === myCodeLow) || lobbyMembers[0];
+    if (me) {
+      me.skin = profile.skin;
+      me.custom = { ...profile.custom };
+    }
+  }
+  const avatarMember = me || {
+    code: profile.code,
+    name: profile.name || 'Operatore',
+    skin: profile.skin,
+    custom: { ...profile.custom },
+    ready: false,
+    isHost: true,
+    inMatch: false,
+  };
+  if (engine && typeof engine.updateSingleLobbyAvatar === 'function') {
+    engine.updateSingleLobbyAvatar(avatarMember);
+  } else if (engine && typeof engine.rebuildLobbyAvatars === 'function') {
+    engine.rebuildLobbyAvatars(lobbyMembers.length ? lobbyMembers : [avatarMember], profile.code);
+  }
+}
+
 function refreshSkinAndLockerUI() {
   if ($('skin-selector')) {
     renderSkinGrid($('skin-selector'), profile.skin, (skinId) => {
       profile.skin = skinId;
-      saveProfile();
+      applyInstantLocalLockerAvatar();
       refreshSkinAndLockerUI();
+      saveProfile();
       net?.send({ type: 'CHANGE_SKIN', skin: profile.skin, custom: profile.custom });
       playTone(520, 0.06, 'sine', 0.1);
     });
@@ -1549,15 +1583,17 @@ function refreshSkinAndLockerUI() {
     profile,
     onSelectSkin: (skinId) => {
       profile.skin = skinId;
-      saveProfile();
+      applyInstantLocalLockerAvatar();
       refreshSkinAndLockerUI();
+      saveProfile();
       net?.send({ type: 'CHANGE_SKIN', skin: profile.skin, custom: profile.custom });
       playTone(540, 0.06, 'sine', 0.1);
     },
     onSelectCustom: (newCustom) => {
       profile.custom = sanitizeCustom(newCustom);
-      saveProfile();
+      applyInstantLocalLockerAvatar();
       refreshSkinAndLockerUI();
+      saveProfile();
       net?.send({ type: 'CHANGE_SKIN', skin: profile.skin, custom: profile.custom });
       playTone(680, 0.06, 'triangle', 0.1);
     },
@@ -2174,6 +2210,7 @@ function setTabletOpen(open) {
   if (ov) ov.style.display = next ? 'flex' : 'none';
   const hud = $('hud');
   if (hud) hud.classList.toggle('cctv-mode-active', next);
+  mobileControls?.setModalBlocked(optionDrawerOpen || tabletOpen || !!hudEditor?.isOpen);
   if (next) {
     document.exitPointerLock?.();
   } else if (screen === 'game' && localPlayer.alive && !ingameMenuOpen && !optionDrawerOpen) {
@@ -2192,6 +2229,7 @@ function setOptionDrawerOpen(open, preferredMode = null) {
   if (backdrop) backdrop.style.display = optionDrawerOpen ? 'block' : 'none';
   const raceHud = $('race-hud');
   if (raceHud) raceHud.classList.toggle('race-menu-open', optionDrawerOpen && screen === 'race');
+  mobileControls?.setModalBlocked(optionDrawerOpen || tabletOpen || !!hudEditor?.isOpen);
 
   if (preferredMode) setOptionDrawerMode(preferredMode);
   else if (optionDrawerOpen && screen === 'race') setOptionDrawerMode('menu');
@@ -3028,6 +3066,8 @@ function startRacingMatch(initState, hostFlag = false) {
   stopDanceMusic();
   gameStatus = 'playing';
   isSimHost = !!hostFlag;
+  mobileControls?.setScreen('race');
+  mobileControls?.setModalBlocked(false);
   hudEditor?.applyToLiveDOM('racing');
   racingMode.start({ initState, localCode: profile.code, isSimHost, quality: profile.quality });
   const botCount = Array.isArray(initState?.activeRaceEntities) ? initState.activeRaceEntities.length : 0;
@@ -3171,10 +3211,12 @@ async function runSmoothLoadingAndStart(initState, spectateOnly = false) {
   screen = 'game';
   stopDanceMusic();
   gameStatus = 'playing';
+  mobileControls?.setScreen('game');
+  mobileControls?.setModalBlocked(false);
 
-  // Pointer Lock requires a direct user gesture; show the click-to-resume banner for active players
+  // Pointer Lock requires a direct user gesture on PC; on mobile bypass it completely
   const pb = $('pause-banner');
-  if (pb) pb.style.display = !spectateOnly && !pointerLocked ? 'block' : 'none';
+  if (pb) pb.style.display = !spectateOnly && !pointerLocked && !mobileControls?.isMobileActive() ? 'block' : 'none';
 
   if (spectateOnly) {
     addFeed('👁️ Modalità Spettatore attiva — stai osservando la squadra in partita. Premi [P] per il menu.', '#38bdf8');
@@ -4937,6 +4979,8 @@ function returnToLobbyUI() {
   setTabletOpen(false);
   screen = 'lobby';
   gameStatus = 'lobby';
+  mobileControls?.setScreen('lobby');
+  mobileControls?.setModalBlocked(false);
   hudEditor?.applyToLiveDOM('lobby');
   localPlayer.heldPropId = null;
   localPlayer.heldPropType = null;
@@ -6253,13 +6297,17 @@ function setQualityAuto(on) {
 }
 
 function pickInitialAutoQuality() {
-  if (engine?.isSoftwareGl) return 'potato';
-  const cores = navigator.hardwareConcurrency || 4;
-  const mem = navigator.deviceMemory || 4;
-  const coarse = window.matchMedia?.('(pointer: coarse)')?.matches;
-  if (cores <= 2 || mem <= 2) return 'low';
-  if (cores <= 4 || mem <= 4 || coarse) return 'medium';
-  return 'high';
+  const isMob = mobileControls
+    ? mobileControls.isMobileActive()
+    : !!window.matchMedia?.('(pointer: coarse)')?.matches;
+  const rec = computeMobileQualityRecommendation({
+    isMobile: isMob,
+    isSoftwareGl: !!engine?.isSoftwareGl,
+    deviceMemory: navigator.deviceMemory || 4,
+    hardwareConcurrency: navigator.hardwareConcurrency || 4,
+    dpr: window.devicePixelRatio || 1,
+  });
+  return rec.quality;
 }
 
 function applyAutoQuality(level, announce = true) {
@@ -6333,10 +6381,21 @@ function animate(now) {
 
   // --- CALVANICO GP RACING LOOP ---
   if (screen === 'race') {
-    racingMode?.update(now, dt, optionDrawerOpen ? {} : keysPressed);
+    const mobRaceIn =
+      mobileControls?.isMobileActive() && !optionDrawerOpen && !hudEditor?.isOpen
+        ? mobileControls.getRacingInput()
+        : null;
+    racingMode?.update(now, dt, optionDrawerOpen ? {} : keysPressed, mobRaceIn);
     updateHorrorMusic(now, 'racing', 'playing', 0);
+    const lr = racingMode?._getLocalRacer?.();
+    if (mobileControls?.isMobileActive() && lr) {
+      mobileControls.updateContextVisuals({
+        nitro: lr.nitro || 0,
+        nitroActive: !!lr.nitroActive,
+        itemName: $('race-item-name')?.textContent || '',
+      });
+    }
     if (hudEditor) {
-      const lr = racingMode?._getLocalRacer?.();
       const spdKmh = Math.abs(lr?.speed || 0) * 3.6;
       const maxSpd = (lr?.stats?.maxSpeed || 52) * 3.6;
       const rpmPct = Math.min(1, spdKmh / Math.max(120, maxSpd));
@@ -6470,8 +6529,27 @@ function animate(now) {
   }
   updateAmmoHUD(now);
 
-  // Rapid fire (SMG & Auto Shotgun) while holding mouse button
-  if (mouseDown && pointerLocked && !ingameMenuOpen && !localPlayer.heldPropId) {
+  // Mobile touch camera look delta (multi-touch right pad + fire-and-drag aim)
+  if (mobileControls?.isMobileActive() && !tabletOpen && !ingameMenuOpen && localPlayer.alive) {
+    const look = mobileControls.consumeLookDelta();
+    if (look.dx !== 0 || look.dy !== 0) {
+      const mx = Math.max(-95, Math.min(95, look.dx));
+      const my = Math.max(-95, Math.min(95, look.dy));
+      if (inLocker && lockerRef) {
+        const centerYaw = lockerRef.ry + Math.PI;
+        const nextYaw = localPlayer.yaw - mx * 0.0046;
+        localPlayer.yaw = Math.max(centerYaw - 0.55, Math.min(centerYaw + 0.55, nextYaw));
+        localPlayer.pitch = Math.max(-0.45, Math.min(0.45, localPlayer.pitch - my * 0.0038));
+      } else {
+        localPlayer.yaw -= mx * 0.0046;
+        localPlayer.pitch = Math.max(-1.15, Math.min(1.15, localPlayer.pitch - my * 0.0038));
+      }
+    }
+  }
+
+  // Rapid fire (SMG & Auto Shotgun) while holding mouse button or mobile Fire button
+  const mobileFiring = !!(mobileControls?.isMobileActive() && mobileControls.state.fireHeld);
+  if (((mouseDown && pointerLocked) || mobileFiring) && !ingameMenuOpen && !localPlayer.heldPropId) {
     const curW = WEAPONS[activeLoadout[activeSlot]];
     if (curW && curW.rapid) fireCurrentWeaponOrThrow();
   }
@@ -6491,15 +6569,21 @@ function animate(now) {
     if (keysPressed['KeyS'] || keysPressed['ArrowDown']) f -= 1;
     if (keysPressed['KeyA'] || keysPressed['ArrowLeft']) s -= 1;
     if (keysPressed['KeyD'] || keysPressed['ArrowRight']) s += 1;
+    const mobMove = mobileControls?.isMobileActive() ? mobileControls.getSurvivalMoveInput() : null;
+    if (mobMove && mobMove.mag > 0.01) {
+      f += mobMove.forward;
+      s += mobMove.strafe;
+    }
     const mag = Math.hypot(f, s);
     const boosted = now < localPlayer.speedBoostUntil;
+    const wantsSprint = !!(keysPressed['ShiftLeft'] || keysPressed['ShiftRight'] || mobMove?.sprint);
 
     let speed = 4.55;
     if (localPlayer.downed) {
       speed = 1.45; // Slow crawl when downed!
     } else if (localPlayer.crouching) {
       speed = 2.65;
-    } else if ((keysPressed['ShiftLeft'] || keysPressed['ShiftRight']) && mag > 0 && (localPlayer.stamina > 3 || boosted)) {
+    } else if (wantsSprint && mag > 0 && (localPlayer.stamina > 3 || boosted)) {
       speed = boosted ? 9.1 : 6.95;
       if (!boosted) localPlayer.stamina = Math.max(0, localPlayer.stamina - 22 * dt);
     } else {
@@ -6590,6 +6674,17 @@ function animate(now) {
     } else if (promptEl.style.display !== 'none') {
       promptEl.style.display = 'none';
     }
+  }
+  if (mobileControls?.isMobileActive()) {
+    const curWId = activeLoadout[activeSlot];
+    const curWDef = WEAPONS[curWId];
+    const lowAmmo = !!(curWDef?.magSize && (localMag[curWId] || 0) <= Math.ceil(curWDef.magSize * 0.25) && (localAmmo[curWId] || 0) > 0);
+    mobileControls.updateContextVisuals({
+      interactLabel: inter && localPlayer.alive && !tabletOpen ? inter.label : '',
+      flashOn: !!localPlayer.flashOn,
+      crouching: !!localPlayer.crouching,
+      lowAmmo,
+    });
   }
 
   const holdWrap = $('hold-bar-wrap');
@@ -6725,6 +6820,7 @@ function animate(now) {
   // Camera Positioning (Jumpscare / Spectator / Locker / First-Person)
   const specHud = $('spectator-hud');
   const downedBanner = $('downed-banner');
+  let spectatorFlashOn = false;
   if (now < jumpscareEndAt && jumpscareEntityId) {
     const jShake = (Math.random() - 0.5) * 0.25;
     engine.camera.fov = 52 + Math.sin(now * 0.08) * 10;
@@ -6740,7 +6836,6 @@ function animate(now) {
       engine.camera.updateProjectionMatrix();
     }
 
-    let spectatorFlashOn = false;
     if (!localPlayer.alive) {
       // True First-Person Spectator POV (shows exactly what the spectated teammate sees!)
       if (specHud) specHud.style.display = 'block';
@@ -7181,6 +7276,13 @@ function initInputsAndUI() {
   // Splash Screen
   $('enter-game-btn').onclick = async () => {
     ensureAudio();
+    const enterBtn = $('enter-game-btn');
+    if (enterBtn) enterBtn.disabled = true;
+    try {
+      // Wait briefly for saved cookie / Firebase browserLocalPersistence session to finish restoring
+      await Promise.race([authBootPromise, new Promise((r) => setTimeout(r, 1700))]);
+    } catch {}
+    if (enterBtn) enterBtn.disabled = false;
     const sv = $('splash-video');
     if (sv) sv.pause();
     $('splash-screen').style.display = 'none';
@@ -7313,8 +7415,11 @@ function initInputsAndUI() {
         authFormMode === 'register' ? 'Verifica Google per iscrizione...' : 'Accesso con Google in corso...'
       );
       try {
-        const user = await signInWithGoogleAccount();
+        const signedUser = await signInWithGoogleAccount();
+        const user = (await reloadCurrentFirebaseUser()) || signedUser;
         const fbToken = await user.getIdToken(true);
+        const hasFbPassword = currentFirebaseUserHasPasswordProvider();
+        const cloudCheck = await checkCloudUserProfileExists(user.uid);
 
         const apiRes = await fetchAuthApi('/api/auth/google', {
           method: 'POST',
@@ -7323,6 +7428,9 @@ function initInputsAndUI() {
             firebaseIdToken: fbToken,
             mode: authFormMode,
             displayName: user.displayName || '',
+            hasFirebasePassword: hasFbPassword,
+            hasCloudProfile: Boolean(cloudCheck.exists),
+            cloudDisplayName: cloudCheck.displayName || '',
           }),
         });
 
@@ -7335,7 +7443,7 @@ function initInputsAndUI() {
               user,
               firebaseIdToken: fbToken,
               email: data.email || user.email || '',
-              suggestedName: data.suggestedName || user.displayName?.split(' ')[0] || '',
+              suggestedName: data.suggestedName || cloudCheck.displayName || user.displayName?.split(' ')[0] || '',
               isNewAccount: Boolean(data.isNewAccount),
               staticMode: false,
             });
@@ -7344,27 +7452,28 @@ function initInputsAndUI() {
             showToast(
               data.linkedExisting
                 ? `✓ Account esistente collegato a Google! Bentornato ${profile.name}!`
-                : `✓ Accesso Google attivo: benvenuto ${profile.name}!`,
+                : `✓ Accesso Google attivo: bentornato ${profile.name}!`,
               '#4ade80'
             );
           }
         } else {
-          // Static hosting (e.g., GitHub Pages): Firebase Auth + Firestore + Static Vault Email↔Google link!
-          // Mandatory Password Policy: if account has no password yet (neither in local vault nor linked in Firebase), ALWAYS require setting one!
+          // Static hosting (GitHub Pages): ask password ONLY on first-ever setup.
+          // Returning Google users who already have a Firestore profile or linked password enter in 1 click!
           const verifiedEmail = user.emailVerified ? normEmailClient(user.email) : '';
           const existingStatic = findStaticAccountByGoogleOrEmail(user.uid, verifiedEmail);
-          const hasPasswordAlready = Boolean(existingStatic?.passHash || currentFirebaseUserHasPasswordProvider());
+          const hasSetupDone = Boolean(existingStatic?.passHash || hasFbPassword || cloudCheck.exists);
 
-          if (!hasPasswordAlready) {
+          if (!hasSetupDone) {
             showGooglePassSetupView({
               user,
               firebaseIdToken: fbToken,
               email: verifiedEmail || user.email || '',
               suggestedName:
                 existingStatic?.name ||
+                cloudCheck.displayName ||
                 user.displayName?.split(' ')[0] ||
                 (verifiedEmail ? verifiedEmail.split('@')[0] : 'Operatore'),
-              isNewAccount: !existingStatic,
+              isNewAccount: !existingStatic && !cloudCheck.exists,
               staticMode: true,
               existingStaticId: existingStatic?.accountId || '',
             });
@@ -7435,10 +7544,11 @@ function initInputsAndUI() {
               }),
             });
 
-        // Link Email+Password credential onto Firebase Google user too so "Password dimenticata?" emails work seamlessly!
+        // Link Email+Password credential onto Firebase Google user so BOTH Google AND Email+Password login open the exact same UID!
         const targetEmail = pending.email || pending.user?.email || '';
+        let fbLinkRes = { ok: false, skipped: true };
         if (targetEmail) {
-          await linkFirebasePasswordToCurrentUser(targetEmail, pass).catch(() => {});
+          fbLinkRes = await linkFirebasePasswordToCurrentUser(targetEmail, pass).catch(() => ({ ok: false }));
         }
 
         if (apiRes.available) {
@@ -7451,7 +7561,11 @@ function initInputsAndUI() {
           if ($('google-setup-pass2')) $('google-setup-pass2').value = '';
           authSession.pendingGoogleSetup = null;
           await applyUnifiedServerAccount(data.account, data.sessionToken, pending.user, false);
-          showToast('✓ Password salvata! Dalla prossima volta con Google entri subito in un clic.', '#4ade80');
+          if (fbLinkRes.code === 'auth/operation-not-allowed') {
+            showToast('✓ Account Google salvato! Per accedere anche con Email+Password su altri dispositivi abilita Email/Password in Firebase Console.', '#f59e0b');
+          } else {
+            showToast('✓ Password salvata! Dalla prossima volta con Google entri subito in un clic.', '#4ade80');
+          }
         } else {
           // Static hosting (GitHub Pages): store PBKDF2-SHA256 hash linked to Firebase UID & verified email
           const verifiedEmail = pending.user?.emailVerified
@@ -7526,6 +7640,33 @@ function initInputsAndUI() {
       try {
         const endpoint = authFormMode === 'register' ? '/api/auth/register' : '/api/auth/login';
         const isEmail = ident.includes('@');
+
+        // For Email registrations/logins, also authenticate with Firebase Auth so the unified Firebase UID
+        // is shared between server.js and Firestore (and all layouts/skins/progress save to Firebase!).
+        let preFbUser = null;
+        let preFbToken = '';
+        if (isEmail) {
+          if (authFormMode === 'register') {
+            const fbRegPre = await ensureFirebaseEmailPasswordAccount(ident, password).catch(() => ({ ok: false }));
+            if (fbRegPre.ok && fbRegPre.user) {
+              preFbUser = fbRegPre.user;
+              preFbToken = await preFbUser.getIdToken(true).catch(() => '');
+            } else if (fbRegPre.code === 'auth/email-already-in-use') {
+              const fbSignPre = await signInFirebaseEmailPassword(ident, password).catch(() => ({ ok: false }));
+              if (fbSignPre.ok && fbSignPre.user) {
+                preFbUser = fbSignPre.user;
+                preFbToken = fbSignPre.idToken || '';
+              }
+            }
+          } else {
+            const fbSignPre = await signInFirebaseEmailPassword(ident, password).catch(() => ({ ok: false }));
+            if (fbSignPre.ok && fbSignPre.user) {
+              preFbUser = fbSignPre.user;
+              preFbToken = fbSignPre.idToken || '';
+            }
+          }
+        }
+
         const body =
           authFormMode === 'register'
             ? {
@@ -7533,6 +7674,7 @@ function initInputsAndUI() {
                 username: isEmail ? undefined : ident,
                 password,
                 displayName: displayName || (isEmail ? ident.split('@')[0] : ident),
+                firebaseIdToken: preFbToken || undefined,
               }
             : { identifier: ident, username: ident, password };
 
@@ -7545,9 +7687,12 @@ function initInputsAndUI() {
         if (apiRes.available) {
           const data = apiRes.data || {};
           if (!apiRes.ok || !data.ok || !data.account?.accountId) {
-            // If login failed on server with an email, check Firebase Auth (covers password just changed via Firebase reset email!)
+            // If login failed on server with an email, but Firebase accepted the email+password
+            // (e.g. account was created via Google+password or on another device / after server restart), sync seamlessly!
             if (authFormMode === 'login' && isEmail) {
-              const fbSign = await signInFirebaseEmailPassword(ident, password);
+              const fbSign = preFbUser && preFbToken
+                ? { ok: true, user: preFbUser, idToken: preFbToken }
+                : await signInFirebaseEmailPassword(ident, password);
               if (fbSign.ok && fbSign.idToken) {
                 const syncRes = await fetchAuthApi('/api/auth/sync-firebase-password', {
                   method: 'POST',
@@ -7561,7 +7706,7 @@ function initInputsAndUI() {
                 if (syncRes.available && syncRes.ok && syncRes.data?.ok && syncRes.data?.account?.accountId) {
                   if ($('auth-password')) $('auth-password').value = '';
                   await applyUnifiedServerAccount(syncRes.data.account, syncRes.data.sessionToken, fbSign.user, false);
-                  showToast(`✓ Nuova password sincronizzata! Bentornato ${profile.name}!`, '#4ade80');
+                  showToast(`✓ Account sincronizzato con Firebase! Bentornato ${profile.name}!`, '#4ade80');
                   return;
                 }
               }
@@ -7569,15 +7714,17 @@ function initInputsAndUI() {
             setAuthFeedback(data.error || data.reason || 'Credenziali non valide o account già registrato.', '');
             return;
           }
-          // Mirror email registrations into Firebase Auth (non-blocking) so Firebase password reset emails work for email accounts too!
-          if (authFormMode === 'register' && isEmail) {
-            ensureFirebaseEmailPasswordAccount(ident, password).catch(() => {});
+          // If server login succeeded with an email that wasn't signed into Firebase yet, mirror it into Firebase Auth so Firestore saves work!
+          let finalFbUser = preFbUser;
+          if (!finalFbUser && isEmail) {
+            const fbMirrored = await ensureFirebaseEmailPasswordAccount(ident, password).catch(() => ({ ok: false }));
+            if (fbMirrored.ok && fbMirrored.user) finalFbUser = fbMirrored.user;
           }
           if ($('auth-password')) $('auth-password').value = '';
-          await applyUnifiedServerAccount(data.account, data.sessionToken, null, false);
+          await applyUnifiedServerAccount(data.account, data.sessionToken, finalFbUser || null, false);
           showToast(
             authFormMode === 'register'
-              ? `✓ Account creato! Benvenuto ${profile.name}!`
+              ? `✓ Account creato e salvato su Firebase! Benvenuto ${profile.name}!`
               : `✓ Bentornato ${profile.name}!`,
             '#4ade80'
           );
@@ -8613,6 +8760,15 @@ function initInputsAndUI() {
     saveProfile();
     engine?.setQuality(profile.quality);
   };
+  if ($('device-mode-select')) {
+    $('device-mode-select').onchange = (e) => {
+      const val = e.target.value;
+      hudEditor?.setMobileDevicePreference(val, true);
+      uiCustomizer?.renderCustomizerPane();
+      const label = val === 'mobile' ? '📱 Telefono (Touch)' : val === 'desktop' ? '🖥 PC (Mouse/Tastiera)' : '⚙️ Automatico';
+      showToast(`Controlli dispositivo: ${label}`, '#38bdf8');
+    };
+  }
 
   $('start-btn').onclick = () => beginHostDraft();
   $('ready-btn').onclick = () => net?.send({ type: 'TOGGLE_READY' });
@@ -8671,23 +8827,76 @@ function initInputsAndUI() {
   // Spectator Switch
   $('spectator-next-btn').onclick = () => cycleSpectatorTarget();
 
-  // Pointer Lock & Mouse Look + Livery 3D Drag-to-Rotate
-  let liveryDragActive = false;
-  let liveryDragLastX = 0;
+  // Pointer Lock & Mouse Look + Touch/Mouse 3D Drag-to-Rotate (Liveries & Locker!)
+  let previewDragActive = null; // 'liveries' | 'locker' | null
+  let previewDragPointerId = null;
+  let previewDragLastX = 0;
 
   document.addEventListener('pointerlockchange', () => {
     pointerLocked = document.pointerLockElement === engine?.renderer.domElement;
     const pb = $('pause-banner');
-    if (pb) pb.style.display = screen === 'game' && !pointerLocked && !tabletOpen && !ingameMenuOpen && localPlayer.alive ? 'block' : 'none';
+    if (pb) {
+      pb.style.display =
+        screen === 'game' &&
+        !pointerLocked &&
+        !tabletOpen &&
+        !ingameMenuOpen &&
+        localPlayer.alive &&
+        !mobileControls?.isMobileActive()
+          ? 'block'
+          : 'none';
+    }
   });
 
-  window.addEventListener('mousemove', (e) => {
-    if (liveryDragActive && screen === 'lobby' && lobbyNavTab === 'liveries') {
-      const dx = e.clientX - liveryDragLastX;
-      liveryDragLastX = e.clientX;
-      engine?.rotateLiveryPreview(dx * 0.011);
-      return;
+  window.addEventListener('pointerdown', (e) => {
+    if (screen !== 'lobby' || optionDrawerOpen || hudEditor?.isOpen || recordWall?.isOpen) return;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (
+      lobbyNavTab === 'liveries' &&
+      !e.target.closest('#liveries-panel') &&
+      !e.target.closest('#lobby-top-nav') &&
+      !e.target.closest('#option-drawer')
+    ) {
+      previewDragActive = 'liveries';
+      previewDragPointerId = e.pointerId;
+      previewDragLastX = e.clientX;
+      if (engine) engine.liveryUserDragging = true;
+    } else if (
+      lockerOpen &&
+      !e.target.closest('#locker-panel') &&
+      !e.target.closest('#lobby-top-nav') &&
+      !e.target.closest('#option-drawer')
+    ) {
+      previewDragActive = 'locker';
+      previewDragPointerId = e.pointerId;
+      previewDragLastX = e.clientX;
     }
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (!previewDragActive || e.pointerId !== previewDragPointerId) return;
+    const dx = e.clientX - previewDragLastX;
+    previewDragLastX = e.clientX;
+    if (previewDragActive === 'liveries' && screen === 'lobby' && lobbyNavTab === 'liveries') {
+      engine?.rotateLiveryPreview(dx * 0.012);
+    } else if (previewDragActive === 'locker' && screen === 'lobby' && lockerOpen) {
+      lockerAngle += dx * 0.012;
+      if (engine) engine.setLobbyViewMode('locker', lockerAngle);
+      const sl = $('locker-rot-slider');
+      if (sl) sl.value = String(Math.round(((lockerAngle % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) * 100 - 314));
+    }
+  });
+
+  const endPreviewDrag = (e) => {
+    if (!previewDragActive || (e.pointerId !== undefined && e.pointerId !== previewDragPointerId)) return;
+    if (previewDragActive === 'liveries' && engine) engine.liveryUserDragging = false;
+    previewDragActive = null;
+    previewDragPointerId = null;
+  };
+  window.addEventListener('pointerup', endPreviewDrag);
+  window.addEventListener('pointercancel', endPreviewDrag);
+
+  window.addEventListener('mousemove', (e) => {
     if (screen !== 'game' || !pointerLocked || tabletOpen || ingameMenuOpen || !localPlayer.alive) return;
     // Filter out Chrome/OS PointerLock single-frame delta spikes that cause sudden random camera snaps
     const rawMx = e.movementX || 0;
@@ -8707,12 +8916,7 @@ function initInputsAndUI() {
   });
 
   window.addEventListener('mousedown', (e) => {
-    if (screen === 'lobby' && lobbyNavTab === 'liveries' && e.button === 0 && !e.target.closest('#liveries-panel') && !e.target.closest('#lobby-top-nav') && !e.target.closest('#option-drawer')) {
-      liveryDragActive = true;
-      liveryDragLastX = e.clientX;
-      if (engine) engine.liveryUserDragging = true;
-      return;
-    }
+    if (mobileControls?.isMobileActive()) return;
     if (screen === 'race' && e.button === 0 && !optionDrawerOpen) {
       if (!e.target.closest('button') && !e.target.closest('#option-drawer') && !e.target.closest('#race-podium-screen')) {
         racingMode?.triggerUseItem();
@@ -8745,10 +8949,7 @@ function initInputsAndUI() {
   });
 
   window.addEventListener('mouseup', (e) => {
-    if (liveryDragActive) {
-      liveryDragActive = false;
-      if (engine) engine.liveryUserDragging = false;
-    }
+    if (mobileControls?.isMobileActive()) return;
     if (e.button === 0) {
       mouseDown = false;
       if (meleeChargeStart > 0) {
@@ -9438,17 +9639,34 @@ async function boot() {
 
   // 1. Immediately auto-restore permanent HttpOnly cookie session (NEVER expires until Logout!)
   const serverRestoredPromise = restorePersistentServerSession();
+  let resolveFirebaseHydration = null;
+  const firebaseHydrationPromise = new Promise((r) => {
+    resolveFirebaseHydration = r;
+  });
+  authBootPromise = Promise.all([
+    serverRestoredPromise.catch(() => {}),
+    Promise.race([
+      firebaseHydrationPromise,
+      waitForInitialFirebaseAuth(1600).then((u) => (!u ? null : firebaseHydrationPromise)),
+    ]).catch(() => {}),
+  ]);
 
-  // 2. Initialize Firebase Cloud Auth in background (auto-restores Google session & refreshes Admin token)
+  // 2. Initialize Firebase Cloud Auth in background (auto-restores Google/Email session & refreshes Admin token)
   initFirebaseCloud(async (fbUser) => {
-    if (!fbUser) return;
+    if (!fbUser) {
+      resolveFirebaseHydration?.();
+      return;
+    }
     authSession.firebaseUser = fbUser;
     if (isCloudAdminEmail(fbUser.email)) {
       authSession.isAdmin = true;
     }
     await serverRestoredPromise;
     // Skip auto-login if user is actively in Step 2 of Google signup password setup!
-    if (authSession.pendingGoogleSetup) return;
+    if (authSession.pendingGoogleSetup) {
+      resolveFirebaseHydration?.();
+      return;
+    }
     if (!authSession.accountId) {
       try {
         await completeGoogleLogin(fbUser, true);
@@ -9477,6 +9695,7 @@ async function boot() {
       } catch {}
       updateAccountMetaUI();
     }
+    resolveFirebaseHydration?.();
 
     // Start cloud presence heartbeat (60s, paused while tab hidden) & quota-safe cloud invite/friend poll (30s, lobby only)
     if (!cloudPresenceInterval) {
@@ -9633,7 +9852,107 @@ async function boot() {
 
   minimap = new TacticalMinimap($('minimap-canvas'));
   cctv = new LiveCCTVSystem($('cctv-canvas'));
+
+  mobileControls = new MobileTouchController({
+    onFireStart: () => {
+      if (screen !== 'game' || tabletOpen || ingameMenuOpen || !localPlayer.alive) return;
+      ensureAudio();
+      const curDef = WEAPONS[activeLoadout[activeSlot]];
+      if (curDef && curDef.chargeable && !localPlayer.heldPropId && (weaponCooldowns[curDef.id] || 0) <= performance.now()) {
+        meleeChargeStart = performance.now();
+        playTone(160, 0.1, 'sine', 0.06);
+      } else {
+        fireCurrentWeaponOrThrow();
+      }
+    },
+    onFireEnd: () => {
+      if (meleeChargeStart > 0) {
+        const def = WEAPONS[activeLoadout[activeSlot]];
+        const heldSec = (performance.now() - meleeChargeStart) / 1000;
+        meleeChargeStart = 0;
+        if (def && def.chargeable) {
+          fireCurrentWeaponOrThrow(Math.min(1, heldSec / (def.chargeTime || 1.0)));
+        }
+      }
+    },
+    onUseStart: () => {
+      if (screen !== 'game' || tabletOpen || ingameMenuOpen) return;
+      if (!isHoldingE) {
+        isHoldingE = true;
+        handleInstantInteract();
+      }
+    },
+    onUseEnd: () => {
+      isHoldingE = false;
+    },
+    onReload: () => {
+      if (screen !== 'game' || ingameMenuOpen) return;
+      if (tabletOpen) triggerCCTVLure();
+      else if (localPlayer.heldPropId) triggerThrowHeldProp();
+      else if (localPlayer.alive && !localPlayer.downed && !inLocker) triggerReload(activeLoadout[activeSlot]);
+    },
+    onCrouch: () => {
+      if (screen !== 'game' || ingameMenuOpen || inLocker || localPlayer.downed) return;
+      if (localPlayer.crouching && isInsideVentBounds(localPlayer.x, localPlayer.z)) {
+        showToast('Sei dentro un condotto! Esci prima di alzarti.', '#f59e0b');
+      } else {
+        localPlayer.crouching = !localPlayer.crouching;
+      }
+    },
+    onFlashlight: () => {
+      if (screen !== 'game' || ingameMenuOpen || inLocker) return;
+      if (localPlayer.battery > 0) {
+        localPlayer.flashOn = !localPlayer.flashOn;
+        playTone(localPlayer.flashOn ? 620 : 320, 0.04, 'square', 0.08);
+      }
+    },
+    onCctv: () => {
+      if (screen !== 'game' || ingameMenuOpen || !localPlayer.alive || localPlayer.downed || inLocker) return;
+      setTabletOpen(!tabletOpen);
+    },
+    onInspect: () => {
+      if (screen !== 'game' || ingameMenuOpen || !localPlayer.alive || localPlayer.downed || inLocker || tabletOpen) return;
+      engine?.triggerWeaponInspect();
+      playTone(690, 0.05, 'triangle', 0.07);
+    },
+    onPing: () => {
+      if (screen !== 'game' || ingameMenuOpen) return;
+      triggerPing();
+    },
+    onMenu: () => {
+      setOptionDrawerOpen(!optionDrawerOpen, screen === 'race' ? 'menu' : null);
+    },
+    onRaceNitro: () => {
+      if (screen === 'race' && !optionDrawerOpen) racingMode?.triggerNitro();
+    },
+    onRaceItem: () => {
+      if (screen === 'race' && !optionDrawerOpen) racingMode?.triggerUseItem();
+    },
+    onRaceCam: () => {
+      if (screen === 'race' && !optionDrawerOpen) racingMode?.toggleCamera();
+    },
+    onRaceReset: () => {
+      if (screen === 'race' && !optionDrawerOpen) racingMode?.resetLocalToTrack();
+    },
+    onDeviceChange: (isMob) => {
+      engine?.setMobileMode(isMob);
+      hudEditor?.applyToLiveDOM();
+      uiCustomizer?.renderCustomizerPane();
+      const pb = $('pause-banner');
+      if (pb && isMob) pb.style.display = 'none';
+      if (qualityAuto && engine) {
+        applyAutoQuality(pickInitialAutoQuality(), false);
+      }
+    },
+  });
+
   hudEditor = new HudEditorManager({
+    getIsMobileActive: () => !!mobileControls?.isMobileActive(),
+    onMobileConfigChange: (mCfg) => {
+      mobileControls?.applyConfig(mCfg);
+      const sel = $('device-mode-select');
+      if (sel && mCfg?.dm && sel.value !== mCfg.dm) sel.value = mCfg.dm;
+    },
     onChange: (cfg) => {
       try {
         profile.hudConfigJson = JSON.stringify(cfg).slice(0, 4096);
@@ -9644,7 +9963,20 @@ async function boot() {
   uiCustomizer = new UiCustomizerManager({
     onOpenHudEditor: () => {
       setOptionDrawerOpen(false);
-      hudEditor?.open(roomSettings.mode === 'racing' ? 'racing' : 'survival');
+      hudEditor?.open(
+        roomSettings.mode === 'racing' ? 'racing' : 'survival',
+        mobileControls?.isMobileActive() ? 'mobile' : 'desktop'
+      );
+    },
+    getDeviceStatus: () => ({
+      active: mobileControls?.getActiveDeviceMode() || 'desktop',
+      detectedMobile: !!mobileControls?.getDetectedIsMobile(),
+      pref: hudEditor?.getMobileConfig()?.dm || 'auto',
+    }),
+    onDevicePreferenceChange: (val) => {
+      hudEditor?.setMobileDevicePreference(val, true);
+      const sel = $('device-mode-select');
+      if (sel) sel.value = val;
     },
   });
   uiCustomizer.subscribe((st) => {
@@ -9689,6 +10021,11 @@ async function boot() {
     try {
       hudEditor.applyState(JSON.parse(profile.hudConfigJson), false);
     } catch {}
+  }
+  mobileControls.applyConfig(hudEditor.getMobileConfig());
+  engine.setMobileMode(mobileControls.isMobileActive());
+  if ($('device-mode-select')) {
+    $('device-mode-select').value = hudEditor.getMobileConfig()?.dm || 'auto';
   }
   uiCustomizer.applyAllToDom();
   uiCustomizer.renderCustomizerPane();

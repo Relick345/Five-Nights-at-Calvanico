@@ -425,11 +425,14 @@ export function computeLyricsPalette({
 // UI CUSTOMIZER MANAGER
 // ============================================================================
 export class UiCustomizerManager {
-  constructor({ onOpenHudEditor } = {}) {
+  constructor({ onOpenHudEditor, getDeviceStatus, onDevicePreferenceChange } = {}) {
     this.state = loadStudioState();
     this.listeners = new Set();
     this.activeStudioSubtab = 'lyrics'; // 'lyrics' | 'layout'
     this.onOpenHudEditor = typeof onOpenHudEditor === 'function' ? onOpenHudEditor : null;
+    this.getDeviceStatus = typeof getDeviceStatus === 'function' ? getDeviceStatus : null;
+    this.onDevicePreferenceChange =
+      typeof onDevicePreferenceChange === 'function' ? onDevicePreferenceChange : null;
     this.applyAllToDom();
   }
 
@@ -669,10 +672,26 @@ export class UiCustomizerManager {
       `;
     };
 
+    const devStatus = this.getDeviceStatus
+      ? this.getDeviceStatus()
+      : { active: 'desktop', detectedMobile: false, pref: 'auto' };
+    const isMobActive = devStatus.active === 'mobile';
+
     host.innerHTML = `
+      <div class="uic-device-bar">
+        <div class="uic-device-head">
+          <span>${isMobActive ? '📱 Modalità Telefono (Touch)' : '🖥 Modalità PC (Tastiera & Mouse)'}</span>
+          <span class="uic-meta">${devStatus.detectedMobile ? 'Rilevato: Telefono' : 'Rilevato: PC'}</span>
+        </div>
+        <div class="uic-seg-row" style="margin-top:6px;">
+          <button type="button" class="uic-seg-btn ${devStatus.pref === 'auto' ? 'active' : ''}" data-uic-act="device-pref" data-val="auto">Auto</button>
+          <button type="button" class="uic-seg-btn ${devStatus.pref === 'mobile' ? 'active' : ''}" data-uic-act="device-pref" data-val="mobile">📱 Telefono</button>
+          <button type="button" class="uic-seg-btn ${devStatus.pref === 'desktop' ? 'active' : ''}" data-uic-act="device-pref" data-val="desktop">🖥 PC</button>
+        </div>
+      </div>
       <div style="margin-bottom:8px;">
-        <button type="button" class="btn-primary" data-uic-act="open-hud-editor" style="width:100%;padding:8px 12px;font-size:0.78rem;letter-spacing:0.04em;">
-          ✦ Apri Editor HUD In-Game (Survival &amp; Calvanico GP)
+        <button type="button" class="btn-primary" data-uic-act="open-hud-editor" style="width:100%;padding:9px 12px;font-size:0.78rem;letter-spacing:0.04em;">
+          ${isMobActive ? '📱 Personalizza Tasti Touch &amp; HUD (Survival &amp; GP)' : '✦ Apri Editor HUD In-Game (Survival &amp; Calvanico GP)'}
         </button>
       </div>
       <div class="uic-subtabs" role="tablist">
@@ -926,6 +945,10 @@ export class UiCustomizerManager {
         else if (act === 'lyrics-size') this.updateLyrics({ fontSize: val });
         else if (act === 'lyrics-align') this.updateLyrics({ align: val });
         else if (act === 'open-hud-editor') this.onOpenHudEditor?.();
+        else if (act === 'device-pref') {
+          this.onDevicePreferenceChange?.(val);
+          this.renderCustomizerPane();
+        }
         else if (act === 'reset-lyrics') this.resetLyricsOnly();
         else if (act === 'reset-layout') this.resetLayoutOnly();
       });

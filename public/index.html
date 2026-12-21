@@ -2,7 +2,10 @@
 <html lang="it">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Five Nights at Calvanico</title>
   <meta name="description" content="Five Nights at Calvanico - Co-op 3D Horror Survival" />
   <meta property="og:title" content="Five Nights at Calvanico" />
@@ -10,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css?v=20261220l" />
+  <link rel="stylesheet" href="./css/style.css?v=20261221c" />
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
@@ -22,21 +25,22 @@
         "./js/car_configurator.js": "./js/car_configurator.js?v=20261220l",
         "./js/cctv.js": "./js/cctv.js?v=20261220c",
         "./js/config.js": "./js/config.js?v=20261220l",
-        "./js/engine.js": "./js/engine.js?v=20261220l",
-        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261220j",
+        "./js/engine.js": "./js/engine.js?v=20261221c",
+        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261221c",
         "./js/game_state.js": "./js/game_state.js?v=20261220c",
-        "./js/hud_editor.js": "./js/hud_editor.js?v=20261220j",
-        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261220c",
+        "./js/hud_editor.js": "./js/hud_editor.js?v=20261221a",
+        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261221c",
         "./js/minimap.js": "./js/minimap.js?v=20261220c",
+        "./js/mobile_controls.js": "./js/mobile_controls.js?v=20261221c",
         "./js/models.js": "./js/models.js?v=20261220j",
         "./js/podium3d.js": "./js/podium3d.js?v=20261220c",
         "./js/network.js": "./js/network.js?v=20261220e",
         "./js/props_combat.js": "./js/props_combat.js?v=20261220c",
         "./js/racing_engine.js": "./js/racing_engine.js?v=20261220j",
-        "./js/racing_mode.js": "./js/racing_mode.js?v=20261220j",
+        "./js/racing_mode.js": "./js/racing_mode.js?v=20261221a",
         "./js/record_wall.js": "./js/record_wall.js?v=20261220l",
         "./js/textures.js": "./js/textures.js?v=20261220c",
-        "./js/ui_customizer.js": "./js/ui_customizer.js?v=20261220j",
+        "./js/ui_customizer.js": "./js/ui_customizer.js?v=20261221a",
         "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261220c"
       }
     }
@@ -709,6 +713,14 @@
         </select>
       </div>
       <div class="ig-row">
+        <span>Controlli Dispositivo</span>
+        <select id="device-mode-select" style="padding:6px 8px; font-size:0.8rem; background:#141827; color:#38bdf8; border:1px solid #3c4257; border-radius:6px;">
+          <option value="auto">Automatico (Rileva PC / Telefono)</option>
+          <option value="mobile">📱 Telefono (Tasti Touch Fortnite)</option>
+          <option value="desktop">🖥 PC (Tastiera &amp; Mouse)</option>
+        </select>
+      </div>
+      <div class="ig-row">
         <span>Schermo Intero</span>
         <button class="btn-dark" id="fullscreen-btn" style="padding:6px 12px; font-size:0.78rem;">⛶ Toggle</button>
       </div>
@@ -1279,6 +1291,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js?v=20261220j"></script>
+  <script type="module" src="./js/main.js?v=20261221c"></script>
 </body>
 </html>

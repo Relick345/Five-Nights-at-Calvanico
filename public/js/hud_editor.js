@@ -1,8 +1,16 @@
 // ============================================================================
-// Five Nights at Calvanico — Interactive In-Game HUD Layout Editor & Tools
-// Supports 2 independent presets: Five Nights Survival & Calvanico GP
-// Persists locally + syncs to Firebase Cloud via onChange callback
+// Five Nights at Calvanico — Device-Aware Interactive HUD & Touch Controls Editor
+// Supports PC & Telefono layouts for both Five Nights Survival & Calvanico GP
+// Persists locally + syncs to Firebase Cloud via onChange callback (<= 4096 B)
 // ============================================================================
+
+import {
+  MOBILE_SURVIVAL_BTN_META,
+  MOBILE_RACING_BTN_META,
+  createDefaultMobileConfig,
+  sanitizeMobileConfig,
+  detectIsMobileDevice,
+} from './mobile_controls.js';
 
 const HUD_STORAGE_KEY = 'fnac_hud_layout_v1';
 
@@ -123,6 +131,8 @@ export function createDefaultHudConfig() {
         miniRadio: false,
       },
     },
+    // Compact mobile Fortnite-style touch buttons + device control preferences
+    m: createDefaultMobileConfig(),
   };
 }
 
@@ -162,6 +172,8 @@ export function sanitizeHudConfig(raw) {
         : 'both';
     }
   }
+
+  def.m = sanitizeMobileConfig(raw.m);
   return def;
 }
 
@@ -196,12 +208,16 @@ function formatSec(sec) {
 }
 
 export class HudEditorManager {
-  constructor({ onChange } = {}) {
+  constructor({ onChange, onMobileConfigChange, getIsMobileActive } = {}) {
     this.onChange = typeof onChange === 'function' ? onChange : null;
+    this.onMobileConfigChange = typeof onMobileConfigChange === 'function' ? onMobileConfigChange : null;
+    this.getIsMobileActive =
+      typeof getIsMobileActive === 'function' ? getIsMobileActive : () => detectIsMobileDevice();
     this.config = loadHudConfig();
     this.isOpen = false;
     this.activeTab = 'survival'; // 'survival' | 'racing'
-    this.selectedKey = 'bars';
+    this.activeDevice = this.getIsMobileActive() ? 'mobile' : 'desktop'; // 'desktop' | 'mobile'
+    this.selectedKey = this.activeDevice === 'mobile' ? 'fire' : 'bars';
     this.activeLiveMode = 'lobby'; // 'lobby' | 'game' | 'racing'
     this._lastToolsUpdateMs = 0;
     this._dragState = null;
@@ -215,20 +231,52 @@ export class HudEditorManager {
     return this.config;
   }
 
+  getMobileConfig() {
+    return this.config.m;
+  }
+
+  setMobileDevicePreference(mode, notifyCloud = true) {
+    const valid = ['auto', 'mobile', 'desktop'].includes(mode) ? mode : 'auto';
+    if (!this.config.m) this.config.m = createDefaultMobileConfig();
+    this.config.m.dm = valid;
+    this._commit(notifyCloud);
+    if (this.isOpen) this._renderEditor();
+  }
+
   applyState(rawCfg, persist = true) {
     this.config = sanitizeHudConfig(rawCfg);
     if (persist) saveHudConfig(this.config);
     this.applyToLiveDOM(this.activeLiveMode);
+    this.onMobileConfigChange?.(this.config.m);
     if (this.isOpen) this._renderEditor();
   }
 
   _commit(notifyCloud = true) {
     saveHudConfig(this.config);
     this.applyToLiveDOM(this.activeLiveMode);
+    this.onMobileConfigChange?.(this.config.m);
     if (notifyCloud && this.onChange) {
       try {
         this.onChange(this.config);
       } catch {}
+    }
+  }
+
+  _getMobileModeKey() {
+    return this.activeTab === 'racing' ? 'r' : 's';
+  }
+
+  _getMobileMetaMap() {
+    return this.activeTab === 'racing' ? MOBILE_RACING_BTN_META : MOBILE_SURVIVAL_BTN_META;
+  }
+
+  _ensureValidSelection() {
+    if (this.activeDevice === 'mobile') {
+      const keys = Object.keys(this._getMobileMetaMap());
+      if (!keys.includes(this.selectedKey)) this.selectedKey = keys[0];
+    } else {
+      const keys = Object.keys(HUD_NODE_META[this.activeTab]);
+      if (!keys.includes(this.selectedKey)) this.selectedKey = keys[0];
     }
   }
 
@@ -253,19 +301,24 @@ export class HudEditorManager {
       el.className = 'hude-overlay';
       el.setAttribute('role', 'dialog');
       el.setAttribute('aria-modal', 'true');
-      el.setAttribute('aria-label', 'Editor Layout HUD In-Game');
+      el.setAttribute('aria-label', 'Editor Layout HUD & Controlli Touch');
       el.innerHTML = `
         <div class="hude-topbar">
-          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-            <strong style="font-family:var(--font-display);font-size:1rem;letter-spacing:1.2px;color:#f5c518;">✦ EDITOR LAYOUT HUD IN-GAME</strong>
-            <div class="hude-tabs" role="tablist">
-              <button type="button" class="hude-tab is-active" data-hude-tab="survival">Five Nights Survival</button>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <strong style="font-family:var(--font-display);font-size:0.96rem;letter-spacing:1.1px;color:#f5c518;">✦ EDITOR HUD &amp; CONTROLLI</strong>
+            <div class="hude-tabs" role="tablist" aria-label="Dispositivo">
+              <button type="button" class="hude-tab" data-hude-device="desktop">🖥 PC</button>
+              <button type="button" class="hude-tab" data-hude-device="mobile">📱 Telefono</button>
+            </div>
+            <div class="hude-tabs" role="tablist" aria-label="Modalità">
+              <button type="button" class="hude-tab is-active" data-hude-tab="survival">Five Nights</button>
               <button type="button" class="hude-tab" data-hude-tab="racing">Calvanico GP</button>
             </div>
           </div>
-          <div style="display:flex;align-items:center;gap:8px;">
-            <button type="button" class="btn-dark" id="hude-reset-btn" style="padding:7px 12px;font-size:0.76rem;">↻ Ripristina Preset</button>
-            <button type="button" class="btn-green" id="hude-save-btn" style="padding:7px 16px;font-size:0.8rem;">✓ Salva &amp; Chiudi</button>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span id="hude-detected-badge" class="hude-detected-badge"></span>
+            <button type="button" class="btn-dark" id="hude-reset-btn" style="padding:7px 11px;font-size:0.75rem;">↻ Ripristina</button>
+            <button type="button" class="btn-green" id="hude-save-btn" style="padding:7px 14px;font-size:0.78rem;">✓ Salva &amp; Chiudi</button>
           </div>
         </div>
         <div class="hude-body">
@@ -282,13 +335,23 @@ export class HudEditorManager {
     if (!el._hudeBound) {
       el._hudeBound = true;
       el.addEventListener('click', (e) => {
+        const devBtn = e.target.closest('[data-hude-device]');
+        if (devBtn) {
+          this.activeDevice = devBtn.getAttribute('data-hude-device') === 'mobile' ? 'mobile' : 'desktop';
+          this._ensureValidSelection();
+          this._renderEditor();
+          return;
+        }
         const tabBtn = e.target.closest('[data-hude-tab]');
         if (tabBtn) {
-          const nextTab = tabBtn.getAttribute('data-hude-tab') === 'racing' ? 'racing' : 'survival';
-          this.activeTab = nextTab;
-          const keys = Object.keys(HUD_NODE_META[nextTab]);
-          this.selectedKey = keys[0];
+          this.activeTab = tabBtn.getAttribute('data-hude-tab') === 'racing' ? 'racing' : 'survival';
+          this._ensureValidSelection();
           this._renderEditor();
+          return;
+        }
+        const dmBtn = e.target.closest('[data-hude-dm]');
+        if (dmBtn) {
+          this.setMobileDevicePreference(dmBtn.getAttribute('data-hude-dm'), true);
           return;
         }
         if (e.target.closest('#hude-save-btn')) {
@@ -298,7 +361,12 @@ export class HudEditorManager {
         }
         if (e.target.closest('#hude-reset-btn')) {
           const def = createDefaultHudConfig();
-          this.config[this.activeTab] = def[this.activeTab];
+          if (this.activeDevice === 'mobile') {
+            const mk = this._getMobileModeKey();
+            this.config.m[mk] = def.m[mk];
+          } else {
+            this.config[this.activeTab] = def[this.activeTab];
+          }
           this._commit(true);
           this._renderEditor();
           return;
@@ -313,7 +381,14 @@ export class HudEditorManager {
         const resetNodeBtn = e.target.closest('#hude-reset-node-btn');
         if (resetNodeBtn) {
           const def = createDefaultHudConfig();
-          if (def[this.activeTab].nodes[this.selectedKey]) {
+          if (this.activeDevice === 'mobile') {
+            const mk = this._getMobileModeKey();
+            if (def.m[mk][this.selectedKey]) {
+              this.config.m[mk][this.selectedKey] = [...def.m[mk][this.selectedKey]];
+              this._commit(true);
+              this._renderEditor();
+            }
+          } else if (def[this.activeTab].nodes[this.selectedKey]) {
             this.config[this.activeTab].nodes[this.selectedKey] = {
               ...def[this.activeTab].nodes[this.selectedKey],
             };
@@ -325,28 +400,73 @@ export class HudEditorManager {
 
       el.addEventListener('input', (e) => {
         if (e.target?.id === 'hude-scale-slider') {
-          const node = this.config[this.activeTab]?.nodes?.[this.selectedKey];
-          if (!node) return;
-          node.scale = clampNum(Number(e.target.value) / 100, 0.65, 1.45, 1);
+          const nextScale = clampNum(Number(e.target.value) / 100, 0.65, 1.5, 1);
           const lbl = el.querySelector('#hude-scale-val');
-          if (lbl) lbl.textContent = `${Math.round(node.scale * 100)}%`;
-          const domNode = this.stageEl?.querySelector(`[data-hude-node="${this.selectedKey}"]`);
-          if (domNode) domNode.style.transform = `scale(${node.scale})`;
+          if (lbl) lbl.textContent = `${Math.round(nextScale * 100)}%`;
+          if (this.activeDevice === 'mobile') {
+            const mk = this._getMobileModeKey();
+            const tuple = this.config.m[mk]?.[this.selectedKey];
+            if (!tuple) return;
+            tuple[2] = nextScale;
+            const domNode = this.stageEl?.querySelector(`[data-hude-node="${this.selectedKey}"]`);
+            if (domNode) domNode.style.transform = `scale(${nextScale})`;
+            this._commit(false);
+          } else {
+            const node = this.config[this.activeTab]?.nodes?.[this.selectedKey];
+            if (!node) return;
+            node.scale = clampNum(nextScale, 0.65, 1.45, 1);
+            const domNode = this.stageEl?.querySelector(`[data-hude-node="${this.selectedKey}"]`);
+            if (domNode) domNode.style.transform = `scale(${node.scale})`;
+            this._commit(false);
+          }
+        } else if (e.target?.id === 'hude-mc-opacity') {
+          this.config.m.op = clampNum(Number(e.target.value) / 100, 0.35, 1.0, 0.86);
+          const lbl = el.querySelector('#hude-mc-opacity-val');
+          if (lbl) lbl.textContent = `${Math.round(this.config.m.op * 100)}%`;
+          this.stageEl?.style.setProperty('--hude-mc-op', String(this.config.m.op));
+          this._commit(false);
+        } else if (e.target?.id === 'hude-mc-sens') {
+          this.config.m.sens = clampNum(Number(e.target.value) / 100, 0.45, 2.2, 1.0);
+          const lbl = el.querySelector('#hude-mc-sens-val');
+          if (lbl) lbl.textContent = `${this.config.m.sens.toFixed(2)}x`;
           this._commit(false);
         }
       });
 
       el.addEventListener('change', (e) => {
-        if (e.target?.id === 'hude-scale-slider') {
+        if (
+          e.target?.id === 'hude-scale-slider' ||
+          e.target?.id === 'hude-mc-opacity' ||
+          e.target?.id === 'hude-mc-sens'
+        ) {
           this._commit(true);
           return;
         }
         if (e.target?.id === 'hude-vis-chk') {
-          const node = this.config[this.activeTab]?.nodes?.[this.selectedKey];
-          if (!node) return;
-          node.visible = !!e.target.checked;
+          if (this.activeDevice === 'mobile') {
+            const mk = this._getMobileModeKey();
+            const tuple = this.config.m[mk]?.[this.selectedKey];
+            if (!tuple) return;
+            tuple[3] = e.target.checked ? 1 : 0;
+            this._commit(true);
+            this._renderEditor();
+          } else {
+            const node = this.config[this.activeTab]?.nodes?.[this.selectedKey];
+            if (!node) return;
+            node.visible = !!e.target.checked;
+            this._commit(true);
+            this._renderEditor();
+          }
+          return;
+        }
+        if (e.target?.id === 'hude-mc-autosprint') {
+          this.config.m.as = e.target.checked ? 1 : 0;
           this._commit(true);
-          this._renderEditor();
+          return;
+        }
+        if (e.target?.id === 'hude-mc-autogas') {
+          this.config.m.ag = e.target.checked ? 1 : 0;
+          this._commit(true);
           return;
         }
         const toolKey = e.target?.getAttribute?.('data-hude-tool');
@@ -357,10 +477,11 @@ export class HudEditorManager {
         }
       });
 
-      // Pointer drag-and-drop on preview stage
+      // Touch & Mouse Pointer drag-and-drop on preview stage
       this.stageEl.addEventListener('pointerdown', (e) => {
         const nodeEl = e.target.closest('[data-hude-node]');
         if (!nodeEl) return;
+        e.preventDefault();
         const key = nodeEl.getAttribute('data-hude-node');
         if (!key) return;
         this.selectedKey = key;
@@ -370,14 +491,28 @@ export class HudEditorManager {
         });
 
         const rect = this.stageEl.getBoundingClientRect();
-        const nodeCfg = this.config[this.activeTab].nodes[key];
+        let origX = 0;
+        let origY = 0;
+        if (this.activeDevice === 'mobile') {
+          const tuple = this.config.m[this._getMobileModeKey()]?.[key];
+          if (!tuple) return;
+          origX = tuple[0];
+          origY = tuple[1];
+        } else {
+          const nodeCfg = this.config[this.activeTab]?.nodes?.[key];
+          if (!nodeCfg) return;
+          origX = nodeCfg.x;
+          origY = nodeCfg.y;
+        }
+
         this._dragState = {
           key,
+          device: this.activeDevice,
           pointerId: e.pointerId,
           startClientX: e.clientX,
           startClientY: e.clientY,
-          origX: nodeCfg.x,
-          origY: nodeCfg.y,
+          origX,
+          origY,
           stageW: Math.max(1, rect.width),
           stageH: Math.max(1, rect.height),
           nodeEl,
@@ -392,6 +527,7 @@ export class HudEditorManager {
       this.stageEl.addEventListener('pointermove', (e) => {
         const d = this._dragState;
         if (!d || e.pointerId !== d.pointerId) return;
+        e.preventDefault();
         const dxPx = e.clientX - d.startClientX;
         const dyPx = e.clientY - d.startClientY;
         if (Math.abs(dxPx) > 3 || Math.abs(dyPx) > 3) d.movedEnough = true;
@@ -399,10 +535,18 @@ export class HudEditorManager {
 
         const nx = clampNum(d.origX + (dxPx / d.stageW) * 100, 0, 88, d.origX);
         const ny = clampNum(d.origY + (dyPx / d.stageH) * 100, 0, 88, d.origY);
-        const nodeCfg = this.config[this.activeTab].nodes[d.key];
-        nodeCfg.x = nx;
-        nodeCfg.y = ny;
-        nodeCfg.moved = true;
+        if (d.device === 'mobile') {
+          const tuple = this.config.m[this._getMobileModeKey()]?.[d.key];
+          if (tuple) {
+            tuple[0] = nx;
+            tuple[1] = ny;
+          }
+        } else {
+          const nodeCfg = this.config[this.activeTab].nodes[d.key];
+          nodeCfg.x = nx;
+          nodeCfg.y = ny;
+          nodeCfg.moved = true;
+        }
         d.nodeEl.style.left = `${nx}%`;
         d.nodeEl.style.top = `${ny}%`;
       });
@@ -423,12 +567,18 @@ export class HudEditorManager {
     }
   }
 
-  open(initialMode = 'survival') {
+  open(initialMode = 'survival', preferredDevice = null) {
     this.activeTab = initialMode === 'racing' ? 'racing' : 'survival';
-    const keys = Object.keys(HUD_NODE_META[this.activeTab]);
-    if (!keys.includes(this.selectedKey)) this.selectedKey = keys[0];
+    this.activeDevice =
+      preferredDevice === 'mobile' || preferredDevice === 'desktop'
+        ? preferredDevice
+        : this.getIsMobileActive()
+          ? 'mobile'
+          : 'desktop';
+    this._ensureValidSelection();
     this.isOpen = true;
     this.overlayEl?.classList.add('is-open');
+    if (typeof document !== 'undefined') document.body.classList.add('hud-editor-open');
     this._renderEditor();
   }
 
@@ -436,6 +586,7 @@ export class HudEditorManager {
     this.isOpen = false;
     this._dragState = null;
     this.overlayEl?.classList.remove('is-open');
+    if (typeof document !== 'undefined') document.body.classList.remove('hud-editor-open');
   }
 
   handleEscape() {
@@ -450,6 +601,14 @@ export class HudEditorManager {
     this.overlayEl.querySelectorAll('[data-hude-tab]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.getAttribute('data-hude-tab') === this.activeTab);
     });
+    this.overlayEl.querySelectorAll('[data-hude-device]').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.getAttribute('data-hude-device') === this.activeDevice);
+    });
+    const badge = this.overlayEl.querySelector('#hude-detected-badge');
+    if (badge) {
+      const isMob = this.getIsMobileActive();
+      badge.textContent = isMob ? '📱 Modalità Attiva: Telefono' : '🖥 Modalità Attiva: PC';
+    }
     this._renderStagePreview();
     this._renderSidePanel();
   }
@@ -457,6 +616,43 @@ export class HudEditorManager {
   _renderStagePreview() {
     if (!this.stageEl) return;
     const mode = this.activeTab;
+    this.stageEl.classList.toggle('is-mobile-stage', this.activeDevice === 'mobile');
+    this.stageEl.style.setProperty('--hude-mc-op', String(this.config.m?.op ?? 0.86));
+
+    if (this.activeDevice === 'mobile') {
+      const metaMap = this._getMobileMetaMap();
+      const cfgMap = this.config.m[this._getMobileModeKey()];
+
+      const nodesHtml = Object.entries(metaMap)
+        .map(([key, meta]) => {
+          const [x, y, s, v] = cfgMap[key] || [meta.x, meta.y, meta.s, meta.v];
+          const isSel = key === this.selectedKey;
+          const isJoy = meta.kind === 'joystick';
+          return `
+            <div
+              class="hude-node hude-mc-node hude-mc-kind-${meta.kind} ${isJoy ? 'hude-mc-joy' : ''} ${isSel ? 'is-selected' : ''} ${v ? '' : 'is-hidden'}"
+              data-hude-node="${key}"
+              style="left:${x}%;top:${y}%;transform:scale(${s});"
+              title="${meta.label}"
+            >
+              <span class="hude-mc-short">${meta.short}</span>
+            </div>
+          `;
+        })
+        .join('');
+
+      this.stageEl.innerHTML = `
+        <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;opacity:0.2;font-family:var(--font-display);font-size:1.1rem;letter-spacing:0.16em;text-align:center;padding:16px;">
+          ${mode === 'survival' ? 'TOUCH LAYOUT · FIVE NIGHTS MOBILE' : 'TOUCH LAYOUT · CALVANICO GP MOBILE'}
+        </div>
+        ${nodesHtml}
+        <div style="position:absolute;bottom:10px;left:14px;font-size:0.68rem;color:rgba(203,213,225,0.72);pointer-events:none;">
+          Trascina i tasti touch stile Fortnite · Tocca un tasto per scala e visibilità
+        </div>
+      `;
+      return;
+    }
+
     const metaMap = HUD_NODE_META[mode];
     const preset = this.config[mode];
 
@@ -499,7 +695,7 @@ export class HudEditorManager {
       ${toolsPreview}
       ${nodesHtml}
       <div style="position:absolute;bottom:10px;left:14px;font-size:0.68rem;color:rgba(203,213,225,0.68);pointer-events:none;">
-        Trascina i blocchi con il mouse · Seleziona un blocco per scala e visibilità
+        Trascina i blocchi · Seleziona un blocco per scala e visibilità
       </div>
     `;
   }
@@ -507,6 +703,72 @@ export class HudEditorManager {
   _renderSidePanel() {
     if (!this.sideEl) return;
     const mode = this.activeTab;
+
+    if (this.activeDevice === 'mobile') {
+      const mk = this._getMobileModeKey();
+      const meta = this._getMobileMetaMap()[this.selectedKey];
+      const tuple = this.config.m[mk][this.selectedKey] || [10, 50, 1, 1];
+      const [x, y, s, v] = tuple;
+      const dm = this.config.m.dm || 'auto';
+
+      this.sideEl.innerHTML = `
+        <div class="hude-sec-title">Rilevamento Dispositivo</div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
+          ${[
+            ['auto', 'Auto'],
+            ['mobile', '📱 Telefono'],
+            ['desktop', '🖥 PC'],
+          ]
+            .map(
+              ([id, lbl]) => `
+            <button type="button" class="btn-dark" data-hude-dm="${id}" style="padding:6px 4px;font-size:0.7rem;${
+              dm === id ? 'border-color:#f5c518;color:#fde047;background:rgba(245,197,24,0.16);' : ''
+            }">${lbl}</button>
+          `
+            )
+            .join('')}
+        </div>
+
+        <div class="hude-sec-title">Tasto Touch Selezionato</div>
+        <div style="padding:10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);display:flex;flex-direction:column;gap:8px;">
+          <strong style="font-size:0.84rem;color:#ffffff;">${meta?.label || ''}</strong>
+          <div style="font-family:var(--font-mono);font-size:0.68rem;color:#94a3b8;">
+            Posizione: X ${Math.round(x)}% · Y ${Math.round(y)}%
+          </div>
+          <div class="hude-row">
+            <span>Dimensione (<span id="hude-scale-val">${Math.round(s * 100)}%</span>)</span>
+            <input type="range" id="hude-scale-slider" min="65" max="150" value="${Math.round(s * 100)}" style="width:126px;" />
+          </div>
+          <label class="hude-row" style="cursor:pointer;">
+            <span>Visibile su schermo</span>
+            <input type="checkbox" id="hude-vis-chk" ${v ? 'checked' : ''} />
+          </label>
+          <button type="button" class="btn-dark" id="hude-reset-node-btn" style="padding:5px 8px;font-size:0.72rem;">Ripristina questo tasto</button>
+        </div>
+
+        <div class="hude-sec-title">Impostazioni Touch Mobile</div>
+        <div style="padding:10px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);display:flex;flex-direction:column;gap:9px;">
+          <div class="hude-row">
+            <span>Opacità (<span id="hude-mc-opacity-val">${Math.round(this.config.m.op * 100)}%</span>)</span>
+            <input type="range" id="hude-mc-opacity" min="35" max="100" value="${Math.round(this.config.m.op * 100)}" style="width:120px;" />
+          </div>
+          <div class="hude-row">
+            <span>Sensibilità Visuale (<span id="hude-mc-sens-val">${this.config.m.sens.toFixed(2)}x</span>)</span>
+            <input type="range" id="hude-mc-sens" min="45" max="220" value="${Math.round(this.config.m.sens * 100)}" style="width:110px;" />
+          </div>
+          <label class="hude-row" style="cursor:pointer;">
+            <span>Auto-Corsa bordo Joystick</span>
+            <input type="checkbox" id="hude-mc-autosprint" ${this.config.m.as ? 'checked' : ''} />
+          </label>
+          <label class="hude-row" style="cursor:pointer;">
+            <span>Accelerazione Auto in GP</span>
+            <input type="checkbox" id="hude-mc-autogas" ${this.config.m.ag ? 'checked' : ''} />
+          </label>
+        </div>
+      `;
+      return;
+    }
+
     const preset = this.config[mode];
     const meta = HUD_NODE_META[mode][this.selectedKey];
     const nodeCfg = preset.nodes[this.selectedKey];
@@ -535,7 +797,7 @@ export class HudEditorManager {
         : '';
 
     this.sideEl.innerHTML = `
-      <div class="hude-sec-title">Elemento Selezionato</div>
+      <div class="hude-sec-title">Elemento Selezionato (PC)</div>
       <div style="padding:10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.1);display:flex;flex-direction:column;gap:8px;">
         <strong style="font-size:0.84rem;color:#ffffff;">${meta?.label || ''}</strong>
         <div style="font-family:var(--font-mono);font-size:0.68rem;color:#94a3b8;">
@@ -573,14 +835,15 @@ export class HudEditorManager {
   applyToLiveDOM(liveMode = this.activeLiveMode) {
     if (typeof document === 'undefined') return;
     this.activeLiveMode = liveMode;
+    const isMob = this.getIsMobileActive();
 
-    // Apply Survival HUD node styles
+    // Apply Survival HUD node styles (on mobile, keep responsive CSS positioning unless user explicitly moved on desktop; visibility & scale always apply)
     for (const [key, meta] of Object.entries(HUD_NODE_META.survival)) {
       const el = document.querySelector(meta.selector);
       if (!el) continue;
       const cfg = this.config.survival.nodes[key];
       el.classList.toggle('hud-node-hidden', !cfg.visible);
-      if (cfg.moved) {
+      if (!isMob && cfg.moved) {
         el.style.position = 'fixed';
         el.style.left = `${cfg.x}%`;
         el.style.top = `${cfg.y}%`;
@@ -595,7 +858,7 @@ export class HudEditorManager {
         el.style.right = '';
         el.style.bottom = '';
         el.style.transformOrigin = '';
-        el.style.transform = cfg.scale !== 1 ? `scale(${cfg.scale})` : '';
+        el.style.transform = !isMob && cfg.scale !== 1 ? `scale(${cfg.scale})` : '';
       }
     }
 
@@ -605,7 +868,7 @@ export class HudEditorManager {
       if (!el) continue;
       const cfg = this.config.racing.nodes[key];
       el.classList.toggle('hud-node-hidden', !cfg.visible);
-      if (cfg.moved) {
+      if (!isMob && cfg.moved) {
         el.style.position = 'fixed';
         el.style.left = `${cfg.x}%`;
         el.style.top = `${cfg.y}%`;
@@ -620,7 +883,7 @@ export class HudEditorManager {
         el.style.right = '';
         el.style.bottom = '';
         el.style.transformOrigin = '';
-        el.style.transform = cfg.scale !== 1 ? `scale(${cfg.scale})` : '';
+        el.style.transform = !isMob && cfg.scale !== 1 ? `scale(${cfg.scale})` : '';
       }
     }
 

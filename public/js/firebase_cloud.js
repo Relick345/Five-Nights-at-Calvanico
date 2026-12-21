@@ -318,11 +318,69 @@ async function fetchFirebaseConfigJson() {
   return null;
 }
 
+let initialAuthSettled = false;
+let initialAuthPromise = null;
+let resolveInitialAuth = null;
+
+function ensureInitialAuthPromise() {
+  if (!initialAuthPromise) {
+    initialAuthPromise = new Promise((resolve) => {
+      resolveInitialAuth = (u) => {
+        if (!initialAuthSettled) {
+          initialAuthSettled = true;
+          resolve(u || null);
+        }
+      };
+    });
+  }
+  return initialAuthPromise;
+}
+
+export async function waitForInitialFirebaseAuth(timeoutMs = 2200) {
+  if (initialAuthSettled) return auth?.currentUser || null;
+  const p = ensureInitialAuthPromise();
+  if (!timeoutMs || timeoutMs <= 0) return p;
+  return Promise.race([
+    p,
+    new Promise((resolve) => setTimeout(() => resolve(auth?.currentUser || null), timeoutMs)),
+  ]);
+}
+
+export async function reloadCurrentFirebaseUser() {
+  const u = auth?.currentUser;
+  if (!u) return null;
+  try {
+    await u.reload();
+  } catch {}
+  return auth?.currentUser || u;
+}
+
+export async function checkCloudUserProfileExists(uid) {
+  try {
+    if (!uid) return { exists: false, displayName: '' };
+    if (!isFirebaseReady()) await initFirebaseCloud();
+    if (!db) return { exists: false, displayName: '' };
+    const snap = await getDoc(doc(db, 'users', String(uid)));
+    if (!snap.exists()) return { exists: false, displayName: '' };
+    const data = snap.data() || {};
+    return {
+      exists: true,
+      displayName: typeof data.displayName === 'string' ? data.displayName : '',
+    };
+  } catch {
+    return { exists: false, displayName: '' };
+  }
+}
+
 export async function initFirebaseCloud(onAuthChange) {
+  ensureInitialAuthPromise();
   if (initPromise) {
     const ready = await initPromise;
     if (ready && auth && typeof onAuthChange === 'function') {
-      onAuthStateChanged(auth, onAuthChange);
+      onAuthStateChanged(auth, (u) => {
+        resolveInitialAuth?.(u);
+        onAuthChange(u);
+      });
     }
     return ready;
   }
@@ -332,6 +390,7 @@ export async function initFirebaseCloud(onAuthChange) {
       const cfg = await fetchFirebaseConfigJson();
       if (!cfg) {
         initPromise = null;
+        resolveInitialAuth?.(null);
         return false;
       }
 
@@ -350,12 +409,16 @@ export async function initFirebaseCloud(onAuthChange) {
       if (typeof window !== 'undefined') {
         testConnection();
       }
-      if (typeof onAuthChange === 'function') {
-        onAuthStateChanged(auth, onAuthChange);
-      }
+      onAuthStateChanged(auth, (u) => {
+        resolveInitialAuth?.(u);
+        if (typeof onAuthChange === 'function') {
+          onAuthChange(u);
+        }
+      });
       return true;
     } catch (err) {
       initPromise = null;
+      resolveInitialAuth?.(null);
       console.warn('[FirebaseCloud] Config unavailable, continuing with server auth:', err?.message || err);
       return false;
     }
@@ -372,7 +435,10 @@ export async function signInWithGoogleAccount() {
     throw new Error('Configurazione Firebase Google non trovata su questo host.');
   }
   const cred = await signInWithPopup(auth, googleProvider);
-  return cred.user;
+  try {
+    await cred.user.reload();
+  } catch {}
+  return auth.currentUser || cred.user;
 }
 
 export async function signOutGoogleAccount() {
@@ -403,7 +469,8 @@ export function currentFirebaseUserHasPasswordProvider() {
 
 /**
  * Links an Email+Password credential onto the currently signed-in Firebase Google user
- * (or updates their Firebase password if already linked) so Firebase Password Reset emails work seamlessly!
+ * (or updates their Firebase password if already linked) so Firebase Password Reset emails
+ * and direct Email+Password logins share the exact same Firebase UID!
  */
 export async function linkFirebasePasswordToCurrentUser(email, password) {
   try {
@@ -413,6 +480,9 @@ export async function linkFirebasePasswordToCurrentUser(email, password) {
     if (!auth || !user || !cleanEmail || !password || password.length < 6) {
       return { ok: false, skipped: true };
     }
+    try {
+      await user.reload();
+    } catch {}
     const alreadyLinked = Array.isArray(user.providerData) && user.providerData.some((p) => p?.providerId === 'password');
     if (alreadyLinked) {
       await updatePassword(user, password);
@@ -420,6 +490,9 @@ export async function linkFirebasePasswordToCurrentUser(email, password) {
     }
     const cred = EmailAuthProvider.credential(cleanEmail, password);
     await linkWithCredential(user, cred);
+    try {
+      await user.reload();
+    } catch {}
     return { ok: true, linked: true };
   } catch (err) {
     const code = String(err?.code || '');

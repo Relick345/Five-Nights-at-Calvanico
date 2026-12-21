@@ -1344,12 +1344,25 @@ function createCalvanicoServer(options = {}) {
           return;
         }
 
-        const accountId = `ACC_${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
+        let verifiedFbUid = '';
+        if (typeof body.firebaseIdToken === 'string' && body.firebaseIdToken.trim().length > 20) {
+          const fbClaims = await verifyFirebaseTokenFn(body.firebaseIdToken.trim()).catch(() => null);
+          if (fbClaims?.uid) {
+            const candidateUid = normAccountId(fbClaims.uid);
+            const fbClaimEmail = normEmail(fbClaims.email);
+            if (candidateUid && (!email || !fbClaimEmail || fbClaimEmail === email)) {
+              verifiedFbUid = candidateUid;
+            }
+          }
+        }
+
+        const accountId = verifiedFbUid || `ACC_${crypto.randomBytes(8).toString('hex').toUpperCase()}`;
         const acc = getOrCreateAccount(accountId, displayName, accountId, {
           immutableId: true,
-          authType: 'local',
+          authType: verifiedFbUid ? 'firebase' : 'local',
           username: username || null,
           email: email || null,
+          googleUid: verifiedFbUid || null,
           passHash: hashPassword(password),
           profileData: sanitizeFullProfileData(body),
         });
@@ -1446,6 +1459,8 @@ function createCalvanicoServer(options = {}) {
           }
         }
 
+        const hasCloudSetupDone = Boolean(body.hasFirebasePassword || body.hasCloudProfile);
+
         if (acc) {
           // Permanently link Google UID & verified email to this unified account
           let dirty = false;
@@ -1468,9 +1483,8 @@ function createCalvanicoServer(options = {}) {
             schedulePersist();
           }
 
-          // MANDATORY PASSWORD POLICY: If account has NO password yet, ALWAYS require setting one first (both Login & Register tabs)!
-          // Once saved, future Google sign-ins skip this step completely and log straight in.
-          if (!acc.passHash) {
+          // Ask for password ONLY on first-ever setup (neither local passHash nor Firebase password/cloud profile yet)
+          if (!acc.passHash && !hasCloudSetupDone) {
             sendHttpJson(res, 200, {
               ok: true,
               needsPasswordSetup: true,
@@ -1499,7 +1513,38 @@ function createCalvanicoServer(options = {}) {
           return;
         }
 
-        // Brand-new Google user: ALWAYS require setting a password on first Google sign-in
+        // Returning Google user whose Firestore profile/password already exists (e.g. new device or server restart):
+        // Rehydrate unified account immediately without re-prompting for password!
+        if (hasCloudSetupDone) {
+          const preferredName = normNick(
+            body.cloudDisplayName || body.displayName || (fbEmail ? fbEmail.split('@')[0] : '') || 'Operatore'
+          );
+          const safeName = pickUniqueDisplayName(preferredName);
+          acc = getOrCreateAccount(fbUid, safeName, fbUid, {
+            immutableId: true,
+            authType: 'firebase',
+            email: fbEmail || null,
+            googleUid: fbUid,
+            profileData: sanitizeFullProfileData(body),
+          });
+          writeAccountFolder(acc);
+          const sessionToken = issuePersistentSession(acc);
+          sendHttpJson(
+            res,
+            200,
+            {
+              ok: true,
+              linkedExisting: false,
+              isNewAccount: false,
+              sessionToken,
+              account: serializeAccountForClient(acc),
+            },
+            { 'Set-Cookie': buildSessionCookieHeader(req, sessionToken, false) }
+          );
+          return;
+        }
+
+        // Brand-new Google user: require setting a password ONLY on first-ever Google sign-in
         // so both Google (1-click next time) and Email+Password login work seamlessly!
         const preferredName = normNick(
           body.displayName || (fbEmail ? fbEmail.split('@')[0] : '') || 'Operatore'
@@ -1680,7 +1725,8 @@ function createCalvanicoServer(options = {}) {
         }
         const fbUid = normAccountId(fbClaims.uid);
         const fbEmail = normEmail(fbClaims.email);
-        const canMatchByEmail = Boolean(fbEmail && (fbClaims.email_verified || fbClaims.sign_in_provider === 'password'));
+        const signInProv = fbClaims.sign_in_provider || fbClaims.firebase?.sign_in_provider || '';
+        const canMatchByEmail = Boolean(fbEmail && (fbClaims.email_verified || signInProv === 'password'));
 
         let acc = null;
         const byGoogleKey = googleUidIndex.get(fbUid) || (accounts.has(fbUid) ? fbUid : '');

@@ -1242,7 +1242,7 @@ export class CalvanicoRacingMode {
   // =========================================================
   // MAIN RACING UPDATE LOOP
   // =========================================================
-  update(now, dt, keysPressed) {
+  update(now, dt, keysPressed, mobileInput = null) {
     if (!this.active || !this.world) return;
     const clampedDt = Math.min(0.05, dt);
 
@@ -1312,7 +1312,7 @@ export class CalvanicoRacingMode {
     const me = this._getLocalRacer();
     if (me) {
       if (this.phase === 'racing' && !me.finished) {
-        this._stepLocalCarPhysics(me, clampedDt, now, keysPressed || {});
+        this._stepLocalCarPhysics(me, clampedDt, now, keysPressed || {}, mobileInput);
       } else {
         me.speed *= Math.max(0, 1 - 1.8 * clampedDt);
         me.drifting = false;
@@ -1530,11 +1530,13 @@ export class CalvanicoRacingMode {
   // =========================================================
   // PROGRESSIVE CAR PHYSICS + SEPARATE DRIFT [SHIFT] & NITRO [F]
   // =========================================================
-  _stepLocalCarPhysics(me, dt, now, keys) {
-    const accelIn = (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0);
-    const steerIn = (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0) - (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0);
+  _stepLocalCarPhysics(me, dt, now, keys, mobileInput = null) {
+    const keyAccel = (keys['KeyW'] || keys['ArrowUp'] ? 1 : 0) - (keys['KeyS'] || keys['ArrowDown'] ? 1 : 0);
+    const keySteer = (keys['KeyA'] || keys['ArrowLeft'] ? 1 : 0) - (keys['KeyD'] || keys['ArrowRight'] ? 1 : 0);
+    const accelIn = keyAccel !== 0 ? keyAccel : Math.max(-1, Math.min(1, Number(mobileInput?.accel) || 0));
+    const steerIn = keySteer !== 0 ? keySteer : Math.max(-1, Math.min(1, Number(mobileInput?.steer) || 0));
     // Strict control separation: [SHIFT] = Drift, [F/Q] = Single-press Nitro toggle (>=50%), [SPAZIO/E/Click] = Item!
-    const driftKey = !!(keys['ShiftLeft'] || keys['ShiftRight']);
+    const driftKey = !!(keys['ShiftLeft'] || keys['ShiftRight'] || mobileInput?.drift);
     const isSpin = now < me.spinUntil;
 
     const speedMult = me.stats?.speedMult || 1.0;

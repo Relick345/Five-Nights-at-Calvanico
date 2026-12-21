@@ -1146,6 +1146,62 @@ export class CalvanicoEngine {
     }
   }
 
+  updateSingleLobbyAvatar(member) {
+    if (!member) return false;
+    const targetLower = String(member.code || '').trim().toLowerCase();
+    let oldAv = null;
+    for (const ch of this.lobbyAvatarsGroup.children) {
+      const cCode = String(ch.userData?.memberCode || '').trim().toLowerCase();
+      if ((targetLower && cCode === targetLower) || ch === this.localLobbyAvatar) {
+        oldAv = ch;
+        if (targetLower && cCode === targetLower) break;
+      }
+    }
+    if (!oldAv) {
+      this.rebuildLobbyAvatars([member], member.code);
+      return true;
+    }
+
+    const displayName = member.inMatch ? `${member.name} [IN PARTITA]` : member.name;
+    const av = buildBlenderGuard(
+      this.TEX,
+      displayName,
+      member.inMatch ? false : member.ready,
+      member.isHost,
+      member.skin || 'guard',
+      true,
+      member.custom || null,
+      member.inMatch ? '#64748b' : getSquadColorHex(member)
+    );
+    av.position.copy(oldAv.position);
+    av.rotation.copy(oldAv.rotation);
+    av.userData.baseRotY = oldAv.userData.baseRotY ?? oldAv.rotation.y;
+    av.userData.memberCode = member.code;
+    av.userData.memberName = member.name;
+    av.userData.inMatch = !!member.inMatch;
+    const oldSpriteY = (() => {
+      let y = 2.48;
+      oldAv.traverse((ch) => {
+        if (ch.isSprite && ch.position.y > 2.2) y = ch.position.y;
+      });
+      return y;
+    })();
+    av.traverse((ch) => {
+      if (ch.isSprite && ch.position.y > 2.2) {
+        ch.scale.set(1.62, 0.40, 1);
+        ch.position.y = oldSpriteY;
+      }
+      ch.userData.lobbyMemberCode = member.code;
+      ch.userData.lobbyMemberName = member.name;
+    });
+
+    const isLocal = oldAv === this.localLobbyAvatar || (targetLower && String(oldAv.userData?.memberCode || '').trim().toLowerCase() === targetLower);
+    this.lobbyAvatarsGroup.remove(oldAv);
+    this.lobbyAvatarsGroup.add(av);
+    if (isLocal) this.localLobbyAvatar = av;
+    return true;
+  }
+
   pickLobbyAvatarAt(clientX, clientY) {
     if (!this.lobbyGroup.visible || !this.lobbyAvatarsGroup.children.length) return null;
     if (!this._lobbyRaycaster) {
@@ -2046,9 +2102,20 @@ export class CalvanicoEngine {
     }
   }
 
+  setMobileMode(isMobile) {
+    const next = !!isMobile;
+    if (this.isMobileDevice === next) return;
+    this.isMobileDevice = next;
+    this.setQuality(this.qualityLevel || 'medium');
+  }
+
   setQuality(level) {
     const valid = ['potato', 'low', 'medium', 'high'].includes(level) ? level : 'medium';
     this.qualityLevel = valid;
+    const isMob =
+      typeof this.isMobileDevice === 'boolean'
+        ? this.isMobileDevice
+        : typeof document !== 'undefined' && document.body?.classList?.contains('is-mobile');
     const isPotato = valid === 'potato';
     const isLow = valid === 'low' || this.isSoftwareGl;
 
@@ -2058,58 +2125,58 @@ export class CalvanicoEngine {
     }
 
     if (isPotato) {
-      // "PC Scrauso" — keeps image sharp (0.85 DPR) while cutting expensive GPU work:
+      // "PC Scrauso" — keeps image sharp while cutting expensive GPU work:
       // disables IBL cubemap lookups, shadow maps, post-processing, dust, and tightens frustum culling!
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.85));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMob ? 0.78 : 0.85));
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
       this.scene.environment = null;
-      this.camera.far = this.gameGroup?.visible ? 68 : 260;
+      this.camera.far = this.gameGroup?.visible ? (isMob ? 58 : 68) : isMob ? 220 : 260;
       this.camera.updateProjectionMatrix();
       if (this.corridorDust) this.corridorDust.visible = false;
       if (this.lobbyDust) this.lobbyDust.visible = false;
       if (this.flashlight) this.flashlight.castShadow = false;
     } else if (isLow) {
-      // "Prestazioni" — crisp native-ish 0.95 DPR, zero shadows/post-FX/IBL overhead, tighter frustum culling
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.95));
+      // "Prestazioni" — crisp native-ish DPR, zero shadows/post-FX/IBL overhead, tighter frustum culling
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMob ? 0.88 : 0.95));
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
       this.scene.environment = null;
-      this.camera.far = this.gameGroup?.visible ? 92 : 320;
+      this.camera.far = this.gameGroup?.visible ? (isMob ? 78 : 92) : isMob ? 270 : 320;
       this.camera.updateProjectionMatrix();
       if (this.corridorDust) this.corridorDust.visible = false;
       if (this.lobbyDust) this.lobbyDust.visible = false;
       if (this.flashlight) this.flashlight.castShadow = false;
     } else if (valid === 'medium') {
-      // Balanced crisp 1.0 pixel ratio with IBL enabled, without expensive shadow/bloom passes
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
+      // Balanced crisp pixel ratio with IBL enabled, without expensive shadow/bloom passes
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMob ? 1.0 : 1.0));
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
       if (this._savedEnvMap) this.scene.environment = this._savedEnvMap;
-      this.camera.far = 480;
+      this.camera.far = isMob ? 360 : 480;
       this.camera.updateProjectionMatrix();
-      if (this.corridorDust) this.corridorDust.visible = true;
-      if (this.lobbyDust) this.lobbyDust.visible = true;
+      if (this.corridorDust) this.corridorDust.visible = !isMob;
+      if (this.lobbyDust) this.lobbyDust.visible = !isMob;
       if (this.flashlight) this.flashlight.castShadow = false;
     } else {
-      // High quality — capped at 1.25 DPR & 512px shadow map so it stays smooth even on laptops
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.25));
-      this.renderer.shadowMap.enabled = true;
-      this.useComposer = !!this.composer;
+      // High quality — capped at 1.12 DPR on phones (1.25 desktop) and skips multi-pass bloom on mobile GPUs
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMob ? 1.12 : 1.25));
+      this.renderer.shadowMap.enabled = !isMob;
+      this.useComposer = !!this.composer && !isMob;
       if (this._savedEnvMap) this.scene.environment = this._savedEnvMap;
-      if (this.bloomPass) this.bloomPass.enabled = true;
-      this.camera.far = 620;
+      if (this.bloomPass) this.bloomPass.enabled = !isMob;
+      this.camera.far = isMob ? 460 : 620;
       this.camera.updateProjectionMatrix();
-      if (this.corridorDust) this.corridorDust.visible = true;
+      if (this.corridorDust) this.corridorDust.visible = !isMob;
       if (this.lobbyDust) this.lobbyDust.visible = true;
       if (this.flashlight) {
-        this.flashlight.castShadow = !this.isSoftwareGl;
+        this.flashlight.castShadow = !this.isSoftwareGl && !isMob;
         this.flashlight.shadow.mapSize.set(512, 512);
       }
     }
-    // Disable lobby shadow casters on potato/low/medium so lobby stays 60fps
+    // Disable lobby shadow casters on potato/low/medium/mobile so lobby stays 60fps
     if (this.lobbyGroup) {
-      const castLobbyShadows = valid === 'high' && !this.isSoftwareGl;
+      const castLobbyShadows = valid === 'high' && !this.isSoftwareGl && !isMob;
       this.lobbyGroup.traverse((ch) => {
         if (ch.isLight && ch.shadow && (ch.isSpotLight || ch.isDirectionalLight)) {
           ch.castShadow = castLobbyShadows;
