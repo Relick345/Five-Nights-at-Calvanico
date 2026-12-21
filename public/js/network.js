@@ -71,7 +71,7 @@ const ICE_CONFIG = {
   iceCandidatePoolSize: 6,
 };
 
-const HIGH_FREQ_TYPES = new Set(['FAST_TICK', 'PLAYER_MOVE', 'RACE_TICK', 'RACE_STATE']);
+const HIGH_FREQ_TYPES = new Set(['FAST_TICK', 'PLAYER_MOVE', 'RACE_TICK', 'RACE_STATE', 'ROY_STATE']);
 
 const P2P_HOST_BROADCAST = new Set([
   'WORLD_SYNC',
@@ -100,6 +100,8 @@ const P2P_HOST_BROADCAST = new Set([
   'RACE_EVENT',
   'RACE_HAZARD_FX',
   'RACE_FINISH',
+  'ROY_TICK',
+  'ROY_FINISH',
 ]);
 
 const P2P_HOST_TARGETED = new Set([
@@ -168,6 +170,10 @@ export class CalvanicoNetwork {
       raceLaps: 3,
       raceDifficulty: 'normal',
       raceActiveEntities: ['gaudieri', 'ziobenni'],
+      royaleTeam: 'solo',
+      royalePlayers: 50,
+      royaleRanked: true,
+      royaleDifficulty: 'normal',
       night: 1,
       difficulty: 'normal',
       friendlyFire: true,
@@ -1412,7 +1418,11 @@ export class CalvanicoNetwork {
 
     if (t === 'SET_SETTINGS') {
       if (!this.isHost) return false;
-      if (typeof payload.mode === 'string') this.settings.mode = payload.mode === 'racing' ? 'racing' : 'survival';
+      if (typeof payload.mode === 'string') this.settings.mode = ['racing', 'royale'].includes(payload.mode) ? payload.mode : 'survival';
+      if (typeof payload.royaleTeam === 'string' && ['solo', 'duo', 'trio', 'squad'].includes(payload.royaleTeam)) this.settings.royaleTeam = payload.royaleTeam;
+      if (typeof payload.royalePlayers === 'number') this.settings.royalePlayers = Math.max(8, Math.min(100, Math.round(payload.royalePlayers)));
+      if (typeof payload.royaleRanked === 'boolean') this.settings.royaleRanked = payload.royaleRanked;
+      if (typeof payload.royaleDifficulty === 'string') this.settings.royaleDifficulty = payload.royaleDifficulty;
       if (typeof payload.raceTrack === 'string') this.settings.raceTrack = payload.raceTrack;
       if (typeof payload.raceLaps === 'number') this.settings.raceLaps = Math.max(1, Math.min(5, Math.round(payload.raceLaps)));
       if (typeof payload.raceDifficulty === 'string') this.settings.raceDifficulty = payload.raceDifficulty;
@@ -1543,7 +1553,7 @@ export class CalvanicoNetwork {
     }
     if (P2P_HOST_BROADCAST.has(t)) {
       if (!this.isHost) return false;
-      if (t === 'MATCH_END' || t === 'RACE_FINISH') {
+      if (t === 'MATCH_END' || t === 'RACE_FINISH' || t === 'ROY_FINISH') {
         this.roomState = 'lobby';
         for (const m of this.members) {
           m.inMatch = false;
@@ -1551,7 +1561,7 @@ export class CalvanicoNetwork {
         }
       }
       this._broadcastClients(payload, null, t === 'RACE_TICK');
-      if (t === 'MATCH_END' || t === 'RACE_FINISH') this._emitLobbyState();
+      if (t === 'MATCH_END' || t === 'RACE_FINISH' || t === 'ROY_FINISH') this._emitLobbyState();
       return true;
     }
     if (P2P_HOST_TARGETED.has(t)) {
@@ -1581,7 +1591,7 @@ export class CalvanicoNetwork {
     }
 
     if (!this.isHost && this.hostConn && this.hostConn.open) {
-      if (t === 'PLAYER_MOVE' || t === 'RACE_STATE') {
+      if (t === 'PLAYER_MOVE' || t === 'RACE_STATE' || t === 'ROY_STATE') {
         return sendUnreliableFast(this.hostConn, { ...payload, code: this.code });
       }
       this.hostConn.send({ ...payload, code: this.code });

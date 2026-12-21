@@ -188,7 +188,7 @@ function materialSignature(m) {
   ].join('|');
 }
 
-function bakeStaticBatches(root, cellSize = 16) {
+export function bakeStaticBatches(root, cellSize = 16) {
   if (!root) return null;
   root.updateMatrixWorld(true);
   const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();

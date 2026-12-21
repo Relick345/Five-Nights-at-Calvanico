@@ -313,7 +313,7 @@ export class CalvanicoRacingMode {
 
     // Unthrottled background network ticker prevents freeze/desync if either tab is backgrounded!
     if (this._netTicker) {
-      try { this._netTicker.stop(); } catch {}
+      try { this._netTicker(); } catch {}
       this._netTicker = null;
     }
     this._netTicker = createUnthrottledTicker(() => {
@@ -357,7 +357,7 @@ export class CalvanicoRacingMode {
   stop() {
     this.active = false;
     if (this._netTicker) {
-      try { this._netTicker.stop(); } catch {}
+      try { this._netTicker(); } catch {}
       this._netTicker = null;
     }
     stopRaceEngineAudio();

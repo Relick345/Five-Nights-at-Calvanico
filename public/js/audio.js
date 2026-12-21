@@ -1391,3 +1391,76 @@ export function playEntityFootstep(surface = 'tile', vol = 0.4, pan = 0, chasing
     try { o.disconnect(); og.disconnect(); src.disconnect(); f.disconnect(); ng.disconnect(); out.disconnect(); } catch {}
   }, 400);
 }
+
+// =========================================================
+// CALVANICO ROYALE — gunshots by weapon class (distance/pan aware), hit markers, UI blips
+// =========================================================
+export function playRoyaleShot(cls = 'ar', vol = 1, pan = 0) {
+  if (!audioCtx || isMuted || audioCtx.state !== 'running' || !noiseBuf) return;
+  const t = audioCtx.currentTime;
+  const v = Math.max(0.01, Math.min(1, vol));
+  const out = audioCtx.createStereoPanner ? audioCtx.createStereoPanner() : audioCtx.createGain();
+  if (out.pan) out.pan.value = Math.max(-1, Math.min(1, pan));
+  out.connect(masterGain);
+  const spec = {
+    ar: { f: 1800, d: 0.11, body: 140, g: 0.34 },
+    smg: { f: 2400, d: 0.07, body: 180, g: 0.26 },
+    pistol: { f: 2200, d: 0.09, body: 200, g: 0.28 },
+    shotgun: { f: 900, d: 0.26, body: 80, g: 0.46 },
+    sniper: { f: 1400, d: 0.42, body: 70, g: 0.5 },
+    rocket: { f: 500, d: 0.5, body: 60, g: 0.36 },
+  }[cls] || { f: 1800, d: 0.1, body: 140, g: 0.3 };
+  // far shots lose their high end
+  const far = 1 - v;
+  const src = audioCtx.createBufferSource();
+  src.buffer = noiseBuf;
+  const f = audioCtx.createBiquadFilter();
+  f.type = 'lowpass';
+  f.frequency.setValueAtTime(spec.f * (1 - far * 0.7), t);
+  f.frequency.exponentialRampToValueAtTime(Math.max(120, spec.f * 0.15), t + spec.d);
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(spec.g * v, t);
+  g.gain.exponentialRampToValueAtTime(0.0004, t + spec.d * (1 + far));
+  src.connect(f);
+  f.connect(g);
+  g.connect(out);
+  if (reverbSend && v < 0.7) {
+    const s = audioCtx.createGain();
+    s.gain.value = 0.35 * v;
+    g.connect(s);
+    s.connect(reverbSend);
+  }
+  src.start(t, Math.random() * 0.5);
+  src.stop(t + spec.d * 2 + 0.05);
+  const o = audioCtx.createOscillator();
+  const og = audioCtx.createGain();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(spec.body, t);
+  o.frequency.exponentialRampToValueAtTime(spec.body * 0.4, t + spec.d);
+  og.gain.setValueAtTime(spec.g * 0.8 * v, t);
+  og.gain.exponentialRampToValueAtTime(0.0004, t + spec.d);
+  o.connect(og);
+  og.connect(out);
+  o.start(t);
+  o.stop(t + spec.d + 0.05);
+  setTimeout(() => {
+    try { src.disconnect(); f.disconnect(); g.disconnect(); o.disconnect(); og.disconnect(); out.disconnect(); } catch {}
+  }, (spec.d * 2 + 0.6) * 1000);
+}
+
+export function playRoyaleHitMarker(headshot = false, shield = false) {
+  if (!audioCtx || isMuted || audioCtx.state !== 'running') return;
+  if (headshot) {
+    playTone(1760, 0.07, 'triangle', 0.09);
+    playTone(2640, 0.12, 'sine', 0.06);
+  } else if (shield) {
+    playTone(1320, 0.05, 'triangle', 0.07);
+    playTone(980, 0.06, 'sine', 0.04);
+  } else {
+    playTone(880, 0.05, 'square', 0.05);
+  }
+}
+
+export function playRoyaleUiBlip(kind = 0) {
+  playTone(kind ? 1046 : 740, 0.05, 'triangle', 0.04);
+}

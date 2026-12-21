@@ -13,35 +13,41 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css?v=20261221d" />
+  <link rel="stylesheet" href="./css/style.css?v=20261222a" />
+  <link rel="stylesheet" href="./css/royale.css?v=20261222a" />
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./js/ai.js": "./js/ai.js?v=20261221d",
-        "./js/audio.js": "./js/audio.js?v=20261221d",
-        "./js/car_configurator.js": "./js/car_configurator.js?v=20261221d",
-        "./js/cctv.js": "./js/cctv.js?v=20261221d",
-        "./js/config.js": "./js/config.js?v=20261221d",
-        "./js/engine.js": "./js/engine.js?v=20261221d",
-        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261221d",
-        "./js/game_state.js": "./js/game_state.js?v=20261221d",
-        "./js/hud_editor.js": "./js/hud_editor.js?v=20261221d",
-        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261221d",
-        "./js/minimap.js": "./js/minimap.js?v=20261221d",
-        "./js/mobile_controls.js": "./js/mobile_controls.js?v=20261221d",
-        "./js/models.js": "./js/models.js?v=20261221d",
-        "./js/podium3d.js": "./js/podium3d.js?v=20261221d",
-        "./js/network.js": "./js/network.js?v=20261221d",
-        "./js/props_combat.js": "./js/props_combat.js?v=20261221d",
-        "./js/racing_engine.js": "./js/racing_engine.js?v=20261221d",
-        "./js/racing_mode.js": "./js/racing_mode.js?v=20261221d",
-        "./js/record_wall.js": "./js/record_wall.js?v=20261221d",
-        "./js/textures.js": "./js/textures.js?v=20261221d",
-        "./js/ui_customizer.js": "./js/ui_customizer.js?v=20261221d",
-        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261221d"
+        "./js/ai.js": "./js/ai.js?v=20261222a",
+        "./js/audio.js": "./js/audio.js?v=20261222a",
+        "./js/car_configurator.js": "./js/car_configurator.js?v=20261222a",
+        "./js/cctv.js": "./js/cctv.js?v=20261222a",
+        "./js/config.js": "./js/config.js?v=20261222a",
+        "./js/engine.js": "./js/engine.js?v=20261222a",
+        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261222a",
+        "./js/game_state.js": "./js/game_state.js?v=20261222a",
+        "./js/hud_editor.js": "./js/hud_editor.js?v=20261222a",
+        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261222a",
+        "./js/minimap.js": "./js/minimap.js?v=20261222a",
+        "./js/mobile_controls.js": "./js/mobile_controls.js?v=20261222a",
+        "./js/models.js": "./js/models.js?v=20261222a",
+        "./js/podium3d.js": "./js/podium3d.js?v=20261222a",
+        "./js/network.js": "./js/network.js?v=20261222a",
+        "./js/props_combat.js": "./js/props_combat.js?v=20261222a",
+        "./js/racing_engine.js": "./js/racing_engine.js?v=20261222a",
+        "./js/racing_mode.js": "./js/racing_mode.js?v=20261222a",
+        "./js/record_wall.js": "./js/record_wall.js?v=20261222a",
+        "./js/royale_data.js": "./js/royale_data.js?v=20261222a",
+        "./js/royale_lobby.js": "./js/royale_lobby.js?v=20261222a",
+        "./js/royale_mode.js": "./js/royale_mode.js?v=20261222a",
+        "./js/royale_models.js": "./js/royale_models.js?v=20261222a",
+        "./js/royale_world.js": "./js/royale_world.js?v=20261222a",
+        "./js/textures.js": "./js/textures.js?v=20261222a",
+        "./js/ui_customizer.js": "./js/ui_customizer.js?v=20261222a",
+        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261222a"
       }
     }
   </script>
@@ -373,6 +379,11 @@
             <span class="mode-card-kicker">CO-OP KART &amp; GT</span>
             <strong>Calvanico GP · VANTA R</strong>
             <small>Gara 3D · Tombini Volanti · Drift</small>
+          </button>
+          <button type="button" class="mode-card mode-card-royale" id="mode-btn-royale" data-mode="royale">
+            <span class="mode-card-kicker">BATTLE ROYALE · RANKED</span>
+            <strong>Calvanico Royale</strong>
+            <small>Isola 1,2 km · fino a 100 giocatori · Zero Build</small>
           </button>
         </div>
       </div>
@@ -815,6 +826,34 @@
       <button type="button" class="btn-dark" id="bottom-open-garage-btn" style="padding:5px 11px; font-size:0.74rem; border-color:#c42a2a; color:#f0ece9;">
         Apri Garage
       </button>
+    </div>
+    <div class="night-bar ry-lobby-bar" id="royale-settings-bar">
+      <div class="ry-rank-card" id="royale-rank-card" title="Il tuo grado Ranked Calvanico Royale"></div>
+      <div class="ry-seg" id="royale-team-seg" role="group" aria-label="Squadre">
+        <button type="button" data-team="solo">Solo</button>
+        <button type="button" data-team="duo">Duo</button>
+        <button type="button" data-team="trio">Trio</button>
+        <button type="button" data-team="squad">Squadre</button>
+      </div>
+      <div class="ry-seg" id="royale-ranked-seg" role="group" aria-label="Tipo partita">
+        <button type="button" data-ranked="1">Ranked</button>
+        <button type="button" data-ranked="0">Normale</button>
+      </div>
+      <label for="royale-players-select" style="font-size:0.74rem; color:#cbd5e1;">Giocatori:</label>
+      <select id="royale-players-select">
+        <option value="24">24</option>
+        <option value="50" selected>50</option>
+        <option value="75">75</option>
+        <option value="100">100</option>
+      </select>
+      <label for="royale-diff-select" style="font-size:0.74rem; color:#cbd5e1;">Bot:</label>
+      <select id="royale-diff-select">
+        <option value="easy">Facili</option>
+        <option value="normal" selected>Normali</option>
+        <option value="hard">Difficili</option>
+        <option value="nightmare">Incubo</option>
+      </select>
+      <button type="button" class="btn-dark" id="royale-locker-btn" style="padding:5px 11px; font-size:0.74rem; border-color:#a855f7; color:#f0ece9;">⛏ Piccone</button>
     </div>
     <div id="lobby-match-banner" style="display:none; font-size:0.8rem; color:#fde047; background:rgba(12,14,22,0.94); padding:6px 14px; border-radius:8px; border:1px solid #f59e0b; font-weight:700;">
       ⏳ Partita di squadra ancora in corso — non puoi mettere Pronto, ma puoi osservare i compagni!
@@ -1291,6 +1330,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js?v=20261221d"></script>
+  <script type="module" src="./js/main.js?v=20261222a"></script>
 </body>
 </html>

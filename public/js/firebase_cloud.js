@@ -229,6 +229,7 @@ const EXTENDED_PROFILE_FIELDS = [
   'hudConfigJson',
   'radioPrefsJson',
   'spotifyPrefsJson',
+  'royaleJson',
 ];
 let cloudRulesLegacy = false;
 function isPermissionDenied(err) {
@@ -665,6 +666,8 @@ function buildCompactUserDocPayload(uid, displayName, nickSlug, localProf, inclu
   if (cleanHudCfg) payload.hudConfigJson = cleanHudCfg;
   const cleanRadioPrefs = sanitizeBoundedJsonString(localProf?.radioPrefsJson, 508);
   if (cleanRadioPrefs) payload.radioPrefsJson = cleanRadioPrefs;
+  const cleanRoyale = sanitizeBoundedJsonString(localProf?.royaleJson, 508);
+  if (cleanRoyale) payload.royaleJson = cleanRoyale;
   const cleanSpotifyPrefs = sanitizeBoundedJsonString(localProf?.spotifyPrefsJson, 508);
   if (cleanSpotifyPrefs) payload.spotifyPrefsJson = cleanSpotifyPrefs;
   if (includeCreatedAt) payload.createdAt = serverTimestamp();
@@ -732,6 +735,7 @@ function hydrateCloudUserDoc(uid, d) {
     uiStudioJson: typeof d.uiStudioJson === 'string' && d.uiStudioJson ? d.uiStudioJson.slice(0, 4096) : undefined,
     hudConfigJson: typeof d.hudConfigJson === 'string' && d.hudConfigJson ? d.hudConfigJson.slice(0, 4096) : undefined,
     radioPrefsJson: typeof d.radioPrefsJson === 'string' && d.radioPrefsJson ? d.radioPrefsJson.slice(0, 512) : undefined,
+    royaleJson: typeof d.royaleJson === 'string' && d.royaleJson ? d.royaleJson.slice(0, 512) : undefined,
     spotifyPrefsJson: typeof d.spotifyPrefsJson === 'string' && d.spotifyPrefsJson ? d.spotifyPrefsJson.slice(0, 512) : undefined,
     adminAliases: (d.adminAliases && typeof d.adminAliases === 'object') ? { ...d.adminAliases } : {},
     updatedAtMs,
@@ -780,6 +784,7 @@ function profileFingerprint(p) {
     sanitizeBoundedJsonString(p?.hudConfigJson, 4090) || '',
     sanitizeBoundedJsonString(p?.radioPrefsJson, 508) || '',
     sanitizeBoundedJsonString(p?.spotifyPrefsJson, 508) || '',
+    sanitizeBoundedJsonString(p?.royaleJson, 508) || '',
   ]);
 }
 
@@ -1062,6 +1067,8 @@ function buildProfileUpdatePayload(profileObj) {
   if (cleanHudCfg) updatePayload.hudConfigJson = cleanHudCfg;
   const cleanRadioPrefs = sanitizeBoundedJsonString(profileObj?.radioPrefsJson, 508);
   if (cleanRadioPrefs) updatePayload.radioPrefsJson = cleanRadioPrefs;
+  const cleanRoyale = sanitizeBoundedJsonString(profileObj?.royaleJson, 508);
+  if (cleanRoyale) updatePayload.royaleJson = cleanRoyale;
   const cleanSpotifyPrefs = sanitizeBoundedJsonString(profileObj?.spotifyPrefsJson, 508);
   if (cleanSpotifyPrefs) updatePayload.spotifyPrefsJson = cleanSpotifyPrefs;
   return { skin, updatePayload };

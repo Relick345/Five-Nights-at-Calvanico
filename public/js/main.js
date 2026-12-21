@@ -169,6 +169,15 @@ import {
   hostThrowHeldProp,
 } from './props_combat.js';
 import { CalvanicoRacingMode, buildRaceInitState } from './racing_mode.js';
+import { CalvanicoRoyaleMode, buildRoyaleInitState } from './royale_mode.js';
+import {
+  parseRoyaleProfile,
+  serializeRoyaleProfile,
+  mergeRoyaleJson,
+  applyRoyaleResult,
+  renderRankCard,
+  PickaxeLocker,
+} from './royale_lobby.js';
 import { createAllTextures } from './textures.js';
 import {
   acceptCloudFriendRequest,
@@ -486,6 +495,7 @@ function loadProfile(accountId = '') {
         hudConfigJson: typeof p.hudConfigJson === 'string' ? p.hudConfigJson.slice(0, 4096) : undefined,
         radioPrefsJson: typeof p.radioPrefsJson === 'string' ? p.radioPrefsJson.slice(0, 512) : undefined,
         spotifyPrefsJson: typeof p.spotifyPrefsJson === 'string' ? p.spotifyPrefsJson.slice(0, 512) : undefined,
+        royaleJson: typeof p.royaleJson === 'string' ? p.royaleJson.slice(0, 512) : undefined,
       };
     }
   } catch {}
@@ -513,6 +523,7 @@ function loadProfile(accountId = '') {
     hudConfigJson: undefined,
     radioPrefsJson: undefined,
     spotifyPrefsJson: undefined,
+    royaleJson: undefined,
   };
 }
 
@@ -610,6 +621,7 @@ function buildFullAccountProfilePayload() {
     ...(profile.hudConfigJson ? { hudConfigJson: String(profile.hudConfigJson).slice(0, 4096) } : {}),
     ...(profile.radioPrefsJson ? { radioPrefsJson: String(profile.radioPrefsJson).slice(0, 512) } : {}),
     ...(profile.spotifyPrefsJson ? { spotifyPrefsJson: String(profile.spotifyPrefsJson).slice(0, 512) } : {}),
+    ...(profile.royaleJson ? { royaleJson: String(profile.royaleJson).slice(0, 512) } : {}),
   };
 }
 
@@ -695,6 +707,7 @@ function saveProfile() {
       hudConfigJson: profile.hudConfigJson,
       radioPrefsJson: profile.radioPrefsJson,
       spotifyPrefsJson: profile.spotifyPrefsJson,
+      royaleJson: profile.royaleJson,
       token: profile.token,
     };
     localStorage.setItem(getProfileStorageKey(authSession.accountId), JSON.stringify(safeCache));
@@ -759,6 +772,7 @@ function hydrateProfileFromAccount(accountId, remote) {
     hudConfigJson: typeof remote?.hudConfigJson === 'string' && remote.hudConfigJson ? remote.hudConfigJson : cached.hudConfigJson,
     radioPrefsJson: typeof remote?.radioPrefsJson === 'string' && remote.radioPrefsJson ? remote.radioPrefsJson : cached.radioPrefsJson,
     spotifyPrefsJson: typeof remote?.spotifyPrefsJson === 'string' && remote.spotifyPrefsJson ? remote.spotifyPrefsJson : cached.spotifyPrefsJson,
+    royaleJson: mergeRoyaleJson(cached.royaleJson, remote?.royaleJson),
   };
 
   if (mergedSettings && typeof mergedSettings === 'object') {
@@ -1123,6 +1137,8 @@ let recordWall = null;
 let lastRwScreen = '';
 let lastRwTab = '';
 let racingMode = null;
+let royaleMode = null;
+let pickaxeLocker = null;
 
 // Game State
 let hostState = null;
@@ -2223,9 +2239,9 @@ function setTabletOpen(open) {
 }
 
 function setOptionDrawerOpen(open, preferredMode = null) {
-  const canOpen = screen === 'lobby' || screen === 'game' || screen === 'race';
+  const canOpen = screen === 'lobby' || screen === 'game' || screen === 'race' || screen === 'royale';
   optionDrawerOpen = !!open && canOpen;
-  ingameMenuOpen = optionDrawerOpen && (screen === 'game' || screen === 'race');
+  ingameMenuOpen = optionDrawerOpen && (screen === 'game' || screen === 'race' || screen === 'royale');
 
   const drawer = $('option-drawer');
   const backdrop = $('option-drawer-backdrop');
@@ -2236,7 +2252,11 @@ function setOptionDrawerOpen(open, preferredMode = null) {
   mobileControls?.setModalBlocked(optionDrawerOpen || tabletOpen || !!hudEditor?.isOpen);
 
   if (preferredMode) setOptionDrawerMode(preferredMode);
-  else if (optionDrawerOpen && screen === 'race') setOptionDrawerMode('menu');
+  else if (optionDrawerOpen && (screen === 'race' || screen === 'royale')) setOptionDrawerMode('menu');
+  if (screen === 'royale') {
+    if (optionDrawerOpen) document.exitPointerLock?.();
+    else safeRequestPointerLock();
+  }
 
   if (optionDrawerOpen) {
     if (screen === 'game') {
@@ -2681,19 +2701,25 @@ function renderLobbyState() {
   if ($('drawer-leave-squad-btn')) $('drawer-leave-squad-btn').style.display = canLeaveSquad ? 'block' : 'none';
 
   const isRacingMode = roomSettings.mode === 'racing';
+  const isRoyaleMode = roomSettings.mode === 'royale';
   if ($('mode-btn-survival')) {
-    $('mode-btn-survival').classList.toggle('active', !isRacingMode);
+    $('mode-btn-survival').classList.toggle('active', !isRacingMode && !isRoyaleMode);
     $('mode-btn-survival').disabled = !isHost;
   }
+  if ($('mode-btn-royale')) {
+    $('mode-btn-royale').classList.toggle('active', isRoyaleMode);
+    $('mode-btn-royale').disabled = !isHost;
+  }
+  renderRoyaleLobbyBar();
   if ($('mode-btn-racing')) {
     $('mode-btn-racing').classList.toggle('active', isRacingMode);
     $('mode-btn-racing').disabled = !isHost;
   }
-  if ($('survival-roster-box')) $('survival-roster-box').style.display = isRacingMode ? 'none' : 'block';
+  if ($('survival-roster-box')) $('survival-roster-box').style.display = isRacingMode || isRoyaleMode ? 'none' : 'block';
   if ($('racing-bot-roster-box')) $('racing-bot-roster-box').style.display = isRacingMode ? 'block' : 'none';
-  if ($('survival-preset-box')) $('survival-preset-box').style.display = isRacingMode ? 'none' : 'block';
+  if ($('survival-preset-box')) $('survival-preset-box').style.display = isRacingMode || isRoyaleMode ? 'none' : 'block';
   if ($('vanta-lobby-card')) $('vanta-lobby-card').style.display = isRacingMode ? 'block' : 'none';
-  if ($('survival-settings-bar')) $('survival-settings-bar').style.display = isRacingMode ? 'none' : 'flex';
+  if ($('survival-settings-bar')) $('survival-settings-bar').style.display = isRacingMode || isRoyaleMode ? 'none' : 'flex';
   if ($('racing-settings-bar')) $('racing-settings-bar').style.display = isRacingMode ? 'flex' : 'none';
   if ($('race-track-select')) {
     $('race-track-select').value = roomSettings.raceTrack || 'calvanico_school';
@@ -3048,6 +3074,127 @@ function showRacePodium(payload = []) {
   }
 }
 
+// =========================================================
+// CALVANICO ROYALE (battle royale, zero build)
+// =========================================================
+let royaleProfileCacheKey = null;
+let royaleProfileCache = null;
+function getRoyaleProfile() {
+  if (royaleProfileCacheKey !== (profile.royaleJson || '') || !royaleProfileCache) {
+    royaleProfileCacheKey = profile.royaleJson || '';
+    royaleProfileCache = parseRoyaleProfile(profile.royaleJson);
+  }
+  // copy so callers can edit it before saving
+  return { rank: { ...royaleProfileCache.rank }, pick: royaleProfileCache.pick };
+}
+
+function setRoyaleProfile(st) {
+  profile.royaleJson = serializeRoyaleProfile(st);
+  saveProfile();
+}
+
+function royaleOtherHumansAlive() {
+  if (!royaleMode?.actors) return false;
+  for (const a of royaleMode.actors.values()) {
+    if (!a.isAI && a.alive && !isSameCode(a.id, profile.code)) return true;
+  }
+  return false;
+}
+
+function startRoyaleMatch(initState, hostFlag = false) {
+  if (!royaleMode) return;
+  draftActive = false;
+  setOptionDrawerOpen(false);
+  setEmoteWheelOpen(false);
+  pickaxeLocker?.close();
+  if (carConfigurator && carConfigurator.isOpen) carConfigurator.close();
+  for (const id of ['lobby-top-nav', 'locker-panel', 'arsenal-panel', 'liveries-panel', 'race-hud']) {
+    if ($(id)) $(id).style.display = 'none';
+  }
+  $('draft-screen').style.display = 'none';
+  $('lobby-ui').style.display = 'none';
+  $('bottom-center-lobby').style.display = 'none';
+  $('end-screen').style.display = 'none';
+  $('hud').style.display = 'none';
+  hideRacePodium();
+
+  screen = 'royale';
+  stopDanceMusic();
+  gameStatus = 'playing';
+  isSimHost = !!hostFlag;
+  mobileControls?.setScreen('royale');
+  mobileControls?.setModalBlocked(false);
+  royaleMode.start({ initState, localCode: profile.code, isSimHost });
+  royaleMode.onExitRequest = () => exitRoyaleToLobby();
+  safeRequestPointerLock();
+}
+
+function exitRoyaleToLobby() {
+  // leaving early counts as being eliminated right now (keeps Ranked honest)
+  royaleMode?.forfeit();
+  const ended = !!royaleMode?.ended;
+  if (isHost && !ended && royaleOtherHumansAlive()) {
+    // keep the match going for the others: the server hands the bots to another player
+    net?.send({ type: 'LEAVE_MATCH_TO_LOBBY' });
+  } else {
+    net?.send({ type: isHost ? 'RETURN_LOBBY' : 'LEAVE_MATCH_TO_LOBBY' });
+  }
+  returnToLobbyUI();
+}
+
+function handleRoyaleFinish(res) {
+  const { state, info, unlockedNow } = applyRoyaleResult(getRoyaleProfile(), res);
+  setRoyaleProfile(state);
+  if (info) royaleMode?.setRankInfo(info);
+  for (const name of unlockedNow) showToast(`⛏ Nuovo piccone sbloccato: ${name}!`, '#c084fc');
+  if (info?.promoted) showToast(`🏆 Promozione Ranked: ${info.name}!`, '#f5c518');
+}
+
+function openPickaxeLocker() {
+  if (!pickaxeLocker) {
+    pickaxeLocker = new PickaxeLocker({
+      getState: () => getRoyaleProfile(),
+      onEquip: (id) => {
+        const st = getRoyaleProfile();
+        st.pick = id;
+        setRoyaleProfile(st);
+        playTone(880, 0.06, 'triangle', 0.08);
+        showToast(`⛏ Piccone equipaggiato!`, '#c084fc');
+      },
+    });
+  }
+  pickaxeLocker.open();
+}
+
+function renderRoyaleLobbyBar() {
+  const bar = $('royale-settings-bar');
+  if (!bar) return;
+  const isRoyale = roomSettings.mode === 'royale';
+  bar.classList.toggle('show', isRoyale);
+  if (!isRoyale) return;
+  renderRankCard($('royale-rank-card'), getRoyaleProfile().rank);
+  const team = roomSettings.royaleTeam || 'solo';
+  bar.querySelectorAll('#royale-team-seg button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.team === team);
+    b.disabled = !isHost;
+  });
+  const ranked = roomSettings.royaleRanked !== false;
+  bar.querySelectorAll('#royale-ranked-seg button').forEach((b) => {
+    b.classList.toggle('active', (b.dataset.ranked === '1') === ranked);
+    b.disabled = !isHost;
+  });
+  if ($('royale-players-select')) {
+    $('royale-players-select').value = String(roomSettings.royalePlayers || 50);
+    $('royale-players-select').disabled = !isHost;
+  }
+  if ($('royale-diff-select')) {
+    $('royale-diff-select').value = roomSettings.royaleDifficulty || 'normal';
+    // in ranked the bots follow your rank, like matchmaking
+    $('royale-diff-select').disabled = !isHost || ranked;
+    $('royale-diff-select').title = ranked ? 'In Ranked i bot si adattano al tuo grado' : '';
+  }
+}
+
 function startRacingMatch(initState, hostFlag = false) {
   if (!racingMode) return;
   draftActive = false;
@@ -3085,6 +3232,18 @@ function beginHostDraft() {
   const notReady = lobbyMembers.filter((m) => !m.isHost && !m.ready);
   if (notReady.length > 0) {
     showToast(`Aspetta che siano pronti: ${notReady.map((m) => m.name).join(', ')}`, '#f59e0b');
+    return;
+  }
+
+  // Calvanico Royale: straight onto the flying school bus
+  if (roomSettings.mode === 'royale') {
+    const rank = getRoyaleProfile().rank;
+    const royaleInit = buildRoyaleInitState({
+      members: lobbyMembers,
+      settings: { ...roomSettings, rankIdx: rank.idx },
+    });
+    net.send({ type: 'START_GAME', initState: royaleInit, settings: roomSettings });
+    startRoyaleMatch(royaleInit, true);
     return;
   }
 
@@ -3151,6 +3310,10 @@ function checkAllDraftReady() {
 async function runSmoothLoadingAndStart(initState, spectateOnly = false) {
   if (initState && initState.mode === 'racing') {
     startRacingMatch(initState, isSimHost);
+    return;
+  }
+  if (initState && initState.mode === 'royale') {
+    startRoyaleMatch(initState, isSimHost);
     return;
   }
   draftActive = false;
@@ -4760,7 +4923,8 @@ function setIngameMenuOpen(open) {
 function renderIngameMenuContent() {
   const inGame = screen === 'game';
   const inRace = screen === 'race';
-  const inMatch = inGame || inRace;
+  const inRoyale = screen === 'royale';
+  const inMatch = inGame || inRace || inRoyale;
   if ($('my-nick-display')) $('my-nick-display').textContent = profile.name;
   if ($('mute-btn')) $('mute-btn').textContent = getMuted() ? '🔇 Audio OFF' : '🔊 Audio ON';
   if ($('quality-select')) $('quality-select').value = profile.quality;
@@ -4771,11 +4935,13 @@ function renderIngameMenuContent() {
 
   const lvBtn = $('ig-leave-lobby-btn');
   const lvHint = $('ig-leave-hint');
-  if (lvBtn) lvBtn.textContent = inRace ? '🏠 TORNA ALLA LOBBY GP' : '🏠 TORNA ALLA LOBBY (SOLO TU)';
+  if (lvBtn) lvBtn.textContent = inRoyale ? '🏠 ABBANDONA E TORNA IN LOBBY' : inRace ? '🏠 TORNA ALLA LOBBY GP' : '🏠 TORNA ALLA LOBBY (SOLO TU)';
   if (lvHint) {
-    lvHint.textContent = inRace
-      ? 'Puoi uscire dalla gara e tornare in Lobby o cambiare auto nel Garage.'
-      : 'Tornare in Lobby riguarda solo te: i compagni continuano normalmente la partita anche se sei l’Host!';
+    lvHint.textContent = inRoyale
+      ? 'Abbandonare conta come eliminazione per il Ranked. Gli altri giocatori continuano la partita.'
+      : inRace
+        ? 'Puoi uscire dalla gara e tornare in Lobby o cambiare auto nel Garage.'
+        : 'Tornare in Lobby riguarda solo te: i compagni continuano normalmente la partita anche se sei l’Host!';
   }
 
   const sqEl = $('ig-squad-list');
@@ -4968,6 +5134,10 @@ function returnToLobbyUI() {
   if (racingMode && racingMode.active) {
     racingMode.stop();
   }
+  if (royaleMode && (royaleMode.active || royaleMode.world)) {
+    royaleMode.stop();
+  }
+  mobileControls?.setScreen('lobby');
   stopRaceEngineAudio();
   if (carConfigurator && carConfigurator.isOpen) {
     carConfigurator.close();
@@ -5570,6 +5740,11 @@ function hostHandleSelfRevive(playerCode, useInventoryAdrenaline = false) {
 function handleNetworkMessage(msg) {
   if (!msg || !msg.type) return;
 
+  // Calvanico Royale messages
+  if (msg.type.startsWith('ROY_')) {
+    if (screen === 'royale' && royaleMode) royaleMode.handleNetworkMessage(msg);
+    return;
+  }
   // Calvanico GP Racing messages
   if (msg.type.startsWith('RACE_') && racingMode && racingMode.handleNetworkMessage(msg)) {
     return;
@@ -5746,6 +5921,9 @@ function handleNetworkMessage(msg) {
     return;
   }
 
+  if ((msg.type === 'PLAYER_LEFT' || msg.type === 'PLAYER_LEFT_MATCH') && screen === 'royale' && msg.code) {
+    royaleMode?.dropPlayer(msg.code, msg.name);
+  }
   if (msg.type === 'PLAYER_LEFT') {
     const leaveName = msg.name || msg.code || 'Un giocatore';
     const text =
@@ -5815,6 +5993,13 @@ function handleNetworkMessage(msg) {
   }
 
   if (msg.type === 'SIM_HANDOFF') {
+    if (screen === 'royale' || screen === 'race') {
+      // these modes take over through SIM_HOST_CHANGED with their own state
+      isSimHost = true;
+      if (screen === 'royale') royaleMode?.promoteToSimHost(true);
+      else racingMode?.promoteToSimHost?.();
+      return;
+    }
     hydrateHostStateFromHandoff(msg);
     addFeed('🔄 Continuità partita attiva: simulazione sincronizzata.', '#38bdf8');
     return;
@@ -5822,6 +6007,7 @@ function handleNetworkMessage(msg) {
 
   if (msg.type === 'SIM_HOST_CHANGED') {
     isSimHost = msg.simHostCode === profile.code;
+    if (screen === 'royale' && royaleMode) royaleMode.promoteToSimHost(isSimHost);
     if (screen === 'race' && racingMode && typeof racingMode.promoteToSimHost === 'function') {
       racingMode.promoteToSimHost(isSimHost);
     }
@@ -5965,6 +6151,13 @@ function handleNetworkMessage(msg) {
     return;
   }
   if (msg.type === 'INVITE_ERROR' || msg.type === 'JOIN_REJECTED' || msg.type === 'HOST_LEFT') {
+    if (msg.type === 'HOST_LEFT' && screen === 'royale') {
+      isHost = true;
+      isSimHost = true;
+      royaleMode?.promoteToSimHost(true);
+      showToast(`👑 L'Host ha lasciato la partita — ora gestisci tu i bot. La partita continua!`, '#f5c518');
+      return;
+    }
     if (msg.type === 'HOST_LEFT' && (screen === 'game' || screen === 'race')) {
       // NEVER kick remaining teammates back to lobby! Take over as Host and keep the match alive!
       isHost = true;
@@ -6384,6 +6577,20 @@ function animate(now) {
     recordWall.setScreen(screen, lobbyNavTab);
   }
   if (screen === 'game' || screen === 'race' || screen === 'lobby') stepAutoQuality(rawDtMs, now);
+
+  // --- CALVANICO ROYALE LOOP ---
+  if (screen === 'royale') {
+    stepAutoQuality(rawDtMs, now);
+    const mob = mobileControls?.isMobileActive() && !optionDrawerOpen;
+    if (mob) {
+      const look = mobileControls.consumeLookDelta();
+      if (look && (look.dx || look.dy)) royaleMode?.onLookDelta(look.dx, look.dy);
+    }
+    const moveIn = mob ? mobileControls.getSurvivalMoveInput() : null;
+    royaleMode?.update(now, dt, optionDrawerOpen ? {} : keysPressed, moveIn);
+    engine.render();
+    return;
+  }
 
   // --- CALVANICO GP RACING LOOP ---
   if (screen === 'race') {
@@ -8239,6 +8446,52 @@ function initInputsAndUI() {
       renderLobbyState();
     };
   }
+  if ($('mode-btn-royale')) {
+    $('mode-btn-royale').onclick = () => {
+      if (!isHost || roomSettings.mode === 'royale') return;
+      roomSettings.mode = 'royale';
+      if (!roomSettings.royaleTeam) roomSettings.royaleTeam = 'solo';
+      if (!roomSettings.royalePlayers) roomSettings.royalePlayers = 50;
+      if (typeof roomSettings.royaleRanked !== 'boolean') roomSettings.royaleRanked = true;
+      if (!roomSettings.royaleDifficulty) roomSettings.royaleDifficulty = 'normal';
+      playTone(660, 0.07, 'square', 0.09);
+      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      renderLobbyState();
+    };
+  }
+  const sendRoyaleSettings = () => {
+    net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+    renderRoyaleLobbyBar();
+  };
+  document.querySelectorAll('#royale-team-seg button').forEach((b) => {
+    b.onclick = () => {
+      if (!isHost) return;
+      roomSettings.royaleTeam = b.dataset.team;
+      sendRoyaleSettings();
+    };
+  });
+  document.querySelectorAll('#royale-ranked-seg button').forEach((b) => {
+    b.onclick = () => {
+      if (!isHost) return;
+      roomSettings.royaleRanked = b.dataset.ranked === '1';
+      sendRoyaleSettings();
+    };
+  });
+  if ($('royale-players-select')) {
+    $('royale-players-select').onchange = (e) => {
+      if (!isHost) return;
+      roomSettings.royalePlayers = Math.max(8, Math.min(100, parseInt(e.target.value, 10) || 50));
+      sendRoyaleSettings();
+    };
+  }
+  if ($('royale-diff-select')) {
+    $('royale-diff-select').onchange = (e) => {
+      if (!isHost) return;
+      roomSettings.royaleDifficulty = e.target.value || 'normal';
+      sendRoyaleSettings();
+    };
+  }
+  if ($('royale-locker-btn')) $('royale-locker-btn').onclick = () => openPickaxeLocker();
   if ($('race-track-select')) {
     $('race-track-select').onchange = (e) => {
       if (!isHost) return;
@@ -8577,6 +8830,8 @@ function initInputsAndUI() {
       } else if (screen === 'race') {
         racingMode?.stopRace();
         returnToLobbyUI();
+      } else if (screen === 'royale') {
+        returnToLobbyUI();
       }
       net?.send({ type: 'LEAVE_ROOM', simSnapshot });
     };
@@ -8733,7 +8988,14 @@ function initInputsAndUI() {
   if (igResumeBtn) igResumeBtn.onclick = () => setOptionDrawerOpen(false);
   const igLeaveBtn = $('ig-leave-lobby-btn');
   if (igLeaveBtn) {
-    igLeaveBtn.onclick = () => leaveMatchIndividually();
+    igLeaveBtn.onclick = () => {
+      if (screen === 'royale') {
+        setOptionDrawerOpen(false);
+        exitRoyaleToLobby();
+        return;
+      }
+      leaveMatchIndividually();
+    };
   }
   const spectateMatchBtn = $('spectate-match-btn');
   if (spectateMatchBtn) {
@@ -8940,6 +9202,14 @@ function initInputsAndUI() {
   window.addEventListener('pointercancel', endPreviewDrag);
 
   window.addEventListener('mousemove', (e) => {
+    if (screen === 'royale') {
+      if (!pointerLocked || optionDrawerOpen) return;
+      const rx = e.movementX || 0;
+      const ry = e.movementY || 0;
+      if (Math.abs(rx) > 220 || Math.abs(ry) > 220) return;
+      royaleMode?.onMouseMove(Math.max(-85, Math.min(85, rx)), Math.max(-85, Math.min(85, ry)));
+      return;
+    }
     if (screen !== 'game' || !pointerLocked || tabletOpen || ingameMenuOpen || !localPlayer.alive) return;
     // Filter out Chrome/OS PointerLock single-frame delta spikes that cause sudden random camera snaps
     const rawMx = e.movementX || 0;
@@ -8960,6 +9230,16 @@ function initInputsAndUI() {
 
   window.addEventListener('mousedown', (e) => {
     if (mobileControls?.isMobileActive()) return;
+    if (screen === 'royale') {
+      if (optionDrawerOpen || e.target.closest('button') || e.target.closest('#option-drawer') || e.target.closest('.ry-hotbar') || e.target.closest('#ry-map')) return;
+      if (!pointerLocked) {
+        safeRequestPointerLock();
+        return;
+      }
+      ensureAudio();
+      royaleMode?.onMouseDown(e.button);
+      return;
+    }
     if (screen === 'race' && e.button === 0 && !optionDrawerOpen) {
       if (!e.target.closest('button') && !e.target.closest('#option-drawer') && !e.target.closest('#race-podium-screen')) {
         racingMode?.triggerUseItem();
@@ -8993,6 +9273,10 @@ function initInputsAndUI() {
 
   window.addEventListener('mouseup', (e) => {
     if (mobileControls?.isMobileActive()) return;
+    if (screen === 'royale') {
+      royaleMode?.onMouseUp(e.button);
+      return;
+    }
     if (e.button === 0) {
       mouseDown = false;
       if (meleeChargeStart > 0) {
@@ -9007,6 +9291,10 @@ function initInputsAndUI() {
   });
 
   window.addEventListener('wheel', (e) => {
+    if (screen === 'royale') {
+      if (pointerLocked && !optionDrawerOpen) royaleMode?.onWheel(e.deltaY > 0 ? 1 : -1);
+      return;
+    }
     if (screen !== 'game' || !pointerLocked || tabletOpen || ingameMenuOpen) return;
     activeSlot = (activeSlot + (e.deltaY > 0 ? 1 : -1) + activeLoadout.length) % activeLoadout.length;
     meleeChargeStart = 0;
@@ -9029,10 +9317,30 @@ function initInputsAndUI() {
       e.preventDefault();
       return;
     }
-    if (e.code === 'KeyP' && (screen === 'lobby' || screen === 'game' || screen === 'race')) {
+    if (e.code === 'KeyP' && (screen === 'lobby' || screen === 'game' || screen === 'race' || screen === 'royale')) {
       e.preventDefault();
       if (emoteWheelOpen) setEmoteWheelOpen(false);
-      setOptionDrawerOpen(!optionDrawerOpen, screen === 'race' ? 'menu' : null);
+      setOptionDrawerOpen(!optionDrawerOpen, screen === 'race' || screen === 'royale' ? 'menu' : null);
+      return;
+    }
+
+    // Calvanico Royale: WASD, SPAZIO salto/paracadute, E raccogli, R ricarica, 1-5 slot, F piccone, M mappa
+    if (screen === 'royale') {
+      if (e.code === 'Escape') {
+        if (royaleMode?.mapOpen) {
+          royaleMode.mapOpen = false;
+          e.preventDefault();
+          return;
+        }
+        if (optionDrawerOpen) {
+          e.preventDefault();
+          setOptionDrawerOpen(false);
+        }
+        return;
+      }
+      if (optionDrawerOpen) return;
+      ensureAudio();
+      if (royaleMode?.onKey(e.code, true)) e.preventDefault();
       return;
     }
 
@@ -9163,6 +9471,7 @@ function initInputsAndUI() {
 
   window.addEventListener('keyup', (e) => {
     keysPressed[e.code] = false;
+    if (screen === 'royale') royaleMode?.onKey(e.code, false);
     if (e.code === 'KeyE') isHoldingE = false;
   });
 }
@@ -9878,6 +10187,18 @@ async function boot() {
     onFinish: (standings) => showRacePodium(standings),
   });
 
+  royaleMode = new CalvanicoRoyaleMode({
+    engine,
+    TEX,
+    net: {
+      send: (payload) => net?.send(payload),
+    },
+    onFeed: (msg) => console.log('[Royale]', msg),
+    onFinish: (res) => handleRoyaleFinish(res),
+    getPickaxeId: () => getRoyaleProfile().pick,
+    isMobile: () => !!mobileControls?.isMobileActive(),
+  });
+
   // Right-click on any 3D lobby avatar opens the friend/host context menu!
   engine.renderer.domElement.addEventListener('contextmenu', (e) => {
     if (screen !== 'lobby' || lobbyNavTab !== 'lobby') return;
@@ -9898,6 +10219,13 @@ async function boot() {
 
   mobileControls = new MobileTouchController({
     onFireStart: () => {
+      if (screen === 'royale') {
+        if (!optionDrawerOpen) {
+          ensureAudio();
+          royaleMode?.touchAction('fire', true);
+        }
+        return;
+      }
       if (screen !== 'game' || tabletOpen || ingameMenuOpen || !localPlayer.alive) return;
       ensureAudio();
       const curDef = WEAPONS[activeLoadout[activeSlot]];
@@ -9909,6 +10237,10 @@ async function boot() {
       }
     },
     onFireEnd: () => {
+      if (screen === 'royale') {
+        royaleMode?.touchAction('fire', false);
+        return;
+      }
       if (meleeChargeStart > 0) {
         const def = WEAPONS[activeLoadout[activeSlot]];
         const heldSec = (performance.now() - meleeChargeStart) / 1000;
@@ -9919,6 +10251,10 @@ async function boot() {
       }
     },
     onUseStart: () => {
+      if (screen === 'royale') {
+        if (!optionDrawerOpen) royaleMode?.touchAction('use', true);
+        return;
+      }
       if (screen !== 'game' || tabletOpen || ingameMenuOpen) return;
       if (!isHoldingE) {
         isHoldingE = true;
@@ -9926,15 +10262,24 @@ async function boot() {
       }
     },
     onUseEnd: () => {
+      if (screen === 'royale') royaleMode?.touchAction('use', false);
       isHoldingE = false;
     },
     onReload: () => {
+      if (screen === 'royale') {
+        if (!optionDrawerOpen) royaleMode?.touchAction('reload', true);
+        return;
+      }
       if (screen !== 'game' || ingameMenuOpen) return;
       if (tabletOpen) triggerCCTVLure();
       else if (localPlayer.heldPropId) triggerThrowHeldProp();
       else if (localPlayer.alive && !localPlayer.downed && !inLocker) triggerReload(activeLoadout[activeSlot]);
     },
     onCrouch: () => {
+      if (screen === 'royale') {
+        if (!optionDrawerOpen) royaleMode?.touchAction('crouch', true);
+        return;
+      }
       if (screen !== 'game' || ingameMenuOpen || inLocker || localPlayer.downed) return;
       if (localPlayer.crouching && isInsideVentBounds(localPlayer.x, localPlayer.z)) {
         showToast('Sei dentro un condotto! Esci prima di alzarti.', '#f59e0b');
@@ -9963,7 +10308,7 @@ async function boot() {
       triggerPing();
     },
     onMenu: () => {
-      setOptionDrawerOpen(!optionDrawerOpen, screen === 'race' ? 'menu' : null);
+      setOptionDrawerOpen(!optionDrawerOpen, screen === 'race' || screen === 'royale' ? 'menu' : null);
     },
     onRaceNitro: () => {
       if (screen === 'race' && !optionDrawerOpen) racingMode?.triggerNitro();

@@ -29,6 +29,7 @@ rules_version = '2';
 //   - hudConfigJson: string (optional, <= 4096 chars, serialized Survival & Calvanico GP HUD editor layouts)
 //   - radioPrefsJson: string (optional, <= 512 chars, serialized opt-in in-game radio settings)
 //   - spotifyPrefsJson: string (optional, <= 512 chars, non-secret Spotify UI playlist/shuffle prefs ONLY)
+//   - royaleJson: string (optional, <= 512 chars, Calvanico Royale ranked progress + equipped pickaxe)
 //   - quality: string (optional, 'potato' | 'low' | 'medium' | 'high')
 //   - groupClearedJson: string (optional, <= 2048 chars, serialized group cleared nights)
 //   - endlessRecordsJson: string (optional, <= 1024 chars, serialized endless mode survival records)
@@ -239,7 +240,7 @@ service cloud.firestore {
           'createdAt', 'updatedAt',
           'email', 'lastOnline', 'isOnline', 'adminAliases',
           'arsenalPresetsJson', 'carConfig', 'vehicleType', 'bikeConfig',
-          'uiStudioJson', 'hudConfigJson', 'radioPrefsJson', 'spotifyPrefsJson',
+          'uiStudioJson', 'hudConfigJson', 'radioPrefsJson', 'spotifyPrefsJson', 'royaleJson',
           'quality', 'groupClearedJson',
           'endlessRecordsJson', 'lobbyMusic', 'userSettings',
           'pants', 'shoes', 'jacket'
@@ -274,6 +275,7 @@ service cloud.firestore {
         isValidOptionalBoundedString(data, 'hudConfigJson', 4096) &&
         isValidOptionalBoundedString(data, 'radioPrefsJson', 512) &&
         isValidOptionalBoundedString(data, 'spotifyPrefsJson', 512) &&
+        isValidOptionalBoundedString(data, 'royaleJson', 512) &&
         isValidOptionalQuality(data) &&
         isValidOptionalBoundedString(data, 'groupClearedJson', 2048) &&
         isValidOptionalBoundedString(data, 'endlessRecordsJson', 1024) &&
@@ -385,7 +387,7 @@ service cloud.firestore {
                 'liveryW1', 'liveryW2', 'liveryUtil', 'liveryItem',
                 'activePresetIdx', 'clearedNights',
                 'arsenalPresetsJson', 'carConfig', 'vehicleType', 'bikeConfig',
-                'uiStudioJson', 'hudConfigJson', 'radioPrefsJson', 'spotifyPrefsJson',
+                'uiStudioJson', 'hudConfigJson', 'radioPrefsJson', 'spotifyPrefsJson', 'royaleJson',
                 'quality', 'groupClearedJson',
                 'endlessRecordsJson', 'lobbyMusic', 'userSettings',
                 'email', 'lastOnline', 'isOnline', 'updatedAt'

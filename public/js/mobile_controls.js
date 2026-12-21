@@ -372,7 +372,7 @@ export class MobileTouchController {
 
   setScreen(nextScreen) {
     this.screen = nextScreen || 'lobby';
-    if (this.screen !== 'game' && this.screen !== 'race') {
+    if (this.screen !== 'game' && this.screen !== 'race' && this.screen !== 'royale') {
       this.releaseAllInputs();
     }
     this._syncVisibility();
@@ -571,8 +571,10 @@ export class MobileTouchController {
     if (!this.rootEl) return;
     const isMob = this.isMobileActive();
     const locked = !!this.portraitLocked;
-    const showSurv = isMob && !locked && this.screen === 'game' && !this.modalBlocked;
+    // Calvanico Royale reuses the on-foot layout (joystick, look, fire, use, reload, crouch)
+    const showSurv = isMob && !locked && (this.screen === 'game' || this.screen === 'royale') && !this.modalBlocked;
     const showRace = isMob && !locked && this.screen === 'race' && !this.modalBlocked;
+    this.rootEl.classList.toggle('mc-royale', this.screen === 'royale');
     this.rootEl.style.display = showSurv || showRace ? 'block' : 'none';
     if (this.survLayer) this.survLayer.style.display = showSurv ? 'block' : 'none';
     if (this.raceLayer) this.raceLayer.style.display = showRace ? 'block' : 'none';

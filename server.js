@@ -369,6 +369,8 @@ const HOST_BROADCAST_TYPES = new Set([
   'RACE_EVENT',
   'RACE_HAZARD_FX',
   'RACE_FINISH',
+  'ROY_TICK',
+  'ROY_FINISH',
 ]);
 
 const HOST_TARGETED_TYPES = new Set([
@@ -409,9 +411,12 @@ const CLIENT_TO_HOST_TYPES = new Set([
   'RACE_STATE',
   'RACE_USE_ITEM',
   'RACE_ITEM_PICKUP',
+  'ROY_STATE',
+  'ROY_ACTION',
 ]);
 
-const DROPPABLE_HIGH_FREQ = new Set(['FAST_TICK', 'PLAYER_MOVE', 'RACE_TICK', 'RACE_STATE']);
+// ROY_TICK carries host events (eliminations, loot) so it is never dropped; only positions are droppable
+const DROPPABLE_HIGH_FREQ = new Set(['FAST_TICK', 'PLAYER_MOVE', 'RACE_TICK', 'RACE_STATE', 'ROY_STATE']);
 
 function sanitizeCustom(c) {
   if (!c || typeof c !== 'object') {
@@ -531,7 +536,7 @@ function sanitizeUserSettings(raw) {
   const out = {};
   if (typeof raw.qualityAuto === 'boolean') out.qualityAuto = raw.qualityAuto;
   if (typeof raw.muted === 'boolean') out.muted = raw.muted;
-  if (['survival', 'racing'].includes(raw.preferredMode)) out.preferredMode = raw.preferredMode;
+  if (['survival', 'racing', 'royale'].includes(raw.preferredMode)) out.preferredMode = raw.preferredMode;
   if (['easy', 'normal', 'hard', 'nightmare'].includes(raw.preferredDifficulty)) {
     out.preferredDifficulty = raw.preferredDifficulty;
   }
@@ -598,6 +603,7 @@ function sanitizeFullProfileData(body = {}, prev = {}) {
     hudConfigJson: sanitizeBoundedJsonField(src.hudConfigJson, base.hudConfigJson, 4096),
     radioPrefsJson: sanitizeBoundedJsonField(src.radioPrefsJson, base.radioPrefsJson, 512),
     spotifyPrefsJson: sanitizeBoundedJsonField(src.spotifyPrefsJson, base.spotifyPrefsJson, 512),
+    royaleJson: sanitizeBoundedJsonField(src.royaleJson, base.royaleJson, 512),
     updatedAt: Date.now(),
   };
   return merged;
@@ -2459,6 +2465,10 @@ try { window.close(); } catch (e) {}
         raceLaps: 3,
         raceDifficulty: 'normal',
         raceActiveEntities: ['gaudieri', 'ziobenni'],
+        royaleTeam: 'solo',
+        royalePlayers: 50,
+        royaleRanked: true,
+        royaleDifficulty: 'normal',
         night: 1,
         difficulty: 'normal',
         friendlyFire: true,
@@ -3584,8 +3594,18 @@ try { window.close(); } catch (e) {}
 
       if (msg.type === 'SET_SETTINGS') {
         if (room.hostCode !== meta.code) return;
-        if (typeof msg.mode === 'string' && ['survival', 'racing'].includes(msg.mode)) {
+        if (typeof msg.mode === 'string' && ['survival', 'racing', 'royale'].includes(msg.mode)) {
           room.settings.mode = msg.mode;
+        }
+        if (typeof msg.royaleTeam === 'string' && ['solo', 'duo', 'trio', 'squad'].includes(msg.royaleTeam)) {
+          room.settings.royaleTeam = msg.royaleTeam;
+        }
+        if (typeof msg.royalePlayers === 'number') {
+          room.settings.royalePlayers = Math.max(8, Math.min(100, Math.round(msg.royalePlayers)));
+        }
+        if (typeof msg.royaleRanked === 'boolean') room.settings.royaleRanked = msg.royaleRanked;
+        if (typeof msg.royaleDifficulty === 'string' && ['easy', 'normal', 'hard', 'nightmare'].includes(msg.royaleDifficulty)) {
+          room.settings.royaleDifficulty = msg.royaleDifficulty;
         }
         if (typeof msg.raceTrack === 'string' && VALID_RACE_TRACKS.has(msg.raceTrack)) {
           room.settings.raceTrack = msg.raceTrack;
@@ -3770,7 +3790,7 @@ try { window.close(); } catch (e) {}
 
       if (HOST_BROADCAST_TYPES.has(msg.type)) {
         if (activeSimCode !== meta.code && room.hostCode !== meta.code) return;
-        if (msg.type === 'MATCH_END' || msg.type === 'RACE_FINISH') {
+        if (msg.type === 'MATCH_END' || msg.type === 'RACE_FINISH' || msg.type === 'ROY_FINISH') {
           room.state = 'lobby';
           room.simHostCode = null;
           for (const m of room.members) {
@@ -3779,7 +3799,7 @@ try { window.close(); } catch (e) {}
           }
         }
         broadcastRoom(room, msg, meta.code, DROPPABLE_HIGH_FREQ.has(msg.type));
-        if (msg.type === 'MATCH_END' || msg.type === 'RACE_FINISH') {
+        if (msg.type === 'MATCH_END' || msg.type === 'RACE_FINISH' || msg.type === 'ROY_FINISH') {
           broadcastRoom(room, buildLobbyStatePayload(room));
         }
         return;
