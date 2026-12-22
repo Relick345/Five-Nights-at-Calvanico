@@ -1,10 +1,11 @@
+import { bevel } from './sculpt.js';
 // ============================================================================
 // CALVANICO ROYALE — 3D models: weapons, pickaxes, flying school bus, chests,
 // ammo boxes, loot visuals with rarity beams, glider, storm wall, and
 // animatronic LOD templates (rig-baked near model + fully merged far model).
 // ============================================================================
 import * as THREE from 'three';
-import { barrelCollar, visualGeometry } from './visual_meshes.js';
+import { barrelCollar } from './visual_meshes.js';
 import { RARITIES, ROYALE_WEAPONS, ROYALE_CONSUMABLES, AMMO_TYPES, getPickaxe } from './royale_data.js';
 import { buildCalvanicoEntity, buildBlenderGuard } from './models.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -28,13 +29,13 @@ function M(hex, rough = 0.6, metal = 0.2, emissive = 0) {
 }
 
 function box(g, w, h, d, mat, x = 0, y = 0, z = 0) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  const m = new THREE.Mesh(Math.min(w,h,d) >= 0.023 ? bevel(w,h,d) : new THREE.BoxGeometry(w,h,d), mat);
   m.position.set(x, y, z);
   m.castShadow = true;
   g.add(m);
   return m;
 }
-function cyl(g, rt, rb, h, mat, x = 0, y = 0, z = 0, axis = 'z', seg = 12) {
+function cyl(g, rt, rb, h, mat, x = 0, y = 0, z = 0, axis = 'z', seg = 18) {
   const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat);
   if (axis === 'z') m.rotation.x = Math.PI / 2;
   else if (axis === 'x') m.rotation.z = Math.PI / 2;
@@ -118,9 +119,9 @@ export function rarityHex(r) {
   return parseInt((RARITIES[r] || RARITIES[0]).color.slice(1), 16);
 }
 
-// The Blender-made alloy housing preserves the weapon's grip and barrel axes.
+// Fillet in model space so long stocks retain their corner radius.
 function housing(g, w, h, d, material, x = 0, y = 0, z = 0) {
-  const mesh = new THREE.Mesh(visualGeometry('receiver').scale(w, h, d), material);
+  const mesh = new THREE.Mesh(bevel(w,h,d,Math.min(w,h,d)*0.28), material);
   mesh.position.set(x, y, z);
   mesh.castShadow = true;
   g.add(mesh);
@@ -212,6 +213,65 @@ function rawWeaponMesh(weaponId, rarity = 0) {
       break;
     default:
       housing(g, 0.06, 0.1, 0.3, dark);
+  }
+  const brass = M(0xd59841, .32, .64);
+  const lens = M(0x5eceed, .2, .5, .42);
+  if (weaponId === 'sniper') {
+    for (const z of [-.185, -.01]) {
+      housing(g,.055,.052,.034,metal,0,.112,z);
+      cyl(g,.041,.041,.025,metal,0,.17,z);
+    }
+    cyl(g,.049,.034,.064,metal,0,.17,.066);
+    cyl(g,.041,.041,.009,lens,0,.17,.1);
+    cyl(g,.04,.05,.06,dark,0,.17,-.293);
+    cyl(g,.046,.046,.006,lens,0,.17,-.325);
+    cyl(g,.024,.021,.036,metal,0,.215,-.112,'y');
+    housing(g,.065,.044,.18,dark,0,.067,.335);
+    housing(g,.072,.15,.033,metal,0,0,.46);
+    housing(g,.058,.094,.1,metal,0,-.045,-.14).rotation.x=.12;
+    for (const sign of [-1,1]) {
+      const leg = cyl(g,.009,.012,.27,dark,sign*.044,.006,-.572,'y');
+      leg.rotation.x=1.36;
+    }
+    cyl(g,.019,.019,.105,dark,0,.033,-.459,'x');
+  } else if (weaponId === 'ar' || weaponId === 'smg') {
+    const ar = weaponId === 'ar';
+    const z = ar ? -.105 : -.02;
+    housing(g,.066,.029,.127,dark,0,.107,z);
+    housing(g,.064,.066,.028,metal,0,.148,z);
+    housing(g,.048,.045,.032,lens,0,.15,z);
+    housing(g,.068,.142,.037,metal,0,.024,ar ? .374:.269);
+    if (!ar) housing(g,.052,.045,.16,dark,0,.002,.172).rotation.x=.21;
+    for (let i=0;i<3;i++) {
+      cyl(g,.024,.024,.016,dark,0,ar ? .07:.06,(ar?-.696:-.42)+i*.037);
+    }
+  } else if (weaponId === 'pump' || weaponId === 'tactical') {
+    cyl(g,.018,.019,.37,dark,0,.015,-.469);
+    cyl(g,.02,.02,.028,brass,0,.015,-.656);
+    for(let i=0;i<4;i++) {
+      const z=-.21+i*.047;
+      cyl(g,.017,.017,.072,M(0xa03721),-.047,.049,z,'y');
+      cyl(g,.018,.018,.016,brass,-.047,.089,z,'y');
+    }
+    housing(g,.014,.025,.02,accent,0,.113,-.665);
+  } else if (weaponId === 'rocket') {
+    cyl(g,.135,.087,.113,dark,0,.1,.414);
+    cyl(g,.118,.118,.012,metal,0,.1,.472);
+    cyl(g,.1,.1,.014,M(0x090b0f),0,.1,.477);
+    for(let i=0;i<8;i++) cyl(g,.087,.087,.009,metal,0,.1,-.507+i*.022);
+    housing(g,.082,.038,.12,dark,0,.24,-.14);
+    cyl(g,.032,.032,.105,metal,0,.271,-.14);
+    cyl(g,.026,.026,.008,lens,0,.271,-.086);
+  } else if (weaponId === 'pistol') {
+    housing(g,.052,.022,.071,dark,0,-.095,.008);
+    for (const z of [-.14,.026]) housing(g,.018,.016,.024,accent,0,.114,z);
+  }
+  if (weaponId !== 'rocket') {
+    const x = weaponId === 'pistol' ? .027 : .036;
+    for (const side of [-1,1]) {
+      housing(g,.006,.02,.073,metal,x*side,.064,-.074);
+      for(const z of [-.1,.032]) cyl(g,.007,.007,.008,brass,x*side,.038,z,'x',10);
+    }
   }
   const muzzle = { ar: [0.07, -0.735, 0.022], smg: [0.06, -0.445, 0.020],
     pump: [0.08, -0.715, 0.028], tactical: [0.08, -0.715, 0.028],
@@ -419,24 +479,59 @@ export function buildLootVisual(item) {
 }
 
 export function buildChestMesh() {
-  const g = new THREE.Group();
-  const wood = M(0x8b5a2b, 0.7, 0.05);
-  const gold = M(0xf5c518, 0.3, 0.8, 0.35);
   if (chestParts) return assembleChest();
-  box(g, 0.95, 0.5, 0.6, wood, 0, 0.25, 0);
-  const lid = new THREE.Group();
-  const lidMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.95, 14, 1, false, 0, Math.PI), wood);
-  lidMesh.rotation.z = Math.PI / 2;
-  lidMesh.position.set(0, 0, 0.3);
-  lid.add(lidMesh);
-  for (const x of [-0.42, 0, 0.42]) {
-    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.312, 0.312, 0.06, 14, 1, false, 0, Math.PI), gold);
-    b.rotation.z = Math.PI / 2;
-    b.position.set(x, 0, 0.3);
-    lid.add(b);
+  const g = new THREE.Group(), lid = new THREE.Group();
+  const wood = [M(0x783c23), M(0x94502c), M(0xac6533)];
+  const bronze = M(0x935729), gold = M(0xf0b657,.32,.6,.16), iron = M(0x27323c);
+  // A hollow box with individually inset boards, hinges and a velvet lining.
+  box(g,.95,.092,.60,iron,0,.05);
+  box(g,.87,.02,.51,M(0x54233c),0,.1);
+  for (const sign of [-1,1]) {
+    for (let j=0;j<3;j++) {
+      box(g,.94,.13,.048,wood[j],0,.16+j*.132,sign*.269);
+      box(g,.05,.13,.51,wood[2-j],sign*.445,.16+j*.132);
+    }
+    for (const y of [.083,.459]) {
+      box(g,.995,.061,.055,bronze,0,y,sign*.288);
+      box(g,.055,.061,.54,bronze,sign*.469,y);
+      box(g,.99,.012,.018,gold,0,y+.016,sign*.312);
+    }
+    for (const x of [-.395,.395]) {
+      box(g,.078,.436,.034,iron,x,.268,sign*.307);
+      for(const y of [.104,.253,.436]) cyl(g,.017,.019,.018,gold,x,y,sign*.327);
+    }
+    cyl(g,.034,.034,.135,bronze,sign*.32,.5,-.295,'x');
+    box(g,.04,.14,.23,iron,sign*.48,.294);
+    box(g,.052,.042,.154,gold,sign*.51,.29);
   }
-  for (const x of [-0.42, 0, 0.42]) box(g, 0.06, 0.52, 0.62, gold, x, 0.25, 0);
-  box(g, 0.14, 0.16, 0.04, gold, 0, 0.45, 0.31);
+  // Arched wooden lid. The pivot stays on its rear edge during opening.
+  const arch = (x, width, radius, thickness, mat) => {
+    const shape = new THREE.Shape();
+    shape.absarc(0,0,radius,0,Math.PI,false);
+    shape.absarc(0,0,radius-thickness,Math.PI,0,true);
+    shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, {depth:width,bevelEnabled:false,curveSegments:12});
+    geo.rotateY(Math.PI/2);
+    const m = new THREE.Mesh(geo,mat);
+    m.position.set(x-width/2,0,.3);
+    lid.add(m);
+  };
+  arch(0,.92,.294,.033,wood[1]);
+  for(const sign of [-1,1]) {
+    arch(sign*.45,.04,.295,.294,wood[0]);
+    arch(sign*.394,.079,.308,.027,iron);
+    arch(sign*.394,.018,.314,.01,gold);
+  }
+  for(let i=1;i<8;i++) {
+    const a=i*Math.PI/8;
+    box(lid,.93,.01,.012,wood[0],0,.292*Math.sin(a),.3+.292*Math.cos(a));
+  }
+  arch(0,.09,.306,.02,bronze);
+  box(g,.19,.18,.05,iron,0,.394,.326).rotation.z=Math.PI/4;
+  box(g,.142,.142,.056,gold,0,.394,.331).rotation.z=Math.PI/4;
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(.081),M(0x31cef4,.22,.35,.68));
+  gem.position.set(0,.397,.368);
+  g.add(gem);
   chestParts = { body: mergeColored(g), lid: mergeColored(lid) };
   return assembleChest();
 }
@@ -449,9 +544,20 @@ function assembleChest() {
   lid.position.set(0, 0.5, -0.3);
   g.add(lid);
   // no dynamic light: a light entering the view recompiles every shader in the scene (visible hitch)
-  if (!glowMat) glowMat = new THREE.MeshBasicMaterial({ color: 0xffc94a, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
-  const glow = new THREE.Mesh(beamGeo, glowMat);
-  glow.scale.set(1.6, 0.6, 1.6);
+  if (!glowMat) {
+    const data = new Uint8Array(64*64*4);
+    for(let y=0;y<64;y++) for(let x=0;x<64;x++) {
+      const falloff = Math.max(0,1-Math.hypot(x-31.5,y-31.5)/32);
+      data.set([255,255,255,Math.round(165*falloff**2)],(y*64+x)*4);
+    }
+    const map = new THREE.DataTexture(data,64,64);
+    map.magFilter = THREE.LinearFilter;
+    map.needsUpdate = true;
+    glowMat = new THREE.SpriteMaterial({map,color:0xffae39,depthWrite:false,blending:THREE.AdditiveBlending});
+  }
+  const glow = new THREE.Sprite(glowMat);
+  glow.position.y = .76;
+  glow.scale.set(1.94,1.56,1);
   glow.userData.shared = true;
   g.add(glow);
   g.userData.lid = lid;
@@ -465,6 +571,15 @@ export function buildAmmoBoxMesh() {
   const g = new THREE.Group();
   box(g, 0.8, 0.45, 0.5, M(0x4d5a3a, 0.7, 0.2), 0, 0.22, 0);
   box(g, 0.82, 0.06, 0.52, M(0x22c55e, 0.5, 0.2, 0.3), 0, 0.42, 0);
+  const steel = M(0x252f35), clasp = M(0xc9bb8f);
+  for(const sign of [-1,1]) {
+    for (const x of [-.31,-.23,.23,.31]) box(g,.024,.29,.02,steel,x,.205,sign*.25);
+    box(g,.092,.148,.027,clasp,sign*.265,.372,.262);
+    box(g,.059,.065,.027,steel,sign*.265,.373,.276);
+    box(g,.03,.067,.056,steel,sign*.115,.474);
+  }
+  box(g,.25,.034,.06,steel,0,.509);
+  for (const x of [-.065,0,.065]) box(g,.036,.137,.018,clasp,x,.24,.253).rotation.z=-.24;
   return (ammoBoxMesh = mergeColored(g)).clone();
 }
 
@@ -610,7 +725,6 @@ function nameRigNodes(root, ud) {
     armR_sh: ud.armR?.shoulder || ud.armR?.shoulderPivot,
     armR_el: ud.armR?.elbow || ud.armR?.elbowPivot,
     head: ud.headGroup,
-    jaw: ud.jawGroup,
     torso: ud.torso || ud.torsoGroup,
     pelvis: ud.pelvis,
   };
@@ -818,7 +932,6 @@ export function rigFromNamed(root) {
     armRSh: f('armR_sh'),
     armREl: f('armR_el'),
     head: f('head'),
-    jaw: f('jaw'),
     torso: f('torso'),
   };
 }

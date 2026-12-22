@@ -1,3 +1,4 @@
+import { bevel } from './sculpt.js';
 // ============================================================================
 // CALVANICO ROYALE — the island: baked height field, sea, roads, city blocks,
 // multi-storey buildings with stairs, parked cars, forests. Every wall panel,
@@ -805,7 +806,7 @@ void main(){
 
   // ---------------- cars -----------------
   car(x, z, yaw, type = null, paint = null, y = null) {
-    const types = ['sedan', 'hatch', 'suv', 'sedan', 'hatch', 'van', 'sport', 'suv'];
+    const types = ['sedan', 'hatch', 'suv', 'sedan', 'bike', 'van', 'sport', 'suv'];
     const r = this.rnd();
     const pr = this.rnd();
     type = type || types[Math.floor(r * types.length)];
@@ -1306,6 +1307,10 @@ void main(){
           for (const [a, b] of [[-0.7, -0.4], [0.7, -0.4], [-0.7, 0.4], [0.7, 0.4]]) B.box('detail', x + a - 0.05, fy, z + b - 0.05, x + a + 0.05, fy + 0.7, z + b + 0.05, 0x6f4a28, 0, { faces: F_PX | F_NX | F_PZ | F_NZ });
           this.addBox(x - 0.8, fy, z - 0.5, x + 0.8, fy + 0.78, z + 0.5);
           for (const b of [-0.85, 0.85]) {
+            for(const a of [-.172,.172]) for(const c of [-.153,.153]) {
+              B.box('detail', x+a-.023,fy,z+b+c-.023,x+a+.023,fy+.41,z+b+c+.023,0x51331f);
+            }
+            B.geo('detail',bevel(.43,.068,.36).translate(x,fy+.48,z+b),0x6e3031);
             B.box('detail', x - 0.22, fy + 0.4, z + b - 0.2, x + 0.22, fy + 0.46, z + b + 0.2, 0x7a5230);
             B.box('detail', x - 0.22, fy + 0.46, z + b + (b > 0 ? 0.16 : -0.2), x + 0.22, fy + 0.95, z + b + (b > 0 ? 0.2 : -0.16), 0x7a5230);
           }
@@ -1315,26 +1320,54 @@ void main(){
         const nearX = x - x0 < x1 - x ? x0 + T : x1 - T - 0.5;
         if (blocked(nearX + 0.25, z, 0.9)) continue;
         this.piece('furn', 0x6b4a2f, () => {
-          this.sbox('detail', nearX, fy, z - 0.9, nearX + 0.5, fy + 2.0, z + 0.9, 0x7a5a3a, DET.planks);
+          this.addBox(nearX,fy,z-.9,nearX+.5,fy+2,z+.9);
           const o = nearX < cx ? 1 : -1;
-          const face = o > 0 ? nearX + 0.5 : nearX;
-          const cols = [0xb91c1c, 0x1d4ed8, 0x15803d, 0xd97706, 0x7c3aed];
-          for (let k = 0; k < 4; k++) B.box('detail', face - 0.01, fy + 0.2 + k * 0.45, z - 0.78, face + 0.01 + o * 0.01, fy + 0.52 + k * 0.45, z + 0.78 - k * 0.2, cols[(k + i) % 5], DET.metal);
+          const rear = nearX + (o===1 ? 0 : .45);
+          B.box('detail',rear,fy,z-.9,rear+.05,fy+2,z+.9,0x382519,DET.planks);
+          for(const j of [-.87,.87]) B.box('detail',nearX,fy,z+j-.03,nearX+.5,fy+2,z+j+.03,0x714124,DET.planks);
+          const cols = [0x823f35,0x315174,0x40655a,0xd39844,0x513d61,0xaf7958];
+          for(let k=0;k<5;k++) {
+            const y = fy+.071+k*.461;
+            B.box('detail',nearX,y,z-.84,nearX+.5,y+.064,z+.84,0x91663d,DET.planks);
+            if(k===4) break;
+            for(let j=0;j<6-(k%3);j++) {
+              const u = (j*7+k*17+i)%13, start=z-.825+j*.222;
+              const edge=nearX+.25+o*(u*.004-.03);
+              B.box('detail',edge-.17,y+.064,start,edge+.17,y+.32+u*.009,start+.211,cols[(u+k)%6]);
+              const spine=edge+o*.17;
+              B.box('detail',spine-.005,y+.145,start,spine+.005,y+.17,start+.211,0xe2c795);
+            }
+          }
         }, { level: f });
         this.lootSpots.push({ x: nearX < cx ? nearX + 1.1 : nearX - 0.6, y: fy, z, indoor: true, level: f });
       } else if (kind === 3) {
         // sofa
         const col = [0xa33b3b, 0x3b5fa3, 0x5b7a4a, 0x8a6d3b][Math.floor(rnd() * 4)];
         this.piece('furn', col, () => {
-          this.sbox('detail', x - 1, fy, z - 0.42, x + 1, fy + 0.45, z + 0.42, col);
-          B.box('detail', x - 1, fy + 0.45, z - 0.42, x + 1, fy + 0.9, z - 0.18, col);
-          for (const s2 of [-1, 1]) B.box('detail', x + s2 * 0.92 - 0.1, fy + 0.45, z - 0.42, x + s2 * 0.92 + 0.1, fy + 0.65, z + 0.42, col);
+          this.addBox(x-1,fy,z-.42,x+1,fy+.45,z+.42);
+          B.box('detail',x-.963,fy+.055,z-.409,x+.963,fy+.296,z+.4,0x342729);
+          for (const sign of [-1,1]) {
+            B.geo('detail',bevel(.815,.18,.66).translate(x+sign*.414,fy+.37,z+.087),col);
+            B.geo('detail',bevel(.817,.563,.216).rotateX(-.12).translate(x+sign*.414,fy+.621,z-.286),col);
+            B.geo('detail',bevel(.18,.45,.84).translate(x+sign*.915,fy+.424,z),col);
+          }
         }, { level: f });
       } else {
         // crates
         this.piece('crate', 0xb08850, () => {
           this.sbox('detail', x - 0.55, fy, z - 0.55, x + 0.55, fy + 1.1, z + 0.55, 0xb08850, DET.planks);
           this.sbox('detail', x + 0.6, fy, z - 0.4, x + 1.35, fy + 0.75, z + 0.35, 0xa57c46, DET.planks);
+          for(const [a,b,size] of [[x,z,1.1],[x+.975,z-.025,.75]]) {
+            const h=size*.5;
+            for (const sign of [-1,1]) {
+              const pos=a+sign*(h-.086);
+              B.box('detail',pos-.038,fy,b-h-.012,pos+.038,fy+size+.012,b+h+.012,0x544d42,DET.metal);
+              for(const dir of [-1,1]) {
+                const end=b+dir*(h-.028);
+                B.box('detail',a-h-.01,fy+h+sign*(h-.082)-.048,end-.036,a+h+.01,fy+h+sign*(h-.082)+.048,end+.036,0x79502e,DET.planks);
+              }
+            }
+          }
         }, { level: f });
       }
     }
@@ -1923,7 +1956,7 @@ void main(){
     const col = new THREE.Color();
     // rocks
     const nRocks = 190;
-    const rockGeo = new THREE.DodecahedronGeometry(1, 0);
+    const rockGeo = new THREE.DodecahedronGeometry(1, 1);
     const rockMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
     const rocks = new THREE.InstancedMesh(rockGeo, rockMat, nRocks);
     let nr = 0;
@@ -1951,7 +1984,7 @@ void main(){
     this.group.add(rocks);
 
     const nBush = 360;
-    const bushes = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }), nBush);
+    const bushes = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: false }), nBush);
     let nb = 0;
     for (let tries = 0; tries < nBush * 3 && nb < nBush; tries++) {
       const x = (this.rnd() - 0.5) * 1060;
@@ -2048,7 +2081,14 @@ void main(){
       }, [x, y - r * 0.2, z]);
     };
     const cone = (r, h, y, seg) => {
-      const g = new THREE.ConeGeometry(r, h, seg, 1, true);
+      const g = new THREE.ConeGeometry(r, h, seg, seg>7?3:1, false);
+      const p=g.attributes.position;
+      for(let i=0;i<p.count;i++) {
+        const a=p.getX(i), b=p.getY(i), c=p.getZ(i);
+        const angle=Math.atan2(a,c);
+        const branch=1+.17*Math.sin(angle*5+b)+.08*Math.cos(angle*3);
+        p.setXYZ(i,a*branch,b+.11*(a+c),c*branch);
+      }
       g.translate(0, y, 0);
       return paint(g, (c, _x, py) => {
         const t = Math.max(0, Math.min(1, (py - (y - h / 2)) / h));
@@ -2056,11 +2096,20 @@ void main(){
       });
     };
     const lowEnd = q === 'potato' || q === 'low';
+    const limb = (sign) => {
+      const g = new THREE.CylinderGeometry(.098,.19,2.1,6,1,true);
+      g.rotateZ(sign*.665).translate(-sign*.58,2.85,sign*.15);
+      return paint(g,c=>c.setRGB(.16,.085,.044));
+    };
     const G = {
-      leafN: lowEnd ? join([trunk(5), blob(2.2, 0, 4.5, 0, 1)]) : join([trunk(7), blob(2.05, 0, 4.9, 0, 1), blob(1.45, 1.25, 4.0, 0.5, 1), blob(1.35, -1.1, 4.1, -0.7, 1)]),
-      leafF: join([trunk(3), blob(2.35, 0, 4.5, 0, 0)]),
-      pineN: lowEnd ? join([trunk(5), cone(2.1, 6.2, 5.1, 7)]) : join([trunk(6), cone(2.3, 3.0, 3.2, 9), cone(1.85, 2.8, 5.0, 9), cone(1.3, 2.7, 6.8, 9)]),
-      pineF: join([trunk(3), cone(2.1, 6.4, 5.1, 5)]),
+      leafN: lowEnd
+        ? join([trunk(6),blob(1.97,0,4.74,0,1),blob(1.33,1.14,3.98,.33,0),blob(1.42,-.9,4,-.79,0)])
+        : join([trunk(9),limb(-1),limb(1),blob(1.96,0,5.08,0,2),blob(1.46,1.27,4,.56,1),
+          blob(1.46,-1.23,4.26,-.77,1),blob(1.12,-.91,4,1.12,1),blob(1.41,.63,4.56,-1.21,1)]),
+      leafF: join([trunk(4),blob(2.35,0,4.5,0,1)]),
+      pineN: lowEnd ? join([trunk(5),cone(2.22,4.6,4.19,7),cone(1.46,3.65,6.35,7)])
+        : join([trunk(8),cone(2.3,3,3.2,15),cone(2.02,2.8,4.4,14),cone(1.73,2.6,5.52,13),cone(1.22,2.67,6.8,12)]),
+      pineF: join([trunk(4),cone(2.1,4.7,4.4,7),cone(1.46,3.5,6.35,6)]),
     };
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: false });
     this.wind = { value: 0 };

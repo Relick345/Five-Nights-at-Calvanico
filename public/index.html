@@ -21,51 +21,54 @@
   <meta property="og:description" content="Five Nights at Calvanico - Co-op 3D Horror Survival" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css?v=20261222-visual1" />
-  <link rel="stylesheet" href="./css/royale.css?v=20261222-visual1" />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800;900&family=Chakra+Petch:wght@600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/style.css?v=20261222-cinema2" />
+  <link rel="stylesheet" href="./css/royale.css?v=20261222-cinema2" />
+  <link rel="preload" as="image" href="./assets/turno.webp" />
+  <link rel="stylesheet" href="./css/cinema.css?v=20261222-cinema2" />
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./js/ai.js": "./js/ai.js?v=20261222-visual1",
-        "./js/audio.js": "./js/audio.js?v=20261222-visual1",
-        "./js/car_configurator.js": "./js/car_configurator.js?v=20261222-visual1",
-        "./js/cctv.js": "./js/cctv.js?v=20261222-visual1",
-        "./js/config.js": "./js/config.js?v=20261222-visual1",
-        "./js/engine.js": "./js/engine.js?v=20261222-visual1",
-        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261222-visual1",
-        "./js/game_state.js": "./js/game_state.js?v=20261222-visual1",
-        "./js/hud_editor.js": "./js/hud_editor.js?v=20261222-visual1",
-        "./js/install_app.js": "./js/install_app.js?v=20261222-visual1",
-        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261222-visual1",
-        "./js/minimap.js": "./js/minimap.js?v=20261222-visual1",
-        "./js/mobile_controls.js": "./js/mobile_controls.js?v=20261222-visual1",
-        "./js/models.js": "./js/models.js?v=20261222-visual1",
-        "./js/visual_meshes.js": "./js/visual_meshes.js?v=20261222-visual1",
-        "./js/visual_mesh_data.js": "./js/visual_mesh_data.js?v=20261222-visual1",
-        "./js/podium3d.js": "./js/podium3d.js?v=20261222-visual1",
-        "./js/network.js": "./js/network.js?v=20261222-visual1",
-        "./js/perf.js": "./js/perf.js?v=20261222-visual1",
-        "./js/props_combat.js": "./js/props_combat.js?v=20261222-visual1",
-        "./js/racing_engine.js": "./js/racing_engine.js?v=20261222-visual1",
-        "./js/racing_mode.js": "./js/racing_mode.js?v=20261222-visual1",
-        "./js/record_wall.js": "./js/record_wall.js?v=20261222-visual1",
-        "./js/royale_data.js": "./js/royale_data.js?v=20261222-visual1",
-        "./js/royale_lobby.js": "./js/royale_lobby.js?v=20261222-visual1",
-        "./js/royale_mode.js": "./js/royale_mode.js?v=20261222-visual1",
-        "./js/royale_batch.js": "./js/royale_batch.js?v=20261222-visual1",
-        "./js/royale_cars.js": "./js/royale_cars.js?v=20261222-visual1",
-        "./js/royale_fx.js": "./js/royale_fx.js?v=20261222-visual1",
-        "./js/royale_play.js": "./js/royale_play.js?v=20261222-visual1",
-        "./js/royale_models.js": "./js/royale_models.js?v=20261222-visual1",
-        "./js/royale_world.js": "./js/royale_world.js?v=20261222-visual1",
-        "./js/textures.js": "./js/textures.js?v=20261222-visual1",
-        "./js/ui_customizer.js": "./js/ui_customizer.js?v=20261222-visual1",
-        "./js/video_playlist.js": "./js/video_playlist.js?v=20261222-visual1",
-        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261222-visual1"
+        "./js/ai.js": "./js/ai.js?v=20261222-cinema2",
+        "./js/audio.js": "./js/audio.js?v=20261222-cinema2",
+        "./js/car_configurator.js": "./js/car_configurator.js?v=20261222-cinema2",
+        "./js/cctv.js": "./js/cctv.js?v=20261222-cinema2",
+        "./js/config.js": "./js/config.js?v=20261222-cinema2",
+        "./js/engine.js": "./js/engine.js?v=20261222-cinema2",
+        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261222-cinema2",
+        "./js/game_state.js": "./js/game_state.js?v=20261222-cinema2",
+        "./js/hud_editor.js": "./js/hud_editor.js?v=20261222-cinema2",
+        "./js/install_app.js": "./js/install_app.js?v=20261222-cinema2",
+        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261222-cinema2",
+        "./js/minimap.js": "./js/minimap.js?v=20261222-cinema2",
+        "./js/mobile_controls.js": "./js/mobile_controls.js?v=20261222-cinema2",
+        "./js/sculpt.js": "./js/sculpt.js?v=20261222-cinema2",
+        "./js/models.js": "./js/models.js?v=20261222-cinema2",
+        "./js/visual_meshes.js": "./js/visual_meshes.js?v=20261222-cinema2",
+        "./js/visual_mesh_data.js": "./js/visual_mesh_data.js?v=20261222-cinema2",
+        "./js/podium3d.js": "./js/podium3d.js?v=20261222-cinema2",
+        "./js/network.js": "./js/network.js?v=20261222-cinema2",
+        "./js/perf.js": "./js/perf.js?v=20261222-cinema2",
+        "./js/props_combat.js": "./js/props_combat.js?v=20261222-cinema2",
+        "./js/racing_engine.js": "./js/racing_engine.js?v=20261222-cinema2",
+        "./js/racing_mode.js": "./js/racing_mode.js?v=20261222-cinema2",
+        "./js/record_wall.js": "./js/record_wall.js?v=20261222-cinema2",
+        "./js/royale_data.js": "./js/royale_data.js?v=20261222-cinema2",
+        "./js/royale_lobby.js": "./js/royale_lobby.js?v=20261222-cinema2",
+        "./js/royale_mode.js": "./js/royale_mode.js?v=20261222-cinema2",
+        "./js/royale_batch.js": "./js/royale_batch.js?v=20261222-cinema2",
+        "./js/royale_cars.js": "./js/royale_cars.js?v=20261222-cinema2",
+        "./js/royale_fx.js": "./js/royale_fx.js?v=20261222-cinema2",
+        "./js/royale_play.js": "./js/royale_play.js?v=20261222-cinema2",
+        "./js/royale_models.js": "./js/royale_models.js?v=20261222-cinema2",
+        "./js/royale_world.js": "./js/royale_world.js?v=20261222-cinema2",
+        "./js/textures.js": "./js/textures.js?v=20261222-cinema2",
+        "./js/ui_customizer.js": "./js/ui_customizer.js?v=20261222-cinema2",
+        "./js/video_playlist.js": "./js/video_playlist.js?v=20261222-cinema2",
+        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261222-cinema2"
       }
     }
   </script>
@@ -80,20 +83,19 @@
   <div id="splash-screen" class="video-screen" style="display:flex;">
     <video id="splash-video" src="./assets/videos/loading_vhs.mp4" autoplay muted loop playsinline preload="auto"></video>
     <div id="splash-title-mask"></div>
-    <div class="vhs-scanlines"></div>
     <div class="splash-overlay">
-      <h1 class="glitch-title">FIVE NIGHTS AT CALVANICO</h1>
-      <p class="splash-sub">TURNO NOTTURNO ISTITUTO CALVANICO · CO-OP HORROR &amp; SURVIVAL 3D</p>
+      <p class="splash-sub">Istituto Calvanico &nbsp; / &nbsp; Turno notturno</p>
+      <h1 class="game-title"><span>Five Nights</span><span><em>at</em> Calvanico</span></h1>
       <div id="splash-session-badge" class="splash-session-badge" style="display:none;">
         <span class="ssb-dot"></span>
         <span>Bentornato <strong id="splash-session-name"></strong></span>
         <span class="ssb-sep">·</span>
         <button type="button" id="splash-switch-account-btn" class="ssb-switch-btn">Cambia account</button>
       </div>
-      <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center;">
-        <button id="enter-game-btn" class="btn-red" style="padding:13px 32px; font-size:1.05rem;">&gt;&gt; ENTRA NEL TURNO</button>
-        <button type="button" class="splash-install js-install-app">⤓ Installa il gioco</button>
-        <button id="splash-mute-btn" class="btn-dark">🔇 Audio Video: OFF</button>
+      <button id="enter-game-btn">Entra nel turno <svg width="26" height="22" viewBox="0 0 26 22" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M1 11h22M14 2l9 9-9 9"/></svg></button>
+      <div class="splash-options">
+        <button type="button" class="splash-install js-install-app"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v13m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>Installa il gioco</button>
+        <button id="splash-mute-btn" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8m3-11q7 7 0 14"/></svg><span>Attiva audio</span></button>
       </div>
     </div>
   </div>
@@ -117,10 +119,7 @@
 
   <!-- 3. Accesso Account Unificato (Google + Email/Password collegati automaticamente, Sessione Permanente) -->
   <div id="login-screen" style="display:none;">
-    <h1 class="glitch-title" style="font-size:2.3rem;">FIVE NIGHTS AT CALVANICO</h1>
-    <p style="color:#cbd5e1; max-width:520px; margin:0 0 18px 0; line-height:1.48; font-size:0.9rem;">
-      Un solo <strong>account unificato</strong>: entra con <strong>Google</strong> oppure con <strong>Email e Password</strong> usando la stessa email. La sessione resta sempre attiva finché non esci!
-    </p>
+    <h1 class="glitch-title">Five Nights at Calvanico</h1>
     <div class="card auth-card">
       <!-- Primary Auth View (Login / Register tabs) -->
       <div id="auth-main-panel">
@@ -1358,6 +1357,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js?v=20261222-visual1"></script>
+  <script type="module" src="./js/main.js?v=20261222-cinema2"></script>
 </body>
 </html>

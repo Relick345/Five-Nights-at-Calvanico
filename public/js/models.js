@@ -1,3 +1,4 @@
+import { bevel, contour, portraitHead, hairline, detail } from './sculpt.js';
 import * as THREE from 'three';
 import { visualGeometry, barrelCollar } from './visual_meshes.js';
 import { bakeJoints } from './perf.js';
@@ -175,15 +176,15 @@ export function buildBlenderGuard(
   const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.226, 0.226, 0.08, 16), darkMat);
   belt.scale.set(1.16, 1, 0.8);
   belt.position.y = 0.06;
-  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, 0.048), goldMat);
+  const buckle = new THREE.Mesh(bevel(0.11, 0.09, 0.048), goldMat);
   buckle.position.set(0, 0.06, 0.186);
-  const radio = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.14, 0.055), darkMat);
+  const radio = new THREE.Mesh(bevel(0.075, 0.14, 0.055), darkMat);
   radio.position.set(-0.26, 0.04, 0.03);
   const radioLed = new THREE.Mesh(new THREE.SphereGeometry(0.012, 6, 6), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
   radioLed.position.set(-0.26, 0.09, 0.06);
   const radioAnt = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.16, 6), darkMat);
   radioAnt.position.set(-0.26, 0.16, 0.03);
-  const pouchR = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.11, 0.06), darkMat);
+  const pouchR = new THREE.Mesh(bevel(0.09, 0.11, 0.06), darkMat);
   pouchR.position.set(0.25, 0.03, 0.05);
   pelvis.add(hipMesh, belt, buckle, radio, radioLed, radioAnt, pouchR);
 
@@ -219,7 +220,7 @@ export function buildBlenderGuard(
       stripeShin.position.set(outDir * 0.088, -0.18, 0);
       shinPivot.add(stripeShin);
     } else if (pantsEntry.style === 'cargo') {
-      const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.14, 0.11), pantsAccentMat || darkMat);
+      const pocket = new THREE.Mesh(bevel(0.052, 0.14, 0.11), pantsAccentMat || darkMat);
       pocket.position.set(outDir * 0.105, -0.24, 0.015);
       hipPivot.add(pocket);
     } else if (pantsEntry.style === 'pajama' && pantsAccentMat) {
@@ -232,7 +233,7 @@ export function buildBlenderGuard(
       shinBand.position.y = -0.16;
       shinPivot.add(shinBand);
     } else if (pantsEntry.id === 'default') {
-      const shinGuard = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.22, 0.036), darkMat);
+      const shinGuard = new THREE.Mesh(bevel(0.088, 0.22, 0.036), darkMat);
       shinGuard.position.set(0, -0.18, 0.084);
       shinPivot.add(shinGuard);
     }
@@ -244,21 +245,21 @@ export function buildBlenderGuard(
       const collarH = st === 'air4' ? 0.13 : st === 'air2' ? 0.1 : 0.075;
       const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.098, collarH, 12), shoeMainMat);
       collar.position.y = -0.365 + (collarH - 0.1) * 0.5;
-      const upper = new THREE.Mesh(new THREE.BoxGeometry(0.165, 0.082, 0.285), shoeMainMat);
+      const upper = new THREE.Mesh(bevel(0.165, 0.082, 0.285), shoeMainMat);
       upper.position.set(0, -0.405, 0.058);
       const toeCap = new THREE.Mesh(new THREE.SphereGeometry(0.084, 12, 10), shoeMainMat);
       toeCap.scale.set(0.98, 0.62, 1.25);
       toeCap.position.set(0, -0.415, 0.165);
-      const midsole = new THREE.Mesh(new THREE.BoxGeometry(0.178, 0.044, 0.315), shoeSoleMat);
+      const midsole = new THREE.Mesh(bevel(0.178, 0.044, 0.315), shoeSoleMat);
       midsole.position.set(0, -0.452, 0.06);
       // Iconic Air Gaudieri bubble window & lace wings / side swoosh
       const airBubble = new THREE.Mesh(new THREE.BoxGeometry(0.184, 0.022, 0.085), shoeAccentMat);
       airBubble.position.set(0, -0.448, -0.025);
       const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.056, 0.13), shoeAccentMat);
       wingL.position.set(outDir * 0.086, -0.388, 0.055);
-      const tongue = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.078, 0.028), shoeAccentMat);
+      const tongue = new THREE.Mesh(bevel(0.095, 0.078, 0.028), shoeAccentMat);
       tongue.position.set(0, -0.345, 0.096);
-      const heelTab = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.065, 0.026), shoeAccentMat);
+      const heelTab = new THREE.Mesh(bevel(0.072, 0.065, 0.026), shoeAccentMat);
       heelTab.position.set(0, -0.352, -0.094);
       shinPivot.add(collar, upper, toeCap, midsole, airBubble, wingL, tongue, heelTab);
     } else if (st === 'crocs') {
@@ -266,7 +267,7 @@ export function buildBlenderGuard(
       const clog = new THREE.Mesh(new THREE.SphereGeometry(0.105, 14, 10), shoeMainMat);
       clog.scale.set(1.02, 0.64, 1.56);
       clog.position.set(0, -0.415, 0.065);
-      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.036, 0.3), shoeSoleMat);
+      const sole = new THREE.Mesh(bevel(0.19, 0.036, 0.3), shoeSoleMat);
       sole.position.set(0, -0.456, 0.058);
       const strap = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.016, 8, 14, Math.PI), shoeAccentMat);
       strap.rotation.y = Math.PI / 2;
@@ -277,13 +278,13 @@ export function buildBlenderGuard(
       // Neko Slide / Ciabatte da Corridoio: flat footbed + broad band + white athletic sock
       const sock = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.076, 0.12, 10), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.8 }));
       sock.position.y = -0.37;
-      const foot = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.055, 0.25), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.8 }));
+      const foot = new THREE.Mesh(bevel(0.145, 0.055, 0.25), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.8 }));
       foot.position.set(0, -0.422, 0.055);
-      const band = new THREE.Mesh(new THREE.BoxGeometry(0.175, 0.052, 0.11), shoeMainMat);
+      const band = new THREE.Mesh(bevel(0.175, 0.052, 0.11), shoeMainMat);
       band.position.set(0, -0.41, 0.085);
       const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.018, 0.04), shoeAccentMat);
       stripe.position.set(0, -0.392, 0.085);
-      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.028, 0.295), shoeSoleMat);
+      const sole = new THREE.Mesh(bevel(0.18, 0.028, 0.295), shoeSoleMat);
       sole.position.set(0, -0.458, 0.058);
       shinPivot.add(sock, foot, band, stripe, sole);
     } else if (st === 'heels') {
@@ -306,7 +307,7 @@ export function buildBlenderGuard(
       body.position.set(0, -0.418, 0.068);
       const bit = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.02, 0.032), shoeAccentMat);
       bit.position.set(0, -0.382, 0.11);
-      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.168, 0.03, 0.3), shoeSoleMat);
+      const sole = new THREE.Mesh(bevel(0.168, 0.03, 0.3), shoeSoleMat);
       sole.position.set(0, -0.456, 0.056);
       shinPivot.add(body, bit, sole);
     } else {
@@ -317,7 +318,7 @@ export function buildBlenderGuard(
       const bootToe = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), shoeMainMat);
       bootToe.scale.set(0.98, 0.72, 1.56);
       bootToe.position.set(0, -0.405, 0.072);
-      const bootSole = new THREE.Mesh(new THREE.BoxGeometry(0.184, 0.04, 0.308), shoeSoleMat);
+      const bootSole = new THREE.Mesh(bevel(0.184, 0.04, 0.308), shoeSoleMat);
       bootSole.position.set(0, -0.455, 0.055);
       shinPivot.add(bootShaft, bootToe, bootSole);
       if (st === 'heavy_boot') {
@@ -350,16 +351,16 @@ export function buildBlenderGuard(
     new THREE.Vector2(0.12, 0.568),
     new THREE.Vector2(0.01, 0.575),
   ];
-  const chest = new THREE.Mesh(new THREE.LatheGeometry(torsoPts, 28), shirtMat);
+  const chest = new THREE.Mesh(new THREE.LatheGeometry(new THREE.SplineCurve(torsoPts).getPoints(27), 32), shirtMat);
   chest.scale.set(1.08, 1, 0.68);
   chest.castShadow = true;
   // Sleek sculpted tactical vest chest rig & beveled shoulder armor pads
   const vestMat = new THREE.MeshStandardMaterial({ color: 0x161922, roughness: 0.46, metalness: 0.38 });
-  const vestPlate = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.052), vestMat);
+  const vestPlate = new THREE.Mesh(bevel(0.32, 0.32, 0.052), vestMat);
   vestPlate.position.set(0, 0.32, 0.155);
-  const vestBack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.32, 0.052), vestMat);
+  const vestBack = new THREE.Mesh(bevel(0.32, 0.32, 0.052), vestMat);
   vestBack.position.set(0, 0.32, -0.155);
-  const strapL = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.16, 0.26), vestMat);
+  const strapL = new THREE.Mesh(bevel(0.065, 0.16, 0.26), vestMat);
   strapL.position.set(-0.12, 0.49, 0);
   const strapR = strapL.clone();
   strapR.position.x = 0.12;
@@ -368,7 +369,7 @@ export function buildBlenderGuard(
   scL.position.set(-0.312, 0.468, 0);
   const scR = scL.clone();
   scR.position.x = 0.312;
-  const padL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.08, 0.15), vestMat);
+  const padL = new THREE.Mesh(bevel(0.11, 0.08, 0.15), vestMat);
   padL.position.set(-0.29, 0.51, 0);
   padL.rotation.z = 0.25;
   const padR = padL.clone();
@@ -382,12 +383,19 @@ export function buildBlenderGuard(
   const collar = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.024, 8, 16), vestMat);
   collar.rotation.x = Math.PI / 2;
   collar.position.set(0, 0.555, 0);
-  const magPouchL = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.095, 0.038), darkMat);
+  const magPouchL = new THREE.Mesh(bevel(0.068, 0.095, 0.038), darkMat);
   magPouchL.position.set(-0.085, 0.23, 0.19);
   const magPouchM = magPouchL.clone();
   magPouchM.position.x = 0;
   const magPouchR = magPouchL.clone();
   magPouchR.position.x = 0.085;
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 3; i++) {
+      const strip = detail(torsoGroup, bevel(0.262, 0.019, 0.014), gloveMat, 0, 0.31 + i * 0.047, side * 0.185);
+      strip.castShadow = true;
+    }
+    detail(torsoGroup, bevel(0.053, 0.061, 0.028), goldMat, side * 0.121, 0.467, -0.151);
+  }
   torsoGroup.add(chest, vestPlate, vestBack, strapL, strapR, scL, scR, padL, padR, badge, collar, magPouchL, magPouchM, magPouchR);
 
   // Optional Jacket/Jacket overlay — wraps the same torso silhouette, worn over the tactical vest
@@ -405,7 +413,7 @@ export function buildBlenderGuard(
       roughness: 0.4,
       metalness: 0.15,
     });
-    const jacketBody = new THREE.Mesh(new THREE.LatheGeometry(torsoPts, 28), jacketMat);
+    const jacketBody = new THREE.Mesh(new THREE.LatheGeometry(new THREE.SplineCurve(torsoPts).getPoints(27), 32), jacketMat);
     jacketBody.scale.set(1.16, 1.02, 0.78);
     jacketBody.position.y = 0.01;
     jacketBody.castShadow = true;
@@ -511,7 +519,7 @@ export function buildBlenderGuard(
   // Subtle squad color shoulder light + base ring so teammates match HUD & Minimap dots instantly
   if (squadColorHex) {
     const sqMat = new THREE.MeshBasicMaterial({ color: squadColorHex });
-    const shLightL = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.055, 0.11), sqMat);
+    const shLightL = new THREE.Mesh(bevel(0.032, 0.055, 0.11), sqMat);
     shLightL.position.set(-0.34, 0.51, 0);
     const shLightR = shLightL.clone();
     shLightR.position.x = 0.34;
@@ -544,7 +552,7 @@ export function buildBlenderGuard(
     new THREE.Vector2(0.07, 0.472),
     new THREE.Vector2(0.008, 0.478),
   ];
-  const cranium = new THREE.Mesh(new THREE.LatheGeometry(headPts, 30), skinMat);
+  const cranium = new THREE.Mesh(new THREE.LatheGeometry(new THREE.SplineCurve(headPts).getPoints(28), 36), skinMat);
   cranium.scale.set(0.93, 1.0, 1.04);
   cranium.castShadow = true;
   const skinTone = isCyborg ? 0x94a3b8 : 0xe5b794;
@@ -556,7 +564,9 @@ export function buildBlenderGuard(
   // Nose: bridge + rounded tip + nostril wings
   const noseMat = skinMat;
   const nose = new THREE.Group();
-  const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.07, 0.03), noseMat);
+  const bridge = new THREE.Mesh(contour([
+    [-0.037, 0.016, 0.021, 0.021], [0, 0.012, 0.017, 0.016], [0.038, 0.016, 0.009, 0.021]
+  ], 14), noseMat);
   bridge.position.set(0, 0.268, 0.178);
   bridge.rotation.x = -0.32;
   const tip = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), noseMat);
@@ -598,7 +608,9 @@ export function buildBlenderGuard(
     const lid = new THREE.Mesh(new THREE.SphereGeometry(0.029, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.34), lidM);
     lid.scale.set(1.12, 0.85, 0.78);
     lid.rotation.x = 0.12;
-    e.add(ball, iris, pup, lid);
+    const glint = new THREE.Mesh(new THREE.SphereGeometry(0.0032, 8, 6), eyeW);
+    glint.position.set(-0.004, 0.005, 0.019);
+    e.add(ball, iris, pup, lid, glint);
     e.position.set(x, 0.298, 0.166);
     return e;
   };
@@ -835,12 +847,12 @@ export function buildBlenderGuard(
     const furM = new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.92 });
     const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.18, 16), furM);
     crown.position.y = 0.45;
-    const front = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.14, 0.07), furM);
+    const front = new THREE.Mesh(bevel(0.26, 0.14, 0.07), furM);
     front.position.set(0, 0.44, 0.18);
     const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.032, 0), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
     star.position.set(0, 0.45, 0.22);
     [-0.21, 0.21].forEach((sx) => {
-      const flap = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, 0.14), furM);
+      const flap = new THREE.Mesh(bevel(0.06, 0.22, 0.14), furM);
       flap.position.set(sx, 0.30, 0);
       headGroup.add(flap);
     });
@@ -851,9 +863,9 @@ export function buildBlenderGuard(
     helm.position.y = 0.32;
     const topCap = new THREE.Mesh(new THREE.SphereGeometry(0.215, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), steelM);
     topCap.position.y = 0.49;
-    const slit = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.03, 0.04), new THREE.MeshBasicMaterial({ color: 0x09090b }));
+    const slit = new THREE.Mesh(bevel(0.24, 0.03, 0.04), new THREE.MeshBasicMaterial({ color: 0x09090b }));
     slit.position.set(0, 0.31, 0.21);
-    const plume = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.18, 0.32), new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.7 }));
+    const plume = new THREE.Mesh(bevel(0.05, 0.18, 0.32), new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.7 }));
     plume.position.set(0, 0.65, -0.02);
     headGroup.add(helm, topCap, slit, plume);
   }
@@ -865,11 +877,11 @@ export function buildBlenderGuard(
     const glintM = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const bar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.024, 0.03), pixM);
     bar.position.set(0, 0.33, 0.19);
-    const lLens = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.065, 0.03), pixM);
+    const lLens = new THREE.Mesh(bevel(0.11, 0.065, 0.03), pixM);
     lLens.position.set(-0.078, 0.30, 0.19);
     const rLens = lLens.clone();
     rLens.position.x = 0.078;
-    const g1 = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.025, 0.035), glintM);
+    const g1 = new THREE.Mesh(bevel(0.025, 0.025, 0.035), glintM);
     g1.position.set(-0.095, 0.31, 0.192);
     const g2 = g1.clone();
     g2.position.x = 0.06;
@@ -903,7 +915,7 @@ export function buildBlenderGuard(
     });
   } else if (gType === 'laser') {
     const vBar = new THREE.Mesh(
-      new THREE.BoxGeometry(0.32, 0.062, 0.06),
+      bevel(0.32, 0.062, 0.06),
       new THREE.MeshBasicMaterial({ color: 0x00f5d4 })
     );
     vBar.position.set(0, 0.305, 0.19);
@@ -932,11 +944,11 @@ export function buildBlenderGuard(
     });
   } else if (gType === '3d') {
     const fM = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.072, 0.025), fM);
+    const bar = new THREE.Mesh(bevel(0.32, 0.072, 0.025), fM);
     bar.position.set(0, 0.305, 0.192);
-    const lRed = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.05, 0.03), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+    const lRed = new THREE.Mesh(bevel(0.11, 0.05, 0.03), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
     lRed.position.set(-0.076, 0.305, 0.196);
-    const rCyan = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.05, 0.03), new THREE.MeshBasicMaterial({ color: 0x06b6d4 }));
+    const rCyan = new THREE.Mesh(bevel(0.11, 0.05, 0.03), new THREE.MeshBasicMaterial({ color: 0x06b6d4 }));
     rCyan.position.set(0.076, 0.305, 0.196);
     headGroup.add(bar, lRed, rCyan);
   } else if (gType === 'pirate') {
@@ -949,7 +961,7 @@ export function buildBlenderGuard(
     headGroup.add(patch, strap);
   } else if (gType === 'cybermask') {
     const mM = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.25 });
-    const mask = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.15, 0.1), mM);
+    const mask = new THREE.Mesh(bevel(0.28, 0.15, 0.1), mM);
     mask.position.set(0, 0.21, 0.155);
     const glow = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.024, 0.11), new THREE.MeshBasicMaterial({ color: 0x22d3ee }));
     glow.position.set(0, 0.21, 0.155);
@@ -957,7 +969,7 @@ export function buildBlenderGuard(
   } else if (gType === 'nvg') {
     const nvgM = new THREE.MeshStandardMaterial({ color: 0x18181b, metalness: 0.65, roughness: 0.32 });
     const lensM = new THREE.MeshBasicMaterial({ color: 0x4ade80 });
-    const mount = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.06, 0.08), nvgM);
+    const mount = new THREE.Mesh(bevel(0.26, 0.06, 0.08), nvgM);
     mount.position.set(0, 0.33, 0.19);
     headGroup.add(mount);
     [-0.105, -0.04, 0.04, 0.105].forEach((tx) => {
@@ -1020,7 +1032,7 @@ export function buildBlenderGuard(
   if (bType === 'angel_wings') {
     const wMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, emissive: 0xe0f2fe, emissiveIntensity: 0.28, roughness: 0.4 });
     [-1, 1].forEach((sx) => {
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.56, 0.05), wMat);
+      const wing = new THREE.Mesh(bevel(0.46, 0.56, 0.05), wMat);
       wing.position.set(sx * 0.34, 0.32, -0.2);
       wing.rotation.y = sx * -0.45;
       wing.rotation.z = sx * -0.22;
@@ -1032,7 +1044,7 @@ export function buildBlenderGuard(
   } else if (bType === 'dragon_wings') {
     const dMat = new THREE.MeshStandardMaterial({ color: 0x991b1b, emissive: 0x450a0a, emissiveIntensity: 0.35, roughness: 0.45 });
     [-1, 1].forEach((sx) => {
-      const w1 = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.46, 0.045), dMat);
+      const w1 = new THREE.Mesh(bevel(0.52, 0.46, 0.045), dMat);
       w1.position.set(sx * 0.38, 0.36, -0.22);
       w1.rotation.y = sx * -0.42;
       w1.rotation.z = sx * 0.25;
@@ -1051,7 +1063,7 @@ export function buildBlenderGuard(
     });
   } else if (bType === 'cape') {
     const cape = new THREE.Mesh(
-      new THREE.BoxGeometry(0.56, 0.92, 0.03),
+      bevel(0.56, 0.92, 0.03),
       new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.7 })
     );
     cape.position.set(0, 0.08, -0.2);
@@ -1059,12 +1071,12 @@ export function buildBlenderGuard(
     torsoGroup.add(cape);
   } else if (bType === 'backpack') {
     const bp = new THREE.Mesh(
-      new THREE.BoxGeometry(0.36, 0.42, 0.18),
+      bevel(0.36, 0.42, 0.18),
       new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.65 })
     );
     bp.position.set(0, 0.28, -0.22);
     const pocket = new THREE.Mesh(
-      new THREE.BoxGeometry(0.28, 0.16, 0.06),
+      bevel(0.28, 0.16, 0.06),
       new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.6 })
     );
     pocket.position.set(0, 0.16, -0.32);
@@ -1086,9 +1098,9 @@ export function buildBlenderGuard(
     });
   } else if (bType === 'shield') {
     const shM = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.65, roughness: 0.32 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.78, 0.055), shM);
+    const body = new THREE.Mesh(bevel(0.56, 0.78, 0.055), shM);
     body.position.set(0, 0.26, -0.23);
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.11, 0.065), new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.6 }));
+    const visor = new THREE.Mesh(bevel(0.34, 0.11, 0.065), new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.6 }));
     visor.position.set(0, 0.44, -0.23);
     torsoGroup.add(body, visor);
   } else if (bType === 'oxygen_tank') {
@@ -1106,18 +1118,18 @@ export function buildBlenderGuard(
     const gtr = new THREE.Group();
     gtr.position.set(0, 0.28, -0.22);
     gtr.rotation.z = -0.58;
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.44, 0.06), new THREE.MeshStandardMaterial({ color: 0xef4444, metalness: 0.35, roughness: 0.25 }));
+    const body = new THREE.Mesh(bevel(0.32, 0.44, 0.06), new THREE.MeshStandardMaterial({ color: 0xef4444, metalness: 0.35, roughness: 0.25 }));
     body.position.y = -0.16;
-    const neckG = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.58, 0.04), new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.6 }));
+    const neckG = new THREE.Mesh(bevel(0.065, 0.58, 0.04), new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.6 }));
     neckG.position.y = 0.32;
-    const headG = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.14, 0.04), darkMat);
+    const headG = new THREE.Mesh(bevel(0.1, 0.14, 0.04), darkMat);
     headG.position.y = 0.64;
     gtr.add(body, neckG, headG);
     torsoGroup.add(gtr);
   } else if (bType === 'bat_wings') {
     const batM = new THREE.MeshStandardMaterial({ color: 0x3b0764, emissive: 0x581c87, emissiveIntensity: 0.32, roughness: 0.45 });
     [-1, 1].forEach((sx) => {
-      const upper = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.34, 0.036), batM);
+      const upper = new THREE.Mesh(bevel(0.48, 0.34, 0.036), batM);
       upper.position.set(sx * 0.36, 0.38, -0.22);
       upper.rotation.y = sx * -0.4;
       upper.rotation.z = sx * 0.32;
@@ -1206,7 +1218,7 @@ export function buildBlenderGuard(
           auraType === 'frost'
             ? new THREE.OctahedronGeometry(0.045, 0)
             : auraType === 'sparks'
-              ? new THREE.BoxGeometry(0.032, 0.09, 0.032)
+              ? bevel(0.032, 0.09, 0.032)
               : new THREE.SphereGeometry(0.042, 6, 6);
         const p = new THREE.Mesh(geo, aMat);
         const ang = (i / count) * Math.PI * 2;
@@ -1313,6 +1325,11 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     pantsMat = shirtMat;
   }
 
+  if (!shirtMat.bumpMap && TEX.sweaterBump) {
+    shirtMat.bumpMap = TEX.sweaterBump;
+    shirtMat.bumpScale = .008;
+  }
+
   // Pelvis + endoskeleton hip joints
   const pelvis = new THREE.Group();
   pelvis.position.y = 1.02;
@@ -1334,15 +1351,15 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     const hipBall = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), endoMat);
     const thighMat = entityId === 'diva' ? shirtMat : pantsMat;
     const thigh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.135 * widthScale, 0.112 * widthScale, 0.42, 14),
+      organicLimbGeo(0.119 * widthScale, 0.142 * widthScale, 0.101 * widthScale, 0.42),
       thighMat
     );
-    thigh.position.y = -0.23;
+    thigh.position.y = -0.015;
     thigh.castShadow = !isJumpscare;
 
     // Cargo pocket on Zio Benni's olive shorts
     if (entityId === 'ziobenni') {
-      const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.15, 0.14), pantsMat);
+      const pocket = new THREE.Mesh(bevel(0.05, 0.15, 0.14), pantsMat);
       pocket.position.set(sx < 0 ? -0.14 : 0.14, -0.28, 0.01);
       hip.add(pocket);
     }
@@ -1355,10 +1372,10 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
 
     const shinMat = entityId === 'ziobenni' || entityId === 'diva' ? skinMat : pantsMat;
     const shin = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.108 * widthScale, 0.086 * widthScale, 0.40, 14),
+      organicLimbGeo(0.09 * widthScale, 0.112 * widthScale, 0.067 * widthScale, 0.405),
       shinMat
     );
-    shin.position.y = -0.22;
+    shin.position.y = -0.014;
     shin.castShadow = !isJumpscare;
 
     // Exposed hydraulic shin rod on back of leg
@@ -1374,7 +1391,7 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     shoe.position.set(0, -0.46, 0.07);
 
     // Metallic animatronic toe plates
-    const toePlate = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.12), endoMat);
+    const toePlate = new THREE.Mesh(bevel(0.16, 0.05, 0.12), endoMat);
     toePlate.position.set(0, -0.47, 0.18);
 
     const armour = new THREE.Mesh(visualGeometry('armour'), endoMat);
@@ -1423,14 +1440,14 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
           new THREE.Vector2(0.01, 0.90),
         ];
 
-  const chest = new THREE.Mesh(new THREE.LatheGeometry(torsoPts, 20), shirtMat);
+  const chest = new THREE.Mesh(new THREE.LatheGeometry(new THREE.SplineCurve(torsoPts).getPoints(22), 32), shirtMat);
   chest.scale.set(1.06, 1, 0.76);
   chest.castShadow = !isJumpscare;
   torso.add(chest);
 
   // Exposed mechanical spine vertebrae & ribcage armor slats flanking chest cavity
   for (let v = 0; v < 5; v++) {
-    const vert = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.068, 0.085), endoMat);
+    const vert = new THREE.Mesh(bevel(0.13, 0.068, 0.085), endoMat);
     vert.position.set(0, 0.18 + v * 0.145, -0.245 * widthScale);
     torso.add(vert);
     const spinePin = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.18, 6), chromeMat);
@@ -1469,6 +1486,20 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
   coreCageBar.position.copy(coreRing.position);
   coreCageBar.position.z += 0.01;
   torso.add(chestCore, coreRing, coreCageBar);
+  const collar = detail(torso,new THREE.TorusGeometry(isHeavy ? .223 : .175,.037,10,36),shirtMat,0,.851,0);
+  collar.rotation.x=Math.PI/2;
+  collar.scale.y=.8;
+  // Tailored lower seam, equipment belt and hinged clasp.
+  const waist = isHeavy ? .369 : isFeminine ? .241 : .272;
+  const belt = detail(torso,new THREE.CylinderGeometry(waist+.012,waist,.093,32),darkMat,0,.103,0);
+  belt.scale.z=.75;
+  detail(torso,bevel(.14,.083,.045),chromeMat,0,.106,waist*.75);
+  detail(torso,bevel(.094,.046,.017),endoMat,0,.107,waist*.75+.026);
+  for(const sign of [-1,1]) {
+    const pouch = detail(torso,bevel(.11,.149,.085),pantsMat,sign*waist*.674,.122,waist*.55);
+    pouch.rotation.y=sign*.59;
+    detail(torso,bevel(.116,.048,.095),darkMat,sign*waist*.674,.176,waist*.55).rotation.y=sign*.59;
+  }
   // Mechanical ribs on the rear follow the animated torso joint.
   for (const side of [-1, 1]) {
     const rib = new THREE.Mesh(visualGeometry('armour'), endoMat);
@@ -1478,11 +1509,24 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     torso.add(rib);
   }
 
-  // Subtle dark bloodstains on chest / collar
-  const chestBlood = new THREE.Mesh(new THREE.CircleGeometry(0.13, 12), bloodSmudgeMat);
-  chestBlood.position.set(-0.11, 0.42, 0.26 * (isHeavy ? 1.15 : 0.94));
-  chestBlood.rotation.y = -0.25;
-  torso.add(chestBlood);
+  // The recessed power unit sits ahead of the shirt, including the heavy rig.
+  const chestDepth = isHeavy ? 0.307 : isFeminine ? 0.219 : 0.254;
+  chestCore.position.z = chestDepth;
+  coreRing.position.z = chestDepth + 0.014;
+  coreCageBar.position.z = chestDepth + 0.025;
+  for (const side of [-1, 1]) {
+    const harness = detail(torso, bevel(0.054, 0.53, 0.042), darkMat,
+      side * 0.19 * widthScale, 0.525, chestDepth * 0.81);
+    harness.rotation.z = -side * 0.14;
+    detail(torso, bevel(0.078, 0.058, 0.048), endoMat,
+      side * 0.18 * widthScale, 0.46, chestDepth * 0.84);
+    const cable = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 0.21 * widthScale, 0.69, chestDepth * 0.72),
+      new THREE.Vector3(side * 0.16 * widthScale, 0.57, chestDepth * 0.96),
+      new THREE.Vector3(side * 0.074, 0.52, chestDepth + 0.006),
+    ]);
+    detail(torso, new THREE.TubeGeometry(cable, 10, 0.009, 6), wireCopperMat, 0, 0, 0);
+  }
 
   // Polo collar & bespoke outfit details per animatronic
   if (entityId === 'gaudieri') {
@@ -1490,7 +1534,7 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     collar.rotation.x = Math.PI / 2 + 0.15;
     collar.position.set(0, 0.87, 0.01);
     const tieMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.45, metalness: 0.12 });
-    const tieKnot = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, 0.03), tieMat);
+    const tieKnot = new THREE.Mesh(bevel(0.055, 0.055, 0.03), tieMat);
     tieKnot.position.set(0, 0.82, 0.22);
     const tieBlade = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.34, 4), tieMat);
     tieBlade.rotation.x = Math.PI;
@@ -1525,13 +1569,13 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     const collar = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.036, 8, 16), shirtMat);
     collar.rotation.x = Math.PI / 2 + 0.15;
     collar.position.set(0, 0.87, 0.01);
-    const placket = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.21, 0.028), darkMat);
+    const placket = new THREE.Mesh(bevel(0.065, 0.21, 0.028), darkMat);
     placket.position.set(0, 0.76, 0.22 * widthScale);
     // Reinforced heavy utility belt + oversized chrome buckle
     const heavyBelt = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.09, 20), darkMat);
     heavyBelt.scale.set(1.06, 1, 0.8);
     heavyBelt.position.set(0, 0.07, 0);
-    const bucklePlate = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.10, 0.045), chromeMat);
+    const bucklePlate = new THREE.Mesh(bevel(0.15, 0.10, 0.045), chromeMat);
     bucklePlate.position.set(0, 0.07, 0.295);
     torso.add(collar, placket, heavyBelt, bucklePlate);
   } else if (entityId === 'neko') {
@@ -1617,11 +1661,6 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
   headGroup.position.y = 0.99;
   torso.add(headGroup);
 
-  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.272, 26, 20), skinMat);
-  cranium.scale.set(0.98, 1.13, 1.03);
-  cranium.position.y = 0.28;
-  cranium.castShadow = !isJumpscare;
-
   // Sculpted 3D ears + metallic animatronic jaw hinges & hydraulic temple struts on cheeks
   [-1, 1].forEach((sx) => {
     const ear = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), skinMat);
@@ -1639,26 +1678,7 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     headGroup.add(ear, hinge, hingeBolt, cheekSeam);
   });
 
-  // Articulated lower mechanical animatronic jaw with upper + lower teeth (snaps violently during chase & jumpscare!)
-  const jawGroup = new THREE.Group();
-  jawGroup.position.set(0, 0.10, 0.06);
-  const jawPlate = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.23), endoMat);
-  jawPlate.position.set(0, -0.02, 0.08);
-  jawGroup.add(jawPlate);
-  const toothMat = new THREE.MeshStandardMaterial({ color: 0xf1eee2, roughness: 0.26, metalness: 0.2 });
-  for (let t = -3; t <= 3; t++) {
-    const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.046, 0.024), toothMat);
-    tooth.position.set(t * 0.031, 0.026, 0.182 - Math.abs(t) * 0.008);
-    jawGroup.add(tooth);
-  }
-  headGroup.add(jawGroup);
-
-  const noseBridge = new THREE.Mesh(new THREE.ConeGeometry(0.026, 0.065, 8), skinMat);
-  noseBridge.rotation.x = Math.PI / 2.2;
-  noseBridge.position.set(0, 0.245, 0.258);
-  headGroup.add(cranium, noseBridge);
-
-  // ULTRA-SHARP Curved 3D Real Photo Face Mask centered facing +Z (with subtle self-illumination so faces are crystal clear!)
+  // The head is a continuous surface. All facial features come from the portrait.
   const faceKey =
     entityId === 'gaudieri'
       ? 'face_gaudieri'
@@ -1672,29 +1692,15 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
 
   const faceTex = TEX[faceKey] || null;
   const faceMat = new THREE.MeshStandardMaterial({
-    map: faceTex,
-    emissiveMap: faceTex,
-    emissive: new THREE.Color(0xffffff),
-    emissiveIntensity: isJumpscare ? 0.44 : 0.24,
-    transparent: true,
-    alphaTest: 0.02,
-    roughness: 0.38,
-    metalness: 0.02,
+    map: faceTex, color: faceTex ? 0xffffff : skinMat.color,
+    emissiveMap: faceTex, emissive: faceTex ? 0xffffff : 0,
+    emissiveIntensity: isJumpscare ? 0.30 : 0.17,
+    roughness: 0.64,
   });
-
-  const faceGeo = new THREE.SphereGeometry(
-    0.282,
-    32,
-    26,
-    Math.PI * 0.19,
-    Math.PI * 0.62,
-    Math.PI * 0.14,
-    Math.PI * 0.72
-  );
-  const faceMask = new THREE.Mesh(faceGeo, faceMat);
-  faceMask.scale.set(0.98, 1.13, 1.04);
-  faceMask.position.set(0, 0.28, 0.012);
-  headGroup.add(faceMask);
+  const head = new THREE.Mesh(portraitHead(entityId), faceMat);
+  head.name = 'Portrait';
+  head.castShadow = !isJumpscare;
+  headGroup.add(head);
 
   // Glowing animatronic eye pinpoints + subtle metallic optic rings (ignite during CHASE / JUMPSCARE!)
   const eyeGlintMat = new THREE.MeshBasicMaterial({
@@ -1704,10 +1710,10 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const eyeGlintL = new THREE.Mesh(new THREE.SphereGeometry(0.021, 10, 8), eyeGlintMat);
-  eyeGlintL.position.set(-0.076, 0.305, 0.286);
+  const eyeGlintL = new THREE.Mesh(new THREE.SphereGeometry(0.009, 12, 8), eyeGlintMat);
+  eyeGlintL.position.set(-0.098, 0.31, 0.237);
   const eyeGlintR = eyeGlintL.clone();
-  eyeGlintR.position.x = 0.076;
+  eyeGlintR.position.x = 0.098;
   headGroup.add(eyeGlintL, eyeGlintR);
 
   // Real glowing-eyes point light (not just an emissive dot) so a chasing animatronic
@@ -1727,18 +1733,7 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
   const hairBlonde = new THREE.MeshStandardMaterial({ color: 0xe2dcd0, roughness: 0.62 });
 
   if (entityId === 'gaudieri') {
-    const hair = new THREE.Mesh(
-      new THREE.SphereGeometry(0.27, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.44),
-      hairSandy
-    );
-    hair.scale.set(0.97, 1.04, 1.01);
-    hair.position.set(0, 0.325, -0.02);
-    const backHair = new THREE.Mesh(
-      new THREE.SphereGeometry(0.266, 14, 10, Math.PI * 0.55, Math.PI * 0.9, Math.PI * 0.22, Math.PI * 0.45),
-      hairSandy
-    );
-    backHair.position.set(0, 0.27, -0.03);
-    headGroup.add(hair, backHair);
+    headGroup.add(new THREE.Mesh(hairline(entityId), hairSandy));
 
     // Lanyard & School ID badge on chest + gold lapel pin
     const strap = new THREE.Mesh(
@@ -1757,73 +1752,23 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     badgeRed.position.set(0.11, 0.69, 0.262);
     torso.add(strap, badge, badgeRed);
   } else if (entityId === 'votozero') {
-    const hair = new THREE.Mesh(
-      new THREE.SphereGeometry(0.27, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.45),
-      hairGrey
-    );
-    hair.scale.set(0.98, 1.02, 1.01);
-    hair.position.set(0, 0.31, -0.02);
-    headGroup.add(hair);
-
-    // Occhiali tondi 3D tartarugati + aste metalliche + lenti semi-trasparenti con riflesso
-    const frameMat = new THREE.MeshStandardMaterial({ color: 0x2b1810, roughness: 0.28, metalness: 0.25 });
-    const lensMat = new THREE.MeshStandardMaterial({
-      color: 0xdbeafe,
-      transparent: true,
-      opacity: 0.26,
-      roughness: 0.06,
-      metalness: 0.4,
-    });
-    const rimL = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.009, 8, 18), frameMat);
-    rimL.position.set(-0.075, 0.30, 0.26);
-    rimL.rotation.y = -0.18;
-    const lensL = new THREE.Mesh(new THREE.CircleGeometry(0.053, 14), lensMat);
-    lensL.position.copy(rimL.position);
-    lensL.rotation.copy(rimL.rotation);
-    const rimR = rimL.clone();
-    rimR.position.x = 0.075;
-    rimR.rotation.y = 0.18;
-    const lensR = lensL.clone();
-    lensR.position.copy(rimR.position);
-    lensR.rotation.copy(rimR.rotation);
-    const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.04, 6), frameMat);
-    bridge.rotation.z = Math.PI / 2;
-    bridge.position.set(0, 0.305, 0.27);
-    [-1, 1].forEach((sx) => {
-      const temple = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.012, 0.24), frameMat);
-      temple.position.set(sx * 0.155, 0.305, 0.14);
-      temple.rotation.y = sx * 0.24;
-      headGroup.add(temple);
-    });
-    headGroup.add(rimL, rimR, lensL, lensR, bridge);
+    headGroup.add(new THREE.Mesh(hairline(entityId), hairGrey));
   } else if (entityId === 'ziobenni') {
-    const hair = new THREE.Mesh(
-      new THREE.SphereGeometry(0.285, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.49),
-      hairDark
-    );
-    hair.scale.set(0.99, 1.06, 1.03);
-    hair.position.set(0, 0.31, -0.02);
-    const beard = new THREE.Mesh(
-      new THREE.SphereGeometry(0.268, 16, 10, Math.PI * 0.15, Math.PI * 0.7, Math.PI * 0.56, Math.PI * 0.32),
-      hairDark
-    );
-    beard.scale.set(0.98, 1.06, 1.03);
-    beard.position.set(0, 0.26, 0.015);
-    headGroup.add(hair, beard);
+    headGroup.add(new THREE.Mesh(hairline(entityId), hairDark));
 
     // Iconic Blue Chair Trophy strapped to Giant Zio Benni's back with steel harness brackets
     const blueChairMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.38, metalness: 0.22 });
     const chairBack = new THREE.Group();
     chairBack.position.set(0, 0.55, -0.34);
     chairBack.rotation.z = 0.22;
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.06, 0.44), blueChairMat);
-    const backRest = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.44, 0.06), blueChairMat);
+    const seat = new THREE.Mesh(bevel(0.54, 0.06, 0.44), blueChairMat);
+    const backRest = new THREE.Mesh(bevel(0.52, 0.44, 0.06), blueChairMat);
     backRest.position.set(0, 0.26, -0.2);
-    const railL = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.48, 0.06), blueChairMat);
+    const railL = new THREE.Mesh(bevel(0.06, 0.48, 0.06), blueChairMat);
     railL.position.set(-0.22, 0.22, -0.2);
     const railR = railL.clone();
     railR.position.x = 0.22;
-    const strapCross = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.045, 0.03), chromeMat);
+    const strapCross = new THREE.Mesh(bevel(0.56, 0.045, 0.03), chromeMat);
     strapCross.position.set(0, 0.14, -0.05);
     chairBack.add(seat, backRest, railL, railR, strapCross);
     torso.add(chairBack);
@@ -1843,12 +1788,8 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     headGroup.add(choker, ring, buckle, ledDot);
 
     // Capelli lunghi scuri + punte ramate/rame
-    const crown = new THREE.Mesh(
-      new THREE.SphereGeometry(0.276, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.62),
-      hairDark
-    );
-    crown.position.set(0, 0.30, -0.025);
-    const sideL = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.128, 0.58, 10), hairAuburn);
+    const crown = new THREE.Mesh(hairline(entityId), hairDark);
+    const sideL = new THREE.Mesh(contour([[-.29,.009,.012,.014,-.025],[-.2,.094,.075,.132],[-.028,.116,.097,.152],[.18,.087,.078,.115],[.29,.008,.01,.01]],18), hairAuburn);
     sideL.position.set(-0.22, 0.04, 0.01);
     sideL.rotation.z = 0.12;
     const sideR = sideL.clone();
@@ -1880,12 +1821,8 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
       headGroup.add(earG);
     });
   } else if (entityId === 'diva') {
-    const crown = new THREE.Mesh(
-      new THREE.SphereGeometry(0.278, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
-      hairBlonde
-    );
-    crown.position.set(0, 0.31, -0.025);
-    const drapeL = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.145, 0.58, 12), hairBlonde);
+    const crown = new THREE.Mesh(hairline(entityId), hairBlonde);
+    const drapeL = new THREE.Mesh(contour([[-.29,.013,.017,.021],[-.17,.117,.108,.146],[.02,.101,.098,.129],[.18,.11,.08,.105],[.29,.018,.02,.026]],18), hairBlonde);
     drapeL.position.set(-0.22, 0.05, -0.04);
     drapeL.rotation.z = 0.14;
     const drapeR = drapeL.clone();
@@ -1961,15 +1898,15 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     pauldron.position.set(sx * 0.02, 0.04, 0);
 
     const sleeveMat = entityId === 'diva' ? skinMat : shirtMat;
-    const ua = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.088, 0.34, 12), sleeveMat);
-    ua.position.y = -0.18;
+    const ua = new THREE.Mesh(organicLimbGeo(0.109, 0.117, 0.082, 0.34), sleeveMat);
+    ua.position.y = -0.01;
     const elbow = new THREE.Group();
     elbow.position.y = -0.36;
     const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.088, 10, 10), endoMat);
     const elbowPin = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.19, 8), chromeMat);
     elbowPin.rotation.z = Math.PI / 2;
-    const fa = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.068, 0.30, 12), skinMat);
-    fa.position.y = -0.16;
+    const fa = new THREE.Mesh(organicLimbGeo(0.083, 0.087, 0.053, 0.305, 0.27), skinMat);
+    fa.position.y = -0.01;
     // Exposed chrome hydraulic forearm piston rod
     const faPiston = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.26, 6), chromeMat);
     faPiston.position.set(sx * 0.052, -0.16, -0.042);
@@ -1978,26 +1915,21 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     elbow.add(elbowJoint, elbowPin, fa, faPiston, hand);
 
     // Dita metalliche / artigli cyber / macchiate di sangue
-    const fingerMat =
-      entityId === 'neko'
-        ? new THREE.MeshStandardMaterial({ color: 0xf43f5e, emissive: 0x9f1239, emissiveIntensity: 0.75, metalness: 0.75, roughness: 0.25 })
-        : bloodSmudgeMat;
-    for (let f = -1; f <= 1; f++) {
-      const finger = new THREE.Mesh(new THREE.ConeGeometry(0.016, entityId === 'neko' ? 0.125 : 0.10, 6), fingerMat);
-      finger.rotation.x = Math.PI;
-      finger.position.set(f * 0.028, -0.40, 0.015);
-      elbow.add(finger);
-    }
+    const fingers = buildHand(entityId === 'neko' ? wireRedMat : endoMat, sx);
+    fingers.position.y = -0.32;
+    elbow.add(fingers);
+    const cuff = detail(elbow, new THREE.CylinderGeometry(0.075, 0.07, 0.046, 22), darkMat, 0, -0.276, 0);
+    cuff.scale.z = 1.08;
 
     if (entityId === 'gaudieri' && sx > 0) {
       // Professor's wooden clipboard / gradebook
       const clipBoard = new THREE.Mesh(
-        new THREE.BoxGeometry(0.032, 0.32, 0.24),
+        bevel(0.032, 0.32, 0.24),
         new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.6 })
       );
       clipBoard.position.set(0.04, -0.35, 0.10);
       const clipPaper = new THREE.Mesh(
-        new THREE.BoxGeometry(0.036, 0.26, 0.19),
+        bevel(0.036, 0.26, 0.19),
         new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85 })
       );
       clipPaper.position.set(0.042, -0.35, 0.10);
@@ -2019,7 +1951,7 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     }
     if (entityId === 'votozero' && sx > 0) {
       const reg = new THREE.Mesh(
-        new THREE.BoxGeometry(0.06, 0.36, 0.28),
+        bevel(0.06, 0.36, 0.28),
         new THREE.MeshStandardMaterial({
           color: 0x991b1b,
           emissive: 0x7f1d1d,
@@ -2068,15 +2000,11 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
   root.add(frostCage);
 
   if (isJumpscare) {
-    // Guarantee jumpscare rig renders in front of walls and never clips!
+    // Keep self-occlusion on the face even when very close to the camera.
     root.traverse((obj) => {
-      if (obj.isMesh && obj.material) {
+      if (obj.isMesh) {
         obj.renderOrder = 999;
         obj.frustumCulled = false;
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        mats.forEach((m) => {
-          m.depthTest = false;
-        });
       }
     });
   }
@@ -2126,7 +2054,6 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     pelvis,
     torso,
     headGroup,
-    jawGroup,
     legL,
     legR,
     armL,
@@ -2192,10 +2119,10 @@ export function createTaserViewmodel() {
     blending: THREE.AdditiveBlending,
   });
 
-  const slide = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.072, 0.26), bodyMat);
+  const slide = new THREE.Mesh(bevel(0.062, 0.072, 0.26), bodyMat);
   const stripeL = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.022, 0.21), yellowMat);
   stripeL.position.y = 0.012;
-  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.14, 0.068), bodyMat);
+  const grip = new THREE.Mesh(bevel(0.052, 0.14, 0.068), bodyMat);
   grip.position.set(0, -0.08, 0.08);
   grip.rotation.x = 0.22;
 
@@ -2236,13 +2163,13 @@ export function createPistolViewmodel() {
     blending: THREE.AdditiveBlending,
   });
 
-  const slide = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.06, 0.225), slideMat);
+  const slide = new THREE.Mesh(bevel(0.052, 0.06, 0.225), slideMat);
   slide.position.set(0, 0.018, -0.015);
   slide.userData.liveryZone = 'wrap';
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.155), bodyMat);
+  const frame = new THREE.Mesh(bevel(0.05, 0.05, 0.155), bodyMat);
   frame.position.set(0, -0.012, 0.02);
   frame.userData.liveryZone = 'hardware';
-  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.1, 0.05), gripMat);
+  const grip = new THREE.Mesh(bevel(0.044, 0.1, 0.05), gripMat);
   grip.position.set(0, -0.078, 0.07);
   grip.rotation.x = 0.17;
   grip.userData.liveryZone = 'hardware';
@@ -2289,10 +2216,10 @@ export function createShotgunViewmodel() {
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c2e16, roughness: 0.62 });
   const sightMat = new THREE.MeshBasicMaterial({ color: 0x4ade80 });
 
-  const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.085, 0.24), darkSteel);
+  const receiver = new THREE.Mesh(bevel(0.064, 0.085, 0.24), darkSteel);
   receiver.position.set(0, 0, 0.06);
   receiver.userData.liveryZone = 'wrap';
-  const stock = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.09, 0.22), woodMat);
+  const stock = new THREE.Mesh(bevel(0.056, 0.09, 0.22), woodMat);
   stock.position.set(0, -0.03, 0.26);
   stock.rotation.x = 0.14;
   stock.userData.liveryZone = 'wrap';
@@ -2376,20 +2303,20 @@ export function createSMGViewmodel() {
     roughness: 0.25,
   });
 
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.095, 0.34), gunmetal);
+  const body = new THREE.Mesh(bevel(0.068, 0.095, 0.34), gunmetal);
   body.position.set(0, 0, -0.06);
-  const shroud = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.068, 0.19), polymer);
+  const shroud = new THREE.Mesh(bevel(0.056, 0.068, 0.19), polymer);
   shroud.position.set(0, 0.008, -0.29);
   const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.015, 0.2, 10), gunmetal);
   barrel.rotation.x = Math.PI / 2;
   barrel.position.set(0, 0.012, -0.42);
-  const mag = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.17, 0.052), polymer);
+  const mag = new THREE.Mesh(bevel(0.036, 0.17, 0.052), polymer);
   mag.position.set(0, -0.11, -0.14);
   mag.rotation.x = 0.18;
-  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.12, 0.055), polymer);
+  const grip = new THREE.Mesh(bevel(0.044, 0.12, 0.055), polymer);
   grip.position.set(0, -0.09, 0.04);
   grip.rotation.x = 0.24;
-  const sightFrame = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.038, 0.06), gunmetal);
+  const sightFrame = new THREE.Mesh(bevel(0.048, 0.038, 0.06), gunmetal);
   sightFrame.position.set(0, 0.065, -0.06);
   const redDot = new THREE.Mesh(new THREE.SphereGeometry(0.007, 6, 6), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
   redDot.position.set(0, 0.066, -0.06);
@@ -2510,7 +2437,7 @@ export function createFlashbangBlastMesh(x, z) {
 export function createAmmoPickup(TEX, x, z, y = 0, ry = 0) {
   const g = new THREE.Group();
   const box = new THREE.Mesh(
-    new THREE.BoxGeometry(0.54, 0.32, 0.36),
+    bevel(0.54, 0.32, 0.36),
     new THREE.MeshStandardMaterial({ map: TEX.ammoCrate, roughness: 0.55, metalness: 0.25 })
   );
   box.position.y = 0.16;
@@ -2530,7 +2457,7 @@ export function createAmmoPickup(TEX, x, z, y = 0, ry = 0) {
 export function createMedkitPickup(TEX, x, z, y = 0, ry = 0) {
   const g = new THREE.Group();
   const box = new THREE.Mesh(
-    new THREE.BoxGeometry(0.42, 0.22, 0.32),
+    bevel(0.42, 0.22, 0.32),
     new THREE.MeshStandardMaterial({ map: TEX.medkit, roughness: 0.38 })
   );
   box.position.y = 0.11;
@@ -2623,11 +2550,11 @@ export function createThrownDecoyMesh(x, z) {
 export function createSecurityDesk(TEX, x, z, animatedMonitors) {
   const g = new THREE.Group();
   const metal = new THREE.MeshStandardMaterial({ color: 0x2b2d38, roughness: 0.45, metalness: 0.55 });
-  const top = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.09, 0.92), metal);
+  const top = new THREE.Mesh(bevel(2.0, 0.09, 0.92), metal);
   top.position.y = 0.85;
   top.castShadow = true;
   top.receiveShadow = true;
-  const legL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.85, 0.82), metal);
+  const legL = new THREE.Mesh(bevel(0.1, 0.85, 0.82), metal);
   legL.position.set(-0.9, 0.425, 0);
   const legR = legL.clone();
   legR.position.x = 0.9;
@@ -2640,7 +2567,7 @@ export function createSecurityDesk(TEX, x, z, animatedMonitors) {
 
   const scrTex = TEX.poster_fng_dark || TEX.arcadeScreen;
   for (let i = -1; i <= 1; i++) {
-    const crt = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.4, 0.36), metal);
+    const crt = new THREE.Mesh(bevel(0.46, 0.4, 0.36), metal);
     crt.position.set(i * 0.56, 1.1, -0.12);
     crt.rotation.y = -i * 0.18;
     const scrMat = new THREE.MeshBasicMaterial({ map: i === 0 ? scrTex : TEX.arcadeScreen });
@@ -2650,6 +2577,11 @@ export function createSecurityDesk(TEX, x, z, animatedMonitors) {
     g.add(crt);
     if (i === 0 && animatedMonitors) animatedMonitors.push(scrMat);
   }
+  detail(g, new THREE.TorusGeometry(0.145, 0.008, 6, 32), metal, 0.68, 1.12, 0.267);
+  detail(g, new THREE.TorusGeometry(0.092, 0.004, 5, 28), metal, 0.68, 1.12, 0.27);
+  detail(g, bevel(0.05, 0.23, 0.045), metal, 0.68, 1.0, 0.209);
+  detail(g, bevel(0.25, 0.032, 0.14), metal, 0.68, 0.915, 0.223);
+  detail(g, new THREE.TorusGeometry(0.039, 0.009, 6, 18), mug.material, -0.671, 0.95, 0.22);
   const fanBlades = new THREE.Group();
   fanBlades.position.set(0.68, 1.12, 0.25);
   for (let b = 0; b < 3; b++) {
@@ -2669,18 +2601,27 @@ export function createArcadeMachine(TEX, x, z, rotY = 0, accentColor = 0xe63946,
   const scrMat = new THREE.MeshBasicMaterial({
     map: useGtg && TEX.poster_gtg_cover ? TEX.poster_gtg_cover : TEX.arcadeScreen,
   });
-  const base = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.15, 0.78), bodyMat);
+  const base = new THREE.Mesh(bevel(0.85, 1.15, 0.78), bodyMat);
   base.position.y = 0.575;
   base.castShadow = true;
-  const topC = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.85, 0.55), bodyMat);
+  const topC = new THREE.Mesh(bevel(0.85, 0.85, 0.55), bodyMat);
   topC.position.set(0, 1.55, -0.1);
-  const marq = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.22, 0.62), accMat);
+  const marq = new THREE.Mesh(bevel(0.86, 0.22, 0.62), accMat);
   marq.position.set(0, 1.98, -0.05);
   const scr = new THREE.Mesh(new THREE.PlaneGeometry(0.64, 0.52), scrMat);
   scr.position.set(0, 1.48, 0.18);
   scr.rotation.x = -0.15;
-  const ctrl = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.12, 0.35), accMat);
+  const ctrl = new THREE.Mesh(bevel(0.85, 0.12, 0.35), accMat);
   ctrl.position.set(0, 1.08, 0.28);
+  scr.position.z = 0.222;
+  detail(g, bevel(0.737, 0.601, 0.06), bodyMat, 0, 1.48, 0.183).rotation.x = -0.15;
+  detail(g, new THREE.CylinderGeometry(0.013, 0.017, 0.105, 12), bodyMat, -0.216, 1.185, 0.334);
+  detail(g, new THREE.SphereGeometry(0.044, 18, 12), accMat, -0.216, 1.25, 0.334);
+  for (const x of [0.078, 0.161, 0.244]) {
+    detail(g, new THREE.CylinderGeometry(0.032, 0.036, 0.026, 16), bodyMat, x, 1.15, 0.345);
+  }
+  detail(g, bevel(0.25, 0.34, 0.048), accMat, 0, 0.665, 0.395);
+  for (const x of [-0.054, 0.054]) detail(g, bevel(0.03, 0.12, 0.036), bodyMat, x, 0.72, 0.41);
   g.add(base, topC, marq, scr, ctrl);
   g.position.set(x, 0, z);
   g.rotation.y = rotY;
@@ -2693,7 +2634,7 @@ export function createPartyTable(TEX, x, z, rotY = 0) {
     map: TEX.partyCloth || TEX.floor,
     roughness: 0.78,
   });
-  const table = new THREE.Mesh(new THREE.BoxGeometry(1.95, 0.11, 1.05), clothMat);
+  const table = new THREE.Mesh(bevel(1.95, 0.11, 1.05), clothMat);
   table.position.y = 0.79;
   table.castShadow = true;
   table.receiveShadow = true;
@@ -2786,7 +2727,7 @@ export function createPottedPlant(x, z) {
 export function createChalkboard(TEX, x, z, rotY = 0) {
   const g = new THREE.Group();
   const frame = new THREE.Mesh(
-    new THREE.BoxGeometry(2.15, 1.15, 0.08),
+    bevel(2.15, 1.15, 0.08),
     new THREE.MeshStandardMaterial({ map: TEX.wood, roughness: 0.7 })
   );
   const board = new THREE.Mesh(
@@ -2795,7 +2736,7 @@ export function createChalkboard(TEX, x, z, rotY = 0) {
   );
   board.position.z = 0.045;
   const tray = new THREE.Mesh(
-    new THREE.BoxGeometry(1.8, 0.06, 0.14),
+    bevel(1.8, 0.06, 0.14),
     new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.7 })
   );
   tray.position.set(0, -0.58, 0.06);
@@ -2809,13 +2750,13 @@ export function createFilingCabinet(x, z, rotY = 0) {
   const g = new THREE.Group();
   const metal = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.6, roughness: 0.45 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.4 });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.48, 0.62), metal);
+  const body = new THREE.Mesh(bevel(0.68, 1.48, 0.62), metal);
   body.position.y = 0.74;
   g.add(body);
   for (let i = 0; i < 4; i++) {
-    const dr = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.3, 0.04), dark);
+    const dr = new THREE.Mesh(bevel(0.6, 0.3, 0.04), dark);
     dr.position.set(0, 0.24 + i * 0.34, 0.31);
-    const h = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.03, 0.06), new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.8 }));
+    const h = new THREE.Mesh(bevel(0.16, 0.03, 0.06), new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.8 }));
     h.position.set(0, 0.26 + i * 0.34, 0.34);
     g.add(dr, h);
   }
@@ -2850,9 +2791,9 @@ export function createPartyChair(x, z, rotY = 0, color = 0x2563eb) {
   const g = new THREE.Group();
   const seatMat = new THREE.MeshStandardMaterial({ color, roughness: 0.45 });
   const frameMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.78, roughness: 0.35 });
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.05, 0.44), seatMat);
+  const seat = new THREE.Mesh(bevel(0.46, 0.05, 0.44), seatMat);
   seat.position.y = 0.46;
-  const back = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.42, 0.05), seatMat);
+  const back = new THREE.Mesh(bevel(0.44, 0.42, 0.05), seatMat);
   back.position.set(0, 0.72, -0.2);
   [
     [-0.19, -0.18],
@@ -2873,7 +2814,7 @@ export function createPartyChair(x, z, rotY = 0, color = 0x2563eb) {
 export function createBookshelf(TEX, x, z, rotY = 0) {
   const g = new THREE.Group();
   const wood = new THREE.MeshStandardMaterial({ map: TEX.wood, roughness: 0.72 });
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 0.42), wood);
+  const frame = new THREE.Mesh(bevel(1.4, 2.2, 0.42), wood);
   frame.position.y = 1.1;
   frame.castShadow = true;
   g.add(frame);
@@ -2898,7 +2839,7 @@ export function createBookshelf(TEX, x, z, rotY = 0) {
 export function createVendingMachine(TEX, x, z, rotY = 0) {
   const g = new THREE.Group();
   const body = new THREE.Mesh(
-    new THREE.BoxGeometry(1.05, 2.15, 0.75),
+    bevel(1.05, 2.15, 0.75),
     new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.35, metalness: 0.45 })
   );
   body.position.y = 1.075;
@@ -2909,10 +2850,25 @@ export function createVendingMachine(TEX, x, z, rotY = 0) {
   );
   front.position.set(-0.08, 1.25, 0.382);
   const slot = new THREE.Mesh(
-    new THREE.BoxGeometry(0.7, 0.26, 0.08),
+    bevel(0.7, 0.26, 0.08),
     new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.7 })
   );
   slot.position.set(-0.06, 0.34, 0.36);
+  front.material.color.setHex(0x101f2a);
+  const aluminium = new THREE.MeshStandardMaterial({ color: 0x9ca7a9, metalness: 0.62, roughness: 0.38 });
+  const cans = [0x9e2731, 0x247985, 0xc98e27, 0x718639].map(color =>
+    new THREE.MeshStandardMaterial({ color, roughness: 0.32, metalness: 0.36 }));
+  for (let shelf = 0; shelf < 4; shelf++) {
+    const y = 0.65 + shelf * 0.31;
+    detail(g, bevel(0.72, 0.027, 0.105), aluminium, -0.08, y, 0.424);
+    for (let i = 0; i < 5; i++) {
+      const cx = -0.358 + i * 0.139;
+      detail(g, new THREE.CylinderGeometry(0.052, 0.052, 0.183, 12), cans[(shelf + i) % 4], cx, y + 0.105, 0.436);
+      detail(g, new THREE.CylinderGeometry(0.05, 0.05, 0.018, 12), aluminium, cx, y + 0.201, 0.436);
+    }
+    detail(g, bevel(0.089, 0.055, 0.039), aluminium, 0.391, y + 0.12, 0.39);
+  }
+  detail(g, bevel(0.74, 0.04, 0.068), new THREE.MeshBasicMaterial({ color: 0xa2e9f4 }), -0.08, 1.895, 0.414);
   g.add(body, front, slot);
   g.position.set(x, 0, z);
   g.rotation.y = rotY;
@@ -2976,11 +2932,11 @@ export function createNarrowAlleyArch(TEX, col, row, isNS = true) {
 export function createLabBench(x, z, rotY = 0) {
   const g = new THREE.Group();
   const topMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.4 });
-  const top = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.1, 0.88), topMat);
+  const top = new THREE.Mesh(bevel(1.85, 0.1, 0.88), topMat);
   top.position.y = 0.88;
   top.castShadow = true;
   for (const lx of [-0.82, 0.82]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.88, 0.76), topMat);
+    const leg = new THREE.Mesh(bevel(0.08, 0.88, 0.76), topMat);
     leg.position.set(lx, 0.44, 0);
     g.add(leg);
   }
@@ -3013,10 +2969,10 @@ export function createSchoolDesk(TEX, x, z, rotY = 0) {
   const g = new THREE.Group();
   const wood = new THREE.MeshStandardMaterial({ map: TEX.wood, roughness: 0.65 });
   const iron = new THREE.MeshStandardMaterial({ color: 0x262932, metalness: 0.7, roughness: 0.4 });
-  const top = new THREE.Mesh(new THREE.BoxGeometry(1.02, 0.05, 0.66), wood);
+  const top = new THREE.Mesh(bevel(1.02, 0.05, 0.66), wood);
   top.position.y = 0.75;
   top.castShadow = true;
-  const tray = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.03, 0.46), iron);
+  const tray = new THREE.Mesh(bevel(0.84, 0.03, 0.46), iron);
   tray.position.y = 0.62;
   const l1 = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.75, 6), iron);
   l1.position.set(-0.43, 0.375, -0.25);
@@ -3082,16 +3038,16 @@ export function createExtinguisherWallSlot(TEX, x, z, rotY = 0) {
   const trimMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, metalness: 0.4, roughness: 0.35 });
 
   // Recessed red wall housing (backplate at local z = -0.14 so it mounts flush on the wall)
-  const back = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.94, 0.05), darkMat);
+  const back = new THREE.Mesh(bevel(0.46, 0.94, 0.05), darkMat);
   back.position.set(0, 1.28, -0.11);
-  const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.94, 0.26), redMat);
+  const sideL = new THREE.Mesh(bevel(0.045, 0.94, 0.26), redMat);
   sideL.position.set(-0.21, 1.28, 0.01);
   const sideR = sideL.clone();
   sideR.position.x = 0.21;
-  const topCap = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.05, 0.28), trimMat);
+  const topCap = new THREE.Mesh(bevel(0.46, 0.05, 0.28), trimMat);
   topCap.position.set(0, 1.74, 0.01);
   // Bottom cradle shelf at y = 0.84 -> top face at y = 0.86
-  const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.04, 0.28), trimMat);
+  const shelf = new THREE.Mesh(bevel(0.46, 0.04, 0.28), trimMat);
   shelf.position.set(0, 0.84, 0.01);
   // Metal retainer strap
   const strap = new THREE.Mesh(new THREE.TorusGeometry(0.125, 0.014, 6, 14, Math.PI), darkMat);
@@ -3099,7 +3055,7 @@ export function createExtinguisherWallSlot(TEX, x, z, rotY = 0) {
   strap.position.set(0, 1.22, -0.02);
   // Official "ESTINTORE" safety sign mounted above the cabinet
   const sign = new THREE.Mesh(
-    new THREE.BoxGeometry(0.46, 0.22, 0.03),
+    bevel(0.46, 0.22, 0.03),
     new THREE.MeshBasicMaterial({ map: getExtinguisherSignTex() })
   );
   sign.position.set(0, 1.96, -0.1);
@@ -3115,18 +3071,18 @@ export function createMedkitWallSlot(TEX, x, z, rotY = 0) {
   const g = new THREE.Group();
   const whiteMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.42, metalness: 0.25 });
   const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.4 });
-  const back = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.48, 0.04), whiteMat);
+  const back = new THREE.Mesh(bevel(0.58, 0.48, 0.04), whiteMat);
   back.position.set(0, 1.36, -0.12);
-  const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.04, 0.34), whiteMat);
+  const shelf = new THREE.Mesh(bevel(0.58, 0.04, 0.34), whiteMat);
   shelf.position.set(0, 1.13, 0.03);
-  const top = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.04, 0.26), redMat);
+  const top = new THREE.Mesh(bevel(0.58, 0.04, 0.26), redMat);
   top.position.set(0, 1.6, -0.01);
-  const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.48, 0.28), whiteMat);
+  const sideL = new THREE.Mesh(bevel(0.035, 0.48, 0.28), whiteMat);
   sideL.position.set(-0.275, 1.36, 0);
   const sideR = sideL.clone();
   sideR.position.x = 0.275;
   const sign = new THREE.Mesh(
-    new THREE.BoxGeometry(0.28, 0.28, 0.025),
+    bevel(0.28, 0.28, 0.025),
     new THREE.MeshBasicMaterial({ map: getMedkitSignTex() })
   );
   sign.position.set(0, 1.82, -0.11);
@@ -3145,12 +3101,12 @@ export function createRestaurantCounter(TEX, x, z, rotY = 0) {
   const topMat = new THREE.MeshStandardMaterial({ map: TEX.wood, roughness: 0.42, metalness: 0.12 });
   const chromeMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.25 });
 
-  const body = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.88, 0.78), baseMat);
+  const body = new THREE.Mesh(bevel(2.35, 0.88, 0.78), baseMat);
   body.position.y = 0.44;
   body.castShadow = true;
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.37, 0.14, 0.8), trimMat);
+  const stripe = new THREE.Mesh(bevel(2.37, 0.14, 0.8), trimMat);
   stripe.position.y = 0.72;
-  const counterTop = new THREE.Mesh(new THREE.BoxGeometry(2.48, 0.08, 0.92), topMat);
+  const counterTop = new THREE.Mesh(bevel(2.48, 0.08, 0.92), topMat);
   counterTop.position.y = 0.92;
   counterTop.receiveShadow = true;
   const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 2.25, 8), chromeMat);
@@ -3170,7 +3126,7 @@ export function createDiningBooth(TEX, x, z, rotY = 0) {
   const vinyl = new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.45 });
   const chrome = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.8, roughness: 0.3 });
 
-  const tableTop = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.07, 0.84), wood);
+  const tableTop = new THREE.Mesh(bevel(1.56, 0.07, 0.84), wood);
   tableTop.position.y = 0.785;
   tableTop.castShadow = true;
   const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 0.76, 8), chrome);
@@ -3179,11 +3135,11 @@ export function createDiningBooth(TEX, x, z, rotY = 0) {
 
   [-0.84, 0.84].forEach((bz) => {
     const dir = bz < 0 ? -1 : 1;
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(1.54, 0.12, 0.48), vinyl);
+    const seat = new THREE.Mesh(bevel(1.54, 0.12, 0.48), vinyl);
     seat.position.set(0, 0.44, bz);
-    const base = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.38, 0.42), wood);
+    const base = new THREE.Mesh(bevel(1.48, 0.38, 0.42), wood);
     base.position.set(0, 0.19, bz);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(1.54, 0.56, 0.12), vinyl);
+    const back = new THREE.Mesh(bevel(1.54, 0.56, 0.12), vinyl);
     back.position.set(0, 0.76, bz + dir * 0.22);
     g.add(seat, base, back);
   });
@@ -3198,14 +3154,14 @@ export function createTeacherDesk(TEX, x, z, rotY = 0) {
   const g = new THREE.Group();
   const wood = new THREE.MeshStandardMaterial({ map: TEX.wood, roughness: 0.58 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.3 });
-  const top = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.07, 0.84), wood);
+  const top = new THREE.Mesh(bevel(1.74, 0.07, 0.84), wood);
   top.position.y = 0.765;
   top.castShadow = true;
-  const pedL = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.74, 0.76), wood);
+  const pedL = new THREE.Mesh(bevel(0.44, 0.74, 0.76), wood);
   pedL.position.set(-0.62, 0.37, 0);
   const pedR = pedL.clone();
   pedR.position.x = 0.62;
-  const frontPanel = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.62, 0.05), dark);
+  const frontPanel = new THREE.Mesh(bevel(1.16, 0.62, 0.05), dark);
   frontPanel.position.set(0, 0.42, -0.34);
   g.add(top, pedL, pedR, frontPanel);
   g.position.set(x, 0, z);
@@ -3218,14 +3174,14 @@ export function createHallBench(TEX, x, z, rotY = 0) {
   const g = new THREE.Group();
   const wood = new THREE.MeshStandardMaterial({ map: TEX.wood, roughness: 0.68 });
   const iron = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.75, roughness: 0.35 });
-  const seat = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.06, 0.46), wood);
+  const seat = new THREE.Mesh(bevel(1.74, 0.06, 0.46), wood);
   seat.position.y = 0.45;
-  const back = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.28, 0.05), wood);
+  const back = new THREE.Mesh(bevel(1.74, 0.28, 0.05), wood);
   back.position.set(0, 0.72, -0.2);
   [-0.72, 0.72].forEach((lx) => {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.45, 0.42), iron);
+    const leg = new THREE.Mesh(bevel(0.08, 0.45, 0.42), iron);
     leg.position.set(lx, 0.225, 0);
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.4, 0.05), iron);
+    const post = new THREE.Mesh(bevel(0.05, 0.4, 0.05), iron);
     post.position.set(lx, 0.64, -0.2);
     g.add(leg, post);
   });
@@ -3264,13 +3220,13 @@ export function createFusePanel(TEX, x, z, rotY = 0) {
   const g = new THREE.Group();
   const boxMat = new THREE.MeshStandardMaterial({ color: 0x29303d, roughness: 0.4, metalness: 0.7 });
   const hazMat = new THREE.MeshStandardMaterial({ map: TEX.hazard, roughness: 0.5 });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.95, 0.24), boxMat);
-  const trim = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.14, 0.26), hazMat);
+  const body = new THREE.Mesh(bevel(0.72, 0.95, 0.24), boxMat);
+  const trim = new THREE.Mesh(bevel(0.76, 0.14, 0.26), hazMat);
   trim.position.y = -0.44;
   const ledMat = new THREE.MeshBasicMaterial({ color: 0xff2222 });
   const led = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), ledMat);
   led.position.set(0, 0.22, 0.14);
-  const lever = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, 0.14), new THREE.MeshStandardMaterial({ color: 0xdc2626 }));
+  const lever = new THREE.Mesh(bevel(0.08, 0.28, 0.14), new THREE.MeshStandardMaterial({ color: 0xdc2626 }));
   lever.position.set(0.22, -0.05, 0.15);
   const light = new THREE.PointLight(0xff2222, 3.0, 5.2, 1.5);
   light.position.set(0, 0.22, 0.45);
@@ -3332,13 +3288,13 @@ export function createLockerMesh(lk) {
   const g = new THREE.Group();
   const metal = new THREE.MeshStandardMaterial({ color: 0x3b4252, roughness: 0.45, metalness: 0.68 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x151820, roughness: 0.5 });
-  const back = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.35, 0.08), metal);
+  const back = new THREE.Mesh(bevel(0.95, 2.35, 0.08), metal);
   back.position.set(0, 1.175, -0.32);
-  const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.35, 0.68), metal);
+  const sideL = new THREE.Mesh(bevel(0.08, 2.35, 0.68), metal);
   sideL.position.set(-0.44, 1.175, 0);
   const sideR = sideL.clone();
   sideR.position.x = 0.44;
-  const top = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.08, 0.68), metal);
+  const top = new THREE.Mesh(bevel(0.95, 0.08, 0.68), metal);
   top.position.set(0, 2.31, 0);
 
   // Hinged door pivot at left front edge so animatronics can kick it wide open!
@@ -3349,15 +3305,19 @@ export function createLockerMesh(lk) {
   door.castShadow = true;
   doorPivot.add(door);
   for (let v = 0; v < 4; v++) {
-    const slot = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.04, 0.07), dark);
+    const slot = new THREE.Mesh(bevel(0.55, 0.04, 0.07), dark);
     slot.position.set(0.42, 1.75 - v * 0.11, 0.01);
     doorPivot.add(slot);
   }
-  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.22, 0.06), dark);
+  const handle = new THREE.Mesh(bevel(0.05, 0.22, 0.06), dark);
   handle.position.set(0.74, 1.15, 0.04);
   const ledMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
-  const led = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.06), ledMat);
+  const led = new THREE.Mesh(bevel(0.08, 0.08, 0.06), ledMat);
   led.position.set(0.42, 2.15, 0.03);
+  for (const y of [0.27, 1.13, 1.97]) {
+    detail(doorPivot, new THREE.CylinderGeometry(0.019, 0.019, 0.115, 12), dark, 0, y, 0.024);
+  }
+  for (let i = 0; i < 3; i++) detail(doorPivot, bevel(0.5, 0.032, 0.024), dark, 0.42, 0.23 + i * 0.072, 0.029);
   doorPivot.add(handle, led);
 
   g.add(back, sideL, sideR, top, doorPivot);
@@ -3401,9 +3361,9 @@ export function createVentTile(TEX, col, row, ventFans) {
   g.add(ductWallL, ductWallR, ductCeil, ductFloor);
 
   [-1.94, 1.94].forEach((endZ) => {
-    const collarTop = new THREE.Mesh(new THREE.BoxGeometry(2.75, 0.16, 0.16), hazMat);
+    const collarTop = new THREE.Mesh(bevel(2.75, 0.16, 0.16), hazMat);
     collarTop.position.set(0, 1.32, endZ);
-    const collarL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.32, 0.16), frameMat);
+    const collarL = new THREE.Mesh(bevel(0.14, 1.32, 0.16), frameMat);
     collarL.position.set(-1.3, 0.66, endZ);
     const collarR = collarL.clone();
     collarR.position.x = 1.3;
@@ -3455,7 +3415,7 @@ export function createBlastDoor(TEX, ch, cx, cz, vertical = false) {
   );
   stripe.position.y = 0.25;
   const lockPadMat = new THREE.MeshBasicMaterial({ color: doorColors[ch] || 0x38bdf8 });
-  const lockPad = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.52, 0.52), lockPadMat);
+  const lockPad = new THREE.Mesh(bevel(0.42, 0.52, 0.52), lockPadMat);
   lockPad.position.y = 1.65;
   panel.add(slab, stripe, lockPad);
   group.add(panel);
@@ -3478,7 +3438,7 @@ export function createBlastDoor(TEX, ch, cx, cz, vertical = false) {
     const exitTex = new THREE.CanvasTexture(exitCanvas);
     exitTex.colorSpace = THREE.SRGBColorSpace;
     const sign = new THREE.Mesh(
-      new THREE.BoxGeometry(1.5, 0.55, 0.14),
+      bevel(1.5, 0.55, 0.14),
       new THREE.MeshBasicMaterial({ map: exitTex })
     );
     sign.position.set(0, 3.6, -0.35);
@@ -3491,9 +3451,9 @@ export function createBlastDoor(TEX, ch, cx, cz, vertical = false) {
 export function createSecurityCameraProp(camCfg) {
   const g = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial({ color: 0x22252e, metalness: 0.6, roughness: 0.4 });
-  const mount = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.25), mat);
+  const mount = new THREE.Mesh(bevel(0.14, 0.14, 0.25), mat);
   const camHead = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.36), mat);
+  const body = new THREE.Mesh(bevel(0.18, 0.16, 0.36), mat);
   const ledMat = new THREE.MeshBasicMaterial({ color: 0xff1111 });
   const led = new THREE.Mesh(new THREE.SphereGeometry(0.032, 6, 6), ledMat);
   led.position.set(0.05, 0.04, 0.19);
@@ -3547,9 +3507,9 @@ export function createKeyPickup(TEX, keyObj) {
   gem.position.y = 0.24;
   const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.48, 8), mat);
   shaft.position.y = -0.14;
-  const t1 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.07, 0.06), mat);
+  const t1 = new THREE.Mesh(bevel(0.16, 0.07, 0.06), mat);
   t1.position.set(0.09, -0.24, 0);
-  const t2 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.07, 0.06), mat);
+  const t2 = new THREE.Mesh(bevel(0.2, 0.07, 0.06), mat);
   t2.position.set(0.11, -0.35, 0);
   const glowSp = new THREE.Sprite(
     new THREE.SpriteMaterial({
@@ -3585,9 +3545,9 @@ export function createThrowablePropMesh(propType, TEX) {
     // Sculpted restaurant bistro chair with contoured backrest slats, cushion & H-stretcher rails
     const frameM = getSharedPropMat('chairFrame', () => new THREE.MeshStandardMaterial({ color: 0x4a2c18, roughness: 0.56 }));
     const seatM = getSharedPropMat('chairSeat', () => new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.65 }));
-    const seatBase = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.045, 0.44), frameM);
+    const seatBase = new THREE.Mesh(bevel(0.46, 0.045, 0.44), frameM);
     seatBase.position.y = 0.45;
-    const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.055, 0.4), seatM);
+    const cushion = new THREE.Mesh(bevel(0.42, 0.055, 0.4), seatM);
     cushion.position.y = 0.49;
     g.add(seatBase, cushion);
     [[-0.19, -0.18], [0.19, -0.18], [-0.19, 0.18], [0.19, 0.18]].forEach(([lx, lz]) => {
@@ -3610,7 +3570,7 @@ export function createThrowablePropMesh(propType, TEX) {
       post.rotation.x = -0.08;
       g.add(post);
     });
-    const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.08, 0.036), frameM);
+    const topRail = new THREE.Mesh(bevel(0.44, 0.08, 0.036), frameM);
     topRail.position.set(0, 0.94, -0.21);
     g.add(topRail);
     [-0.09, 0, 0.09].forEach((sx) => {
@@ -3690,13 +3650,13 @@ export function createThrowablePropMesh(propType, TEX) {
   } else if (propType === 'monitor') {
     // Detailed Retro CRT Monitor: beveled front bezel, tapered rear casing, recessed glass screen, LED & swivel base
     const beige = getSharedPropMat('crtCase', () => new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.48, metalness: 0.28 }));
-    const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.4, 0.16), beige);
+    const bezel = new THREE.Mesh(bevel(0.48, 0.4, 0.16), beige);
     bezel.position.set(0, 0.29, 0.08);
-    const rear = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.3, 0.24), beige);
+    const rear = new THREE.Mesh(bevel(0.36, 0.3, 0.24), beige);
     rear.position.set(0, 0.29, -0.1);
     const standNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 0.08, 12), darkMetal);
     standNeck.position.y = 0.06;
-    const standBase = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.035, 0.28), beige);
+    const standBase = new THREE.Mesh(bevel(0.34, 0.035, 0.28), beige);
     standBase.position.y = 0.02;
     const scr = new THREE.Mesh(
       new THREE.PlaneGeometry(0.38, 0.28),
@@ -3709,7 +3669,7 @@ export function createThrowablePropMesh(propType, TEX) {
   } else if (propType === 'toolbox') {
     // Gabled steel mechanic toolbox with twin chrome latches & tubular handle
     const red = getSharedPropMat('tbRed', () => new THREE.MeshStandardMaterial({ color: 0xb91c1c, metalness: 0.68, roughness: 0.32 }));
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.2, 0.26), red);
+    const base = new THREE.Mesh(bevel(0.5, 0.2, 0.26), red);
     base.position.y = 0.1;
     const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.16, 0.5, 4), red);
     lid.rotation.z = Math.PI / 2;
@@ -3778,8 +3738,8 @@ export function createThrowablePropMesh(propType, TEX) {
     const pageM = getSharedPropMat('pages', () => new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.85 }));
     cols.forEach((c, i) => {
       const bk = new THREE.Group();
-      const cover = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.062, 0.23), new THREE.MeshStandardMaterial({ color: c, roughness: 0.65 }));
-      const pages = new THREE.Mesh(new THREE.BoxGeometry(0.305, 0.048, 0.215), pageM);
+      const cover = new THREE.Mesh(bevel(0.32, 0.062, 0.23), new THREE.MeshStandardMaterial({ color: c, roughness: 0.65 }));
+      const pages = new THREE.Mesh(bevel(0.305, 0.048, 0.215), pageM);
       pages.position.x = 0.012;
       const spineBand = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.018, 0.234), brassMat);
       spineBand.position.x = -0.158;
@@ -3805,7 +3765,7 @@ export function createThrowablePropMesh(propType, TEX) {
   } else if (propType === 'speaker') {
     // Ported Hi-Fi studio speaker with recessed woofer cone, dust cap, tweeter & bass port
     const cab = new THREE.Mesh(
-      new THREE.BoxGeometry(0.34, 0.54, 0.28),
+      bevel(0.34, 0.54, 0.28),
       getSharedPropMat('spkCab', () => new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.52 }))
     );
     cab.position.y = 0.27;
@@ -3867,19 +3827,19 @@ export function createThrowablePropMesh(propType, TEX) {
     // Reinforced slatted wooden supply crate with diagonal cross-brace & iron corner brackets
     const woodM = getSharedPropMat('crateWood', () => new THREE.MeshStandardMaterial({ map: TEX.wood, roughness: 0.78 }));
     const frameM = getSharedPropMat('crateFrame', () => new THREE.MeshStandardMaterial({ color: 0x6b3e1b, roughness: 0.72 }));
-    const core = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.48, 0.48), woodM);
+    const core = new THREE.Mesh(bevel(0.48, 0.48, 0.48), woodM);
     core.position.y = 0.26;
     g.add(core);
     [-0.24, 0.24].forEach((off) => {
-      const topBar = new THREE.Mesh(new THREE.BoxGeometry(0.53, 0.06, 0.06), frameM);
+      const topBar = new THREE.Mesh(bevel(0.53, 0.06, 0.06), frameM);
       topBar.position.set(0, 0.48, off);
       const botBar = topBar.clone();
       botBar.position.y = 0.04;
-      const sideBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.53), frameM);
+      const sideBar = new THREE.Mesh(bevel(0.06, 0.06, 0.53), frameM);
       sideBar.position.set(off, 0.48, 0);
       const sideBot = sideBar.clone();
       sideBot.position.y = 0.04;
-      const diag = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.055, 0.03), frameM);
+      const diag = new THREE.Mesh(bevel(0.56, 0.055, 0.03), frameM);
       diag.position.set(0, 0.26, off * 1.03);
       diag.rotation.z = Math.PI / 4;
       g.add(topBar, botBar, sideBar, sideBot, diag);
@@ -3889,7 +3849,7 @@ export function createThrowablePropMesh(propType, TEX) {
     const pm = getSharedPropMat('pizzaBox', () => new THREE.MeshStandardMaterial({ map: TEX.pizzaBox, roughness: 0.72 }));
     const twineM = getSharedPropMat('twine', () => new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.8 }));
     for (let i = 0; i < 3; i++) {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.062, 0.48), pm);
+      const b = new THREE.Mesh(bevel(0.48, 0.062, 0.48), pm);
       b.position.y = 0.032 + i * 0.065;
       b.rotation.y = (i - 1) * 0.14;
       g.add(b);
@@ -3922,16 +3882,16 @@ export function createCeilingVentGrate(TEX, x, z) {
   const darkShaftMat = getSharedPropMat('ventShaft', () => new THREE.MeshBasicMaterial({ color: 0x020306 }));
 
   // Dark duct recess right under ceiling
-  const shaft = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.12, 1.18), darkShaftMat);
+  const shaft = new THREE.Mesh(bevel(1.18, 0.12, 1.18), darkShaftMat);
   shaft.position.y = 0.04;
   g.add(shaft);
 
   // Outer industrial riveted frame
-  const f1 = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.08, 0.1), steelMat);
+  const f1 = new THREE.Mesh(bevel(1.34, 0.08, 0.1), steelMat);
   f1.position.set(0, -0.02, -0.62);
   const f2 = f1.clone();
   f2.position.z = 0.62;
-  const f3 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.08, 1.34), steelMat);
+  const f3 = new THREE.Mesh(bevel(0.1, 0.08, 1.34), steelMat);
   f3.position.set(-0.62, -0.02, 0);
   const f4 = f3.clone();
   f4.position.x = 0.62;
@@ -3940,11 +3900,11 @@ export function createCeilingVentGrate(TEX, x, z) {
   // Hinged louvered hatch pivot (rattles on telegraph, slams open when animatronic drops!)
   const hatch = new THREE.Group();
   hatch.position.set(0, -0.05, -0.58);
-  const hatchFrame = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.04, 1.16), steelMat);
+  const hatchFrame = new THREE.Mesh(bevel(1.18, 0.04, 1.16), steelMat);
   hatchFrame.position.set(0, 0, 0.58);
   hatch.add(hatchFrame);
   for (let i = 0; i < 6; i++) {
-    const slat = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.055, 0.045), darkShaftMat);
+    const slat = new THREE.Mesh(bevel(1.06, 0.055, 0.045), darkShaftMat);
     slat.position.set(0, -0.008, 0.14 + i * 0.18);
     slat.rotation.x = 0.35;
     hatch.add(slat);
@@ -3968,10 +3928,10 @@ export function createDoubleBarrelViewmodel() {
   bL.position.set(-0.026, 0.022, -0.32);
   const bR = bL.clone();
   bR.position.x = 0.026;
-  const stock = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.09, 0.26), wood);
+  const stock = new THREE.Mesh(bevel(0.075, 0.09, 0.26), wood);
   stock.position.set(0, -0.02, 0.14);
   stock.rotation.x = 0.15;
-  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.055, 0.22), wood);
+  const grip = new THREE.Mesh(bevel(0.078, 0.055, 0.22), wood);
   grip.position.set(0, -0.015, -0.18);
   const flashMat = new THREE.MeshBasicMaterial({
     color: 0xff9f1c,
@@ -3992,7 +3952,7 @@ export function createAutoShotgunViewmodel() {
   const root = new THREE.Group();
   const dark = new THREE.MeshStandardMaterial({ color: 0x151820, metalness: 0.84, roughness: 0.28 });
   const orange = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.4 });
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.076, 0.1, 0.42), dark);
+  const body = new THREE.Mesh(bevel(0.076, 0.1, 0.42), dark);
   body.position.set(0, 0, -0.12);
   const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.36, 10), dark);
   barrel.rotation.x = Math.PI / 2;
@@ -4037,7 +3997,7 @@ export function createRPGViewmodel() {
   const warhead = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.24, 12), warheadMat);
   warhead.rotation.x = -Math.PI / 2;
   warhead.position.set(0, 0.02, -0.62);
-  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.13, 0.055), olive);
+  const grip = new THREE.Mesh(bevel(0.04, 0.13, 0.055), olive);
   grip.position.set(0, -0.09, -0.14);
   root.add(tube, sleeve, warhead, grip);
   root.add(barrelCollar(0, 0.02, -0.53, 0.054, steel));
@@ -4105,7 +4065,7 @@ export function createKnucklesViewmodel() {
     r.position.set(-0.066 + i * 0.044, 0.02, 0);
     root.add(r);
   }
-  const palm = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.03, 0.025), brass);
+  const palm = new THREE.Mesh(bevel(0.16, 0.03, 0.025), brass);
   palm.position.set(0, -0.022, 0);
   root.add(palm);
   root.position.set(0.24, -0.22, -0.4);
@@ -4154,7 +4114,7 @@ export function createEMPViewmodel() {
 export function createDecoyViewmodel() {
   const root = new THREE.Group();
   const body = new THREE.Mesh(
-    new THREE.BoxGeometry(0.14, 0.1, 0.06),
+    bevel(0.14, 0.1, 0.06),
     new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.4 })
   );
   const speaker = new THREE.Mesh(
@@ -4198,7 +4158,7 @@ export function createConsumableViewmodel(itemId) {
     root.add(tube, needle);
   } else if (itemId === 'medkit_bag') {
     const bag = new THREE.Mesh(
-      new THREE.BoxGeometry(0.16, 0.12, 0.07),
+      bevel(0.16, 0.12, 0.07),
       new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 })
     );
     const cr1 = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.022, 0.075), new THREE.MeshBasicMaterial({ color: 0xdc2626 }));
@@ -4213,10 +4173,10 @@ export function createConsumableViewmodel(itemId) {
   } else {
     // ammo_pouch
     const pouch = new THREE.Mesh(
-      new THREE.BoxGeometry(0.16, 0.11, 0.09),
+      bevel(0.16, 0.11, 0.09),
       new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.65 })
     );
-    const belt = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.025, 0.095), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+    const belt = new THREE.Mesh(bevel(0.17, 0.025, 0.095), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
     root.add(pouch, belt);
   }
   root.position.set(0.28, -0.24, -0.45);

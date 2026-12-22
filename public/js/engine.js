@@ -132,7 +132,7 @@ const HorrorCinematicShader = {
         uv.x = clamp(uv.x + tearShift, 0.0, 1.0);
       }
 
-      float ab = 0.00045 + chaos * 0.0038 + uJumpscare * 0.012;
+      float ab = chaos * 0.0012 + uJumpscare * 0.002;
       float r = texture2D(tDiffuse, vec2(clamp(uv.x + ab, 0.0, 1.0), uv.y)).r;
       float g = texture2D(tDiffuse, uv).g;
       float b = texture2D(tDiffuse, vec2(clamp(uv.x - ab, 0.0, 1.0), uv.y)).b;
@@ -144,12 +144,12 @@ const HorrorCinematicShader = {
       }
 
       float scan = 0.994 + 0.006 * sin(vUv.y * 540.0 + uTime * 6.0);
-      float grain = (hash12(vUv * 900.0 + fract(uTime * 13.7)) - 0.5) * (0.008 + chaos * 0.028);
+      float grain = (hash12(vUv * 900.0 + fract(uTime * 13.7)) - 0.5) * (0.002 + chaos * 0.009);
       col = col * scan + grain;
 
       vec2 d = vUv - 0.5;
       float distSq = dot(d, d);
-      float vig = smoothstep(0.98, 0.28, distSq * (1.05 + chaos * 0.42));
+      float vig = 1.0 - smoothstep(0.15, 0.54, distSq * (1.05 + chaos * 0.42));
       col *= mix(1.0, vig, 0.22 + chaos * 0.16);
 
       if (uBlood > 0.01) {
@@ -274,7 +274,7 @@ export class CalvanicoEngine {
     this.camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.08, 92);
     this.camera.rotation.order = 'YXZ';
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.domElement.id = 'game-canvas';
     this.isSoftwareGl = detectSoftwareGl(this.renderer);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -322,8 +322,7 @@ export class CalvanicoEngine {
         this.composer.addPass(this.bloomPass);
         this.cinemaPass = new ShaderPass(HorrorCinematicShader);
         this.composer.addPass(this.cinemaPass);
-        // SMAA instead of MSAA: the canvas itself is created with antialias:false
-        // for GPU headroom, so this is what actually removes jaggies on "high" quality.
+        // Offscreen composer targets use SMAA. Direct rendering uses canvas MSAA.
         this.smaaPass = new SMAAPass(
           window.innerWidth * this.renderer.getPixelRatio(),
           window.innerHeight * this.renderer.getPixelRatio()
@@ -2217,7 +2216,7 @@ export class CalvanicoEngine {
       if (this.flashlight) this.flashlight.castShadow = false;
     } else if (isLow) {
       // "Prestazioni" — crisp native-ish DPR, zero shadows/post-FX/IBL overhead, tighter frustum culling
-      this._setBaseRatio(isMob ? 0.88 : 0.95);
+      this._setBaseRatio(isMob ? 0.95 : 1);
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
       this.scene.environment = null;
@@ -2228,7 +2227,7 @@ export class CalvanicoEngine {
       if (this.flashlight) this.flashlight.castShadow = false;
     } else if (valid === 'medium') {
       // Balanced crisp pixel ratio with IBL enabled, without expensive shadow/bloom passes
-      this._setBaseRatio(isMob ? 1.0 : 1.0);
+      this._setBaseRatio(isMob ? 1.12 : 1.25);
       this.renderer.shadowMap.enabled = false;
       this.useComposer = false;
       if (this._savedEnvMap) this.scene.environment = this._savedEnvMap;
@@ -2238,8 +2237,8 @@ export class CalvanicoEngine {
       if (this.lobbyDust) this.lobbyDust.visible = !isMob;
       if (this.flashlight) this.flashlight.castShadow = false;
     } else {
-      // High quality — capped at 1.12 DPR on phones (1.25 desktop) and skips multi-pass bloom on mobile GPUs
-      this._setBaseRatio(isMob ? 1.12 : 1.25);
+      // High quality — capped at 1.35 DPR on phones (1.65 desktop) and skips multi-pass bloom on mobile GPUs
+      this._setBaseRatio(isMob ? 1.35 : 1.65);
       this.renderer.shadowMap.enabled = !isMob;
       this.useComposer = !!this.composer && !isMob;
       if (this._savedEnvMap) this.scene.environment = this._savedEnvMap;

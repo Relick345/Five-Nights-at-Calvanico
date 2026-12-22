@@ -71,6 +71,12 @@ const FRAG_PATTERN = `
     } else if (dk < 9.5) { m = mix(2.4, fract(q.x / 1.0) < 0.5 ? 4.2 : 1.0, 1.0 - smoothstep(0.2, 0.7, fw)); }
     else if (dk < 10.5) { m = mix(1.0, 0.84 + 0.26 * abs(sin(q.x * 9.0)), fade); }
     else { m = mix(1.0, 0.72 + 0.5 * rNoise(q * 4.0), 1.0 - smoothstep(0.1, 0.5, fw)); }
+    // Weathering lives in surface coordinates and fades out before it aliases.
+    if (fade > 0.0 && dk < 6.5) {
+      vec2 grain = dk == 3.0 ? vec2(1.6, 52.0) : vec2(18.0);
+      m *= 1.0 + fade * (0.17 * (rNoise(q * grain) - 0.5)
+          + 0.14 * (rNoise(q * vec2(3.2, 0.83)) - 0.5));
+    }
     diffuseColor.rgb *= m;
   }
 }
@@ -78,8 +84,8 @@ const FRAG_PATTERN = `
 `;
 
 // One shared material. `transparent` variant is used for window glass.
-export function makeBatchMaterial({ detail = true, glass = false } = {}) {
-  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+export function makeBatchMaterial({ detail = true, glass = false, finish = false } = {}) {
+  const mat = finish ? new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.18, roughness: 0.36 }) : new THREE.MeshLambertMaterial({ vertexColors: true });
   if (glass) {
     mat.transparent = true;
     mat.opacity = 0.42;

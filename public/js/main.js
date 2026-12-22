@@ -7217,8 +7217,15 @@ function animate(now) {
         const s = Math.sin(u.walkPhase) * Math.min(0.68, moveSpd * 0.12);
         u.legL.hipPivot.rotation.x = s;
         u.legR.hipPivot.rotation.x = -s;
+        const lift = Math.cos(u.walkPhase) * Math.min(0.65, moveSpd * 0.12);
+        u.legL.shinPivot.rotation.x = Math.max(0, -lift);
+        u.legR.shinPivot.rotation.x = Math.max(0, lift);
+        u.torsoGroup.rotation.y = -s * 0.16;
         if (u.armL?.shoulderPivot) u.armL.shoulderPivot.rotation.x = -s * 0.65;
       } else {
+        u.legL.shinPivot.rotation.x *= Math.exp(-16 * dt);
+        u.legR.shinPivot.rotation.x *= Math.exp(-16 * dt);
+        u.torsoGroup.rotation.y *= Math.exp(-16 * dt);
         u.legL.hipPivot.rotation.x *= 0.82;
         u.legR.hipPivot.rotation.x *= 0.82;
         if (u.armL?.shoulderPivot) u.armL.shoulderPivot.rotation.x *= 0.82;
@@ -7232,6 +7239,8 @@ function animate(now) {
     const m = engine.entityMeshes[ent.id] || engine.ensureEntityMesh?.(ent.id, ent.x, ent.z);
     if (!m) continue;
     const extrap = ent.lastTickAt ? Math.min(0.11, Math.max(0, (now - ent.lastTickAt) / 1000)) : 0;
+    const previousX = m.position.x;
+    const previousZ = m.position.z;
     const goalX = ent.x + (ent.vx || 0) * extrap;
     const goalZ = ent.z + (ent.vz || 0) * extrap;
     if (Math.hypot(goalX - m.position.x, goalZ - m.position.z) > 6.5) {
@@ -7261,12 +7270,29 @@ function animate(now) {
         });
       }
       const immobilized = ent.ko || ent.stunned || ent.frozen || ent.mode === 'FROZEN';
-      const stride = immobilized ? 0 : Math.sin(now * (ent.mode === 'CHASE' ? 0.014 : 0.008));
-      if (u.legL?.hip) u.legL.hip.rotation.x = stride * 0.55;
-      if (u.legR?.hip) u.legR.hip.rotation.x = -stride * 0.55;
-      if (u.armL?.shoulder) u.armL.shoulder.rotation.x = ent.mode === 'CHASE' ? -1.15 + stride * 0.25 : -stride * 0.35;
-      if (u.armR?.shoulder) u.armR.shoulder.rotation.x = ent.mode === 'CHASE' ? -1.15 - stride * 0.25 : stride * 0.35;
-      if (u.jawGroup) u.jawGroup.rotation.x = ent.mode === 'CHASE' && !immobilized ? 0.22 + Math.abs(Math.sin(now * 0.018)) * 0.28 : 0.04;
+      const distance = Math.hypot(m.position.x - previousX, m.position.z - previousZ);
+      const walking = !immobilized && distance < 1;
+      const speed = walking ? distance / Math.max(dt, 0.001) : 0;
+      const blend = 1 - Math.exp(-13 * dt);
+      u.gait = (u.gait || 0) * (1 - blend) + Math.min(1, speed / 2.8) * blend;
+      u.step = (u.step || 0) + (walking ? distance * 3.25 / Math.max(1, u.bodyScale) : 0);
+      const stride = Math.sin(u.step) * u.gait;
+      const lift = Math.cos(u.step) * u.gait;
+      const chase = ent.mode === 'CHASE' && !immobilized;
+      u.legL.hip.rotation.x = stride * 0.59;
+      u.legR.hip.rotation.x = -stride * 0.59;
+      u.legL.knee.rotation.x = Math.max(0, -lift) * 0.58;
+      u.legR.knee.rotation.x = Math.max(0, lift) * 0.58;
+      u.pelvis.position.y = 1.02 + Math.abs(stride) * 0.036;
+      u.torso.rotation.y = -stride * 0.13;
+      u.torso.rotation.x += ((chase ? 0.14 : 0.025) - u.torso.rotation.x) * blend;
+      u.headGroup.rotation.y = stride * 0.075;
+      u.headGroup.rotation.z = immobilized ? 0 : Math.sin(now * 0.0019 + ent.x) * 0.032;
+      for (const [arm, sign] of [[u.armL, -1], [u.armR, 1]]) {
+        const reach = chase ? -1.12 - sign * stride * 0.2 : sign * stride * 0.46;
+        arm.shoulder.rotation.x += (reach - arm.shoulder.rotation.x) * blend;
+        arm.elbow.rotation.x = -0.17 - Math.max(0, -sign * stride) * 0.32;
+      }
     }
 
     const d = Math.hypot(ent.x - localPlayer.x, ent.z - localPlayer.z);
@@ -7799,7 +7825,8 @@ function initInputsAndUI() {
     const sv = $('splash-video');
     if (!sv) return;
     sv.muted = !sv.muted;
-    $('splash-mute-btn').textContent = sv.muted ? '🔇 Audio Video: OFF' : '🔊 Audio Video: ON';
+    $('splash-mute-btn').setAttribute('aria-pressed', String(!sv.muted));
+    $('splash-mute-btn').querySelector('span').textContent = sv.muted ? 'Attiva audio' : 'Disattiva audio';
   };
   $('skip-load-btn').onclick = () => {
     skipLoadingNow = true;

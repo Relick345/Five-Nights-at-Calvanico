@@ -10,11 +10,12 @@ function seededRand(seed) {
   };
 }
 
-function makeCanvasTex(width, height, drawFn, { repeat = null, srgb = true } = {}) {
+function makeCanvasTex(width, height, drawFn, { repeat = null, srgb = true, density = 1 } = {}) {
   const c = document.createElement('canvas');
-  c.width = width;
-  c.height = height;
+  c.width = width * density;
+  c.height = height * density;
   const ctx = c.getContext('2d');
+  ctx.scale(density, density);
   drawFn(ctx, width, height);
   const tex = new THREE.CanvasTexture(c);
   if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
@@ -85,15 +86,21 @@ function enhanceFaceTexture(img, key) {
   }
   ctx.putImageData(px, 0, 0);
 
-  // Very gentle edge feathering only at the outer rim (keeps eyes/nose/mouth 100% sharp & vivid)
-  ctx.globalCompositeOperation = 'source-atop';
-  const vig = ctx.createRadialGradient(w * 0.5, h * 0.46, w * 0.34, w * 0.5, h * 0.5, w * 0.55);
-  vig.addColorStop(0, 'rgba(0,0,0,0)');
-  vig.addColorStop(0.82, 'rgba(10,6,8,0.06)');
-  vig.addColorStop(1, 'rgba(8,4,6,0.28)');
-  ctx.fillStyle = vig;
-  ctx.fillRect(0, 0, w, h);
-  ctx.globalCompositeOperation = 'source-over';
+  // Blend the portrait boundary into the temples and scalp, keeping a fully
+  // opaque surface even when the Royale renderer removes translucent auras.
+  const skin = { face_gaudieri: '#bc886d', face_ziobenni: '#ac775f',
+    face_votozero: '#ca9076', face_neko: '#ae6854' }[key] || '#ab797c';
+  const cx = key === 'face_votozero' ? 0.57 : key.startsWith('face_diva') ? 0.535 : 0.5;
+  ctx.save();
+  ctx.scale(w, h);
+  ctx.translate(cx, key.startsWith('face_diva') ? 0.38 : 0.5);
+  ctx.scale(key.startsWith('face_diva') ? 0.34 : 0.415, key.startsWith('face_diva') ? 0.45 : 0.56);
+  const edge = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  edge.addColorStop(0.72, skin + '00');
+  edge.addColorStop(1, skin);
+  ctx.fillStyle = edge;
+  ctx.fillRect(-3, -3, 6, 6);
+  ctx.restore();
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -166,7 +173,7 @@ export async function createAllTextures(onProgress) {
       ctx.fillStyle = v > 0.5 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.035)';
       ctx.fillRect(rnd() * 512, rnd() * 512, 2, 2);
     }
-  }, { repeat: [20, 20], srgb: true });
+  }, { density: 2, repeat: [20, 20], srgb: true });
 
   TEX.floorBump = makeCanvasTex(256, 256, (ctx) => {
     ctx.fillStyle = '#909090';
@@ -257,7 +264,7 @@ export async function createAllTextures(onProgress) {
     // grime collects in the grout
     for (let i = 0; i < 700; i++) {
       ctx.fillStyle = `rgba(40,36,30,${0.04 + rnd() * 0.06})`;
-      ctx.fillRect(rnd() * 512, rnd() * 512, 2 + rnd() * 3, 2 + rnd() * 3);
+      ctx.fillRect(rnd() * 512, rnd() * 512, 0.7 + rnd() * 1.4, 0.5 + rnd());
     }
   };
   TEX.floorThemes.kitchen_tile = makeCanvasTex(512, 512, (ctx) => {
@@ -348,7 +355,11 @@ export async function createAllTextures(onProgress) {
         grad.addColorStop(0.5, `rgb(${shade + 22}, ${shade - 4}, ${shade - 10})`);
         grad.addColorStop(1, `rgb(${shade + 8}, ${shade - 14}, ${shade - 18})`);
         ctx.fillStyle = grad;
-        ctx.fillRect(bx, by, 58, 20);
+        ctx.beginPath();
+        ctx.roundRect(bx - 1.8, by - 1.6, 61.6, 23.2, 1 + rnd() * 1.7);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,215,173,.14)';
+        ctx.fillRect(bx, by - 1.4, 57, 0.65);
         // Occasional brick-face speckle for mortar grime / chipped paint
         for (let i = 0; i < 4; i++) {
           if (rnd() < 0.5) continue;
@@ -367,23 +378,31 @@ export async function createAllTextures(onProgress) {
       ctx.fillStyle = streak;
       ctx.fillRect(sx, 0, 4 + rnd() * 10, 260);
     }
-    for (let x = 0; x < 16; x++) {
-      for (let y = 0; y < 2; y++) {
-        const jitter = Math.floor(rnd() * 14) - 7;
-        const base = (x + y) % 2 === 0 ? [17 + jitter, 17 + jitter, 22 + jitter] : [216 + jitter, 212 + jitter, 220 + jitter];
-        ctx.fillStyle = `rgb(${base[0]},${base[1]},${base[2]})`;
-        ctx.fillRect(x * 32, 268 + y * 22, 32, 22);
+    // Enamel dado rail, brass edging and worn indented timber panels.
+    const trim = ctx.createLinearGradient(0, 260, 0, 320);
+    for (const [t, c] of [[0,'#1b1110'],[.04,'#b4845a'],[.07,'#533327'],[.1,'#241616'],
+        [.16,'#783329'],[.25,'#4e211e'],[.72,'#381616'],[.78,'#160d0d'],
+        [.83,'#b18860'],[.87,'#533a2e'],[1,'#110e0d']]) trim.addColorStop(t,c);
+    ctx.fillStyle = trim;
+    ctx.fillRect(0,260,512,60);
+    ctx.fillStyle = '#211c20';
+    ctx.fillRect(0,320,512,192);
+    for (let x=0;x<512;x+=64) {
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = '#46362f';
+      ctx.strokeRect(x+6,334,52,157);
+      ctx.strokeStyle = '#100d0e';
+      ctx.strokeRect(x+5,333,52,157);
+      for (let i=0;i<38;i++) {
+        const a=x+rnd()*64;
+        ctx.strokeStyle = i%2 ? 'rgba(255,191,134,.06)' : 'rgba(0,0,0,.12)';
+        ctx.lineWidth=.25+rnd();
+        ctx.beginPath();
+        ctx.moveTo(a,320);
+        ctx.bezierCurveTo(a+3,382,a-4,442,a,512);
+        ctx.stroke();
       }
     }
-    ctx.fillStyle = '#8b1616';
-    ctx.fillRect(0, 260, 512, 8);
-    ctx.fillRect(0, 312, 512, 8);
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    ctx.fillRect(0, 260, 512, 1);
-    ctx.fillRect(0, 312, 512, 1);
-
-    ctx.fillStyle = '#18161f';
-    ctx.fillRect(0, 320, 512, 192);
     // Wainscoting panel shading (subtle per-panel gradient instead of a flat fill)
     for (let x = 0; x < 512; x += 64) {
       const pgrad = ctx.createLinearGradient(x, 320, x + 64, 320);
@@ -396,9 +415,9 @@ export async function createAllTextures(onProgress) {
     ctx.strokeStyle = '#09080c';
     ctx.lineWidth = 4;
     for (let x = 0; x < 512; x += 64) ctx.strokeRect(x, 320, 64, 192);
-    for (let i = 0; i < 1600; i++) {
+    for (let i = 0; i < 32000; i++) {
       ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.02)';
-      ctx.fillRect((i * 73) % 512, (i * 41) % 512, 5, 5);
+      ctx.fillRect(rnd() * 512, rnd() * 512, .5 + rnd(), .5);
     }
     // Worn coating, tiny chips and mineral streaks on the masonry.
     for (let i = 0; i < 540; i++) {
@@ -423,7 +442,7 @@ export async function createAllTextures(onProgress) {
     topAo.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = topAo;
     ctx.fillRect(0, 0, 512, 24);
-  }, { repeat: [1, 1], srgb: true });
+  }, { density: 2, repeat: [1, 1], srgb: true });
 
   TEX.grimeBump = makeCanvasTex(128, 128, (ctx) => {
     ctx.fillStyle = '#808080';

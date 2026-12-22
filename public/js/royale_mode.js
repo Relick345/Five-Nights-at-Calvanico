@@ -969,7 +969,7 @@ export class CalvanicoRoyaleMode {
         if (c) {
           c.opened = true;
           if (c.mesh) {
-            c.mesh.userData.lid.rotation.x = -1.9;
+            c.mesh.userData.openedAt = performance.now();
             if (c.mesh.userData.glow) c.mesh.userData.glow.visible = false;
           }
           this._sparkleAt(c.x, c.y + 0.6, c.z, 0xfde047);
@@ -2610,7 +2610,15 @@ export class CalvanicoRoyaleMode {
       }
     }
     for (const c of this.chests) {
-      if (c.mesh && !c.opened && c.mesh.userData.glow) c.mesh.userData.glow.rotation.y = now * 0.0012;
+      if (!c.mesh) continue;
+      const data = c.mesh.userData;
+      if (data.openedAt != null) {
+        const t = THREE.MathUtils.clamp((now - data.openedAt) / 420, 0, 1);
+        data.lid.rotation.x = -1.9 * (1 - Math.pow(1 - t, 3) + 0.045 * Math.sin(t * Math.PI));
+        if (t === 1) delete data.openedAt;
+      } else if (!c.opened && data.glow) {
+        data.glow.scale.y = 1.56 + 0.09 * Math.sin(now * 0.003 + c.x);
+      }
     }
   }
 
@@ -2628,6 +2636,7 @@ export class CalvanicoRoyaleMode {
       const m = this._ensureActorMesh(a, lod);
       if (!m) continue;
       m.position.set(a.x, a.y, a.z);
+      m.rotation.z = 0;
       m.rotation.y = a.yaw + Math.PI;
       const gl = a.phase === 'glide';
       this._showGlider(a, gl);
@@ -2641,27 +2650,44 @@ export class CalvanicoRoyaleMode {
       }
       if (a.veh) {
         // seated
+        if (a.rig.torso) a.rig.torso.rotation.set(0, 0, 0);
+        if (a.rig.head) a.rig.head.rotation.y = 0;
         const r = a.rig;
         const v = this.vehicles.get(a.veh);
         if (a.seat === 0 && v) {
           this._seatPos(v, 0, m.position);
           m.rotation.y = v.yaw + Math.PI;
         }
-        m.position.y = a.y - 0.42;
+        const bike = v?.type === 'bike';
+        m.position.y = a.y + (bike ? .07 : -.42);
+        if (bike) {
+          m.rotation.z = -v.mesh.rotation.z;
+          if (r.torso) r.torso.rotation.x = .49;
+        }
         m.rotation.x = 0;
         if (a.held) a.held.visible = false;
-        if (r.legLHip) r.legLHip.rotation.x = -1.45;
-        if (r.legRHip) r.legRHip.rotation.x = -1.45;
-        if (r.legLKnee) r.legLKnee.rotation.x = 1.2;
-        if (r.legRKnee) r.legRKnee.rotation.x = 1.2;
-        if (r.armRSh) r.armRSh.rotation.x = -1.1;
-        if (r.armLSh) r.armLSh.rotation.x = -1.1;
+        if (r.legLHip) r.legLHip.rotation.x = bike ? -.91 : -1.45;
+        if (r.legRHip) r.legRHip.rotation.x = bike ? -.91 : -1.45;
+        if (r.legLKnee) r.legLKnee.rotation.x = bike ? 1.52 : 1.2;
+        if (r.legRKnee) r.legRKnee.rotation.x = bike ? 1.52 : 1.2;
+        if (r.armRSh) r.armRSh.rotation.x = bike ? -1.6 : -1.1;
+        if (r.armLSh) r.armLSh.rotation.x = bike ? -1.6 : -1.1;
         continue;
       }
       // animation
       const r = a.rig;
-      a.walkPhase = (a.walkPhase || 0) + dt * (a.moving ? (a.crouch ? 7 : 10) : 0);
-      const sw = a.moving && a.phase === 'ground' ? Math.sin(a.walkPhase) * 0.55 : 0;
+      const stepping = a.moving && a.phase === 'ground' && !a.knocked;
+      const weight = 1 - Math.exp(-14 * dt);
+      a.gait = THREE.MathUtils.lerp(a.gait || 0, stepping ? 1 : 0, weight);
+      a.walkPhase = (a.walkPhase || 0) + dt * a.gait * (a.crouch ? 7 : 10);
+      const sw = Math.sin(a.walkPhase) * a.gait * (a.crouch ? 0.32 : 0.55);
+      if (r.torso) {
+        r.torso.rotation.y = -sw * 0.18;
+        r.torso.rotation.x = (a.crouch ? 0.19 : 0.07 * a.gait) + 0.012 * Math.sin(now * 0.003);
+      }
+      if (r.head) r.head.rotation.y = sw * 0.1;
+      const bob = Math.abs(sw) * 0.058;
+      m.position.y += bob;
       const fall = a.phase === 'fall';
       if (r.legLHip) r.legLHip.rotation.x = fall ? -0.3 : gl ? 0.2 : sw;
       if (r.legRHip) r.legRHip.rotation.x = fall ? -0.5 : gl ? 0.1 : -sw;
@@ -2681,7 +2707,7 @@ export class CalvanicoRoyaleMode {
       if (r.armLEl) r.armLEl.rotation.x = aiming ? -0.5 : -0.25;
       m.rotation.x = fall ? 1.1 : a.knocked ? 1.25 : 0;
       if (a.knocked) m.position.y = a.y + 0.35;
-      if (a.crouch && !a.knocked) m.position.y = a.y - 0.35;
+      if (a.crouch && !a.knocked) m.position.y = a.y - 0.35 + bob;
       if (a.held && heldKey.startsWith('pk:')) a.held.rotation.x = swing * 1.4;
       else if (a.held) a.held.rotation.x = 0;
     }

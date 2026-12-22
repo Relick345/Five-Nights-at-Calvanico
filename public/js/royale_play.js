@@ -185,7 +185,7 @@ export const RoyalePlay = {
       if (d < bd && Math.abs(v.y - me.y) < 2) {
         if (v.driver) {
           const dr = this.actors.get(v.driver);
-          if (!dr || dr.team !== me.team || v.seats.length >= 3) continue;
+          if (!dr || dr.team !== me.team || v.type === 'bike' || v.seats.length >= 3) continue;
         }
         bd = d;
         best = { id: v.id, name: v.driver ? 'Sali con il compagno' : 'Guida' };
@@ -196,7 +196,7 @@ export const RoyalePlay = {
       const d = Math.hypot(c.x - me.x, c.z - me.z) - 1.2;
       if (d < bd && Math.abs(c.y - me.y) < 2) {
         bd = d;
-        best = { id: c.id, name: 'Guida' };
+        best = { id: c.id, name: c.type === 'bike' ? 'Guida la moto' : 'Guida' };
       }
     }
     return best;
@@ -209,7 +209,7 @@ export const RoyalePlay = {
       if (v.dead || Math.hypot(v.x - p.x, v.z - p.z) > 7) return;
       if (v.driver) {
         const dr = this.actors.get(v.driver);
-        if (!dr || dr.team !== p.team || v.seats.length >= 3) return;
+        if (!dr || dr.team !== p.team || v.type === 'bike' || v.seats.length >= 3) return;
         this._emit({ k: 'carin', id, by: p.id, seat: v.seats.length + 1 });
       } else this._emit({ k: 'carin', id, by: p.id, seat: 0 });
       return;
@@ -382,7 +382,7 @@ export const RoyalePlay = {
     const surf = this.world.surfaceAt(v.x, v.z, v.y);
     const grip = surf === 'grass' ? 0.78 : surf === 'sand' ? 0.62 : 1;
     const top = T.speed * grip * (water ? 0.12 : 1);
-    if (thr > 0.05) v.speed += (v.speed < 0 ? 24 : 11 * (1 - Math.max(0, v.speed) / top)) * thr * dt;
+    if (thr > 0.05) v.speed += (v.speed < 0 ? 24 : (v.type === 'bike' ? 14 : 11) * (1 - Math.max(0, v.speed) / top)) * thr * dt;
     else if (thr < -0.05) v.speed += (v.speed > 0 ? -26 : -9 * (1 + v.speed / (top * 0.4))) * -thr * dt;
     else v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), 3.2 * dt);
     if (hand) v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), 20 * dt);
@@ -489,8 +489,8 @@ export const RoyalePlay = {
     const rz = -Math.sin(v.yaw);
     const fx = -Math.sin(v.yaw);
     const fz = -Math.cos(v.yaw);
-    const r = seat % 2 ? 0.4 : -0.4;
-    const f = seat < 2 ? 0.05 : -0.85;
+    const r = v.type === 'bike' ? 0 : seat % 2 ? 0.4 : -0.4;
+    const f = v.type === 'bike' ? -0.32 : seat < 2 ? 0.05 : -0.85;
     out.x = v.x + rx * r + fx * f;
     out.z = v.z + rz * r + fz * f;
     out.y = v.y;
@@ -506,7 +506,9 @@ export const RoyalePlay = {
         v.x = d.x;
         v.y = d.y;
         v.z = d.z;
-        v.yaw += wrap(d.yaw - v.yaw) * Math.min(1, dt * 12);
+        const yawGap = wrap(d.yaw - v.yaw);
+        v.steer = clamp(-yawGap * 7,-1,1);
+        v.yaw += yawGap * Math.min(1, dt * 12);
         const sp = Math.hypot(v.x - px, v.z - pz) / Math.max(dt, 0.004);
         v.speed += (sp - v.speed) * Math.min(1, dt * 5);
         const hx = -Math.sin(v.yaw) * 1.3;
@@ -524,7 +526,14 @@ export const RoyalePlay = {
         if (a && a.id !== this.localId) this._seatPos(v, a.seat || 1, a);
       }
       v.mesh.position.set(v.x, v.y + 0.04, v.z);
-      v.mesh.rotation.set(v.pitch, v.yaw, -v.roll);
+      const steer = v.steer || 0;
+      const bank = v.type === 'bike' ? -steer * clamp(v.speed/42,-.42,.42) : 0;
+      v.mesh.rotation.set(v.pitch, v.yaw, bank-v.roll);
+      for(const wheel of v.mesh.children) {
+        if(!wheel.userData.radius) continue;
+        wheel.rotation.x -= dt * v.speed / wheel.userData.radius;
+        if(wheel.position.z < 0) wheel.rotation.y = -steer * .34;
+      }
       if (v.hp < v.T.hp * 0.35 && Math.random() < dt * 14) this.fx.smokeAt(v.x - Math.sin(v.yaw) * 1.6, v.y + 1, v.z - Math.cos(v.yaw) * 1.6);
     }
   },
