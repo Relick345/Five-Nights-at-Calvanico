@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildWallDetails } from './visual_meshes.js';
 import { LightBudget, setCheapShading } from './perf.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -1601,6 +1602,7 @@ export class CalvanicoEngine {
     const fuseCount = Math.max(1, fuseList.length);
 
     const wallPositions = [];
+    const fixtureHousings = [];
     for (let r = 0; r < MAP_ROWS; r++) {
       for (let c = 0; c < MAP_COLS; c++) {
         const ch = RAW_MAP[r][c];
@@ -1656,6 +1658,8 @@ export class CalvanicoEngine {
             const halo = new THREE.Sprite(haloMat);
             halo.position.set(cx, 3.55, cz);
             halo.scale.set(3.2, 2.2, 1);
+            // The luminous insert sits inside a ceiling-mounted metal housing.
+            fixtureHousings.push([cx, cz]);
             this.gameGroup.add(fixture, halo);
 
             this.corridorLightSpots.push({
@@ -1746,6 +1750,16 @@ export class CalvanicoEngine {
     crownInst.frustumCulled = false;
 
     const dummy = new THREE.Object3D();
+    if (fixtureHousings.length) {
+      const housing = new THREE.InstancedMesh(new THREE.BoxGeometry(1.58, 0.08, 0.52),
+        new THREE.MeshStandardMaterial({ color: 0x3a414b, roughness: 0.53, metalness: 0.55 }), fixtureHousings.length);
+      fixtureHousings.forEach(([x, z], i) => {
+        dummy.position.set(x, 3.78, z);
+        dummy.updateMatrix();
+        housing.setMatrixAt(i, dummy.matrix);
+      });
+      this.gameGroup.add(housing);
+    }
     const railInst =
       this.perfTier !== 'potato'
         ? new THREE.InstancedMesh(
@@ -1773,6 +1787,7 @@ export class CalvanicoEngine {
       }
     });
     this.gameGroup.add(wallInst, baseInst, crownInst);
+    if (this.qualityLevel !== 'potato') this.gameGroup.add(buildWallDetails(RAW_MAP, TILE_SIZE));
     if (railInst) this.gameGroup.add(railInst);
 
     // Overhead industrial pipes & structural ceiling beams scaled to map width/height

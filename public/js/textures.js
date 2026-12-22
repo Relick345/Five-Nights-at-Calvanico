@@ -124,7 +124,14 @@ export async function createAllTextures(onProgress) {
         ctx.fillRect(x * 64, y * 64, 64, 64);
 
         ctx.fillStyle = even ? 'rgba(0,0,0,0.26)' : 'rgba(55,45,38,0.16)';
-        ctx.fillRect(x * 64 + ((x * 13) % 18), y * 64 + ((y * 17) % 18), 40, 36);
+        // Uneven wear fades into the tile instead of forming a square stain.
+        const px = x * 64 + 14 + rnd() * 36;
+        const py = y * 64 + 14 + rnd() * 36;
+        const stain = ctx.createRadialGradient(px, py, 1, px, py, 26);
+        stain.addColorStop(0, even ? 'rgba(0,0,0,0.22)' : 'rgba(55,45,38,0.18)');
+        stain.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = stain;
+        ctx.fillRect(x * 64, y * 64, 64, 64);
 
         // Scattered micro scuffs/scratches per tile
         for (let i = 0; i < 5; i++) {
@@ -392,6 +399,23 @@ export async function createAllTextures(onProgress) {
     for (let i = 0; i < 1600; i++) {
       ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.02)';
       ctx.fillRect((i * 73) % 512, (i * 41) % 512, 5, 5);
+    }
+    // Worn coating, tiny chips and mineral streaks on the masonry.
+    for (let i = 0; i < 540; i++) {
+      const x = rnd() * 512;
+      const y = rnd() * 255;
+      const length = 1 + rnd() * 4;
+      ctx.fillStyle = rnd() > 0.48 ? 'rgba(210,169,138,0.1)' : 'rgba(12,9,7,0.17)';
+      ctx.fillRect(x, y, length, 1 + rnd());
+    }
+    for (let i = 0; i < 16; i++) {
+      const x = rnd() * 512;
+      const y = 320 + rnd() * 120;
+      const stain = ctx.createRadialGradient(x, y, 0, x, y, 38);
+      stain.addColorStop(0, 'rgba(5,4,5,0.32)');
+      stain.addColorStop(1, 'rgba(5,4,5,0)');
+      ctx.fillStyle = stain;
+      ctx.fillRect(x - 38, y - 38, 76, 76);
     }
     // Gentle top-of-wall AO so the brick band doesn't float against the ceiling
     const topAo = ctx.createLinearGradient(0, 0, 0, 24);

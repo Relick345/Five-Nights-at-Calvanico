@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { visualGeometry, barrelCollar } from './visual_meshes.js';
 import { bakeJoints } from './perf.js';
 import { COSMETIC_COLORS, COSMETIC_JACKETS, COSMETIC_PANTS, COSMETIC_SHOES, ENTITIES, SKINS, TILE_SIZE, WEAPON_LIVERIES, isVentNorthSouth } from './config.js';
 
@@ -199,7 +200,7 @@ export function buildBlenderGuard(
     const knee = new THREE.Mesh(new THREE.SphereGeometry(0.082, 12, 10), pantsMat);
     knee.position.y = -0.44;
     const kneePad = new THREE.Mesh(
-      new THREE.BoxGeometry(0.112, 0.116, 0.05),
+      visualGeometry('armour').scale(0.75, 0.69, 0.9),
       pantsEntry.style === 'jeans' ? skinMat : pantsEntry.id === 'default' ? darkMat : pantsAccentMat || pantsMat
     );
     kneePad.position.set(0, -0.44, 0.094);
@@ -1376,7 +1377,10 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
     const toePlate = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.12), endoMat);
     toePlate.position.set(0, -0.47, 0.18);
 
-    knee.add(kneeCap, kneeBolt, shin, shinRod, shoe, toePlate);
+    const armour = new THREE.Mesh(visualGeometry('armour'), endoMat);
+    armour.scale.set(widthScale, 1, 1);
+    armour.position.z = 0.109;
+    knee.add(kneeCap, kneeBolt, shin, shinRod, shoe, toePlate, armour);
     hip.add(hipBall, thigh, knee);
     return { hip, knee };
   }
@@ -1465,6 +1469,14 @@ export function buildCalvanicoEntity(entityId, TEX, withLight = true, options = 
   coreCageBar.position.copy(coreRing.position);
   coreCageBar.position.z += 0.01;
   torso.add(chestCore, coreRing, coreCageBar);
+  // Mechanical ribs on the rear follow the animated torso joint.
+  for (const side of [-1, 1]) {
+    const rib = new THREE.Mesh(visualGeometry('armour'), endoMat);
+    rib.position.set(side * 0.13 * widthScale, 0.48, -0.22 * widthScale);
+    rib.rotation.y = Math.PI - side * 0.32;
+    rib.scale.set(0.85, 1.25, 0.65);
+    torso.add(rib);
+  }
 
   // Subtle dark bloodstains on chest / collar
   const chestBlood = new THREE.Mesh(new THREE.CircleGeometry(0.13, 12), bloodSmudgeMat);
@@ -2252,6 +2264,15 @@ export function createPistolViewmodel() {
   muzzleFlash.position.set(0, 0.018, -0.175);
 
   root.add(slide, frame, grip, trigger, frontSight, rearSight, barrelTip, muzzleFlash);
+  root.add(barrelCollar(0, 0.018, -0.147, 0.016, bodyMat));
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 5; i++) {
+      const groove = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.032, 0.004), gripMat);
+      groove.position.set(side * 0.026, 0.019, 0.036 + i * 0.008);
+      groove.userData.liveryZone = 'hardware';
+      root.add(groove);
+    }
+  }
   root.position.set(0.255, -0.21, -0.42);
   root.rotation.set(0.03, -0.05, 0);
   return {
@@ -2305,6 +2326,14 @@ export function createShotgunViewmodel() {
   muzzleFlash.position.set(0, 0.025, -0.66);
 
   root.add(receiver, stock, barrel, magTube, pump, frontSight, muzzleFlash);
+  root.add(barrelCollar(0, 0.024, -0.604, 0.024, steelMat));
+  for (let i = 0; i < 6; i++) {
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.003, 5, 12), darkSteel);
+    band.rotation.x = Math.PI / 2;
+    band.position.y = -0.077 + i * 0.028;
+    band.userData.liveryZone = 'hardware';
+    pump.add(band); // moves with the pump during reload
+  }
   root.position.set(0.24, -0.24, -0.44);
   root.rotation.set(0.03, -0.05, 0);
   return {
@@ -2381,6 +2410,13 @@ export function createSMGViewmodel() {
   muzzleFlash.position.set(0, 0.012, -0.58);
 
   root.add(body, shroud, barrel, mag, grip, sightFrame, redDot, railStripL, railStripR, muzzleFlash);
+  root.add(barrelCollar(0, 0.012, -0.526, 0.019, gunmetal));
+  for (let i = 0; i < 6; i++) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.009, 0.015), gunmetal);
+    rail.position.set(0, 0.05, -0.37 + i * 0.024);
+    rail.userData.liveryZone = 'hardware';
+    root.add(rail);
+  }
   root.position.set(0.24, -0.22, -0.44);
   root.rotation.set(0.03, -0.05, 0);
   return { group: root, muzzleFlash, flashMat };
@@ -3947,6 +3983,7 @@ export function createDoubleBarrelViewmodel() {
   const muzzleFlash = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), flashMat);
   muzzleFlash.position.set(0, 0.022, -0.66);
   root.add(bL, bR, stock, grip, muzzleFlash);
+  for (const x of [-0.026, 0.026]) root.add(barrelCollar(x, 0.022, -0.618, 0.025, steel));
   root.position.set(0.24, -0.24, -0.44);
   return { group: root, muzzleFlash, flashMat };
 }
@@ -3975,6 +4012,13 @@ export function createAutoShotgunViewmodel() {
   const muzzleFlash = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), flashMat);
   muzzleFlash.position.set(0, 0.02, -0.64);
   root.add(body, barrel, drum, stripe, muzzleFlash);
+  root.add(barrelCollar(0, 0.02, -0.608, 0.027, dark));
+  for (let i = 0; i < 5; i++) {
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.009, 0.025), dark);
+    rib.position.set(0, 0.055, -0.31 + i * 0.044);
+    rib.userData.liveryZone = 'hardware';
+    root.add(rib);
+  }
   root.position.set(0.24, -0.24, -0.44);
   return { group: root, muzzleFlash, flashMat };
 }
@@ -3996,6 +4040,8 @@ export function createRPGViewmodel() {
   const grip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.13, 0.055), olive);
   grip.position.set(0, -0.09, -0.14);
   root.add(tube, sleeve, warhead, grip);
+  root.add(barrelCollar(0, 0.02, -0.53, 0.054, steel));
+  root.add(barrelCollar(0, 0.02, 0.207, 0.052, steel));
   root.position.set(0.26, -0.22, -0.4);
   return { group: root, warhead };
 }

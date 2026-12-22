@@ -4,6 +4,7 @@
 // animatronic LOD templates (rig-baked near model + fully merged far model).
 // ============================================================================
 import * as THREE from 'three';
+import { barrelCollar, visualGeometry } from './visual_meshes.js';
 import { RARITIES, ROYALE_WEAPONS, ROYALE_CONSUMABLES, AMMO_TYPES, getPickaxe } from './royale_data.js';
 import { buildCalvanicoEntity, buildBlenderGuard } from './models.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -117,6 +118,23 @@ export function rarityHex(r) {
   return parseInt((RARITIES[r] || RARITIES[0]).color.slice(1), 16);
 }
 
+// The Blender-made alloy housing preserves the weapon's grip and barrel axes.
+function housing(g, w, h, d, material, x = 0, y = 0, z = 0) {
+  const mesh = new THREE.Mesh(visualGeometry('receiver').scale(w, h, d), material);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  g.add(mesh);
+  return mesh;
+}
+function triggerGuard(g, y, z, material) {
+  const guard = new THREE.Mesh(new THREE.TorusGeometry(0.037, 0.006, 5, 12), material);
+  guard.rotation.y = Math.PI / 2;
+  guard.scale.set(1.13, 0.82, 1);
+  guard.position.set(0, y, z);
+  g.add(guard);
+  return guard;
+}
+
 // Weapon model: barrel points to -Z (forward), grip at origin. ~real-world scale in metres.
 export function buildWeaponMesh(weaponId, rarity = 0) {
   return cached(`w|${weaponId}|${rarity}`, () => rawWeaponMesh(weaponId, rarity));
@@ -129,51 +147,81 @@ function rawWeaponMesh(weaponId, rarity = 0) {
   const wood = M(0x7c4a21, 0.7, 0.05);
   switch (weaponId) {
     case 'ar':
-      box(g, 0.07, 0.11, 0.5, dark, 0, 0.05, -0.12);
+      housing(g, 0.07, 0.11, 0.5, dark, 0, 0.05, -0.12);
       cyl(g, 0.018, 0.018, 0.36, metal, 0, 0.07, -0.55);
-      box(g, 0.05, 0.13, 0.06, dark, 0, -0.06, -0.02);
-      box(g, 0.045, 0.16, 0.07, accent, 0, -0.06, -0.2).rotation.x = 0.25;
-      box(g, 0.06, 0.09, 0.24, dark, 0, 0.04, 0.24);
-      box(g, 0.035, 0.05, 0.16, accent, 0, 0.14, -0.1);
+      housing(g, 0.05, 0.13, 0.06, dark, 0, -0.06, -0.02);
+      housing(g, 0.045, 0.16, 0.07, accent, 0, -0.06, -0.2).rotation.x = 0.25;
+      housing(g, 0.06, 0.09, 0.24, dark, 0, 0.04, 0.24);
+      housing(g, 0.035, 0.05, 0.16, accent, 0, 0.14, -0.1);
+      housing(g, 0.088, 0.092, 0.29, metal, 0, 0.065, -0.37);
+      housing(g, 0.056, 0.08, 0.16, dark, 0, 0.05, 0.30);
+      triggerGuard(g, -0.027, -0.075, metal);
+      for (const side of [-1, 1]) {
+        for (let i=0;i<5;i++) box(g, .004, .022, .025, dark, side*.046, .075, -.46+i*.041);
+      }
       break;
     case 'smg':
-      box(g, 0.07, 0.1, 0.36, dark, 0, 0.04, -0.1);
+      housing(g, 0.07, 0.1, 0.36, dark, 0, 0.04, -0.1);
       cyl(g, 0.016, 0.016, 0.16, metal, 0, 0.06, -0.36);
-      box(g, 0.045, 0.2, 0.05, accent, 0, -0.1, -0.12);
-      box(g, 0.05, 0.12, 0.05, dark, 0, -0.06, 0.03);
-      box(g, 0.03, 0.04, 0.18, metal, 0, 0.04, 0.18);
+      housing(g, 0.045, 0.2, 0.05, accent, 0, -0.1, -0.12);
+      housing(g, 0.05, 0.12, 0.05, dark, 0, -0.06, 0.03);
+      housing(g, 0.03, 0.04, 0.18, metal, 0, 0.04, 0.18);
+      housing(g, 0.09, 0.069, 0.18, metal, 0, 0.055, -.21);
+      housing(g, 0.043, 0.038, 0.09, dark, 0, .13, -0.02);
+      triggerGuard(g, -0.028, -.055, metal);
       break;
     case 'pump':
     case 'tactical':
-      box(g, 0.07, 0.1, 0.4, dark, 0, 0.05, -0.1);
+      housing(g, 0.07, 0.1, 0.4, dark, 0, 0.05, -0.1);
       cyl(g, 0.026, 0.026, 0.46, metal, 0, 0.08, -0.48);
       cyl(g, 0.036, 0.036, 0.2, weaponId === 'pump' ? wood : accent, 0, 0.01, -0.42);
-      box(g, 0.06, 0.12, 0.3, weaponId === 'pump' ? wood : dark, 0, 0.0, 0.25).rotation.x = -0.12;
-      box(g, 0.05, 0.12, 0.05, dark, 0, -0.06, 0.02);
-      box(g, 0.02, 0.03, 0.4, accent, 0.04, 0.08, -0.2);
+      housing(g, 0.06, 0.12, 0.3, weaponId === 'pump' ? wood : dark, 0, 0.0, 0.25).rotation.x = -0.12;
+      housing(g, 0.05, 0.12, 0.05, dark, 0, -0.06, 0.02);
+      housing(g, 0.02, 0.03, 0.4, accent, 0.04, 0.08, -0.2);
+      triggerGuard(g, -0.035, -.05, metal);
+      housing(g, 0.085, 0.11, 0.035, dark, 0, -.012, 0.40);
       break;
     case 'pistol':
-      box(g, 0.05, 0.07, 0.22, dark, 0, 0.06, -0.06);
-      box(g, 0.045, 0.14, 0.06, accent, 0, -0.03, 0.02).rotation.x = 0.2;
+      housing(g, 0.05, 0.07, 0.22, dark, 0, 0.06, -0.06);
+      housing(g, 0.045, 0.14, 0.06, accent, 0, -0.03, 0.02).rotation.x = 0.2;
       cyl(g, 0.012, 0.012, 0.05, metal, 0, 0.07, -0.19);
+      housing(g, 0.055, 0.037, 0.17, metal, 0, 0.089, -.047);
+      triggerGuard(g, -.027, -.04, metal);
+      for(const side of [-1,1]) for(let i=0;i<4;i++) box(g,.003,.022,.005,dark,side*.029,.09,.015+i*.009);
       break;
     case 'sniper':
-      box(g, 0.07, 0.1, 0.62, dark, 0, 0.04, -0.05);
+      housing(g, 0.07, 0.1, 0.62, dark, 0, 0.04, -0.05);
       cyl(g, 0.02, 0.02, 0.62, metal, 0, 0.07, -0.66);
       cyl(g, 0.035, 0.035, 0.3, dark, 0, 0.17, -0.1);
       cyl(g, 0.04, 0.04, 0.02, accent, 0, 0.17, -0.26);
-      box(g, 0.06, 0.13, 0.28, accent, 0, 0.0, 0.32);
-      box(g, 0.05, 0.12, 0.05, dark, 0, -0.06, 0.04);
+      housing(g, 0.06, 0.13, 0.28, accent, 0, 0.0, 0.32);
+      housing(g, 0.05, 0.12, 0.05, dark, 0, -0.06, 0.04);
+      housing(g, 0.094, 0.065, 0.34, metal, 0, 0.035, -.34);
+      housing(g, 0.06, 0.035, .12, accent, 0, .12, .005);
+      triggerGuard(g, -.027, -.03, metal);
       break;
     case 'rocket':
       cyl(g, 0.085, 0.085, 1.05, M(0x3f6212, 0.6, 0.2), 0, 0.1, -0.2);
       cyl(g, 0.1, 0.1, 0.08, accent, 0, 0.1, -0.74);
       cyl(g, 0.1, 0.1, 0.08, accent, 0, 0.1, 0.33);
-      box(g, 0.05, 0.14, 0.06, dark, 0, -0.04, 0.0);
-      box(g, 0.04, 0.07, 0.12, metal, -0.09, 0.2, -0.2);
+      housing(g, 0.05, 0.14, 0.06, dark, 0, -0.04, 0.0);
+      housing(g, 0.04, 0.07, 0.12, metal, -0.09, 0.2, -0.2);
+      for (const z of [-.54,-.31,.06,.24]) cyl(g,.092,.092,.028,dark,0,.1,z);
+      housing(g,.14,.065,.30,dark,0,.197,-.18);
+      housing(g,.034,.14,.05,metal,0,-.045,.16);
       break;
     default:
-      box(g, 0.06, 0.1, 0.3, dark);
+      housing(g, 0.06, 0.1, 0.3, dark);
+  }
+  const muzzle = { ar: [0.07, -0.735, 0.022], smg: [0.06, -0.445, 0.020],
+    pump: [0.08, -0.715, 0.028], tactical: [0.08, -0.715, 0.028],
+    pistol: [0.07, -0.22, 0.015], sniper: [0.07, -0.975, 0.023], rocket: [0.1, -0.775, 0.09] }[weaponId];
+  if (muzzle) g.add(barrelCollar(0, muzzle[0], muzzle[1], muzzle[2], metal));
+  if (weaponId === 'ar' || weaponId === 'smg') {
+    const start = weaponId === 'ar' ? -0.32 : -0.22;
+    for (let i = 0; i < 6; i++) housing(g, 0.062, 0.012, 0.018, metal, 0, 0.115, start + i * 0.036);
+  } else if (weaponId === 'pump' || weaponId === 'tactical') {
+    for (let i = 0; i < 5; i++) cyl(g, 0.037, 0.037, 0.012, dark, 0, 0.01, -0.50 + i * 0.035);
   }
   return g;
 }

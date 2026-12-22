@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { visualGeometry } from './visual_meshes.js';
 import {
   VANTA_PAINTS,
   VANTA_WHEELS,
@@ -731,6 +732,13 @@ export function createVantaCarMesh(carConfig, opts = {}) {
   const frontGrille = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.22, 0.16), blackTrimMat);
   frontGrille.position.set(0, 0.36, -2.38);
   chassis.add(frontGrille);
+  if (perfTier !== 'potato') {
+    const mesh = new THREE.Mesh(visualGeometry('vent'), blackTrimMat);
+    mesh.scale.set(1.80, 0.37, 0.52);
+    mesh.rotation.y = Math.PI;
+    mesh.position.set(0, 0.36, -2.467);
+    chassis.add(mesh);
+  }
 
   for (const sx of [-1, 1]) {
     // Sleek stalk + aerodynamic mirror housing
@@ -1811,7 +1819,7 @@ export class CalvanicoRacingWorld {
     // 3. Distant Panoramic Mountain / Hill Ring (1 InstancedMesh draw call!)
     const dummy = new THREE.Object3D();
     const mtnCount = isPotato ? 18 : 34;
-    const mtnGeo = new THREE.ConeGeometry(1, 1, isPotato ? 5 : 7);
+    const mtnGeo = isPotato ? new THREE.ConeGeometry(1, 1, 7).translate(0, 0.5, 0) : visualGeometry('ridge');
     const mtnColor =
       theme === 'coastal' ? 0x2b2234 : theme === 'school' ? 0x162922 : theme === 'neon_nightmare' ? 0x1e0d24 : 0x141926;
     const mtnMat = new THREE.MeshLambertMaterial({ color: mtnColor });
@@ -1821,9 +1829,9 @@ export class CalvanicoRacingWorld {
       const rad = R + 120 + (i % 3) * 75;
       const sx = 85 + (i % 4) * 38;
       const sy = 68 + (i % 5) * 34;
-      dummy.position.set(cx + Math.cos(ang) * rad, sy * 0.45 - 0.5, cz + Math.sin(ang) * rad);
+      dummy.position.set(cx + Math.cos(ang) * rad, -0.5, cz + Math.sin(ang) * rad);
       dummy.rotation.set(0, ang * 1.7, 0);
-      dummy.scale.set(sx, sy, sx * 0.85);
+      dummy.scale.set(sx * 0.7, sy, sx * 0.62);
       dummy.updateMatrix();
       mtnInst.setMatrixAt(i, dummy.matrix);
     }
@@ -1836,6 +1844,11 @@ export class CalvanicoRacingWorld {
     const bldgColor =
       theme === 'coastal' ? 0x3b2c2a : theme === 'school' ? 0x262b38 : theme === 'autodromo' ? 0x181f2c : 0x171822;
     const bldgInst = new THREE.InstancedMesh(bldgGeo, new THREE.MeshLambertMaterial({ color: bldgColor }), bldgCount);
+    const windowInst = new THREE.InstancedMesh(
+      visualGeometry('window'), new THREE.MeshLambertMaterial({ color: 0xa2a7af }), bldgCount * 8);
+    const glassInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshLambertMaterial({ color: 0x182b3b, emissive: 0x07121d }), bldgCount * 8);
+    let windowCount = 0;
     const roofInst = new THREE.InstancedMesh(
       bldgGeo,
       new THREE.MeshBasicMaterial({ color: this.trackDef.accentHex || 0xc42a2a }),
@@ -1861,7 +1874,36 @@ export class CalvanicoRacingWorld {
       dummy.scale.set(bw * 0.9, 0.75, bd * 0.9);
       dummy.updateMatrix();
       roofInst.setMatrixAt(bPlaced, dummy.matrix);
+      if (!isPotato) {
+        for (const side of [-1, 1]) {
+          for (let floor = 0; floor < 2; floor++) {
+            for (const col of [-1, 1]) {
+              const localX = col * bw * 0.23;
+              const localZ = side * bd * 0.5;
+              dummy.position.set(bx + localX * Math.cos(ang) + localZ * Math.sin(ang),
+                bh * (0.32 + floor * 0.38), bz - localX * Math.sin(ang) + localZ * Math.cos(ang));
+              dummy.rotation.y = ang + (side < 0 ? Math.PI : 0);
+              dummy.scale.set(bw * 0.23, bh * 0.22, 1.4);
+              dummy.updateMatrix();
+              windowInst.setMatrixAt(windowCount, dummy.matrix);
+              dummy.position.addScaledVector(new THREE.Vector3(Math.sin(ang) * side, 0, Math.cos(ang) * side), 0.045);
+              dummy.scale.set(bw * 0.23 * 1.04, bh * 0.22, 0.10);
+              dummy.updateMatrix();
+              glassInst.setMatrixAt(windowCount++, dummy.matrix);
+            }
+          }
+        }
+      }
       bPlaced++;
+    }
+    windowInst.count = windowCount;
+    glassInst.count = windowCount;
+    windowInst.instanceMatrix.needsUpdate = true;
+    glassInst.instanceMatrix.needsUpdate = true;
+    if (windowCount) this.group.add(windowInst, glassInst);
+    else {
+      windowInst.geometry.dispose(); windowInst.material.dispose();
+      glassInst.geometry.dispose(); glassInst.material.dispose();
     }
     bldgInst.count = bPlaced;
     roofInst.count = bPlaced;
@@ -1872,7 +1914,11 @@ export class CalvanicoRacingWorld {
     // 5. Stylized Roadside Pine / Cypress Trees (2 InstancedMeshes total: trunks + crowns!)
     const treeTarget = isPotato ? 28 : isLow ? 55 : 96;
     const trunkGeo = new THREE.CylinderGeometry(0.4, 0.55, 4.2, 6);
-    const crownGeo = new THREE.ConeGeometry(2.6, 8.8, 6);
+    const crownGeo = isPotato ? new THREE.ConeGeometry(2.6, 8.8, 6) : mergeSimpleGeos([
+      new THREE.ConeGeometry(2.65, 4.1, 9).translate(0, -1.65, 0),
+      new THREE.ConeGeometry(2.12, 3.8, 9).translate(0, 0.15, 0),
+      new THREE.ConeGeometry(1.55, 3.5, 9).translate(0, 2.0, 0),
+    ]);
     const trunkInst = new THREE.InstancedMesh(trunkGeo, new THREE.MeshLambertMaterial({ color: 0x3b281c }), treeTarget);
     const crownColor =
       theme === 'neon_nightmare' ? 0x2c163a : theme === 'coastal' ? 0x1d4d32 : theme === 'school' ? 0x1f5c35 : 0x173b28;

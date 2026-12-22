@@ -4,6 +4,7 @@
 // Local axes: forward = -Z, up = +Y, wheels touch y = 0.
 // ============================================================================
 import * as THREE from 'three';
+import { visualGeometry } from './visual_meshes.js';
 import { DET, rgbOf, makeBatchMaterial } from './royale_batch.js';
 
 export const CAR_PAINTS = [0xc0392b, 0x2563eb, 0xf1f5f9, 0x1f2937, 0x9ca3af, 0x15803d, 0xd97706, 0x0e7490, 0xe8dcc0, 0x64748b];
@@ -18,21 +19,6 @@ export const CAR_TYPES = {
   sport: { L: 4.3, W: 1.9, H: 1.18, wheel: 1.32, speed: 36, hp: 340 },
 };
 
-function extrude(points, width, arches = null) {
-  const s = new THREE.Shape();
-  points.forEach((p, i) => (i ? s.lineTo(p[0], p[1]) : s.moveTo(p[0], p[1])));
-  if (arches) for (const c of arches) {
-    s.lineTo(c + 0.41, points[0][1]);
-    s.absarc(c, points[0][1], 0.41, 0, Math.PI, false);
-  }
-  s.closePath();
-  const b = 0.05;
-  const g = new THREE.ExtrudeGeometry(s, { depth: width - b * 2, bevelEnabled: true, bevelThickness: b, bevelSize: b * 0.7, bevelSegments: 1, curveSegments: 5 });
-  g.translate(0, 0, -(width - b * 2) / 2);
-  g.rotateY(Math.PI / 2); // shape +x (front) -> -z
-  return g;
-}
-
 function bx(x0, y0, z0, x1, y1, z1) {
   const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0);
   g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
@@ -46,46 +32,54 @@ function carParts(type) {
   const t = CAR_TYPES[type] || CAR_TYPES.sedan;
   const hl = t.L / 2;
   const w = t.W;
-  const y0 = 0.3;
   const parts = [];
-  const arch = [t.wheel, -t.wheel];
-  let belt = 0.92;
-  let body;
-  let cabin;
-  if (type === 'van') {
-    belt = 1.15;
-    body = [[-hl, y0], [-hl, t.H - 0.12], [-hl + 0.12, t.H], [hl - 1.55, t.H], [hl - 0.75, belt + 0.05], [hl - 0.05, 0.92], [hl, 0.7], [hl, y0]];
-    cabin = null;
-  } else if (type === 'suv') {
-    belt = 1.08;
-    body = [[-hl + 0.02, y0], [-hl, 0.95], [-hl + 0.12, belt], [hl - 1.35, belt], [hl - 0.15, 0.95], [hl, 0.75], [hl, y0]];
-    cabin = [[-hl + 0.18, belt], [-hl + 0.42, t.H], [hl - 2.3, t.H], [hl - 1.45, belt]];
-  } else if (type === 'hatch') {
-    body = [[-hl + 0.02, y0], [-hl, 0.85], [-hl + 0.08, belt], [hl - 1.15, belt], [hl - 0.12, 0.8], [hl, 0.62], [hl, y0]];
-    cabin = [[-hl + 0.12, belt], [-hl + 0.5, t.H], [hl - 1.95, t.H], [hl - 1.15, belt]];
-  } else if (type === 'sport') {
-    belt = 0.78;
-    body = [[-hl + 0.05, y0], [-hl, 0.72], [-hl + 0.1, belt + 0.05], [hl - 1.5, belt], [hl - 0.2, 0.58], [hl, 0.46], [hl, y0]];
-    cabin = [[-hl + 0.75, belt + 0.02], [-hl + 1.45, t.H], [hl - 2.35, t.H], [hl - 1.45, belt]];
+  const style = ['taxi', 'police'].includes(type) ? 'sedan' : (CAR_TYPES[type] ? type : 'sedan');
+  const cabinSpecs = {
+    sedan: { belt: 0.92, back: -1.1, front: 0.25 },
+    hatch: { belt: 0.92, back: -1.32, front: -0.1 },
+    suv: { belt: 1.08, back: -1.68, front: 0 },
+    sport: { belt: 0.78, back: -0.72, front: -0.16 },
+    van: { belt: 1.15 },
+  };
+  const { belt, back, front } = cabinSpecs[style];
+  parts.push([visualGeometry(style + 'Body'), null, DET.flat, 0]);
+  const glass = 0x304653;
+  if (style !== 'van') {
+    parts.push([visualGeometry(style + 'Cabin'), glass, DET.flat, 0]);
+    const roof = visualGeometry('receiver');
+    roof.scale(w * 0.52, 0.052, front - back + 0.12);
+    roof.translate(0, t.H + 0.005, -(back + front) / 2);
+    parts.push([roof, null, DET.flat, 0]);
+    const height = t.H - belt;
+    for (const side of [-1, 1]) {
+      const pillar = new THREE.BoxGeometry(0.049, Math.hypot(height, w * 0.15), 0.075);
+      pillar.rotateZ(side * 0.29);
+      pillar.translate(side * w * 0.345, belt + height * 0.5, -(back + front) / 2);
+      parts.push([pillar, null, DET.flat, 0]);
+    }
   } else {
-    body = [[-hl + 0.05, y0], [-hl, 0.8], [-hl + 0.15, belt], [hl - 1.2, belt], [hl - 0.15, 0.78], [hl, 0.62], [hl, y0]];
-    cabin = [[-hl + 0.55, belt], [-hl + 1.1, t.H], [hl - 1.95, t.H], [hl - 1.2, belt]];
+    // Van uses painted integrated roof and shaped dark glazing panels.
+    const windshield = visualGeometry('receiver');
+    windshield.scale(w * 0.76, 0.052, 0.80);
+    windshield.rotateX(-Math.PI * 0.30);
+    windshield.translate(0, 1.76, -(hl - 1.12));
+    parts.push([windshield, glass, DET.flat, 0]);
+    for (const side of [-1, 1]) {
+      const window = visualGeometry('receiver');
+      window.scale(0.045, 0.60, 0.80);
+      window.translate(side * (w * 0.465), 1.66, -(hl - 1.92));
+      parts.push([window, glass, DET.flat, 0]);
+    }
   }
-  parts.push([extrude(body, w, arch), null, DET.flat, 0]);
-  const glass = 0x18222e;
-  if (cabin) {
-    parts.push([extrude(cabin, w - 0.24), glass, DET.flat, 0]);
-    // roof skin + pillars in body colour
-    const rb = -cabin[1][0];
-    const rf = -cabin[2][0];
-    parts.push([bx(-w / 2 + 0.13, t.H - 0.03, rf - 0.04, w / 2 - 0.13, t.H + 0.05, rb + 0.04), null, DET.flat, 0]);
-    const mid = (rb + rf) / 2;
-    parts.push([bx(-w / 2 + 0.09, cabin[0][1], mid - 0.05, w / 2 - 0.09, t.H, mid + 0.05), null, DET.flat, 0]);
-  } else {
-    const wz = -(hl - 1.18);
-    parts.push([bx(-w / 2 + 0.12, belt + 0.15, wz - 0.18, w / 2 - 0.12, t.H - 0.18, wz + 0.02), glass, DET.flat, 0]);
-    for (const s of [-1, 1]) parts.push([bx(s > 0 ? w / 2 - 0.02 : -w / 2 - 0.015, belt + 0.2, -(hl - 1.7), s > 0 ? w / 2 + 0.015 : -w / 2 + 0.02, t.H - 0.3, -(hl - 2.4)), glass, DET.flat, 0]);
+  // Front fascia, contrasting air intake and ribbed trim, sized by chassis type.
+  const grilleY = type === 'sport' ? 0.52 : 0.67;
+  const grilleWidth = w * 0.34;
+  parts.push([bx(-grilleWidth, grilleY - 0.10, -hl - 0.064, grilleWidth, grilleY + 0.07, -hl + 0.02), 0x171c23, DET.flat, 0]);
+  for (let i = 0; i < 3; i++) {
+    const y = grilleY - 0.07 + 0.05 * i;
+    parts.push([bx(-grilleWidth + 0.04, y, -hl - 0.078, grilleWidth - 0.04, y + 0.013, -hl - 0.041), 0x65727c, DET.flat, 0]);
   }
+  parts.push([bx(-0.25, 0.45, -hl - 0.076, 0.25, 0.55, -hl - 0.049), 0xe9ebea, DET.flat, 0]);
   // bumpers, sills, grille, plate
   const dark = 0x16181c;
   parts.push([bx(-w / 2 + 0.04, 0.24, -hl - 0.05, w / 2 - 0.04, 0.44, -hl + 0.18), dark, DET.flat, 0]);
@@ -97,15 +91,25 @@ function carParts(type) {
     parts.push([bx(lx - 0.17, ly, -hl - 0.035, lx + 0.17, ly + 0.13, -hl + 0.12), 0xfff6d6, DET.flat, 26]);
     parts.push([bx(lx - 0.17, ly + 0.05, hl - 0.12, lx + 0.17, ly + 0.18, hl + 0.035), 0xd11a1a, DET.flat, 20]);
     parts.push([bx(s * (w / 2 + 0.07) - 0.09, belt, -(hl - 1.42), s * (w / 2 + 0.07) + 0.09, belt + 0.13, -(hl - 1.55)), dark, DET.flat, 0]);
+    const sx = s * w / 2;
+    // Recessed rocker panels and door handles have their own geometry.
+    parts.push([bx(sx - 0.023, 0.42, -t.wheel + 0.45, sx + 0.023, 0.49, t.wheel - 0.45), dark, DET.flat, 0]);
+    for (const zz of [-0.38, 0.54]) {
+      parts.push([bx(sx - 0.018, belt - 0.16, zz - 0.12, sx + 0.018, belt - 0.115, zz + 0.10), 0x9ca3af, DET.flat, 0]);
+    }
     for (const wz of [-t.wheel, t.wheel]) {
       const tire = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 12);
       tire.rotateZ(Math.PI / 2);
       tire.translate(s * (w / 2 - 0.12), 0.34, wz);
       parts.push([tire, 0x14161a, DET.flat, 0]);
-      const hub = new THREE.CylinderGeometry(0.19, 0.19, 0.26, 8);
+      const hub = new THREE.CylinderGeometry(0.17, 0.17, 0.012, 12);
       hub.rotateZ(Math.PI / 2);
-      hub.translate(s * (w / 2 - 0.115), 0.34, wz);
-      parts.push([hub, 0xaab2bd, DET.flat, 0]);
+      hub.translate(s * (w / 2 + 0.002), 0.34, wz);
+      parts.push([hub, 0x30363c, DET.flat, 0]);
+      const rim = visualGeometry('rim');
+      rim.rotateZ(-s * Math.PI / 2);
+      rim.translate(s * (w / 2 + 0.025), 0.34, wz);
+      parts.push([rim, 0xaab2bd, DET.flat, 0]);
     }
   }
   if (type === 'taxi') parts.push([bx(-0.35, t.H + 0.05, -0.12, 0.35, t.H + 0.24, 0.12), 0xfff3b0, DET.flat, 30]);

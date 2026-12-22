@@ -6,6 +6,7 @@
 // Collision is made of axis-aligned boxes in a spatial hash.
 // ============================================================================
 import * as THREE from 'three';
+import { visualGeometry } from './visual_meshes.js';
 import { ROYALE_POIS, ROYALE_MAP_SIZE, mulberry32 } from './royale_data.js';
 import { ChunkBatcher, DET, F_ALL, F_PX, F_NX, F_PY, F_NY, F_PZ, F_NZ } from './royale_batch.js';
 import { batchCar, buildCarMesh, carBoxes, CAR_PAINTS, CAR_TYPES } from './royale_cars.js';
@@ -579,9 +580,9 @@ void main(){
     const cols = new Float32Array(n * n * 3);
     const c = new THREE.Color();
     const sand = new THREE.Color(0xe8d49c);
-    const grass = new THREE.Color(0x7cb84a);
-    const grass2 = new THREE.Color(0x4c8c34);
-    const dry = new THREE.Color(0xa9b254);
+    const grass = new THREE.Color(0x729850);
+    const grass2 = new THREE.Color(0x365a30);
+    const dry = new THREE.Color(0xb7a66e);
     const dirt = new THREE.Color(0xa1845c);
     const rock = new THREE.Color(0x918d86);
     const seabed = new THREE.Color(0xc8b57e);
@@ -620,6 +621,9 @@ void main(){
           if (h > 38) c.lerp(rock, smooth01((h - 38) / 12) * 0.7);
         }
         if (slope > 0.5) c.lerp(rock, smooth01((slope - 0.5) / 0.35));
+        // Subtle deterministic mineral/soil variation follows the terrain mesh.
+        const detail = Math.sin(x * 0.13 + z * 0.07) * Math.cos(z * 0.11 - x * 0.03);
+        c.multiplyScalar(1 + detail * 0.065);
         for (const p of POI_TARGET) {
           if (p.n) continue;
           const d = Math.hypot(x - p.x, z - p.z);
@@ -1134,8 +1138,13 @@ void main(){
         put(w1, y0, p1, y1, FA0 | FA1);
         put(w0, y0, w1, b0, F_PY);
         put(w0, b1, w1, y1, F_NY);
-        strip(w0 - 0.1, b0 - 0.1, w1 + 0.1, b0, 0.12, trim);
-        strip(w0 - 0.08, b1, w1 + 0.08, b1 + 0.09, 0.07, trim);
+        // The Blender stone surround is part of the same destructible wall panel.
+        const surround = visualGeometry('window');
+        surround.scale(ww, b1 - b0, 0.7);
+        surround.rotateY(ax ? (out > 0 ? 0 : Math.PI) : out * Math.PI / 2);
+        const face = out > 0 ? t0 + T : t0;
+        surround.translate(ax ? (w0 + w1) / 2 : face, (b0 + b1) / 2, ax ? face : (w0 + w1) / 2);
+        B.geo('detail', surround, trim);
         if (!o.big && !o.balcony && ww > 1.1 && (o.level + Math.round(p0)) % 3 !== 0) {
           // shutters
           const sh = 0x4d7358;
