@@ -206,6 +206,7 @@ import {
   reloadCurrentFirebaseUser,
   renameCloudDisplayName,
   saveAdminAliases,
+  onLateCloudProfile,
   scheduleCloudProfileSave,
   sendCloudFriendRequest,
   sendCloudInvite,
@@ -431,6 +432,8 @@ function upsertStaticVaultAccount(acc) {
   return acc;
 }
 
+const EMAIL_LOGIN_OFF = 'La registrazione con email non è attiva in questo momento. Premi «Continua con Google»: entri subito.';
+
 function formatGoogleAuthError(err) {
   const code = err?.code || '';
   if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
@@ -492,11 +495,13 @@ function loadProfile(accountId = '') {
         lobbyMusic: p.lobbyMusic && typeof p.lobbyMusic === 'object' ? { ...p.lobbyMusic } : undefined,
         userSettings: p.userSettings && typeof p.userSettings === 'object' ? { ...p.userSettings } : undefined,
         endlessRecords: p.endlessRecords && typeof p.endlessRecords === 'object' ? { ...p.endlessRecords } : undefined,
-        uiStudioJson: typeof p.uiStudioJson === 'string' ? p.uiStudioJson.slice(0, 4096) : undefined,
-        hudConfigJson: typeof p.hudConfigJson === 'string' ? p.hudConfigJson.slice(0, 4096) : undefined,
-        radioPrefsJson: typeof p.radioPrefsJson === 'string' ? p.radioPrefsJson.slice(0, 512) : undefined,
-        spotifyPrefsJson: typeof p.spotifyPrefsJson === 'string' ? p.spotifyPrefsJson.slice(0, 512) : undefined,
-        royaleJson: typeof p.royaleJson === 'string' ? p.royaleJson.slice(0, 512) : undefined,
+        uiStudioJson: typeof p.uiStudioJson === 'string' ? p.uiStudioJson : undefined,
+        hudConfigJson: typeof p.hudConfigJson === 'string' ? p.hudConfigJson : undefined,
+        radioPrefsJson: typeof p.radioPrefsJson === 'string' ? p.radioPrefsJson : undefined,
+        spotifyPrefsJson: typeof p.spotifyPrefsJson === 'string' ? p.spotifyPrefsJson : undefined,
+        royaleJson: typeof p.royaleJson === 'string' ? p.royaleJson : undefined,
+        extrasJson: typeof p.extrasJson === 'string' ? p.extrasJson : undefined,
+        savedAt: Number(p.savedAt) || 0,
       };
     }
   } catch {}
@@ -587,7 +592,7 @@ function buildCurrentUserSettings() {
     ...prev,
     qualityAuto: !!qualityAuto,
     muted: !!getMuted(),
-    preferredMode: roomSettings?.mode === 'racing' ? 'racing' : 'survival',
+    preferredMode: ['racing', 'royale'].includes(roomSettings?.mode) ? roomSettings.mode : 'survival',
     preferredDifficulty: ['easy', 'normal', 'hard', 'nightmare'].includes(roomSettings?.difficulty)
       ? roomSettings.difficulty
       : (prev.preferredDifficulty || 'normal'),
@@ -618,11 +623,12 @@ function buildFullAccountProfilePayload() {
     ...(lobbyMusic ? { lobbyMusic } : {}),
     ...(userSettings ? { userSettings } : {}),
     ...(endlessRecords ? { endlessRecords } : {}),
-    ...(profile.uiStudioJson ? { uiStudioJson: String(profile.uiStudioJson).slice(0, 4096) } : {}),
-    ...(profile.hudConfigJson ? { hudConfigJson: String(profile.hudConfigJson).slice(0, 4096) } : {}),
-    ...(profile.radioPrefsJson ? { radioPrefsJson: String(profile.radioPrefsJson).slice(0, 512) } : {}),
-    ...(profile.spotifyPrefsJson ? { spotifyPrefsJson: String(profile.spotifyPrefsJson).slice(0, 512) } : {}),
-    ...(profile.royaleJson ? { royaleJson: String(profile.royaleJson).slice(0, 512) } : {}),
+    ...(profile.uiStudioJson ? { uiStudioJson: String(profile.uiStudioJson) } : {}),
+    ...(profile.hudConfigJson ? { hudConfigJson: String(profile.hudConfigJson) } : {}),
+    ...(profile.radioPrefsJson ? { radioPrefsJson: String(profile.radioPrefsJson) } : {}),
+    ...(profile.spotifyPrefsJson ? { spotifyPrefsJson: String(profile.spotifyPrefsJson) } : {}),
+    ...(profile.royaleJson ? { royaleJson: String(profile.royaleJson) } : {}),
+    ...(profile.extrasJson ? { extrasJson: String(profile.extrasJson) } : {}),
   };
 }
 
@@ -663,28 +669,88 @@ function scheduleLocalAccountProfileSave() {
   }, 1600);
 }
 
+// ---- Preferences kept by single modules (video playlist, sound radar, own lyrics...): they
+// travel to the cloud together in one field, with the time of the last real change.
+const EXTRA_KEYS = {
+  vp: 'fnac_video_playlist_v1',
+  vs: 'fnac_royale_visual_sound',
+  sl: 'fnac_spotify_link_v1',
+  sc: 'fnac_spotify_client_id_v1',
+  lrc: 'fnac_custom_lrc_v1',
+};
+const EXTRAS_MAX = 32000;
+let lastContentFingerprint = '';
+
+function collectExtras() {
+  const out = {};
+  for (const [k, key] of Object.entries(EXTRA_KEYS)) {
+    try {
+      const v = localStorage.getItem(key);
+      if (v) out[k] = v;
+    } catch {}
+  }
+  if (JSON.stringify(out).length > EXTRAS_MAX - 40) delete out.lrc;
+  return out;
+}
+
+function parseExtras(json) {
+  try {
+    const o = JSON.parse(json || '{}');
+    return o && typeof o === 'object' ? o : {};
+  } catch {
+    return {};
+  }
+}
+
+function applyExtras(x) {
+  for (const [k, key] of Object.entries(EXTRA_KEYS)) {
+    if (typeof x[k] !== 'string') continue;
+    try {
+      localStorage.setItem(key, x[k]);
+    } catch {}
+  }
+  recordWall?.reloadSavedExtras?.();
+}
+
+// Same settings again = no new date, so an old device that is only opened never looks "newer"
+function stampProfileChange() {
+  const extras = collectExtras();
+  const { extrasJson, ...rest } = buildFullAccountProfilePayload();
+  const fp = JSON.stringify([rest, extras]);
+  if (fp !== lastContentFingerprint) {
+    if (lastContentFingerprint) profile.savedAt = Date.now();
+    lastContentFingerprint = fp;
+  }
+  profile.extrasJson = JSON.stringify({ t: profile.savedAt || 0, ...extras });
+}
+
+// JSON text, or the previous one when it does not fit: never a truncated string
+function packJson(obj, max, prev) {
+  try {
+    const str = JSON.stringify(obj);
+    return str && str.length <= max ? str : prev;
+  } catch {
+    return prev;
+  }
+}
+
+let extrasSaveTimer = null;
+window.addEventListener('fnac-prefs-changed', () => {
+  clearTimeout(extrasSaveTimer);
+  extrasSaveTimer = setTimeout(() => authSession.accountId && saveProfile(), 700);
+});
+
 function saveProfile() {
   if (recordWall) {
     profile.lobbyMusic = recordWall.getPrefs();
-    try {
-      profile.radioPrefsJson = JSON.stringify(recordWall.getRadioPrefs()).slice(0, 512);
-    } catch {}
-    try {
-      profile.spotifyPrefsJson = JSON.stringify(recordWall.getSpotifyPrefs()).slice(0, 512);
-    } catch {}
+    profile.radioPrefsJson = packJson(recordWall.getRadioPrefs(), 1000, profile.radioPrefsJson);
+    profile.spotifyPrefsJson = packJson(recordWall.getSpotifyPrefs(), 1000, profile.spotifyPrefsJson);
   }
-  if (uiCustomizer) {
-    try {
-      profile.uiStudioJson = JSON.stringify(uiCustomizer.getState()).slice(0, 4096);
-    } catch {}
-  }
-  if (hudEditor) {
-    try {
-      profile.hudConfigJson = JSON.stringify(hudEditor.getState()).slice(0, 4096);
-    } catch {}
-  }
+  if (uiCustomizer) profile.uiStudioJson = packJson(uiCustomizer.getState(), 8000, profile.uiStudioJson);
+  if (hudEditor) profile.hudConfigJson = packJson(hudEditor.getState(), 8000, profile.hudConfigJson);
   profile.userSettings = buildCurrentUserSettings();
   profile.endlessRecords = getCompactEndlessRecordsMap();
+  stampProfileChange();
   try {
     // Store only non-sensitive cosmetic/settings cache (never sessionToken or credentials!)
     const safeCache = {
@@ -709,6 +775,8 @@ function saveProfile() {
       radioPrefsJson: profile.radioPrefsJson,
       spotifyPrefsJson: profile.spotifyPrefsJson,
       royaleJson: profile.royaleJson,
+      extrasJson: profile.extrasJson,
+      savedAt: profile.savedAt,
       token: profile.token,
     };
     localStorage.setItem(getProfileStorageKey(authSession.accountId), JSON.stringify(safeCache));
@@ -725,6 +793,20 @@ function saveProfile() {
 
 function hydrateProfileFromAccount(accountId, remote) {
   const cached = loadProfile(accountId);
+  // If the last change on this device never reached the cloud, it wins over the older cloud copy.
+  // Nights, records and ranks are always merged below, whichever side is newer.
+  const remoteExtras = parseExtras(remote?.extrasJson);
+  const localIsNewer = (cached.savedAt || 0) > (Number(remoteExtras.t) || 0);
+  if (localIsNewer) {
+    remote = { ...(remote || {}) };
+    for (const k of [
+      'skin', 'custom', 'liveries', 'arsenalPresets', 'activePresetIdx', 'carConfig', 'vehicleType', 'bikeConfig',
+      'quality', 'lobbyMusic', 'userSettings', 'uiStudioJson', 'hudConfigJson', 'radioPrefsJson', 'spotifyPrefsJson',
+    ]) {
+      if (cached[k] !== undefined) remote[k] = cached[k];
+    }
+  }
+  const extras = localIsNewer ? parseExtras(cached.extrasJson) : remoteExtras;
   const presets = Array.isArray(remote?.arsenalPresets) && remote.arsenalPresets.length > 0
     ? sanitizeArsenalPresets(remote.arsenalPresets)
     : cached.arsenalPresets;
@@ -733,10 +815,12 @@ function hydrateProfileFromAccount(accountId, remote) {
     Math.min(2, typeof remote?.activePresetIdx === 'number' ? remote.activePresetIdx : cached.activePresetIdx || 0)
   );
   const mergedCleared = sanitizeClearedNights([...(cached.clearedNights || []), ...(remote?.clearedNights || [])]);
-  const mergedGroupCleared = {
-    ...(cached.groupCleared || {}),
-    ...(remote?.groupCleared && typeof remote.groupCleared === 'object' ? remote.groupCleared : {}),
-  };
+  const mergedGroupCleared = { ...(cached.groupCleared || {}) };
+  if (remote?.groupCleared && typeof remote.groupCleared === 'object') {
+    for (const [k, v] of Object.entries(remote.groupCleared)) {
+      mergedGroupCleared[k] = sanitizeClearedNights([...(mergedGroupCleared[k] || []), ...(Array.isArray(v) ? v : [])]);
+    }
+  }
   if (remote?.endlessRecords && typeof remote.endlessRecords === 'object') {
     mergeEndlessRecordsFromCloud(remote.endlessRecords);
   }
@@ -774,7 +858,9 @@ function hydrateProfileFromAccount(accountId, remote) {
     radioPrefsJson: typeof remote?.radioPrefsJson === 'string' && remote.radioPrefsJson ? remote.radioPrefsJson : cached.radioPrefsJson,
     spotifyPrefsJson: typeof remote?.spotifyPrefsJson === 'string' && remote.spotifyPrefsJson ? remote.spotifyPrefsJson : cached.spotifyPrefsJson,
     royaleJson: mergeRoyaleJson(cached.royaleJson, remote?.royaleJson),
+    savedAt: Math.max(cached.savedAt || 0, Number(remoteExtras.t) || 0),
   };
+  applyExtras(extras);
 
   if (mergedSettings && typeof mergedSettings === 'object') {
     if (typeof mergedSettings.qualityAuto === 'boolean') {
@@ -832,7 +918,18 @@ function hydrateProfileFromAccount(accountId, remote) {
     lastLocalProfileFingerprint = fp;
   }
   updateAccountMetaUI();
+  // Write the merged result back (skipped by itself when the cloud already has it)
+  lastContentFingerprint = '';
+  if (authSession.accountId === accountId) saveProfile();
 }
+
+// The cloud answered only later in the session: merge its copy and carry on
+onLateCloudProfile((cloud) => {
+  if (!authSession.firebaseUser?.uid || cloud.uid !== authSession.firebaseUser.uid) return;
+  authSession.nickSlug = cloud.nickSlug || authSession.nickSlug || '';
+  hydrateProfileFromAccount(authSession.accountId, cloud);
+  refreshSkinAndLockerUI();
+});
 
 function updateAccountMetaUI() {
   const metaEl = $('my-account-meta');
@@ -7863,7 +7960,7 @@ function initInputsAndUI() {
           authSession.pendingGoogleSetup = null;
           await applyUnifiedServerAccount(data.account, data.sessionToken, pending.user, false);
           if (fbLinkRes.code === 'auth/operation-not-allowed') {
-            showToast('✓ Account Google salvato! Per accedere anche con Email+Password su altri dispositivi abilita Email/Password in Firebase Console.', '#f59e0b');
+            showToast('✓ Account Google salvato! Sugli altri dispositivi entra sempre con Google.', '#4ade80');
           } else {
             showToast('✓ Password salvata! Dalla prossima volta con Google entri subito in un clic.', '#4ade80');
           }
@@ -8054,13 +8151,18 @@ function initInputsAndUI() {
                   `Esiste già un account Firebase con "${emailVal}". Vai su Accedi oppure usa "Continua con Google"!`,
                   ''
                 );
+              } else if (code === 'auth/operation-not-allowed') {
+                console.warn('[Firebase] Email/Password is off: Console > Authentication > Sign-in method');
+                setAuthFeedback(EMAIL_LOGIN_OFF, '');
+              } else if (code === 'auth/network-request-failed') {
+                setAuthFeedback('Connessione assente o instabile. Controlla la rete e riprova.', '');
               } else if (code === 'auth/weak-password') {
                 setAuthFeedback('Password troppo debole: usa almeno 6 caratteri.', '');
               } else if (code === 'auth/invalid-email') {
                 setAuthFeedback('Indirizzo email non valido.', '');
               } else {
                 setAuthFeedback(
-                  `Impossibile registrare l'account su Firebase (${fbReg.reason || code || 'errore di rete'}). Riprova o usa Google.`,
+                  `Registrazione non riuscita${code ? ` (${code.replace('auth/', '')})` : ''}. Riprova o usa Google.`,
                   ''
                 );
               }
@@ -8107,11 +8209,13 @@ function initInputsAndUI() {
                 );
               } else if (code === 'auth/wrong-password') {
                 setAuthFeedback('Password errata. Riprova oppure clicca "Password dimenticata?" per reimpostarla.', '');
+              } else if (code === 'auth/operation-not-allowed') {
+                setAuthFeedback(EMAIL_LOGIN_OFF, '');
               } else if (code === 'auth/too-many-requests') {
                 setAuthFeedback('Troppi tentativi. Attendi qualche minuto prima di riprovare.', '');
               } else {
                 setAuthFeedback(
-                  `Accesso Firebase non riuscito (${fbSign.reason || code || 'errore'}). Clicca "Iscriviti" o usa Google.`,
+                  `Accesso non riuscito${code ? ` (${code.replace('auth/', '')})` : ''}. Clicca "Iscriviti" o usa Google.`,
                   ''
                 );
               }
@@ -9811,10 +9915,17 @@ async function completeGoogleLogin(user, autoRestored = false, linkedStaticRec =
   authSession.firebaseUser = user;
 
   const fallback = loadProfile(effectiveAccountId);
-  const cloudProf = await ensureCloudProfile(user, {
-    ...fallback,
-    name: staticMatch?.name || fallback.name,
-  });
+  let cloudProf = null;
+  let cloudProblem = '';
+  try {
+    cloudProf = await ensureCloudProfile(user, {
+      ...fallback,
+      name: staticMatch?.name || fallback.name || user.displayName?.split(' ')[0],
+    });
+  } catch (err) {
+    // The account is valid: let the player in, progress stays on this device and goes up later
+    cloudProblem = err?.message || 'Il cloud non risponde.';
+  }
   if (cloudProf) {
     authSession.nickSlug = cloudProf.nickSlug || '';
     hydrateProfileFromAccount(effectiveAccountId, {
@@ -9850,6 +9961,7 @@ async function completeGoogleLogin(user, autoRestored = false, linkedStaticRec =
       : `✓ Accesso Google attivo: benvenuto ${profile.name}!`,
     '#4ade80'
   );
+  if (cloudProblem) showToast(`${cloudProblem} Puoi giocare: i progressi restano su questo dispositivo e vengono caricati appena possibile.`, '#f59e0b');
 }
 
 async function logoutAccount(signOutFirebase = true) {

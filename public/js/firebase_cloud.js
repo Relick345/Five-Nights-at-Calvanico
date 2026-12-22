@@ -81,6 +81,13 @@ let saveDebounceTimer = null;
 let pendingSaveUid = null;
 let pendingSaveProfile = null;
 let lastSavedFingerprint = '';
+// The account whose cloud copy has really been read in this session. Until then nothing is
+// written: a login on a bad connection must not replace saved progress with an empty profile.
+let cloudLoadedUid = '';
+let lateCloudHandler = null;
+export function onLateCloudProfile(fn) {
+  lateCloudHandler = fn;
+}
 
 // =========================================================
 // VALIDATION SYNCHRONICITY (Matches firebase-blueprint.json & firestore.rules)
@@ -154,7 +161,7 @@ function sanitizeUserSettings(raw) {
   const out = {};
   if (typeof raw.qualityAuto === 'boolean') out.qualityAuto = raw.qualityAuto;
   if (typeof raw.muted === 'boolean') out.muted = raw.muted;
-  if (['survival', 'racing'].includes(raw.preferredMode)) out.preferredMode = raw.preferredMode;
+  if (['survival', 'racing', 'royale'].includes(raw.preferredMode)) out.preferredMode = raw.preferredMode;
   if (['easy', 'normal', 'hard', 'nightmare'].includes(raw.preferredDifficulty)) {
     out.preferredDifficulty = raw.preferredDifficulty;
   }
@@ -199,19 +206,20 @@ function sanitizeBikeConfig(raw) {
   };
 }
 
+// Whole JSON or nothing: a text cut at the limit would come back unreadable and lose everything in it
 function sanitizeBoundedJsonString(val, maxLen) {
-  if (typeof val === 'string') {
-    const trimmed = val.trim();
-    if (!trimmed) return undefined;
-    return trimmed.slice(0, maxLen);
+  try {
+    const str = typeof val === 'string' ? val.trim() : val && typeof val === 'object' ? JSON.stringify(val) : '';
+    if (!str) return undefined;
+    if (str.length > maxLen) {
+      console.warn(`[FirebaseCloud] setting too long, not saved online (${str.length}/${maxLen})`);
+      return undefined;
+    }
+    JSON.parse(str);
+    return str;
+  } catch {
+    return undefined;
   }
-  if (val && typeof val === 'object') {
-    try {
-      const s = JSON.stringify(val);
-      if (s && s.length <= maxLen) return s;
-    } catch {}
-  }
-  return undefined;
 }
 
 // Wardrobe & extended cloud settings fields.
@@ -230,6 +238,7 @@ const EXTENDED_PROFILE_FIELDS = [
   'radioPrefsJson',
   'spotifyPrefsJson',
   'royaleJson',
+  'extrasJson',
 ];
 let cloudRulesLegacy = false;
 function isPermissionDenied(err) {
@@ -242,6 +251,16 @@ function toLegacyProfilePayload(payload) {
   if (Array.isArray(out.clearedNights)) out.clearedNights = out.clearedNights.filter((n) => n >= 1 && n <= 5);
   return out;
 }
+// Last resort: only what the rules require, so that an account can always be created
+const CORE_PROFILE_FIELDS = [
+  'uid', 'displayName', 'nickSlug', 'skin', 'hat', 'glasses', 'back', 'aura', 'color',
+  'liveryW1', 'liveryW2', 'liveryUtil', 'liveryItem', 'activePresetIdx', 'clearedNights',
+  'createdAt', 'updatedAt', 'lastOnline', 'isOnline',
+];
+function toCoreProfilePayload(payload) {
+  const legacy = toLegacyProfilePayload(payload);
+  return Object.fromEntries(CORE_PROFILE_FIELDS.filter((k) => k in legacy).map((k) => [k, legacy[k]]));
+}
 function withProfileCompat(payload) {
   return cloudRulesLegacy ? toLegacyProfilePayload(payload) : payload;
 }
@@ -252,26 +271,18 @@ export function makePairId(uidA, uidB) {
   return a < b ? `${a}__${b}` : `${b}__${a}`;
 }
 
+// Technical details go to the console only: never the account's email or id on screen
 export function handleFirestoreError(error, operationType, path) {
-  const errInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth?.currentUser?.uid || null,
-      email: auth?.currentUser?.email || null,
-      emailVerified: auth?.currentUser?.emailVerified ?? null,
-      isAnonymous: auth?.currentUser?.isAnonymous ?? null,
-      tenantId: auth?.currentUser?.tenantId || null,
-      providerInfo:
-        auth?.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
-    operationType,
-    path,
-  };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  const code = String(error?.code || '').replace(/^firestore\//, '');
+  console.error('Firestore Error:', operationType, String(path || '').split('/')[0], code, error?.message || error);
+  const friendly = isPermissionDenied(error)
+    ? 'Il cloud ha rifiutato il salvataggio: le regole di Firebase vanno aggiornate.'
+    : code === 'unavailable'
+      ? 'Il cloud non risponde. Controlla la connessione e riprova.'
+      : 'Il cloud ha avuto un problema. Riprova tra un attimo.';
+  const out = new Error(friendly);
+  out.code = code;
+  throw out;
 }
 
 async function testConnection() {
@@ -455,6 +466,7 @@ export async function signOutGoogleAccount() {
   pendingSaveUid = null;
   pendingSaveProfile = null;
   lastSavedFingerprint = '';
+  cloudLoadedUid = '';
   socialGraphCache = { uid: null, data: null, fetchedAt: 0 };
   publicProfileCache.clear();
   if (auth) {
@@ -522,7 +534,9 @@ export async function ensureFirebaseEmailPasswordAccount(email, password) {
     if (!isFirebaseReady()) await initFirebaseCloud();
     if (!auth) return { ok: false, skipped: true };
     if (auth.currentUser && String(auth.currentUser.email || '').toLowerCase() === cleanEmail) {
-      return await linkFirebasePasswordToCurrentUser(cleanEmail, password);
+      // same account, just created a moment ago by the first step: hand its user back too
+      const linked = await linkFirebasePasswordToCurrentUser(cleanEmail, password);
+      return linked.ok ? { ...linked, user: auth.currentUser } : linked;
     }
     const res = await createUserWithEmailAndPassword(auth, cleanEmail, password);
     return { ok: true, user: res.user };
@@ -579,13 +593,24 @@ export async function sendFirebasePasswordReset(rawEmail) {
       throw new Error('Troppe richieste ravvicinate. Attendi qualche minuto prima di riprovare.');
     }
     if (code === 'auth/operation-not-allowed') {
-      throw new Error('Il provider Email/Password va abilitato in Firebase Console → Authentication → Sign-in method per inviare le email di ripristino.');
+      throw new Error('Il ripristino via email non è attivo in questo momento. Entra con «Continua con Google».');
     }
     if (code === 'auth/user-not-found') {
       throw new Error('Nessun account Firebase trovato con questa email. Controlla l\'indirizzo o accedi con Google.');
     }
     throw new Error(err?.message || 'Impossibile inviare l\'email di ripristino password.');
   }
+}
+
+// Newest groups win when somebody has played with hundreds of different teams
+function groupClearedToJson(map) {
+  let entries = Object.entries(map || {});
+  let out = JSON.stringify(Object.fromEntries(entries));
+  while (out.length > 8000 && entries.length) {
+    entries = entries.slice(Math.ceil(entries.length / 10));
+    out = JSON.stringify(Object.fromEntries(entries));
+  }
+  return out;
 }
 
 function buildCompactUserDocPayload(uid, displayName, nickSlug, localProf, includeCreatedAt = false) {
@@ -619,10 +644,8 @@ function buildCompactUserDocPayload(uid, displayName, nickSlug, localProf, inclu
     payload.email = String(localProf.email).trim().toLowerCase().slice(0, 160);
   }
   if (Array.isArray(localProf?.arsenalPresets) && localProf.arsenalPresets.length > 0) {
-    try {
-      const jsonStr = JSON.stringify(localProf.arsenalPresets).slice(0, 2040);
-      payload.arsenalPresetsJson = jsonStr;
-    } catch {}
+    const presetsJson = sanitizeBoundedJsonString(localProf.arsenalPresets, 8000);
+    if (presetsJson) payload.arsenalPresetsJson = presetsJson;
   }
   if (localProf?.carConfig && typeof localProf.carConfig === 'object') {
     const cc = localProf.carConfig;
@@ -635,10 +658,8 @@ function buildCompactUserDocPayload(uid, displayName, nickSlug, localProf, inclu
     };
   }
   if (localProf?.groupCleared && typeof localProf.groupCleared === 'object') {
-    try {
-      const gcStr = JSON.stringify(localProf.groupCleared).slice(0, 2040);
-      payload.groupClearedJson = gcStr;
-    } catch {}
+    const groupJson = groupClearedToJson(localProf.groupCleared);
+    if (groupJson) payload.groupClearedJson = groupJson;
   }
   const cleanEndless = sanitizeEndlessRecords(localProf?.endlessRecords);
   if (cleanEndless) {
@@ -660,15 +681,17 @@ function buildCompactUserDocPayload(uid, displayName, nickSlug, localProf, inclu
   if (cleanBike) {
     payload.bikeConfig = cleanBike;
   }
-  const cleanUiStudio = sanitizeBoundedJsonString(localProf?.uiStudioJson, 4090);
+  const cleanUiStudio = sanitizeBoundedJsonString(localProf?.uiStudioJson, 8000);
   if (cleanUiStudio) payload.uiStudioJson = cleanUiStudio;
-  const cleanHudCfg = sanitizeBoundedJsonString(localProf?.hudConfigJson, 4090);
+  const cleanHudCfg = sanitizeBoundedJsonString(localProf?.hudConfigJson, 8000);
   if (cleanHudCfg) payload.hudConfigJson = cleanHudCfg;
-  const cleanRadioPrefs = sanitizeBoundedJsonString(localProf?.radioPrefsJson, 508);
+  const cleanRadioPrefs = sanitizeBoundedJsonString(localProf?.radioPrefsJson, 1000);
   if (cleanRadioPrefs) payload.radioPrefsJson = cleanRadioPrefs;
-  const cleanRoyale = sanitizeBoundedJsonString(localProf?.royaleJson, 508);
+  const cleanRoyale = sanitizeBoundedJsonString(localProf?.royaleJson, 2000);
   if (cleanRoyale) payload.royaleJson = cleanRoyale;
-  const cleanSpotifyPrefs = sanitizeBoundedJsonString(localProf?.spotifyPrefsJson, 508);
+  const cleanExtras = sanitizeBoundedJsonString(localProf?.extrasJson, 32000);
+  if (cleanExtras) payload.extrasJson = cleanExtras;
+  const cleanSpotifyPrefs = sanitizeBoundedJsonString(localProf?.spotifyPrefsJson, 1000);
   if (cleanSpotifyPrefs) payload.spotifyPrefsJson = cleanSpotifyPrefs;
   if (includeCreatedAt) payload.createdAt = serverTimestamp();
   return payload;
@@ -732,11 +755,12 @@ function hydrateCloudUserDoc(uid, d) {
     userSettings: sanitizeUserSettings(d.userSettings),
     vehicleType: d.vehicleType === 'bike' ? 'bike' : 'car',
     bikeConfig: d.bikeConfig && typeof d.bikeConfig === 'object' ? { ...d.bikeConfig } : undefined,
-    uiStudioJson: typeof d.uiStudioJson === 'string' && d.uiStudioJson ? d.uiStudioJson.slice(0, 4096) : undefined,
-    hudConfigJson: typeof d.hudConfigJson === 'string' && d.hudConfigJson ? d.hudConfigJson.slice(0, 4096) : undefined,
-    radioPrefsJson: typeof d.radioPrefsJson === 'string' && d.radioPrefsJson ? d.radioPrefsJson.slice(0, 512) : undefined,
-    royaleJson: typeof d.royaleJson === 'string' && d.royaleJson ? d.royaleJson.slice(0, 512) : undefined,
-    spotifyPrefsJson: typeof d.spotifyPrefsJson === 'string' && d.spotifyPrefsJson ? d.spotifyPrefsJson.slice(0, 512) : undefined,
+    uiStudioJson: typeof d.uiStudioJson === 'string' && d.uiStudioJson ? d.uiStudioJson : undefined,
+    hudConfigJson: typeof d.hudConfigJson === 'string' && d.hudConfigJson ? d.hudConfigJson : undefined,
+    radioPrefsJson: typeof d.radioPrefsJson === 'string' && d.radioPrefsJson ? d.radioPrefsJson : undefined,
+    royaleJson: typeof d.royaleJson === 'string' && d.royaleJson ? d.royaleJson : undefined,
+    spotifyPrefsJson: typeof d.spotifyPrefsJson === 'string' && d.spotifyPrefsJson ? d.spotifyPrefsJson : undefined,
+    extrasJson: typeof d.extrasJson === 'string' && d.extrasJson ? d.extrasJson : undefined,
     adminAliases: (d.adminAliases && typeof d.adminAliases === 'object') ? { ...d.adminAliases } : {},
     updatedAtMs,
   };
@@ -780,11 +804,12 @@ function profileFingerprint(p) {
     sanitizeEndlessRecords(p?.endlessRecords) || null,
     sanitizeLobbyMusic(p?.lobbyMusic) || null,
     sanitizeUserSettings(p?.userSettings) || null,
-    sanitizeBoundedJsonString(p?.uiStudioJson, 4090) || '',
-    sanitizeBoundedJsonString(p?.hudConfigJson, 4090) || '',
-    sanitizeBoundedJsonString(p?.radioPrefsJson, 508) || '',
-    sanitizeBoundedJsonString(p?.spotifyPrefsJson, 508) || '',
-    sanitizeBoundedJsonString(p?.royaleJson, 508) || '',
+    sanitizeBoundedJsonString(p?.uiStudioJson, 8000) || '',
+    sanitizeBoundedJsonString(p?.hudConfigJson, 8000) || '',
+    sanitizeBoundedJsonString(p?.radioPrefsJson, 1000) || '',
+    sanitizeBoundedJsonString(p?.spotifyPrefsJson, 1000) || '',
+    sanitizeBoundedJsonString(p?.royaleJson, 2000) || '',
+    sanitizeBoundedJsonString(p?.extrasJson, 32000) || '',
   ]);
 }
 
@@ -860,6 +885,7 @@ export async function ensureCloudProfile(user, localFallback = {}) {
   }
 
   if (snap.exists()) {
+    cloudLoadedUid = uid;
     const d = snap.data();
     const hydrated = hydrateCloudUserDoc(uid, d);
     lastSavedFingerprint = profileFingerprint(hydrated);
@@ -913,7 +939,7 @@ export async function ensureCloudProfile(user, localFallback = {}) {
   const candidates = buildNicknameCandidates(uid, suggested);
   const fallbackWithEmail = { ...localFallback, email: user.email || localFallback?.email || '' };
 
-  const runAtomicCreate = async (useLegacy) => {
+  const runAtomicCreate = async (shape) => {
     return runTransaction(db, async (tx) => {
       const existingUserSnap = await tx.get(doc(db, 'users', uid));
       if (existingUserSnap.exists()) {
@@ -927,13 +953,15 @@ export async function ensureCloudProfile(user, localFallback = {}) {
           break;
         }
       }
+      // a public card can be left over from a deleted account: it must be updated, not created again
+      const oldCard = await tx.get(doc(db, 'publicProfiles', uid));
       if (!chosen) {
         const fallbackName = sanitizeDisplayName(`Op_${uid.slice(0, 8)}`);
         chosen = { displayName: fallbackName, nickSlug: toNickSlug(fallbackName), claimExisted: false };
       }
 
       const rawUserPayload = buildCompactUserDocPayload(uid, chosen.displayName, chosen.nickSlug, fallbackWithEmail, true);
-      const userPayload = useLegacy ? toLegacyProfilePayload(rawUserPayload) : rawUserPayload;
+      const userPayload = shape(rawUserPayload);
       const nowMs = Date.now();
       const publicPayload = {
         uid,
@@ -942,7 +970,7 @@ export async function ensureCloudProfile(user, localFallback = {}) {
         skin: userPayload.skin,
         lastOnline: nowMs,
         isOnline: true,
-        createdAt: serverTimestamp(),
+        createdAt: oldCard.exists() ? oldCard.data().createdAt : serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
 
@@ -966,20 +994,16 @@ export async function ensureCloudProfile(user, localFallback = {}) {
   };
 
   let txResult;
-  try {
-    txResult = await runAtomicCreate(cloudRulesLegacy);
-  } catch (err) {
-    if (!cloudRulesLegacy && isPermissionDenied(err)) {
+  const shapes = cloudRulesLegacy ? [toLegacyProfilePayload, toCoreProfilePayload] : [(p) => p, toLegacyProfilePayload, toCoreProfilePayload];
+  for (let i = 0; i < shapes.length && !txResult; i++) {
+    try {
+      txResult = await runAtomicCreate(shapes[i]);
+    } catch (err) {
+      if (!isPermissionDenied(err) || i === shapes.length - 1) handleFirestoreError(err, OperationType.CREATE, userPath);
       cloudRulesLegacy = true;
-      try {
-        txResult = await runAtomicCreate(true);
-      } catch (err2) {
-        handleFirestoreError(err2, OperationType.CREATE, userPath);
-      }
-    } else {
-      handleFirestoreError(err, OperationType.CREATE, userPath);
     }
   }
+  cloudLoadedUid = uid;
 
   const hydrated = hydrateCloudUserDoc(uid, txResult.data);
   lastSavedFingerprint = profileFingerprint(hydrated);
@@ -1023,9 +1047,8 @@ function buildProfileUpdatePayload(profileObj) {
     updatedAt: serverTimestamp(),
   };
   if (Array.isArray(profileObj?.arsenalPresets) && profileObj.arsenalPresets.length > 0) {
-    try {
-      updatePayload.arsenalPresetsJson = JSON.stringify(profileObj.arsenalPresets).slice(0, 2040);
-    } catch {}
+    const presetsJson = sanitizeBoundedJsonString(profileObj.arsenalPresets, 8000);
+    if (presetsJson) updatePayload.arsenalPresetsJson = presetsJson;
   }
   if (profileObj?.carConfig && typeof profileObj.carConfig === 'object') {
     const cc = profileObj.carConfig;
@@ -1038,9 +1061,8 @@ function buildProfileUpdatePayload(profileObj) {
     };
   }
   if (profileObj?.groupCleared && typeof profileObj.groupCleared === 'object') {
-    try {
-      updatePayload.groupClearedJson = JSON.stringify(profileObj.groupCleared).slice(0, 2040);
-    } catch {}
+    const groupJson = groupClearedToJson(profileObj.groupCleared);
+    if (groupJson) updatePayload.groupClearedJson = groupJson;
   }
   const cleanEndless = sanitizeEndlessRecords(profileObj?.endlessRecords);
   if (cleanEndless) {
@@ -1061,21 +1083,32 @@ function buildProfileUpdatePayload(profileObj) {
   if (cleanBike) {
     updatePayload.bikeConfig = cleanBike;
   }
-  const cleanUiStudio = sanitizeBoundedJsonString(profileObj?.uiStudioJson, 4090);
+  const cleanUiStudio = sanitizeBoundedJsonString(profileObj?.uiStudioJson, 8000);
   if (cleanUiStudio) updatePayload.uiStudioJson = cleanUiStudio;
-  const cleanHudCfg = sanitizeBoundedJsonString(profileObj?.hudConfigJson, 4090);
+  const cleanHudCfg = sanitizeBoundedJsonString(profileObj?.hudConfigJson, 8000);
   if (cleanHudCfg) updatePayload.hudConfigJson = cleanHudCfg;
-  const cleanRadioPrefs = sanitizeBoundedJsonString(profileObj?.radioPrefsJson, 508);
+  const cleanRadioPrefs = sanitizeBoundedJsonString(profileObj?.radioPrefsJson, 1000);
   if (cleanRadioPrefs) updatePayload.radioPrefsJson = cleanRadioPrefs;
-  const cleanRoyale = sanitizeBoundedJsonString(profileObj?.royaleJson, 508);
+  const cleanRoyale = sanitizeBoundedJsonString(profileObj?.royaleJson, 2000);
   if (cleanRoyale) updatePayload.royaleJson = cleanRoyale;
-  const cleanSpotifyPrefs = sanitizeBoundedJsonString(profileObj?.spotifyPrefsJson, 508);
+  const cleanExtras = sanitizeBoundedJsonString(profileObj?.extrasJson, 32000);
+  if (cleanExtras) updatePayload.extrasJson = cleanExtras;
+  const cleanSpotifyPrefs = sanitizeBoundedJsonString(profileObj?.spotifyPrefsJson, 1000);
   if (cleanSpotifyPrefs) updatePayload.spotifyPrefsJson = cleanSpotifyPrefs;
   return { skin, updatePayload };
 }
 
 async function commitCloudProfileSave(uid, profileObj) {
   if (!db || !uid || !auth?.currentUser || auth.currentUser.uid !== uid) return false;
+  if (cloudLoadedUid !== uid) {
+    try {
+      const late = await ensureCloudProfile(auth.currentUser, { ...profileObj, name: profileObj?.name });
+      if (late) lateCloudHandler?.(late); // merges with what is on this device, then saves
+      return !!late;
+    } catch {
+      return false;
+    }
+  }
   const latestFp = profileFingerprint(profileObj);
   if (latestFp === lastSavedFingerprint) return true;
 
@@ -1098,9 +1131,15 @@ async function commitCloudProfileSave(uid, profileObj) {
     try {
       await commitUpdate(withProfileCompat(updatePayload));
     } catch (err) {
-      if (cloudRulesLegacy || !isPermissionDenied(err)) throw err;
-      cloudRulesLegacy = true;
-      await commitUpdate(toLegacyProfilePayload(updatePayload));
+      if (!isPermissionDenied(err)) throw err;
+      try {
+        if (cloudRulesLegacy) throw err;
+        cloudRulesLegacy = true;
+        await commitUpdate(toLegacyProfilePayload(updatePayload));
+      } catch (err2) {
+        if (!isPermissionDenied(err2)) throw err2;
+        await commitUpdate(toCoreProfilePayload(updatePayload));
+      }
     }
     lastSavedFingerprint = latestFp;
     return true;

@@ -276,6 +276,7 @@ export function visualSoundOn() {
 export function setVisualSound(on) {
   try {
     localStorage.setItem(VISUAL_SOUND_KEY, on ? '1' : '0');
+    window.dispatchEvent(new Event('fnac-prefs-changed'));
   } catch {}
 }
 

@@ -468,8 +468,8 @@ function sanitizeBikeConfig(cfg) {
 }
 
 function sanitizeBoundedJsonField(val, fallback, maxLen) {
-  if (typeof val === 'string' && val.trim()) return val.trim().slice(0, maxLen);
-  if (typeof fallback === 'string' && fallback.trim()) return fallback.trim().slice(0, maxLen);
+  if (typeof val === 'string' && val.trim() && val.trim().length <= maxLen) return val.trim();
+  if (typeof fallback === 'string' && fallback.trim() && fallback.trim().length <= maxLen) return fallback.trim();
   return undefined;
 }
 
@@ -600,11 +600,12 @@ function sanitizeFullProfileData(body = {}, prev = {}) {
     lobbyMusic: src.lobbyMusic ? sanitizeLobbyMusic(src.lobbyMusic) : sanitizeLobbyMusic(base.lobbyMusic),
     userSettings: src.userSettings ? sanitizeUserSettings(src.userSettings) : sanitizeUserSettings(base.userSettings),
     endlessRecords: src.endlessRecords ? sanitizeEndlessRecords(src.endlessRecords) : sanitizeEndlessRecords(base.endlessRecords),
-    uiStudioJson: sanitizeBoundedJsonField(src.uiStudioJson, base.uiStudioJson, 4096),
-    hudConfigJson: sanitizeBoundedJsonField(src.hudConfigJson, base.hudConfigJson, 4096),
-    radioPrefsJson: sanitizeBoundedJsonField(src.radioPrefsJson, base.radioPrefsJson, 512),
-    spotifyPrefsJson: sanitizeBoundedJsonField(src.spotifyPrefsJson, base.spotifyPrefsJson, 512),
-    royaleJson: sanitizeBoundedJsonField(src.royaleJson, base.royaleJson, 512),
+    uiStudioJson: sanitizeBoundedJsonField(src.uiStudioJson, base.uiStudioJson, 8192),
+    hudConfigJson: sanitizeBoundedJsonField(src.hudConfigJson, base.hudConfigJson, 8192),
+    radioPrefsJson: sanitizeBoundedJsonField(src.radioPrefsJson, base.radioPrefsJson, 1024),
+    spotifyPrefsJson: sanitizeBoundedJsonField(src.spotifyPrefsJson, base.spotifyPrefsJson, 1024),
+    extrasJson: sanitizeBoundedJsonField(src.extrasJson, base.extrasJson, 32768),
+    royaleJson: sanitizeBoundedJsonField(src.royaleJson, base.royaleJson, 2048),
     updatedAt: Date.now(),
   };
   return merged;
@@ -1881,7 +1882,7 @@ function createCalvanicoServer(options = {}) {
         return;
       }
       try {
-        const body = await readJsonBody(req, 24576);
+        const body = await readJsonBody(req, 131072);
         acc.profileData = sanitizeFullProfileData(body, acc.profileData);
         writeAccountFolder(acc);
         schedulePersist();

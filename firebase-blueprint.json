@@ -127,7 +127,7 @@
         },
         "arsenalPresetsJson": {
           "type": "string",
-          "maxLength": 2048,
+          "maxLength": 8192,
           "description": "Optional serialized JSON string of saved weapon presets."
         },
         "carConfig": {
@@ -159,23 +159,33 @@
         },
         "uiStudioJson": {
           "type": "string",
-          "maxLength": 4096,
+          "maxLength": 8192,
           "description": "Optional serialized JSON string of UI Studio theme, lobby block layout, topbar order, and Spicetify lyrics style."
         },
         "hudConfigJson": {
           "type": "string",
-          "maxLength": 4096,
+          "maxLength": 8192,
           "description": "Optional serialized JSON string of Survival and Calvanico GP in-game HUD layout presets and tactical tools."
         },
         "radioPrefsJson": {
           "type": "string",
-          "maxLength": 512,
+          "maxLength": 1024,
           "description": "Optional serialized JSON string of opt-in in-game radio settings."
         },
         "spotifyPrefsJson": {
           "type": "string",
-          "maxLength": 512,
+          "maxLength": 1024,
           "description": "Optional serialized JSON string of non-secret Spotify UI preferences (selected playlist ID/name and shuffle only; never OAuth tokens)."
+        },
+        "royaleJson": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Optional serialized JSON string of Calvanico Royale rank, stats and equipped pickaxe."
+        },
+        "extrasJson": {
+          "type": "string",
+          "maxLength": 32768,
+          "description": "Optional serialized JSON string of remaining preferences: video playlist, sound radar, Spotify link, custom lyrics and time of the last change."
         },
         "quality": {
           "type": "string",
@@ -184,12 +194,12 @@
         },
         "groupClearedJson": {
           "type": "string",
-          "maxLength": 2048,
+          "maxLength": 8192,
           "description": "Optional serialized JSON string of squad-cleared nights."
         },
         "endlessRecordsJson": {
           "type": "string",
-          "maxLength": 1024,
+          "maxLength": 2048,
           "description": "Optional serialized JSON string of best endless survival records."
         },
         "lobbyMusic": {
@@ -207,7 +217,7 @@
           "properties": {
             "qualityAuto": { "type": "boolean" },
             "muted": { "type": "boolean" },
-            "preferredMode": { "type": "string", "enum": ["survival", "racing"] },
+            "preferredMode": { "type": "string", "enum": ["survival", "racing", "royale"] },
             "preferredDifficulty": { "type": "string", "enum": ["easy", "normal", "hard", "nightmare"] },
             "preferredRaceTrack": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-z0-9_]+$" },
             "preferredRaceLaps": { "type": "integer" }

@@ -411,6 +411,7 @@ function loadCustomLrcMap() {
 function saveCustomLrcMap(map) {
   try {
     localStorage.setItem(CUSTOM_LRC_KEY, JSON.stringify(map));
+    window.dispatchEvent(new Event('fnac-prefs-changed'));
   } catch {}
 }
 
@@ -1148,6 +1149,14 @@ export class RecordWallManager {
     } else if (this.lobbyVisible && !this.isOpen && this._shouldPlayLobbyTrack()) this._startLobbyHighlight(true);
     this._notifyExternalActive();
     this._syncNavButton();
+  }
+
+  // the account's saved preferences have just been written to localStorage: read them again
+  reloadSavedExtras() {
+    this.customLrcMap = loadCustomLrcMap();
+    this._spotifyClientId = '';
+    this.video.loadPrefs();
+    this._syncLobbyLyricsWidget?.();
   }
 
   toggleVideoPlaylist() {
@@ -3790,6 +3799,7 @@ export class RecordWallManager {
     }
     try {
       localStorage.setItem(SPOTIFY_LINK_KEY, `spotify:${link.type}:${link.id}`);
+      window.dispatchEvent(new Event('fnac-prefs-changed'));
     } catch {}
     this._openSpotifyEmbed(link);
     this._syncRadioDrawerUI();
@@ -3834,6 +3844,7 @@ export class RecordWallManager {
       }
       try {
         localStorage.setItem(SPOTIFY_LINK_KEY, `spotify:${link.type}:${link.id}`);
+        window.dispatchEvent(new Event('fnac-prefs-changed'));
       } catch {}
       box.replaceChildren(spotifyEmbedFrame(link));
       this.radioEmbedOn = true;
@@ -3945,6 +3956,7 @@ export class RecordWallManager {
         }
         try {
           localStorage.setItem(SPOTIFY_CLIENT_KEY, v);
+          window.dispatchEvent(new Event('fnac-prefs-changed'));
         } catch {}
         document.activeElement?.blur?.();
         this._spotifyClientId = v;
