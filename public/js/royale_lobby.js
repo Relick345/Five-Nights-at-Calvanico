@@ -42,7 +42,7 @@ function progressScore(r) {
 }
 
 // Local cache vs cloud copy: keep whichever has more progress, never lose stats
-export function mergeRoyaleJson(localJson, remoteJson) {
+export function mergeRoyaleJson(localJson, remoteJson, localIsNewer = false) {
   if (!remoteJson) return localJson || undefined;
   if (!localJson) return remoteJson;
   const a = parseRoyaleProfile(localJson);
@@ -55,7 +55,7 @@ export function mergeRoyaleJson(localJson, remoteJson) {
     wins: Math.max(a.rank.wins, b.rank.wins),
     elims: Math.max(a.rank.elims, b.rank.elims),
   };
-  return serializeRoyaleProfile({ rank, pick: b.pick || a.pick });
+  return serializeRoyaleProfile({ rank, pick: localIsNewer ? a.pick : b.pick });
 }
 
 // Apply one finished match. Ranked changes progress; every match counts for stats/unlocks.

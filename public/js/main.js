@@ -588,19 +588,20 @@ function mergeEndlessRecordsFromCloud(remoteMap) {
 
 function buildCurrentUserSettings() {
   const prev = profile.userSettings && typeof profile.userSettings === 'object' ? profile.userSettings : {};
+  const mine = readLobbyPrefs() || {};
+  const mode = mine.mode || prev.preferredMode;
+  const difficulty = mine.difficulty || prev.preferredDifficulty;
   return {
     ...prev,
     qualityAuto: !!qualityAuto,
     muted: !!getMuted(),
-    preferredMode: ['racing', 'royale'].includes(roomSettings?.mode) ? roomSettings.mode : 'survival',
-    preferredDifficulty: ['easy', 'normal', 'hard', 'nightmare'].includes(roomSettings?.difficulty)
-      ? roomSettings.difficulty
-      : (prev.preferredDifficulty || 'normal'),
-    preferredRaceTrack: String(roomSettings?.raceTrack || prev.preferredRaceTrack || 'calvanico_school')
+    preferredMode: ['racing', 'royale'].includes(mode) ? mode : 'survival',
+    preferredDifficulty: ['easy', 'normal', 'hard', 'nightmare'].includes(difficulty) ? difficulty : 'normal',
+    preferredRaceTrack: String(mine.raceTrack || prev.preferredRaceTrack || 'calvanico_school')
       .toLowerCase()
       .replace(/[^a-z0-9_]/g, '')
       .slice(0, 32) || 'calvanico_school',
-    preferredRaceLaps: Math.max(1, Math.min(10, parseInt(roomSettings?.raceLaps || prev.preferredRaceLaps || 3, 10) || 3)),
+    preferredRaceLaps: Math.max(1, Math.min(10, parseInt(mine.raceLaps || prev.preferredRaceLaps || 3, 10) || 3)),
   };
 }
 
@@ -671,15 +672,86 @@ function scheduleLocalAccountProfileSave() {
 
 // ---- Preferences kept by single modules (video playlist, sound radar, own lyrics...): they
 // travel to the cloud together in one field, with the time of the last real change.
+const LOBBY_PREFS_KEY = 'fnac_lobby_prefs_v1';
 const EXTRA_KEYS = {
   vp: 'fnac_video_playlist_v1',
   vs: 'fnac_royale_visual_sound',
   sl: 'fnac_spotify_link_v1',
   sc: 'fnac_spotify_client_id_v1',
   lrc: 'fnac_custom_lrc_v1',
+  lb: LOBBY_PREFS_KEY,
 };
 const EXTRAS_MAX = 32000;
 let lastContentFingerprint = '';
+
+// ---- Lobby choices (mode, night, difficulty, track, laps, professors, Royale options...)
+const LOBBY_PREF_FIELDS = {
+  mode: 'string', night: 'number', difficulty: 'string', friendlyFire: 'boolean', endless: 'boolean',
+  publicRoom: 'boolean', activeEntities: 'list', raceTrack: 'string', raceLaps: 'number', raceDifficulty: 'string',
+  raceActiveEntities: 'list', royaleTeam: 'string', royalePlayers: 'number', royaleRanked: 'boolean', royaleDifficulty: 'string',
+};
+let lobbyPrefsPending = false;
+
+function pickLobbyPrefs(src) {
+  const out = {};
+  for (const [k, type] of Object.entries(LOBBY_PREF_FIELDS)) {
+    const v = src?.[k];
+    if (type === 'list') {
+      if (Array.isArray(v)) out[k] = v.filter((id) => typeof id === 'string').slice(0, 5);
+    } else if (typeof v === type) out[k] = v;
+  }
+  // The server ignores an empty survival roster, so an empty one is never worth restoring
+  if (!out.activeEntities?.length) delete out.activeEntities;
+  return out;
+}
+
+function readLobbyPrefs() {
+  try {
+    const o = JSON.parse(localStorage.getItem(LOBBY_PREFS_KEY) || 'null');
+    return o && typeof o === 'object' ? pickLobbyPrefs(o) : null;
+  } catch {
+    return null;
+  }
+}
+
+function sendRoomSettings() {
+  if (isHost) {
+    try {
+      localStorage.setItem(LOBBY_PREFS_KEY, JSON.stringify(pickLobbyPrefs(roomSettings)));
+      window.dispatchEvent(new Event('fnac-prefs-changed'));
+    } catch {}
+  }
+  net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+}
+
+// Puts the account's last choices back, only in the player's own room and only while alone in it
+function restoreLobbyPrefs() {
+  if (!lobbyPrefsPending || !net || !isHost || lobbyRoomState !== 'lobby' || lobbyMembers.length > 1) return;
+  lobbyPrefsPending = false;
+  const u = profile.userSettings || {};
+  const saved = readLobbyPrefs() || pickLobbyPrefs({
+    mode: u.preferredMode, difficulty: u.preferredDifficulty, raceTrack: u.preferredRaceTrack, raceLaps: u.preferredRaceLaps,
+  });
+  const sel = $('race-track-select');
+  if (sel && saved.raceTrack && ![...sel.options].some((o) => o.value === saved.raceTrack)) delete saved.raceTrack;
+  if (!Object.keys(saved).length) return;
+  roomSettings = { ...roomSettings, ...saved };
+  net.send({ type: 'SET_SETTINGS', ...roomSettings });
+}
+
+// These preferences live per browser. When another account signs in here, the previous one's
+// values (already stored in its own profile) must not leak into the new account.
+const PREFS_OWNER_KEY = 'fnac_prefs_owner_v1';
+function claimDevicePrefs(accountId) {
+  try {
+    const owner = localStorage.getItem(PREFS_OWNER_KEY);
+    if (owner && owner !== accountId) {
+      for (const key of [...Object.values(EXTRA_KEYS), ENDLESS_RECORDS_KEY]) localStorage.removeItem(key);
+      profile.endlessRecords = undefined;
+    }
+    localStorage.setItem(PREFS_OWNER_KEY, accountId);
+  } catch {}
+}
 
 function collectExtras() {
   const out = {};
@@ -792,7 +864,9 @@ function saveProfile() {
 }
 
 function hydrateProfileFromAccount(accountId, remote) {
+  claimDevicePrefs(accountId);
   const cached = loadProfile(accountId);
+  if (cached.endlessRecords) mergeEndlessRecordsFromCloud(cached.endlessRecords);
   // If the last change on this device never reached the cloud, it wins over the older cloud copy.
   // Nights, records and ranks are always merged below, whichever side is newer.
   const remoteExtras = parseExtras(remote?.extrasJson);
@@ -857,7 +931,7 @@ function hydrateProfileFromAccount(accountId, remote) {
     hudConfigJson: typeof remote?.hudConfigJson === 'string' && remote.hudConfigJson ? remote.hudConfigJson : cached.hudConfigJson,
     radioPrefsJson: typeof remote?.radioPrefsJson === 'string' && remote.radioPrefsJson ? remote.radioPrefsJson : cached.radioPrefsJson,
     spotifyPrefsJson: typeof remote?.spotifyPrefsJson === 'string' && remote.spotifyPrefsJson ? remote.spotifyPrefsJson : cached.spotifyPrefsJson,
-    royaleJson: mergeRoyaleJson(cached.royaleJson, remote?.royaleJson),
+    royaleJson: mergeRoyaleJson(cached.royaleJson, remote?.royaleJson, localIsNewer),
     savedAt: Math.max(cached.savedAt || 0, Number(remoteExtras.t) || 0),
   };
   applyExtras(extras);
@@ -921,6 +995,11 @@ function hydrateProfileFromAccount(accountId, remote) {
   // Write the merged result back (skipped by itself when the cloud already has it)
   lastContentFingerprint = '';
   if (authSession.accountId === accountId) saveProfile();
+  lobbyPrefsPending = true;
+  if (screen === 'lobby') {
+    restoreLobbyPrefs();
+    renderLobbyState();
+  }
 }
 
 // The cloud answered only later in the session: merge its copy and carry on
@@ -2846,7 +2925,7 @@ function renderLobbyState() {
       if (set.has(id)) set.delete(id);
       else set.add(id);
       roomSettings.raceActiveEntities = Array.from(set);
-      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      sendRoomSettings();
       renderLobbyState();
     });
   }
@@ -2934,7 +3013,7 @@ function renderLobbyState() {
       set.add(id);
     }
     roomSettings.activeEntities = Array.from(set);
-    net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+    sendRoomSettings();
     renderLobbyState();
   });
 
@@ -5984,6 +6063,8 @@ function handleNetworkMessage(msg) {
     lobbyRoomState = msg.state || 'lobby';
     lobbyMembers = Array.isArray(msg.members) ? msg.members : [];
     if (msg.settings) roomSettings = { ...roomSettings, ...msg.settings };
+    if (!isHost) lobbyPrefsPending = true; // back to the own choices after leaving a friend's room
+    else restoreLobbyPrefs();
     const linkBox = $('invite-link-box');
     const linkInp = $('invite-link-input');
     if (linkBox && linkBox.style.display !== 'none' && linkInp) {
@@ -8588,7 +8669,7 @@ function initInputsAndUI() {
       if (!isHost || roomSettings.mode === 'survival') return;
       roomSettings.mode = 'survival';
       playTone(520, 0.06, 'sine', 0.09);
-      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      sendRoomSettings();
       renderLobbyState();
     };
   }
@@ -8597,7 +8678,7 @@ function initInputsAndUI() {
       if (!isHost || roomSettings.mode === 'racing') return;
       roomSettings.mode = 'racing';
       playTone(720, 0.07, 'triangle', 0.11);
-      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      sendRoomSettings();
       renderLobbyState();
     };
   }
@@ -8610,12 +8691,12 @@ function initInputsAndUI() {
       if (typeof roomSettings.royaleRanked !== 'boolean') roomSettings.royaleRanked = true;
       if (!roomSettings.royaleDifficulty) roomSettings.royaleDifficulty = 'normal';
       playTone(660, 0.07, 'square', 0.09);
-      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      sendRoomSettings();
       renderLobbyState();
     };
   }
   const sendRoyaleSettings = () => {
-    net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+    sendRoomSettings();
     renderRoyaleLobbyBar();
   };
   document.querySelectorAll('#royale-team-seg button').forEach((b) => {
@@ -8651,28 +8732,28 @@ function initInputsAndUI() {
     $('race-track-select').onchange = (e) => {
       if (!isHost) return;
       roomSettings.raceTrack = e.target.value || 'calvanico_school';
-      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      sendRoomSettings();
     };
   }
   if ($('race-laps-select')) {
     $('race-laps-select').onchange = (e) => {
       if (!isHost) return;
       roomSettings.raceLaps = Math.max(1, Math.min(5, parseInt(e.target.value, 10) || 3));
-      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      sendRoomSettings();
     };
   }
   if ($('race-diff-select')) {
     $('race-diff-select').onchange = (e) => {
       if (!isHost) return;
       roomSettings.raceDifficulty = e.target.value || 'normal';
-      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      sendRoomSettings();
     };
   }
   if ($('race-ff-chk')) {
     $('race-ff-chk').onchange = (e) => {
       if (!isHost) return;
       roomSettings.friendlyFire = !!e.target.checked;
-      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      sendRoomSettings();
       renderLobbyState();
     };
   }
@@ -8680,7 +8761,7 @@ function initInputsAndUI() {
     $('race-bots-all-on').onclick = () => {
       if (!isHost) return;
       roomSettings.raceActiveEntities = [...ENTITY_ORDER];
-      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      sendRoomSettings();
       renderLobbyState();
       showToast('🤖 Tutti i 5 Animatronic GP attivati!', '#4ade80');
     };
@@ -8689,7 +8770,7 @@ function initInputsAndUI() {
     $('race-bots-all-off').onclick = () => {
       if (!isHost) return;
       roomSettings.raceActiveEntities = [];
-      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      sendRoomSettings();
       renderLobbyState();
       showToast('🏎️ Tutti i Bot spenti! Gara pura solo tra giocatori.', '#38bdf8');
     };
@@ -9181,24 +9262,24 @@ function initInputsAndUI() {
     roomSettings.night = n;
     const def = DIFFICULTIES.find((d) => d.night === n);
     if (def) roomSettings.activeEntities = [...def.defaultEntities];
-    net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+    sendRoomSettings();
     renderLobbyState();
   };
   $('difficulty-select').onchange = (e) => {
     if (!isHost) return;
     roomSettings.difficulty = e.target.value;
-    net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+    sendRoomSettings();
   };
   $('ff-chk').onchange = (e) => {
     if (!isHost) return;
     roomSettings.friendlyFire = !!e.target.checked;
-    net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+    sendRoomSettings();
   };
   if ($('endless-chk')) {
     $('endless-chk').onchange = (e) => {
       if (!isHost) return;
       roomSettings.endless = !!e.target.checked;
-      net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+      sendRoomSettings();
       if (roomSettings.endless) {
         const rec = loadEndlessRecords()[`${roomSettings.night}_${roomSettings.difficulty}`];
         showToast(
@@ -9213,7 +9294,7 @@ function initInputsAndUI() {
   $('public-room-chk').onchange = (e) => {
     if (!isHost) return;
     roomSettings.publicRoom = !!e.target.checked;
-    net?.send({ type: 'SET_SETTINGS', ...roomSettings });
+    sendRoomSettings();
   };
   $('quality-select').value = qualityAuto ? 'auto' : profile.quality;
   $('quality-select').onchange = (e) => {
@@ -9965,6 +10046,8 @@ async function completeGoogleLogin(user, autoRestored = false, linkedStaticRec =
 }
 
 async function logoutAccount(signOutFirebase = true) {
+  clearTimeout(extrasSaveTimer);
+  if (authSession.accountId) saveProfile(); // a change made a second ago is saved too
   setOptionDrawerOpen(false);
   setEmoteWheelOpen(false);
   if (carConfigurator && carConfigurator.isOpen) carConfigurator.close();
@@ -10060,6 +10143,7 @@ async function logoutAccount(signOutFirebase = true) {
 
 function enterLobby() {
   screen = 'lobby';
+  lobbyPrefsPending = true;
   setLobbyNavTab('lobby');
   updateAccountMetaUI();
   refreshSkinAndLockerUI();
@@ -10511,10 +10595,7 @@ async function boot() {
       const sel = $('device-mode-select');
       if (sel && mCfg?.dm && sel.value !== mCfg.dm) sel.value = mCfg.dm;
     },
-    onChange: (cfg) => {
-      try {
-        profile.hudConfigJson = JSON.stringify(cfg).slice(0, 4096);
-      } catch {}
+    onChange: () => {
       saveProfile();
     },
   });
@@ -10537,10 +10618,7 @@ async function boot() {
       if (sel) sel.value = val;
     },
   });
-  uiCustomizer.subscribe((st) => {
-    try {
-      profile.uiStudioJson = JSON.stringify(st).slice(0, 4096);
-    } catch {}
+  uiCustomizer.subscribe(() => {
     saveProfile();
   });
   recordWall = new RecordWallManager({
@@ -10550,17 +10628,11 @@ async function boot() {
       profile.lobbyMusic = prefs;
       saveProfile();
     },
-    onRadioPrefsChange: (rPrefs) => {
-      try {
-        profile.radioPrefsJson = JSON.stringify(rPrefs).slice(0, 512);
-      } catch {}
+    onRadioPrefsChange: () => {
       saveProfile();
       syncRadioDrawerUI();
     },
-    onSpotifyPrefsChange: (sPrefs) => {
-      try {
-        profile.spotifyPrefsJson = JSON.stringify(sPrefs).slice(0, 512);
-      } catch {}
+    onSpotifyPrefsChange: () => {
       saveProfile();
       syncRadioDrawerUI();
     },

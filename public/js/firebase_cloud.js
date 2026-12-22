@@ -240,7 +240,12 @@ const EXTENDED_PROFILE_FIELDS = [
   'royaleJson',
   'extrasJson',
 ];
-let cloudRulesLegacy = false;
+// The refusal is remembered for one minute only: as soon as new rules are published, everything is
+// sent again without waiting for a reload.
+const LEGACY_RETRY_MS = 60000;
+let cloudRulesLegacyUntil = 0;
+let partialSaveTimer = null;
+const isRulesLegacy = () => Date.now() < cloudRulesLegacyUntil;
 function isPermissionDenied(err) {
   const code = String(err?.code || '');
   return code === 'permission-denied' || code === 'firestore/permission-denied' || /permission/i.test(String(err?.message || ''));
@@ -260,9 +265,6 @@ const CORE_PROFILE_FIELDS = [
 function toCoreProfilePayload(payload) {
   const legacy = toLegacyProfilePayload(payload);
   return Object.fromEntries(CORE_PROFILE_FIELDS.filter((k) => k in legacy).map((k) => [k, legacy[k]]));
-}
-function withProfileCompat(payload) {
-  return cloudRulesLegacy ? toLegacyProfilePayload(payload) : payload;
 }
 
 export function makePairId(uidA, uidB) {
@@ -466,6 +468,8 @@ export async function signOutGoogleAccount() {
   pendingSaveUid = null;
   pendingSaveProfile = null;
   lastSavedFingerprint = '';
+  clearTimeout(partialSaveTimer);
+  cloudRulesLegacyUntil = 0;
   cloudLoadedUid = '';
   socialGraphCache = { uid: null, data: null, fetchedAt: 0 };
   publicProfileCache.clear();
@@ -994,13 +998,13 @@ export async function ensureCloudProfile(user, localFallback = {}) {
   };
 
   let txResult;
-  const shapes = cloudRulesLegacy ? [toLegacyProfilePayload, toCoreProfilePayload] : [(p) => p, toLegacyProfilePayload, toCoreProfilePayload];
+  const shapes = isRulesLegacy() ? [toLegacyProfilePayload, toCoreProfilePayload] : [(p) => p, toLegacyProfilePayload, toCoreProfilePayload];
   for (let i = 0; i < shapes.length && !txResult; i++) {
     try {
       txResult = await runAtomicCreate(shapes[i]);
     } catch (err) {
       if (!isPermissionDenied(err) || i === shapes.length - 1) handleFirestoreError(err, OperationType.CREATE, userPath);
-      cloudRulesLegacy = true;
+      cloudRulesLegacyUntil = Date.now() + LEGACY_RETRY_MS;
     }
   }
   cloudLoadedUid = uid;
@@ -1127,14 +1131,17 @@ async function commitCloudProfileSave(uid, profileObj) {
       await updateDoc(doc(db, 'users', uid), payload);
     }
   };
+  const triedFull = !isRulesLegacy();
+  let complete = triedFull;
   try {
     try {
-      await commitUpdate(withProfileCompat(updatePayload));
+      await commitUpdate(triedFull ? updatePayload : toLegacyProfilePayload(updatePayload));
     } catch (err) {
       if (!isPermissionDenied(err)) throw err;
+      complete = false;
       try {
-        if (cloudRulesLegacy) throw err;
-        cloudRulesLegacy = true;
+        if (!triedFull) throw err;
+        cloudRulesLegacyUntil = Date.now() + LEGACY_RETRY_MS;
         await commitUpdate(toLegacyProfilePayload(updatePayload));
       } catch (err2) {
         if (!isPermissionDenied(err2)) throw err2;
@@ -1142,6 +1149,15 @@ async function commitCloudProfileSave(uid, profileObj) {
       }
     }
     lastSavedFingerprint = latestFp;
+    clearTimeout(partialSaveTimer);
+    if (!complete) {
+      // Only a part was accepted: try the whole profile again later
+      partialSaveTimer = setTimeout(() => {
+        if (auth?.currentUser?.uid !== uid) return;
+        lastSavedFingerprint = '';
+        scheduleCloudProfileSave(uid, profileObj);
+      }, LEGACY_RETRY_MS + 1000);
+    }
     return true;
   } catch (err) {
     try {
