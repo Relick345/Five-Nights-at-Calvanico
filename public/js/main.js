@@ -200,9 +200,11 @@ import {
   linkFirebasePasswordToCurrentUser,
   loadCloudAdminUsers,
   loadCloudSocialGraph,
+  onSlowCloud,
+  PRESENCE_BEAT_MS,
+  watchCloudSocial,
   loadCachedCloudSocialGraph,
   loadLocalAdminAliases,
-  pollCloudInvites,
   reloadCurrentFirebaseUser,
   renameCloudDisplayName,
   saveAdminAliases,
@@ -220,7 +222,6 @@ import {
 
 let adminAliases = loadLocalAdminAliases();
 let cloudPresenceInterval = null;
-let cloudSocialPollInterval = null;
 let cloudPendingInvites = [];
 const seenCloudInviteIds = new Set();
 let authBootPromise = Promise.resolve();
@@ -994,7 +995,13 @@ function hydrateProfileFromAccount(accountId, remote) {
   updateAccountMetaUI();
   // Write the merged result back (skipped by itself when the cloud already has it)
   lastContentFingerprint = '';
-  if (authSession.accountId === accountId) saveProfile();
+  if (authSession.accountId === accountId) {
+    saveProfile();
+    // Progress that never reached the cloud goes out at once, not with the next grouped save
+    if (localIsNewer && authSession.firebaseUser?.uid === accountId) {
+      flushCloudProfileSave(accountId, profile).catch(() => {});
+    }
+  }
   lobbyPrefsPending = true;
   if (screen === 'lobby') {
     restoreLobbyPrefs();
@@ -2056,11 +2063,11 @@ function showAdminBroadcastBanner(text, fromName = 'Amministratore') {
   }, 8500);
 }
 
-async function refreshAdminAccountsList() {
+async function refreshAdminAccountsList(force = false) {
   if (!authSession.isAdmin) return;
   net?.send({ type: 'ADMIN_LIST_ACCOUNTS' });
   try {
-    const cloudUsers = await loadCloudAdminUsers();
+    const cloudUsers = await loadCloudAdminUsers(force);
     if (Array.isArray(cloudUsers) && cloudUsers.length > 0) {
       const merged = new Map();
       for (const a of cloudUsers) {
@@ -2804,6 +2811,7 @@ function renderSocialUI() {
 }
 
 function renderLobbyState() {
+  if (waitingCloudInvites.length && screen === 'lobby') showWaitingCloudInvites();
   if ($('my-nick-display')) $('my-nick-display').textContent = profile.name;
   if ($('squad-count')) $('squad-count').textContent = String(lobbyMembers.length);
 
@@ -8780,7 +8788,7 @@ function initInputsAndUI() {
   if ($('open-admin-btn')) $('open-admin-btn').onclick = () => setAdminModalOpen(true);
   if ($('admin-close-btn')) $('admin-close-btn').onclick = () => setAdminModalOpen(false);
   if ($('admin-refresh-btn')) {
-    $('admin-refresh-btn').onclick = () => refreshAdminAccountsList();
+    $('admin-refresh-btn').onclick = () => refreshAdminAccountsList(true);
   }
   if ($('admin-panel-modal')) {
     $('admin-panel-modal').onclick = (e) => {
@@ -9095,7 +9103,7 @@ function initInputsAndUI() {
     $('tab-rooms-btn').classList.toggle('active', tab === 'rooms');
     if (tab === 'friends' || tab === 'requests' || tab === 'invites') {
       net?.send({ type: 'REQUEST_SOCIAL_SYNC' });
-      if (authSession.firebaseUser?.uid) refreshCloudSocial(false);
+      if (authSession.firebaseUser?.uid) refreshCloudSocial({ fresh: true });
     }
     if (tab === 'online') net?.send({ type: 'LIST_ONLINE' });
     if (tab === 'rooms') net?.send({ type: 'LIST_ROOMS' });
@@ -10233,13 +10241,72 @@ function enterLobby() {
   renderLobbyState();
 }
 
+// Invites that arrive before the lobby or during a match wait here and are shown back in the lobby
+let waitingCloudInvites = [];
+function showCloudInvites(list) {
+  if (screen !== 'lobby') {
+    for (const inv of list) if (!waitingCloudInvites.some((x) => x.id === inv.id)) waitingCloudInvites.push(inv);
+    return;
+  }
+  for (const inv of list) {
+    if (seenCloudInviteIds.has(inv.id)) continue;
+    seenCloudInviteIds.add(inv.id);
+    deleteCloudInvite(inv.id);
+    const normalizedInv = {
+      fromCode: inv.fromCode,
+      fromName: inv.isAdminInvite ? `👑 ${inv.fromName} (Admin)` : inv.fromName,
+      hostName: inv.hostName || inv.fromName || 'Host',
+      roomId: inv.roomId,
+      mode: inv.mode || 'survival',
+      night: inv.night || 1,
+      ts: inv.createdAt || Date.now(),
+      isCloudInvite: true,
+    };
+    if (!cloudPendingInvites.some((x) => x.roomId === normalizedInv.roomId)) {
+      cloudPendingInvites.push(normalizedInv);
+    }
+    if (screen === 'lobby' && (!pendingInvite || $('invite-popup')?.style.display !== 'flex')) {
+      pendingInvite = normalizedInv;
+      if ($('invite-text')) {
+        $('invite-text').textContent =
+          normalizedInv.mode === 'racing'
+            ? `${normalizedInv.fromName} ti invita in gara (Calvanico GP)!`
+            : `${normalizedInv.fromName} ti invita nella squadra (Notte ${normalizedInv.night || 1})!`;
+      }
+      if ($('invite-popup')) $('invite-popup').style.display = 'flex';
+    }
+    applyMergedSocialState();
+    playFriendNotify();
+    showToast(`📨 ${inv.isAdminInvite ? '👑 ADMIN ' : ''}${inv.fromName} ti ha invitato in lobby!`, '#4ade80');
+  }
+}
+function showWaitingCloudInvites() {
+  const list = waitingCloudInvites.filter((inv) => Date.now() - (inv.createdAt || 0) < 15 * 60 * 1000);
+  waitingCloudInvites = [];
+  if (list.length) showCloudInvites(list);
+}
+const cloudSocialHandlers = {
+  onGraph: () => refreshCloudSocial({ forceGraph: true }),
+  onInvites: showCloudInvites,
+};
+let slowCloudTold = false;
+onSlowCloud(() => {
+  if (slowCloudTold) return;
+  slowCloudTold = true;
+  showToast('☁️ Il cloud non risponde: i progressi restano salvati qui e partono appena torna.', '#f59e0b');
+});
+
 async function boot() {
   initInputsAndUI();
 
   // Flush pending Firebase profile changes immediately if user switches tab or closes page
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden' && authSession.firebaseUser?.uid) {
-      flushCloudProfileSave(authSession.firebaseUser.uid, profile).catch(() => {});
+    const uid = authSession.firebaseUser?.uid;
+    if (!uid) return;
+    if (document.visibilityState === 'hidden') flushCloudProfileSave(uid, profile).catch(() => {});
+    else {
+      updateCloudPresence(uid, true);
+      if (screen === 'lobby') refreshCloudSocial({ forceGraph: true });
     }
   });
 
@@ -10303,66 +10370,25 @@ async function boot() {
     }
     resolveFirebaseHydration?.();
 
-    // Start cloud presence heartbeat (60s, paused while tab hidden) & quota-safe cloud invite/friend poll (30s, lobby only)
+    // Presence: one small write every few minutes, also during a match. Friends and invites are
+    // followed live, so nothing is read again while nothing changes.
+    updateCloudPresence(fbUser.uid, true);
     if (!cloudPresenceInterval) {
-      updateCloudPresence(fbUser.uid, true);
       cloudPresenceInterval = setInterval(() => {
-        if (!document.hidden && authSession.firebaseUser?.uid && screen !== 'game' && screen !== 'race') {
-          updateCloudPresence(authSession.firebaseUser.uid, true);
-        }
-      }, 60000);
-      window.addEventListener('beforeunload', () => {
-        if (authSession.firebaseUser?.uid) {
-          flushCloudProfileSave(authSession.firebaseUser.uid, profile).catch(() => {});
-          updateCloudPresence(authSession.firebaseUser.uid, false);
-        }
-      });
-    }
-    if (!cloudSocialPollInterval) {
-      cloudSocialPollInterval = setInterval(async () => {
         const uid = authSession.firebaseUser?.uid;
         if (!uid || document.hidden) return;
-        // Never poll Firestore during active survival/race matches (prevents frame jitter & saves quota)
-        if (screen === 'game' || screen === 'race') return;
-        try {
-          if (screen === 'lobby' || optionDrawerOpen) {
-            await refreshCloudSocial({ forceGraph: true, forceProfiles: false });
-          }
-          const cloudInvites = await pollCloudInvites(uid);
-          for (const inv of cloudInvites) {
-            if (seenCloudInviteIds.has(inv.id)) continue;
-            seenCloudInviteIds.add(inv.id);
-            deleteCloudInvite(inv.id);
-            const normalizedInv = {
-              fromCode: inv.fromCode,
-              fromName: inv.isAdminInvite ? `👑 ${inv.fromName} (Admin)` : inv.fromName,
-              hostName: inv.hostName || inv.fromName || 'Host',
-              roomId: inv.roomId,
-              mode: inv.mode || 'survival',
-              night: inv.night || 1,
-              ts: inv.createdAt || Date.now(),
-              isCloudInvite: true,
-            };
-            if (!cloudPendingInvites.some((x) => x.roomId === normalizedInv.roomId)) {
-              cloudPendingInvites.push(normalizedInv);
-            }
-            if (screen === 'lobby' && (!pendingInvite || $('invite-popup')?.style.display !== 'flex')) {
-              pendingInvite = normalizedInv;
-              if ($('invite-text')) {
-                $('invite-text').textContent =
-                  normalizedInv.mode === 'racing'
-                    ? `${normalizedInv.fromName} ti invita in gara (Calvanico GP)!`
-                    : `${normalizedInv.fromName} ti invita nella squadra (Notte ${normalizedInv.night || 1})!`;
-              }
-              if ($('invite-popup')) $('invite-popup').style.display = 'flex';
-            }
-            applyMergedSocialState();
-            playFriendNotify();
-            showToast(`📨 ${inv.isAdminInvite ? '👑 ADMIN ' : ''}${inv.fromName} ti ha invitato in lobby!`, '#4ade80');
-          }
-        } catch {}
-      }, 30000);
+        updateCloudPresence(uid, true);
+        if (screen === 'lobby' || optionDrawerOpen) refreshCloudSocial({ forceGraph: true });
+        watchCloudSocial(uid, cloudSocialHandlers);
+      }, PRESENCE_BEAT_MS);
+      window.addEventListener('pagehide', () => {
+        const uid = authSession.firebaseUser?.uid;
+        if (!uid) return;
+        flushCloudProfileSave(uid, profile).catch(() => {});
+        updateCloudPresence(uid, false);
+      });
     }
+    watchCloudSocial(fbUser.uid, cloudSocialHandlers);
   }).then(() => {
     // Never hide #login-google-btn so Google login is always accessible and can retry on click!
     updateAccountMetaUI();

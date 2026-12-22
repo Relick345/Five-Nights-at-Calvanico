@@ -28,10 +28,10 @@ import {
   deleteDoc,
   doc,
   getDoc,
-  getDocFromServer,
   getDocs,
   getFirestore,
   limit,
+  onSnapshot,
   query,
   runTransaction,
   serverTimestamp,
@@ -46,7 +46,17 @@ export function isCloudAdminEmail(email) {
   return String(email || '').trim().toLowerCase() === ADMIN_EMAIL;
 }
 
-const PRESENCE_STALE_MS = 120000;
+// ---------------------------------------------------------------------------
+// Firestore budget. The free plan counts every document read and written per day, shared by all
+// players, so: friends and invites are followed live (a document is paid only when it changes),
+// presence is one small write every few minutes, and profile changes are grouped into one write.
+// ---------------------------------------------------------------------------
+export const PRESENCE_BEAT_MS = 5 * 60 * 1000;
+const PRESENCE_STALE_MS = 2 * PRESENCE_BEAT_MS + 60 * 1000; // one missed beat is tolerated
+const SAVE_QUIET_MS = 15 * 1000; // a save starts when nothing has changed for this long...
+const SAVE_MAX_WAIT_MS = 60 * 1000; // ...or at the latest after this long
+const USER_SEEN_MS = 6 * 60 * 60 * 1000; // "last seen" on the private profile (admin list only)
+const NICK_CHECK_MS = 7 * 24 * 60 * 60 * 1000;
 function isPresenceOnline(isOnlineFlag, lastOnlineMs) {
   if (!isOnlineFlag) return false;
   const ts = typeof lastOnlineMs === 'number' ? lastOnlineMs : (lastOnlineMs?.toMillis ? lastOnlineMs.toMillis() : 0);
@@ -73,11 +83,18 @@ let configAvailable = false;
 
 // In-memory quota caches (prevents redundant Firestore reads on UI re-opens!)
 const publicProfileCache = new Map(); // uid -> { data, fetchedAt }
-const PUBLIC_CACHE_TTL_MS = 90 * 1000; // 90 seconds (fresh presence + low read quota)
+// How long a friend's card stays valid: short for who is around, long for who has not played in days
+function publicCardTtl(card, fresh) {
+  const away = Date.now() - (card?.lastOnline || 0);
+  if (away < 60 * 60 * 1000) return fresh ? 60 * 1000 : PRESENCE_BEAT_MS;
+  if (away < 24 * 60 * 60 * 1000) return fresh ? 2 * 60 * 1000 : 10 * 60 * 1000;
+  return fresh ? 5 * 60 * 1000 : 30 * 60 * 1000;
+}
 let socialGraphCache = { uid: null, data: null, fetchedAt: 0 };
 const SOCIAL_CACHE_TTL_MS = 20 * 1000; // 20 seconds
 
 let saveDebounceTimer = null;
+let dirtySince = 0;
 let pendingSaveUid = null;
 let pendingSaveProfile = null;
 let lastSavedFingerprint = '';
@@ -287,17 +304,6 @@ export function handleFirestoreError(error, operationType, path) {
   throw out;
 }
 
-async function testConnection() {
-  if (!db) return;
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
-
 export function isFirebaseReady() {
   return initialized && configAvailable && Boolean(auth && db);
 }
@@ -369,12 +375,25 @@ export async function reloadCurrentFirebaseUser() {
   return auth?.currentUser || u;
 }
 
+// The steps of one login ask for the same document two or three times: one read is enough
+let recentUserSnap = null; // { uid, at, snap: Promise }
+function readUserDoc(uid) {
+  if (recentUserSnap?.uid === uid && Date.now() - recentUserSnap.at < 8000) return recentUserSnap.snap;
+  const mine = { uid, at: Date.now(), snap: getDoc(doc(db, 'users', uid)) };
+  recentUserSnap = mine;
+  mine.snap.then(
+    (s) => !s.exists() && recentUserSnap === mine && (recentUserSnap = null),
+    () => recentUserSnap === mine && (recentUserSnap = null)
+  );
+  return mine.snap;
+}
+
 export async function checkCloudUserProfileExists(uid) {
   try {
     if (!uid) return { exists: false, displayName: '' };
     if (!isFirebaseReady()) await initFirebaseCloud();
     if (!db) return { exists: false, displayName: '' };
-    const snap = await getDoc(doc(db, 'users', String(uid)));
+    const snap = await readUserDoc(String(uid));
     if (!snap.exists()) return { exists: false, displayName: '' };
     const data = snap.data() || {};
     return {
@@ -421,7 +440,6 @@ export async function initFirebaseCloud(onAuthChange) {
       configAvailable = true;
 
       if (typeof window !== 'undefined') {
-        testConnection();
       }
       onAuthStateChanged(auth, (u) => {
         resolveInitialAuth?.(u);
@@ -456,10 +474,14 @@ export async function signInWithGoogleAccount() {
 }
 
 export async function signOutGoogleAccount() {
-  if (pendingSaveUid && pendingSaveProfile && auth?.currentUser?.uid === pendingSaveUid) {
-    try {
-      await flushCloudProfileSave(pendingSaveUid, pendingSaveProfile);
-    } catch {}
+  // Last change and "offline" together. Without an answer the change stays in the local copy and
+  // is sent at the next login: leaving the account never hangs on a dead connection.
+  const uid = auth?.currentUser?.uid;
+  if (uid) {
+    const last = [updateCloudPresence(uid, false)];
+    if (pendingSaveProfile && pendingSaveUid === uid) last.push(flushCloudProfileSave(uid, pendingSaveProfile));
+    else if (saveRunning) last.push(saveRunning);
+    await Promise.race([Promise.allSettled(last), new Promise((r) => setTimeout(r, 3000))]);
   }
   if (saveDebounceTimer) {
     clearTimeout(saveDebounceTimer);
@@ -467,7 +489,13 @@ export async function signOutGoogleAccount() {
   }
   pendingSaveUid = null;
   pendingSaveProfile = null;
-  lastSavedFingerprint = '';
+  stopLiveSocial();
+  recentUserSnap = null;
+  saveAgain = null;
+  saveRunning = null; // a write that never got its answer must not hold back the next account
+  presenceBusy = false;
+  lastPresence = { uid: '', online: null, at: 0 };
+  markSaved(null);
   clearTimeout(partialSaveTimer);
   cloudRulesLegacyUntil = 0;
   cloudLoadedUid = '';
@@ -770,6 +798,32 @@ function hydrateCloudUserDoc(uid, d) {
   };
 }
 
+// Things that move by themselves (current song while shuffling, playlist position, date of the last
+// change) are not worth a write of their own: they travel with the next real change or on exit.
+function softenLobbyMusic(m) {
+  return m?.mode === 'shuffle' ? { ...m, trackId: '' } : m;
+}
+function softenExtras(json) {
+  try {
+    const { t, ...x } = JSON.parse(json || '{}');
+    if (x.vp) {
+      const { idx, ...vp } = JSON.parse(x.vp);
+      x.vp = vp;
+    }
+    return JSON.stringify(x);
+  } catch {
+    return json;
+  }
+}
+const softFingerprint = (p) =>
+  profileFingerprint({ ...p, lobbyMusic: softenLobbyMusic(p?.lobbyMusic), extrasJson: softenExtras(p?.extrasJson) });
+let lastSavedSoft = '';
+let lastCommitAt = 0;
+function markSaved(p) {
+  lastSavedFingerprint = p ? profileFingerprint(p) : '';
+  lastSavedSoft = p ? softFingerprint(p) : '';
+}
+
 function profileFingerprint(p) {
   const c = p?.custom || {};
   const l = p?.liveries || {};
@@ -877,13 +931,23 @@ export async function checkCloudNicknameAvailable(rawName, currentUid = '') {
 /**
  * Loads existing /users/{uid} (1 read) or initializes /users, /publicProfiles, /nicknames in 1 atomic transaction.
  */
+const NICK_CHECK_KEY = 'fnac_nick_checked_v1';
+function nickCheckedRecently(uid, slug) {
+  try {
+    const [u, n, t] = JSON.parse(localStorage.getItem(NICK_CHECK_KEY) || '[]');
+    return u === uid && n === slug && Date.now() - t < NICK_CHECK_MS;
+  } catch {
+    return false;
+  }
+}
+
 export async function ensureCloudProfile(user, localFallback = {}) {
   if (!db || !user?.uid) return null;
   const uid = user.uid;
   const userPath = `users/${uid}`;
   let snap;
   try {
-    snap = await getDoc(doc(db, 'users', uid));
+    snap = await readUserDoc(uid);
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, userPath);
   }
@@ -892,7 +956,7 @@ export async function ensureCloudProfile(user, localFallback = {}) {
     cloudLoadedUid = uid;
     const d = snap.data();
     const hydrated = hydrateCloudUserDoc(uid, d);
-    lastSavedFingerprint = profileFingerprint(hydrated);
+    markSaved(hydrated);
     const nowMs = Date.now();
     publicProfileCache.set(uid, {
       data: {
@@ -907,18 +971,16 @@ export async function ensureCloudProfile(user, localFallback = {}) {
       fetchedAt: nowMs,
     });
     // Backfill email, repair missing /nicknames claim if needed, and update presence non-blockingly
-    const presencePatch = { lastOnline: nowMs, isOnline: true, updatedAt: serverTimestamp() };
-    if (user.email && !d.email) {
-      presencePatch.email = String(user.email).trim().toLowerCase().slice(0, 160);
+    updateCloudPresence(uid, true);
+    const seenMs = typeof d.lastOnline === 'number' ? d.lastOnline : (d.lastOnline?.toMillis ? d.lastOnline.toMillis() : 0);
+    const needsEmail = !!user.email && !d.email;
+    if (needsEmail || nowMs - seenMs > USER_SEEN_MS) {
+      const patch = { lastOnline: nowMs, isOnline: true, updatedAt: serverTimestamp() };
+      if (needsEmail) patch.email = String(user.email).trim().toLowerCase().slice(0, 160);
+      updateDoc(doc(db, 'users', uid), patch).catch(() => {});
     }
-    try {
-      const batch = writeBatch(db);
-      batch.update(doc(db, 'users', uid), presencePatch);
-      batch.update(doc(db, 'publicProfiles', uid), { lastOnline: nowMs, isOnline: true, updatedAt: serverTimestamp() });
-      await batch.commit();
-    } catch {}
     // Ensure /nicknames/{nickSlug} exists so friends can always find this user & duplicates stay blocked
-    if (isValidStoredSlug(hydrated.nickSlug)) {
+    if (isValidStoredSlug(hydrated.nickSlug) && !nickCheckedRecently(uid, hydrated.nickSlug)) {
       try {
         const nickRef = doc(db, 'nicknames', hydrated.nickSlug);
         const nickSnap = await getDoc(nickRef);
@@ -930,6 +992,7 @@ export async function ensureCloudProfile(user, localFallback = {}) {
             updatedAt: serverTimestamp(),
           });
         }
+        localStorage.setItem(NICK_CHECK_KEY, JSON.stringify([uid, hydrated.nickSlug, Date.now()]));
       } catch {}
     }
     return hydrated;
@@ -1010,7 +1073,7 @@ export async function ensureCloudProfile(user, localFallback = {}) {
   cloudLoadedUid = uid;
 
   const hydrated = hydrateCloudUserDoc(uid, txResult.data);
-  lastSavedFingerprint = profileFingerprint(hydrated);
+  markSaved(hydrated);
   const nowMs = Date.now();
   publicProfileCache.set(uid, {
     data: {
@@ -1102,7 +1165,37 @@ function buildProfileUpdatePayload(profileObj) {
   return { skin, updatePayload };
 }
 
-async function commitCloudProfileSave(uid, profileObj) {
+// One save at a time: with no connection or no quota left the SDK keeps a write waiting, and more
+// writes would only queue behind it. Changes made meanwhile are sent once, when it ends.
+let saveRunning = null;
+let saveAgain = null;
+let slowCloudHandler = null;
+export function onSlowCloud(fn) {
+  slowCloudHandler = fn;
+}
+function commitCloudProfileSave(uid, profileObj) {
+  if (saveRunning) {
+    saveAgain = { uid, profileObj };
+    return saveRunning;
+  }
+  const slow = setTimeout(() => slowCloudHandler?.(), 25000);
+  const mine = commitProfileNow(uid, profileObj)
+    .then(async (ok) => {
+      if (saveRunning !== mine) return ok; // left the account meanwhile
+      const next = saveAgain;
+      saveAgain = null;
+      return next ? commitProfileNow(next.uid, next.profileObj) : ok;
+    })
+    .catch(() => false)
+    .finally(() => {
+      clearTimeout(slow);
+      if (saveRunning === mine) saveRunning = null;
+    });
+  saveRunning = mine;
+  return mine;
+}
+
+async function commitProfileNow(uid, profileObj) {
   if (!db || !uid || !auth?.currentUser || auth.currentUser.uid !== uid) return false;
   if (cloudLoadedUid !== uid) {
     try {
@@ -1114,7 +1207,9 @@ async function commitCloudProfileSave(uid, profileObj) {
     }
   }
   const latestFp = profileFingerprint(profileObj);
+  const latestSoft = softFingerprint(profileObj);
   if (latestFp === lastSavedFingerprint) return true;
+  if (latestSoft === lastSavedSoft && Date.now() - lastCommitAt < 10 * 60 * 1000) return true;
 
   const { skin, updatePayload } = buildProfileUpdatePayload(profileObj);
   const prevSkin = publicProfileCache.get(uid)?.data?.skin;
@@ -1131,6 +1226,7 @@ async function commitCloudProfileSave(uid, profileObj) {
       await updateDoc(doc(db, 'users', uid), payload);
     }
   };
+  recentUserSnap = null;
   const triedFull = !isRulesLegacy();
   let complete = triedFull;
   try {
@@ -1149,12 +1245,14 @@ async function commitCloudProfileSave(uid, profileObj) {
       }
     }
     lastSavedFingerprint = latestFp;
+    lastSavedSoft = latestSoft;
+    lastCommitAt = Date.now();
     clearTimeout(partialSaveTimer);
     if (!complete) {
       // Only a part was accepted: try the whole profile again later
       partialSaveTimer = setTimeout(() => {
         if (auth?.currentUser?.uid !== uid) return;
-        lastSavedFingerprint = '';
+        markSaved(null);
         scheduleCloudProfileSave(uid, profileObj);
       }, LEGACY_RETRY_MS + 1000);
     }
@@ -1168,27 +1266,27 @@ async function commitCloudProfileSave(uid, profileObj) {
 }
 
 /**
- * Debounced (1.2s) & dirty-checked full profile save — skips no-op writes!
+ * Grouped, dirty-checked full profile save: 15 s after the last change, 60 s at most.
  */
 export function scheduleCloudProfileSave(uid, profileObj) {
   if (!db || !uid || !auth?.currentUser || auth.currentUser.uid !== uid) return;
-  const fp = profileFingerprint(profileObj);
-  if (fp === lastSavedFingerprint) return;
-
+  if (profileFingerprint(profileObj) === lastSavedFingerprint) return;
   pendingSaveUid = uid;
   pendingSaveProfile = profileObj;
+  if (softFingerprint(profileObj) === lastSavedSoft) return;
 
-  if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
-  saveDebounceTimer = setTimeout(async () => {
+  const now = Date.now();
+  if (!saveDebounceTimer) dirtySince = now;
+  else clearTimeout(saveDebounceTimer);
+  const wait = Math.max(0, Math.min(SAVE_QUIET_MS, dirtySince + SAVE_MAX_WAIT_MS - now));
+  saveDebounceTimer = setTimeout(() => {
     saveDebounceTimer = null;
     const targetUid = pendingSaveUid;
     const targetProfile = pendingSaveProfile;
     pendingSaveUid = null;
     pendingSaveProfile = null;
-    if (targetUid && targetProfile) {
-      await commitCloudProfileSave(targetUid, targetProfile);
-    }
-  }, 1200);
+    if (targetUid && targetProfile) commitCloudProfileSave(targetUid, targetProfile);
+  }, wait);
 }
 
 /**
@@ -1286,12 +1384,37 @@ export async function renameCloudDisplayName(uid, oldSlug, rawNewName) {
   return { displayName: cleanName, nickSlug: newSlug };
 }
 
-async function fetchPublicProfileCached(uid, force = false) {
+// Friends' cards survive a page reload, so reopening the game does not read them all again
+const CARDS_LOCAL_PREFIX = 'fnac_cloud_cards_v1_';
+function restoreLocalCards(uid) {
+  try {
+    for (const [id, card] of JSON.parse(localStorage.getItem(CARDS_LOCAL_PREFIX + uid) || '[]')) {
+      if (card?.data && card.fetchedAt <= Date.now() && !publicProfileCache.has(id)) publicProfileCache.set(id, card);
+    }
+  } catch {}
+}
+function storeLocalCards(uid, ids) {
+  try {
+    const rows = [...ids].filter((id) => publicProfileCache.has(id)).slice(0, 100).map((id) => [id, publicProfileCache.get(id)]);
+    localStorage.setItem(CARDS_LOCAL_PREFIX + uid, JSON.stringify(rows));
+  } catch {}
+}
+
+async function fetchPublicProfileCached(uid, force = false, fresh = false) {
   const now = Date.now();
   const cached = publicProfileCache.get(uid);
-  if (!force && cached && now - cached.fetchedAt < PUBLIC_CACHE_TTL_MS) {
-    return cached.data;
+  if (!force && cached && now - cached.fetchedAt < publicCardTtl(cached.data, fresh)) {
+    return { ...cached.data, online: isPresenceOnline(cached.data.isOnline, cached.data.lastOnline) };
   }
+  // Two refreshes at the same moment share one read
+  if (!cardsInFlight.has(uid)) {
+    cardsInFlight.set(uid, readPublicCard(uid, now).finally(() => cardsInFlight.delete(uid)));
+  }
+  return cardsInFlight.get(uid);
+}
+
+const cardsInFlight = new Map();
+async function readPublicCard(uid, now) {
   try {
     const snap = await getDoc(doc(db, 'publicProfiles', uid));
     if (snap.exists()) {
@@ -1344,8 +1467,68 @@ export function loadCachedCloudSocialGraph(uid) {
   }
 }
 
+// ---- Live friends & invites: one listener each. The first answer costs one read per friendship,
+// afterwards only what really changes is paid (nothing while nothing happens).
+let live = null; // { uid, rows, ready, failed, stops, onChange, onInvites }
+function startLiveSocial(uid) {
+  if (live?.uid === uid && !live.failed) return live;
+  stopLiveSocial();
+  const me = { uid, rows: null, failed: false, stops: [], ready: null };
+  live = me;
+  restoreLocalCards(uid);
+  me.ready = new Promise((resolve) => {
+    me.stops.push(
+      onSnapshot(
+        query(collection(db, 'friendships'), where('users', 'array-contains', uid), limit(100)),
+        (snap) => {
+          if (snap.metadata.fromCache && !me.rows) return; // not the server's answer yet
+          const first = !me.rows;
+          me.rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+          resolve(true);
+          if (!first && live === me) liveHandlers.onGraph?.();
+        },
+        () => {
+          me.failed = true;
+          resolve(false);
+        }
+      )
+    );
+  });
+  return me;
+}
+export function stopLiveSocial() {
+  for (const stop of live?.stops || []) {
+    try {
+      stop();
+    } catch {}
+  }
+  live = null;
+}
+const liveHandlers = { onGraph: null, onInvites: null };
+/** Calls back when a friendship or an invite changes. Safe to call again for the same account. */
+export function watchCloudSocial(uid, { onGraph, onInvites } = {}) {
+  if (!db || !uid || auth?.currentUser?.uid !== uid) return;
+  liveHandlers.onGraph = onGraph || null;
+  liveHandlers.onInvites = onInvites || null;
+  const me = startLiveSocial(uid);
+  if (me.invites) return;
+  me.invites = true;
+  me.stops.push(
+    onSnapshot(
+      query(collection(db, 'invites'), where('toUid', '==', uid), limit(20)),
+      (snap) => {
+        const list = readInvites(snap);
+        if (list.length && live === me) liveHandlers.onInvites?.(list);
+      },
+      () => {
+        me.invites = false; // asked again at the next slow refresh
+      }
+    )
+  );
+}
+
 /**
- * Loads user's UID-anchored friendships & pending requests (1 bounded query, cached 20s).
+ * Loads user's UID-anchored friendships & pending requests (from the live listener).
  * Automatically resolves every friend's LATEST displayName from /publicProfiles/{uid}!
  * Accepts either boolean (forceGraph only) or { forceGraph, forceProfiles }.
  */
@@ -1355,15 +1538,21 @@ export async function loadCloudSocialGraph(uid, opts = false) {
   }
   const forceGraph = typeof opts === 'object' ? !!opts.forceGraph : !!opts;
   const forceProfiles = typeof opts === 'object' ? !!opts.forceProfiles : false;
+  const fresh = typeof opts === 'object' ? !!opts.fresh : false;
   const now = Date.now();
-  if (!forceGraph && socialGraphCache.uid === uid && socialGraphCache.data && now - socialGraphCache.fetchedAt < SOCIAL_CACHE_TTL_MS) {
+  if (!forceGraph && !fresh && socialGraphCache.uid === uid && socialGraphCache.data && now - socialGraphCache.fetchedAt < SOCIAL_CACHE_TTL_MS) {
     return socialGraphCache.data;
   }
 
-  let snap;
+  let docs;
   try {
-    const q = query(collection(db, 'friendships'), where('users', 'array-contains', uid), limit(100));
-    snap = await getDocs(q);
+    const me = startLiveSocial(uid);
+    const answered = await Promise.race([me.ready, new Promise((r) => setTimeout(r, 6000, false))]);
+    if (answered) docs = me.rows;
+    else if (me.failed) {
+      const snap = await getDocs(query(collection(db, 'friendships'), where('users', 'array-contains', uid), limit(100)));
+      docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    } else throw new Error('Firestore non risponde');
   } catch (err) {
     const cachedLocal = loadCachedCloudSocialGraph(uid);
     if (cachedLocal) {
@@ -1375,20 +1564,19 @@ export async function loadCloudSocialGraph(uid, opts = false) {
 
   const otherUids = new Set();
   const rows = [];
-  snap.forEach((docSnap) => {
-    const d = docSnap.data();
-    if (!d || !Array.isArray(d.users) || d.users.length !== 2) return;
+  docs.forEach((d) => {
+    if (!Array.isArray(d.users) || d.users.length !== 2) return;
     const otherUid = d.users[0] === uid ? d.users[1] : d.users[0];
     if (!otherUid || otherUid === uid) return;
     otherUids.add(otherUid);
-    rows.push({ id: docSnap.id, otherUid, ...d });
+    rows.push({ otherUid, ...d });
   });
 
-  // Resolve current display names & presence for each friend (cached 90s -> quota friendly!)
+  // Resolve current display names & presence for each friend (cached, see publicCardTtl)
   const profilesMap = new Map();
   await Promise.all(
     Array.from(otherUids).map(async (otherUid) => {
-      const prof = await fetchPublicProfileCached(otherUid, forceProfiles);
+      const prof = await fetchPublicProfileCached(otherUid, forceProfiles, fresh);
       profilesMap.set(otherUid, prof);
     })
   );
@@ -1431,6 +1619,7 @@ export async function loadCloudSocialGraph(uid, opts = false) {
   const result = { friends, incomingRequests, outgoingRequests };
   socialGraphCache = { uid, data: result, fetchedAt: Date.now() };
   writeLocalSocialCache(uid, result);
+  storeLocalCards(uid, otherUids);
   return result;
 }
 
@@ -1578,41 +1767,54 @@ export async function deleteCloudFriendship(myUid, otherUid) {
 
 export function invalidateCloudSocialCache() {
   socialGraphCache.fetchedAt = 0;
-  publicProfileCache.clear();
 }
 
 /**
- * Updates online/offline presence heartbeat on /users/{uid} and /publicProfiles/{uid}.
+ * Online/offline heartbeat: one write on /publicProfiles/{uid}, never more often than needed.
  */
+let lastPresence = { uid: '', online: null, at: 0 };
+let presenceBusy = false;
 export async function updateCloudPresence(uid, online = true) {
-  if (!db || !uid || !auth?.currentUser || auth.currentUser.uid !== uid) return;
+  if (!db || !uid || !auth?.currentUser || auth.currentUser.uid !== uid || presenceBusy) return;
   const nowMs = Date.now();
+  const same = lastPresence.uid === uid && lastPresence.online === !!online;
+  if (same && nowMs - lastPresence.at < PRESENCE_BEAT_MS * 0.8) return;
+  lastPresence = { uid, online: !!online, at: nowMs };
+  presenceBusy = true; // a write that never gets its answer must not pile up others behind it
   try {
-    const batch = writeBatch(db);
-    batch.update(doc(db, 'users', uid), { lastOnline: nowMs, isOnline: !!online, updatedAt: serverTimestamp() });
-    batch.update(doc(db, 'publicProfiles', uid), { lastOnline: nowMs, isOnline: !!online, updatedAt: serverTimestamp() });
-    await batch.commit();
-  } catch {}
+    await updateDoc(doc(db, 'publicProfiles', uid), { lastOnline: nowMs, isOnline: !!online, updatedAt: serverTimestamp() });
+  } catch {
+  } finally {
+    presenceBusy = false;
+  }
 }
 
 /**
  * Admin-only: lists all registered Firestore user accounts (up to 200) with email, nickname, lastOnline & online status.
  */
-export async function loadCloudAdminUsers() {
+let adminListCache = { at: 0, rows: [] };
+export async function loadCloudAdminUsers(force = false) {
   if (!db || !auth?.currentUser || !isCloudAdminEmail(auth.currentUser.email)) {
     return [];
   }
   try {
+    if (!force && adminListCache.rows.length && Date.now() - adminListCache.at < 3 * 60 * 1000) return adminListCache.rows;
     const q = query(collection(db, 'users'), limit(200));
-    const snap = await getDocs(q);
+    const around = query(collection(db, 'publicProfiles'), where('lastOnline', '>=', Date.now() - PRESENCE_STALE_MS), limit(100));
+    const [snap, aroundSnap] = await Promise.all([getDocs(q), getDocs(around).catch(() => null)]);
+    const seen = new Map();
+    aroundSnap?.forEach((d) => seen.set(d.id, d.data() || {}));
     const out = [];
     snap.forEach((docSnap) => {
       const d = docSnap.data() || {};
-      const lastOnline = typeof d.lastOnline === 'number'
-        ? d.lastOnline
-        : (d.lastOnline?.toMillis ? d.lastOnline.toMillis() : (d.updatedAt?.toMillis ? d.updatedAt.toMillis() : 0));
+      const card = seen.get(docSnap.id);
+      const lastOnline = Math.max(
+        card?.lastOnline || 0,
+        typeof d.lastOnline === 'number' ? d.lastOnline : (d.lastOnline?.toMillis ? d.lastOnline.toMillis() : 0),
+        d.updatedAt?.toMillis ? d.updatedAt.toMillis() : 0
+      );
       const createdAt = d.createdAt?.toMillis ? d.createdAt.toMillis() : 0;
-      const online = isPresenceOnline(d.isOnline, lastOnline);
+      const online = !!card && isPresenceOnline(card.isOnline, card.lastOnline);
       out.push({
         accountId: docSnap.id,
         uid: docSnap.id,
@@ -1816,41 +2018,34 @@ export async function sendCloudInvite({ fromUid, fromName, toUid, roomId, isAdmi
   }
 }
 
-export async function pollCloudInvites(myUid) {
-  if (!db || !myUid || !auth?.currentUser || auth.currentUser.uid !== myUid) return [];
-  try {
-    const q = query(collection(db, 'invites'), where('toUid', '==', myUid), limit(20));
-    const snap = await getDocs(q);
-    const now = Date.now();
-    const out = [];
-    snap.forEach((docSnap) => {
-      const d = docSnap.data() || {};
-      const createdAt = typeof d.createdAt === 'number'
-        ? d.createdAt
-        : (d.createdAt?.toMillis ? d.createdAt.toMillis() : 0);
-      // Ignore & clean up invites older than 15 minutes
-      if (createdAt && now - createdAt > 15 * 60 * 1000) {
-        deleteDoc(doc(db, 'invites', docSnap.id)).catch(() => {});
-        return;
-      }
-      out.push({
-        id: docSnap.id,
-        fromCode: d.fromUid,
-        fromName: d.fromName || 'Operatore',
-        hostName: d.hostName || d.fromName || 'Operatore',
-        roomId: d.roomId,
-        isAdminInvite: !!d.isAdminInvite,
-        mode: d.mode || '',
-        night: d.night || 1,
-        createdAt,
-        ts: createdAt || now,
-        isCloudInvite: true,
-      });
+function readInvites(snap) {
+  const now = Date.now();
+  const out = [];
+  snap.forEach((docSnap) => {
+    const d = docSnap.data() || {};
+    const createdAt = typeof d.createdAt === 'number'
+      ? d.createdAt
+      : (d.createdAt?.toMillis ? d.createdAt.toMillis() : 0);
+    // Ignore & clean up invites older than 15 minutes
+    if (createdAt && now - createdAt > 15 * 60 * 1000) {
+      deleteDoc(doc(db, 'invites', docSnap.id)).catch(() => {});
+      return;
+    }
+    out.push({
+      id: docSnap.id,
+      fromCode: d.fromUid,
+      fromName: d.fromName || 'Operatore',
+      hostName: d.hostName || d.fromName || 'Operatore',
+      roomId: d.roomId,
+      isAdminInvite: !!d.isAdminInvite,
+      mode: d.mode || '',
+      night: d.night || 1,
+      createdAt,
+      ts: createdAt || now,
+      isCloudInvite: true,
     });
-    return out;
-  } catch {
-    return [];
-  }
+  });
+  return out;
 }
 
 export async function deleteCloudInvite(inviteId) {
