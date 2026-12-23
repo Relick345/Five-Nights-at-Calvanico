@@ -3,32 +3,34 @@
 // Pure detection/vector/layout helpers (unit-tested in Node) + Multi-Touch DOM Controller
 // ============================================================================
 
-export const MOBILE_LAYOUT_VERSION = 2;
+export const MOBILE_LAYOUT_VERSION = 3;
 
 export const MOBILE_SURVIVAL_BTN_META = {
-  joy: { label: 'Joystick Movimento', short: 'MOVE', kind: 'joystick', x: 3.5, y: 55, s: 0.88, v: 1 },
-  fire: { label: 'Spara / Attacca', short: 'SPARA', kind: 'fire', x: 83.5, y: 55, s: 0.98, v: 1 },
-  use: { label: 'Interagisci [E]', short: 'USA', kind: 'use', x: 70.5, y: 65, s: 0.82, v: 1 },
-  rel: { label: 'Ricarica / Lancia [R]', short: 'RICAR.', kind: 'action', x: 85, y: 34, s: 0.72, v: 1 },
-  crouch: { label: 'Condotti / Accovaccia', short: 'GIÙ', kind: 'toggle', x: 75.5, y: 80, s: 0.72, v: 1 },
-  flash: { label: 'Torcia [F]', short: 'TORCIA', kind: 'toggle', x: 22.5, y: 78, s: 0.72, v: 1 },
-  sprint: { label: 'Corsa / Auto-Run', short: 'CORSA', kind: 'toggle', x: 15, y: 40, s: 0.72, v: 0 },
-  cctv: { label: 'Telecamere CCTV', short: 'CCTV', kind: 'util', x: 54, y: 2.5, s: 0.72, v: 1 },
-  insp: { label: 'Ispeziona Arma', short: 'LIVREA', kind: 'util', x: 47.5, y: 2.5, s: 0.72, v: 0 },
-  ping: { label: 'Ping Squadra', short: 'PING', kind: 'util', x: 60.5, y: 2.5, s: 0.72, v: 1 },
-  menu: { label: 'Menu Option', short: 'MENU', kind: 'util', x: 67, y: 2.5, s: 0.72, v: 1 },
+  joy: { label: 'Joystick Movimento', short: 'MOVE', kind: 'joystick', x: 4, y: 52, s: 1.05, v: 1 },
+  fire: { label: 'Spara / Attacca', short: 'SPARA', kind: 'fire', x: 86, y: 54, s: 1.18, v: 1 },
+  // one button for two jobs: it uses what is in front of you, otherwise it reloads
+  use: { label: 'Usa / Ricarica', short: 'USA', kind: 'use', x: 76, y: 68, s: 1.1, v: 1 },
+  rel: { label: 'Ricarica (tasto a parte)', short: 'RICAR.', kind: 'action', x: 69, y: 50, s: 0.95, v: 0 },
+  crouch: { label: 'Condotti / Accovaccia', short: 'GIÙ', kind: 'toggle', x: 88, y: 83, s: 0.98, v: 1 },
+  flash: { label: 'Torcia [F]', short: 'TORCIA', kind: 'toggle', x: 78, y: 48, s: 0.98, v: 1 },
+  sprint: { label: 'Corsa / Auto-Run', short: 'CORSA', kind: 'toggle', x: 20, y: 42, s: 0.95, v: 0 },
+  cctv: { label: 'Telecamere CCTV', short: 'CCTV', kind: 'util', x: 53, y: 2, s: 0.98, v: 1 },
+  insp: { label: 'Ispeziona Arma', short: 'LIVREA', kind: 'util', x: 46, y: 2, s: 0.98, v: 0 },
+  ping: { label: 'Ping Squadra', short: 'PING', kind: 'util', x: 60, y: 2, s: 0.98, v: 1 },
+  menu: { label: 'Menu Option', short: 'MENU', kind: 'util', x: 67, y: 2, s: 0.98, v: 1 },
 };
 
 export const MOBILE_RACING_BTN_META = {
-  steerL: { label: 'Sterza Sinistra', short: '◀', kind: 'steer', x: 3, y: 69, s: 0.92, v: 1 },
-  steerR: { label: 'Sterza Destra', short: '▶', kind: 'steer', x: 15.5, y: 69, s: 0.92, v: 1 },
-  gas: { label: 'Acceleratore (GAS)', short: 'GAS', kind: 'gas', x: 84, y: 63, s: 1.0, v: 1 },
-  brake: { label: 'Freno / Retro', short: 'FRENO', kind: 'brake', x: 61.5, y: 78, s: 0.72, v: 1 },
-  drift: { label: 'Derapata (DRIFT)', short: 'DRIFT', kind: 'drift', x: 72, y: 72, s: 0.82, v: 1 },
-  nitro: { label: 'Nitro Boost', short: 'NITRO', kind: 'nitro', x: 85, y: 39, s: 0.78, v: 1 },
-  item: { label: 'Usa Oggetto', short: 'ITEM', kind: 'item', x: 73, y: 45, s: 0.76, v: 1 },
-  cam: { label: 'Visuale Camera', short: 'CAM', kind: 'util', x: 58, y: 2.5, s: 0.72, v: 1 },
-  reset: { label: 'Ripristina Pista', short: 'PISTA', kind: 'util', x: 65, y: 2.5, s: 0.72, v: 1 },
+  steerL: { label: 'Sterza Sinistra', short: '◀', kind: 'steer', x: 3, y: 62, s: 1.3, v: 1 },
+  steerR: { label: 'Sterza Destra', short: '▶', kind: 'steer', x: 15, y: 62, s: 1.3, v: 1 },
+  gas: { label: 'Acceleratore (GAS)', short: 'GAS', kind: 'gas', x: 86, y: 56, s: 1.18, v: 1 },
+  brake: { label: 'Freno / Retro', short: 'FRENO', kind: 'brake', x: 65.5, y: 78, s: 1.05, v: 1 },
+  drift: { label: 'Derapata (DRIFT)', short: 'DRIFT', kind: 'drift', x: 75.5, y: 70, s: 1.18, v: 1 },
+  nitro: { label: 'Nitro Boost', short: 'NITRO', kind: 'nitro', x: 87, y: 36, s: 1.05, v: 1 },
+  item: { label: 'Usa Oggetto', short: 'ITEM', kind: 'item', x: 77, y: 48, s: 1.05, v: 1 },
+  cam: { label: 'Visuale Camera', short: 'CAM', kind: 'util', x: 60, y: 2, s: 0.98, v: 1 },
+  reset: { label: 'Ripristina Pista', short: 'PISTA', kind: 'util', x: 67, y: 2, s: 0.98, v: 1 },
+  menu: { label: 'Menu Option', short: 'MENU', kind: 'util', x: 53, y: 2, s: 0.98, v: 1 },
 };
 
 function clampVal(v, min, max, fallback) {
@@ -191,7 +193,7 @@ export function createDefaultMobileConfig() {
     op: 0.78,   // opacity 0.35..1.0
     sens: 1.0,  // touch look sensitivity 0.45..2.2
     as: 1,      // auto-sprint on joystick outer ring (0 | 1)
-    ag: 0,      // auto-accelerate in Calvanico GP (0 | 1)
+    ag: 1,      // auto-accelerate in Calvanico GP (0 | 1)
     s,
     r,
   };
@@ -205,12 +207,14 @@ export function sanitizeMobileConfig(raw) {
   def.op = clampVal(raw.op, 0.35, 1.0, 0.78);
   def.sens = clampVal(raw.sens, 0.45, 2.2, 1.0);
   def.as = raw.as === 0 || raw.as === false ? 0 : 1;
-  def.ag = raw.ag === 1 || raw.ag === true ? 1 : 0;
+  def.ag = raw.ag === 0 || raw.ag === false ? 0 : 1;
 
   // Migrate legacy cluttered v1 button coordinates automatically to clean minimal v2 layout
   const srcVersion = Number(raw.mv) || 1;
   if (srcVersion < MOBILE_LAYOUT_VERSION) {
     def.mv = MOBILE_LAYOUT_VERSION;
+    def.sens = 1; // sensitivity now lives in the settings menu, one value per game
+    def.ag = 1;
     return def;
   }
 
@@ -413,6 +417,7 @@ export class MobileTouchController {
     }
     if (this.joyWrapEl) {
       this.joyWrapEl.classList.remove('is-active', 'is-autosprint');
+      this.joyWrapEl.style.translate = '';
     }
     if (this.rootEl) {
       this.rootEl.querySelectorAll('.mc-btn.mc-pressed').forEach((b) => b.classList.remove('mc-pressed'));
@@ -454,14 +459,17 @@ export class MobileTouchController {
   updateContextVisuals(ctx = {}) {
     if (!this.isMobileActive() || !this.rootEl) return;
 
-    if (this.screen === 'game') {
+    if (this.screen === 'game' || this.screen === 'royale') {
       const useBtn = this._survBtns.use;
       if (useBtn) {
         const hasTarget = !!ctx.interactLabel;
+        this._useTarget = hasTarget || !!ctx.holding;
+        this._setUseIcon(this._useTarget ? 'use' : 'rel');
         useBtn.classList.toggle('mc-highlight', hasTarget);
         const lbl = useBtn.querySelector('.mc-btn-lbl');
         if (lbl) {
-          const shortLbl = hasTarget ? String(ctx.interactLabel).replace(/^\[E\]\s*/i, '').slice(0, 10).toUpperCase() : 'USA';
+          const shortLbl = hasTarget ? String(ctx.interactLabel).replace(/^\[E\]\s*/i, '').slice(0, 10).toUpperCase() : ctx.throwLabel || 'RICARICA';
+          useBtn.classList.toggle('mc-low', !hasTarget && !!ctx.lowAmmo);
           if (lbl.textContent !== shortLbl) lbl.textContent = shortLbl;
         }
       }
@@ -491,6 +499,13 @@ export class MobileTouchController {
         }
       }
     }
+  }
+
+  _setUseIcon(k) {
+    if (this._useIcon === k) return;
+    this._useIcon = k;
+    const i = this._survBtns.use?.querySelector('.mc-btn-ico');
+    if (i) i.innerHTML = getBtnIconSvg(k);
   }
 
   _haptic(ms = 10) {
@@ -576,6 +591,8 @@ export class MobileTouchController {
     const showRace = isMob && !locked && this.screen === 'race' && !this.modalBlocked;
     this.rootEl.classList.toggle('mc-royale', this.screen === 'royale');
     this.rootEl.style.display = showSurv || showRace ? 'block' : 'none';
+    if (this.zonesEl) this.zonesEl.style.display = showSurv || showRace ? 'block' : 'none';
+    if (this.moveZoneEl) this.moveZoneEl.style.display = showSurv ? 'block' : 'none';
     if (this.survLayer) this.survLayer.style.display = showSurv ? 'block' : 'none';
     if (this.raceLayer) this.raceLayer.style.display = showRace ? 'block' : 'none';
   }
@@ -596,12 +613,22 @@ export class MobileTouchController {
     survLayer.className = 'mc-layer';
     survLayer.style.display = 'none';
 
-    // Right/center multi-touch camera look zone (behind buttons)
+    // Invisible pads for walking and looking. They sit UNDER every HUD, so nothing on screen
+    // (weapon slots, jump, aim, build, map…) can ever be covered by them.
+    document.getElementById('mc-zones')?.remove();
+    const zones = document.createElement('div');
+    zones.id = 'mc-zones';
+    zones.style.display = 'none';
     const lookZone = document.createElement('div');
     lookZone.id = 'mc-look-zone';
     lookZone.className = 'mc-look-zone';
-    survLayer.appendChild(lookZone);
+    const moveZone = document.createElement('div');
+    moveZone.className = 'mc-move-zone';
+    zones.append(lookZone, moveZone);
+    document.body.appendChild(zones);
+    this.zonesEl = zones;
     this.lookZoneEl = lookZone;
+    this.moveZoneEl = moveZone;
 
     // Virtual movement joystick (with Fortnite auto-sprint ring)
     const joyWrap = document.createElement('div');
@@ -728,7 +755,15 @@ export class MobileTouchController {
       }
     };
     applySet(this.config.s, this._survBtns);
-    applySet(this.config.r, this._raceBtns);
+    // with automatic gas the pedal goes away and its place, the best one, is for drifting
+    const r = { ...this.config.r };
+    if (this.config.ag) {
+      const { gas, drift, brake } = r;
+      r.gas = [gas[0], gas[1], gas[2], 0];
+      r.drift = [gas[0], gas[1], (gas[2] * 72) / 56, drift[3]];
+      r.brake = [drift[0], drift[1], drift[2], brake[3]];
+    }
+    applySet(r, this._raceBtns);
   }
 
   _bindTouchControls() {
@@ -752,27 +787,36 @@ export class MobileTouchController {
         this.joyWrapEl.classList.toggle('is-autosprint', !!(this.config.as && v.autoSprint));
       };
 
-      this.joyWrapEl.addEventListener('pointerdown', (e) => {
+      const startJoy = (e) => {
         if (!this.isMobileActive() || this.modalBlocked) return;
         e.preventDefault();
         e.stopPropagation();
         if (this._joyPointerId !== null) return;
         this._joyPointerId = e.pointerId;
+        this.joyWrapEl.style.translate = '';
         const rect = (ring || this.joyWrapEl).getBoundingClientRect();
         this._joyOriginX = rect.left + rect.width / 2;
         this._joyOriginY = rect.top + rect.height / 2;
+        if (e.currentTarget === this.moveZoneEl) {
+          // the stick comes to the thumb, wherever it lands
+          const half = rect.width / 2;
+          const x = Math.max(half, e.clientX);
+          const y = Math.min(window.innerHeight - half, Math.max(half, e.clientY));
+          this.joyWrapEl.style.translate = `${x - this._joyOriginX}px ${y - this._joyOriginY}px`;
+          this._joyOriginX = x;
+          this._joyOriginY = y;
+        }
         this.joyWrapEl.classList.add('is-active');
         try {
-          this.joyWrapEl.setPointerCapture(e.pointerId);
+          e.currentTarget.setPointerCapture(e.pointerId);
         } catch {}
         updateJoy(e.clientX, e.clientY);
-      });
-
-      this.joyWrapEl.addEventListener('pointermove', (e) => {
+      };
+      const moveJoy = (e) => {
         if (e.pointerId !== this._joyPointerId) return;
         e.preventDefault();
         updateJoy(e.clientX, e.clientY);
-      });
+      };
 
       const endJoy = (e) => {
         if (e.pointerId !== this._joyPointerId) return;
@@ -783,9 +827,14 @@ export class MobileTouchController {
         this.state.autoSprint = false;
         this.joyWrapEl.classList.remove('is-active', 'is-autosprint');
         if (this.joyKnobEl) this.joyKnobEl.style.transform = 'translate(-50%, -50%)';
+        this.joyWrapEl.style.translate = '';
       };
-      this.joyWrapEl.addEventListener('pointerup', endJoy);
-      this.joyWrapEl.addEventListener('pointercancel', endJoy);
+      for (const el of [this.joyWrapEl, this.moveZoneEl]) {
+        el.addEventListener('pointerdown', startJoy);
+        el.addEventListener('pointermove', moveJoy);
+        el.addEventListener('pointerup', endJoy);
+        el.addEventListener('pointercancel', endJoy);
+      }
     }
 
     // 2. Right-side Multi-Touch Camera Look Pad
@@ -845,8 +894,11 @@ export class MobileTouchController {
           this._fireLastY = e.clientY;
           this.cb.onFireStart?.();
         } else if (key === 'use') {
-          this.state.useHeld = true;
-          this.cb.onUseStart?.();
+          if (this._useTarget === false) this.cb.onReload?.();
+          else {
+            this.state.useHeld = true;
+            this.cb.onUseStart?.();
+          }
         } else if (key === 'rel') {
           this.cb.onReload?.();
         } else if (key === 'crouch') {
@@ -875,6 +927,7 @@ export class MobileTouchController {
         else if (key === 'item') this.cb.onRaceItem?.();
         else if (key === 'cam') this.cb.onRaceCam?.();
         else if (key === 'reset') this.cb.onRaceReset?.();
+        else if (key === 'menu') this.cb.onMenu?.();
       }
     };
 
@@ -885,9 +938,24 @@ export class MobileTouchController {
         const dy = e.clientY - this._fireLastY;
         this._fireLastX = e.clientX;
         this._fireLastY = e.clientY;
-        const sens = (this.config.sens || 1.0) * 0.85;
+        const sens = this.config.sens || 1.0;
         this.state.lookDeltaX += dx * sens;
         this.state.lookDeltaY += dy * sens;
+      }
+      // a thumb sliding from one steering arrow to the other turns the other way
+      const rec = this._btnPointers.get(e.pointerId);
+      if (rec && rec.mode === 'r' && (rec.key === 'steerL' || rec.key === 'steerR')) {
+        const a = this._raceBtns.steerL.getBoundingClientRect();
+        const b = this._raceBtns.steerR.getBoundingClientRect();
+        const want = e.clientX < (a.right + b.left) / 2 ? 'steerL' : 'steerR';
+        if (want !== rec.key) {
+          rec.el.classList.remove('mc-pressed');
+          this.state[rec.key === 'steerL' ? 'steerLeft' : 'steerRight'] = false;
+          this.state[want === 'steerL' ? 'steerLeft' : 'steerRight'] = true;
+          rec.key = want;
+          rec.el = this._raceBtns[want];
+          rec.el.classList.add('mc-pressed');
+        }
       }
     };
 
@@ -902,6 +970,7 @@ export class MobileTouchController {
           this.state.fireHeld = false;
           this.cb.onFireEnd?.();
         } else if (rec.key === 'use') {
+          if (!this.state.useHeld) return;
           this.state.useHeld = false;
           this.cb.onUseEnd?.();
         }
@@ -914,6 +983,8 @@ export class MobileTouchController {
       }
     };
 
+    // no "ghost click" after a tap: it used to land on whatever the button had just opened
+    this.rootEl.addEventListener('touchend', (e) => e.cancelable && e.preventDefault(), { passive: false });
     this.rootEl.addEventListener('pointerdown', onBtnDown);
     this.rootEl.addEventListener('pointermove', onBtnMove);
     this.rootEl.addEventListener('pointerup', onBtnUp);

@@ -576,7 +576,7 @@
 #royale-hud .ry-t-brake, #royale-hud .ry-t-pc, #royale-hud .ry-t-reset { display: none; }
 #royale-hud.ry-incar .ry-t-brake { display: grid; }
 #royale-hud.ry-incar .ry-t-jump, #royale-hud.ry-incar .ry-t-ads, #royale-hud.ry-incar .ry-t-build, #royale-hud.ry-incar .ry-t-edit { display: none; }
-#royale-hud.ry-building .ry-t-pc { display: grid; border-radius: 12px; background: rgba(23, 74, 138, 0.62); border-color: #a8d2ff; width: 64px; height: 56px; }
+#royale-hud.ry-building .ry-t-pc { display: grid; border-radius: 12px; background: rgba(23, 74, 138, 0.62); border-color: #a8d2ff; width: 72px; height: 58px; }
 #royale-hud.ry-building .ry-t-pc svg { width: 34px; height: 34px; stroke-width: 1.6; }
 #royale-hud.ry-building .ry-t-ads { display: none; }
 #royale-hud.ry-building .ry-t-build { background: #2f8ae6; }
@@ -590,17 +590,25 @@
 .mc-royale [data-mc-btn='cctv'],
 .mc-royale [data-mc-btn='insp'],
 .mc-royale [data-mc-btn='ping'] { display: none !important; }
-.ry-t-jump { right: calc(max(14px, env(safe-area-inset-right)) + 6px); bottom: 26%; }
-.ry-t-ads { right: calc(max(14px, env(safe-area-inset-right)) + 2px); bottom: 48%; }
-.ry-t-build { right: calc(max(14px, env(safe-area-inset-right)) + 78px); bottom: 58%; }
-.ry-t-edit { right: calc(max(14px, env(safe-area-inset-right)) + 150px); bottom: 62%; width: 48px; height: 48px; }
-.ry-t-reset { right: calc(max(14px, env(safe-area-inset-right)) + 210px); bottom: 62%; width: 48px; height: 48px; }
-.ry-t-map { right: auto; left: calc(max(12px, env(safe-area-inset-left)) + 112px); top: calc(max(10px, env(safe-area-inset-top)) + 46px); width: 42px; height: 42px; }
-.ry-t-brake { right: calc(max(14px, env(safe-area-inset-right)) + 90px); bottom: 16%; }
-.ry-t-pc-w { right: calc(max(14px, env(safe-area-inset-right)) + 2px); bottom: 48%; }
-.ry-t-pc-r { right: calc(max(14px, env(safe-area-inset-right)) + 158px); bottom: 38%; }
-.ry-t-pc-f { right: calc(max(14px, env(safe-area-inset-right)) + 158px); bottom: 20%; }
-.ry-t-pc-c { right: calc(max(14px, env(safe-area-inset-right)) + 230px); bottom: 30%; }
+.ry-tbtn { left: calc(var(--x) * 1%); top: calc(var(--y) * 1%); transform: scale(calc(var(--s, 1) * var(--mc-vp-scale, 1))); transform-origin: top left; }
+.ry-t-jump { --x: 78; --y: 46; }
+.ry-t-ads { --x: 88; --y: 35; }
+.ry-t-build { --x: 79; --y: 25; }
+.ry-t-edit { --x: 88; --y: 35; }
+.ry-t-reset { --x: 77; --y: 68; }
+.ry-t-brake { --x: 76; --y: 46; }
+.ry-t-pc-w { --x: 87; --y: 55; }
+.ry-t-pc-r { --x: 77; --y: 65; }
+.ry-t-pc-f { --x: 67.5; --y: 60; }
+.ry-t-pc-c { --x: 78; --y: 83; --s: 0.9; }
+#royale-hud .ry-t-edit { display: none; }
+#royale-hud.ry-building .ry-t-edit, #royale-hud.ry-editing .ry-t-edit, #royale-hud.ry-canedit .ry-t-edit { display: grid; }
+#royale-hud.ry-canedit:not(.ry-building):not(.ry-editing) .ry-t-edit { --x: 70; --y: 32; }
+#royale-hud.ry-editing .ry-t-ads { display: none; }
+/* while building the pieces take the place of fire and use */
+body:has(#royale-hud.ry-building:not(.ry-editing)) .mc-royale [data-mc-btn='fire'],
+body:has(#royale-hud.ry-building) .mc-royale [data-mc-btn='use'] { display: none !important; }
+body.is-mobile #ry-minimap { pointer-events: auto; }
 
 body.is-mobile #royale-hud .ry-vitals { width: min(220px, 28vw); left: max(12px, env(safe-area-inset-left)); top: max(8px, env(safe-area-inset-top)); bottom: auto; gap: 3px; }
 body.is-mobile #royale-hud .ry-bar { height: 14px; }

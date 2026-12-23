@@ -183,6 +183,7 @@ import { createAllTextures } from './textures.js';
 import { loadKit, kitNow } from './kit.js';
 import { setLocalPerson } from './people.js';
 import { loadSurfaces, loadFoliage } from './surfaces.js';
+import { getLookSens, touchBoost, lookSettings, setLook, resetLook, LOOK_GAMES } from './look_settings.js';
 import {
   acceptCloudFriendRequest,
   adminDeleteCloudUser,
@@ -1443,6 +1444,35 @@ function refreshHotbar(now = performance.now()) {
   );
 }
 
+/** "Sensibilità visuale" in the option drawer: one slider per game, for the device in use */
+function buildLookSettings() {
+  const box = $('look-settings');
+  if (!box) return;
+  const kind = mobileControls?.isMobileActive() || (!mobileControls && matchMedia('(pointer: coarse)').matches) ? 'touch' : 'mouse';
+  const s = lookSettings();
+  const row = (path, name, v, min, max) =>
+    `<label class="ig-row look-row"><span>${name}</span><input type="range" data-look="${path}" min="${min}" max="${max}" step="5" value="${Math.round(v * 100)}"><output>${Math.round(v * 100)}%</output></label>`;
+  const check = (path, name, v) => `<label class="ig-row"><span>${name}</span><input type="checkbox" data-look="${path}" ${v ? 'checked' : ''}></label>`;
+  box.innerHTML =
+    LOOK_GAMES.map((g) => row(`${kind}.${g.id}`, g.name, s[kind][g.id], 20, 400)).join('') +
+    row('ads', 'Mentre miri', s.ads, 20, 150) +
+    row('scope', 'Con il mirino', s.scope, 10, 120) +
+    (kind === 'touch' ? check('boost', 'Scatto: gesto veloce, giro più ampio', s.boost) : '') +
+    check('invert', 'Inverti su e giù', s.invert) +
+    '<div class="ig-row"><span></span><button type="button" class="btn-dark" id="look-reset">Valori iniziali</button></div>';
+  box.oninput = (e) => {
+    const p = e.target.dataset.look;
+    if (!p) return;
+    if (e.target.type === 'checkbox') return setLook(p, e.target.checked);
+    setLook(p, Number(e.target.value) / 100);
+    e.target.parentElement.querySelector('output').textContent = `${e.target.value}%`;
+  };
+  $('look-reset').onclick = () => {
+    resetLook();
+    buildLookSettings();
+  };
+}
+
 function safeRequestPointerLock() {
   if (mobileControls?.isMobileActive()) return;
   const el = engine?.renderer?.domElement;
@@ -2440,7 +2470,9 @@ function setTabletOpen(open) {
   }
 }
 
+let drawerOpenedAt = 0;
 function setOptionDrawerOpen(open, preferredMode = null) {
+  if (open && !optionDrawerOpen) drawerOpenedAt = performance.now();
   const canOpen = screen === 'lobby' || screen === 'game' || screen === 'race' || screen === 'royale';
   optionDrawerOpen = !!open && canOpen;
   ingameMenuOpen = optionDrawerOpen && (screen === 'game' || screen === 'race' || screen === 'royale');
@@ -6870,6 +6902,7 @@ function animate(now) {
     }
     const moveIn = mob ? mobileControls.getSurvivalMoveInput() : null;
     royaleMode?.update(now, dt, optionDrawerOpen ? {} : keysPressed, moveIn);
+    if (mob && royaleMode?.touchCtx) mobileControls.updateContextVisuals(royaleMode.touchCtx);
     engine.render();
     return;
   }
@@ -6883,6 +6916,10 @@ function animate(now) {
     racingMode?.update(now, dt, optionDrawerOpen ? {} : keysPressed, mobRaceIn);
     updateHorrorMusic(now, 'racing', 'playing', 0);
     const lr = racingMode?._getLocalRacer?.();
+    if (mobRaceIn) {
+      const look = mobileControls.consumeLookDelta();
+      if (look.dx || look.dy) racingMode?.onLook(look.dx, look.dy, true);
+    }
     if (mobileControls?.isMobileActive() && lr) {
       mobileControls.updateContextVisuals({
         nitro: lr.nitro || 0,
@@ -7033,16 +7070,17 @@ function animate(now) {
   if (mobileControls?.isMobileActive() && !tabletOpen && !ingameMenuOpen && localPlayer.alive) {
     const look = mobileControls.consumeLookDelta();
     if (look.dx !== 0 || look.dy !== 0) {
-      const mx = Math.max(-95, Math.min(95, look.dx));
-      const my = Math.max(-95, Math.min(95, look.dy));
+      const kL = getLookSens('survival', true) * touchBoost(look.dx, look.dy, dt);
+      const mx = Math.max(-400, Math.min(400, look.dx)) * kL;
+      const my = Math.max(-300, Math.min(300, look.dy)) * kL * 0.85 * (lookSettings().invert ? -1 : 1);
       if (inLocker && lockerRef) {
         const centerYaw = lockerRef.ry + Math.PI;
-        const nextYaw = localPlayer.yaw - mx * 0.0046;
+        const nextYaw = localPlayer.yaw - mx;
         localPlayer.yaw = Math.max(centerYaw - 0.55, Math.min(centerYaw + 0.55, nextYaw));
-        localPlayer.pitch = Math.max(-0.45, Math.min(0.45, localPlayer.pitch - my * 0.0038));
+        localPlayer.pitch = Math.max(-0.45, Math.min(0.45, localPlayer.pitch - my));
       } else {
-        localPlayer.yaw -= mx * 0.0046;
-        localPlayer.pitch = Math.max(-1.15, Math.min(1.15, localPlayer.pitch - my * 0.0038));
+        localPlayer.yaw -= mx;
+        localPlayer.pitch = Math.max(-1.15, Math.min(1.15, localPlayer.pitch - my));
       }
     }
   }
@@ -7198,6 +7236,8 @@ function animate(now) {
       interactLabel: inter && localPlayer.alive && !tabletOpen ? inter.label : '',
       flashOn: !!localPlayer.flashOn,
       crouching: !!localPlayer.crouching,
+      throwLabel: localPlayer.heldPropId ? 'LANCIA' : '',
+      holding: isHoldingE,
       lowAmmo,
     });
   }
@@ -9062,7 +9102,9 @@ function initInputsAndUI() {
     $('close-option-drawer-btn').onclick = () => setOptionDrawerOpen(false);
   }
   if ($('option-drawer-backdrop')) {
-    $('option-drawer-backdrop').onclick = () => setOptionDrawerOpen(false);
+    $('option-drawer-backdrop').onclick = () => {
+      if (performance.now() - drawerOpenedAt > 400) setOptionDrawerOpen(false);
+    };
   }
   if ($('open-ui-studio-btn')) {
     $('open-ui-studio-btn').onclick = () => {
@@ -9381,6 +9423,18 @@ function initInputsAndUI() {
     roomSettings.publicRoom = !!e.target.checked;
     sendRoomSettings();
   };
+  buildLookSettings();
+  // the slots are redrawn all the time: listen on the bar, not on the single slot
+  $('weapon-hotbar')?.addEventListener('pointerdown', (e) => {
+    const cube = e.target.closest('.hotbar-cube');
+    const idx = cube ? [...cube.parentElement.children].indexOf(cube) : -1;
+    if (idx < 0 || idx >= activeLoadout.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    activeSlot = idx;
+    meleeChargeStart = 0;
+    refreshHotbar(performance.now());
+  });
   $('quality-select').value = qualityAuto ? 'auto' : profile.quality;
   $('quality-select').onchange = (e) => {
     if (e.target.value === 'auto') {
@@ -9535,7 +9589,11 @@ function initInputsAndUI() {
       const rx = e.movementX || 0;
       const ry = e.movementY || 0;
       if (Math.abs(rx) > 220 || Math.abs(ry) > 220) return;
-      royaleMode?.onMouseMove(Math.max(-85, Math.min(85, rx)), Math.max(-85, Math.min(85, ry)));
+      royaleMode?.onMouseMove(Math.max(-150, Math.min(150, rx)), Math.max(-150, Math.min(150, ry)));
+      return;
+    }
+    if (screen === 'race' && e.buttons && !optionDrawerOpen && !mobileControls?.isMobileActive() && !e.target.closest?.('button, aside')) {
+      racingMode?.onLook(e.movementX || 0, e.movementY || 0);
       return;
     }
     if (screen !== 'game' || !pointerLocked || tabletOpen || ingameMenuOpen || !localPlayer.alive) return;
@@ -9543,17 +9601,18 @@ function initInputsAndUI() {
     const rawMx = e.movementX || 0;
     const rawMy = e.movementY || 0;
     if (Math.abs(rawMx) > 220 || Math.abs(rawMy) > 220) return;
-    const mx = Math.max(-85, Math.min(85, rawMx));
-    const my = Math.max(-85, Math.min(85, rawMy));
+    const kM = getLookSens('survival', false);
+    const mx = Math.max(-150, Math.min(150, rawMx)) * kM;
+    const my = Math.max(-150, Math.min(150, rawMy)) * kM * (lookSettings().invert ? -1 : 1);
     if (inLocker && lockerRef) {
       const centerYaw = lockerRef.ry + Math.PI;
-      const nextYaw = localPlayer.yaw - mx * 0.0022;
+      const nextYaw = localPlayer.yaw - mx;
       localPlayer.yaw = Math.max(centerYaw - 0.55, Math.min(centerYaw + 0.55, nextYaw));
-      localPlayer.pitch = Math.max(-0.45, Math.min(0.45, localPlayer.pitch - my * 0.0022));
+      localPlayer.pitch = Math.max(-0.45, Math.min(0.45, localPlayer.pitch - my));
       return;
     }
-    localPlayer.yaw -= mx * 0.0022;
-    localPlayer.pitch = Math.max(-1.15, Math.min(1.15, localPlayer.pitch - my * 0.0022));
+    localPlayer.yaw -= mx;
+    localPlayer.pitch = Math.max(-1.15, Math.min(1.15, localPlayer.pitch - my));
   });
 
   window.addEventListener('mousedown', (e) => {
@@ -10682,6 +10741,7 @@ async function boot() {
     },
     onDeviceChange: (isMob) => {
       engine?.setMobileMode(isMob);
+      buildLookSettings();
       hudEditor?.applyToLiveDOM();
       uiCustomizer?.renderCustomizerPane();
       const pb = $('pause-banner');

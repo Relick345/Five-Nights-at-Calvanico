@@ -425,19 +425,13 @@ export class HudEditorManager {
           if (lbl) lbl.textContent = `${Math.round(this.config.m.op * 100)}%`;
           this.stageEl?.style.setProperty('--hude-mc-op', String(this.config.m.op));
           this._commit(false);
-        } else if (e.target?.id === 'hude-mc-sens') {
-          this.config.m.sens = clampNum(Number(e.target.value) / 100, 0.45, 2.2, 1.0);
-          const lbl = el.querySelector('#hude-mc-sens-val');
-          if (lbl) lbl.textContent = `${this.config.m.sens.toFixed(2)}x`;
-          this._commit(false);
         }
       });
 
       el.addEventListener('change', (e) => {
         if (
           e.target?.id === 'hude-scale-slider' ||
-          e.target?.id === 'hude-mc-opacity' ||
-          e.target?.id === 'hude-mc-sens'
+          e.target?.id === 'hude-mc-opacity'
         ) {
           this._commit(true);
           return;
@@ -751,10 +745,6 @@ export class HudEditorManager {
           <div class="hude-row">
             <span>Opacità (<span id="hude-mc-opacity-val">${Math.round(this.config.m.op * 100)}%</span>)</span>
             <input type="range" id="hude-mc-opacity" min="35" max="100" value="${Math.round(this.config.m.op * 100)}" style="width:120px;" />
-          </div>
-          <div class="hude-row">
-            <span>Sensibilità Visuale (<span id="hude-mc-sens-val">${this.config.m.sens.toFixed(2)}x</span>)</span>
-            <input type="range" id="hude-mc-sens" min="45" max="220" value="${Math.round(this.config.m.sens * 100)}" style="width:110px;" />
           </div>
           <label class="hude-row" style="cursor:pointer;">
             <span>Auto-Corsa bordo Joystick</span>

@@ -10686,15 +10686,38 @@ body.hud-editor-open #mobile-controls-root.mc-root {
 }
 
 /* Full right-and-center look zone behind buttons (zero visual clutter) */
-.mc-look-zone {
+#mc-zones {
+  position: fixed;
+  inset: 0;
+  z-index: 12;
+}
+.mc-look-zone,
+.mc-move-zone {
   position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  left: 34%;
-  pointer-events: auto;
+  inset: 0 0 0 38%;
   touch-action: none;
-  z-index: 1;
+}
+.mc-move-zone {
+  inset: 34% 62% 0 0;
+}
+body.hud-editor-open #mc-zones {
+  display: none !important;
+}
+.look-row input[type='range'] {
+  flex: 1;
+  max-width: 150px;
+  margin-left: auto;
+}
+.look-row output {
+  width: 44px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.mc-btn.mc-low {
+  border-color: #f87171;
+}
+body.is-mobile #race-menu-btn {
+  display: none;
 }
 
 /* Fortnite-style Virtual Thumbstick — Sleek Translucent Pro Glass */
@@ -10979,7 +11002,7 @@ body.is-mobile #ammo-hud {
 body.is-mobile #bottom-hud-center {
   bottom: max(5px, env(safe-area-inset-bottom));
   left: 50%;
-  transform: translateX(-50%) scale(calc(0.88 * var(--mc-vp-scale, 1)));
+  transform: translateX(-50%) scale(calc(1.12 * var(--mc-vp-scale, 1)));
   transform-origin: bottom center;
   z-index: 68;
   pointer-events: auto;

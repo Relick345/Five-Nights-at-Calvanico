@@ -1397,6 +1397,13 @@ export class CalvanicoRoyaleMode {
   }
 
   // mobile buttons
+  _lowAmmo() {
+    const s = this._selSlot();
+    if (!s || s.kind !== 'weapon' || this.reloadUntil) return false;
+    const m = ROYALE_WEAPONS[s.id]?.mag;
+    return !!m && (s.mag ?? m) <= Math.ceil(m * 0.25);
+  }
+
   touchAction(name, down = true) {
     if (name === 'fire') return down ? this._fireDown() : (this.input.fire = false);
     if (name === 'use') return this.onKey('KeyE', down);
@@ -3318,7 +3325,6 @@ export class CalvanicoRoyaleMode {
         <button class="ry-tbtn ry-t-build" data-act="build" aria-label="Costruisci">${ICO.build}</button>
         <button class="ry-tbtn ry-t-edit" data-act="edit" aria-label="Modifica">${ICO.edit}</button>
         <button class="ry-tbtn ry-t-reset" data-act="resetedit" aria-label="Annulla modifica">${ICO.reset}</button>
-        <button class="ry-tbtn ry-t-map" data-act="map" aria-label="Mappa">${ICO.map}</button>
         <button class="ry-tbtn ry-t-brake" data-act="brake" aria-label="Freno">${ICO.brake}</button>
         ${BUILD_PIECES.map((b) => `<button class="ry-tbtn ry-t-pc ry-t-pc-${b.t}" data-act="piece:${b.t}" aria-label="${b.name}">${ICO[b.t]}</button>`).join('')}
       </div>
@@ -3354,12 +3360,22 @@ export class CalvanicoRoyaleMode {
       e.stopPropagation();
       this._nextMat();
     });
+    this.$('ry-touch').addEventListener('touchend', (e) => e.cancelable && e.preventDefault(), { passive: false });
     this.$('ry-hotbar').addEventListener('pointerdown', (e) => {
       const slot = e.target.closest('[data-slot]');
       if (!slot) return;
       e.preventDefault();
       e.stopPropagation();
       this._select(+slot.dataset.slot);
+      // keep the finger on a slot to throw that thing on the ground
+      clearTimeout(this._dropHold);
+      if (+slot.dataset.slot > 0) this._dropHold = setTimeout(() => this.active && this.touchAction('drop', true), 650);
+    });
+    for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) this.$('ry-hotbar').addEventListener(ev, () => clearTimeout(this._dropHold));
+    this.mmCanvas.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.touchAction('map', true);
     });
     this.bigCanvas.addEventListener('pointerdown', (e) => {
       const r = this.bigCanvas.getBoundingClientRect();
@@ -3579,6 +3595,17 @@ export class CalvanicoRoyaleMode {
         else if (tgt.type === 'revive') prompt = `${this.isMobile() ? 'Tieni USA' : 'Tieni premuto [E]'}: rianima ${esc(tgt.a.name)}`;
       }
     }
+    if (this.isMobile() && now - (this._canEditAt || 0) > 220) {
+      this._canEditAt = now;
+      const b = me?.alive && me.phase === 'ground' && !this.editing ? this._lookBuild(me) : null;
+      this.hudRoot.classList.toggle('ry-canedit', !!b && b.team === me.team && !b.pending);
+    }
+    this.touchCtx = {
+      interactLabel: me?.veh ? 'ESCI' : prompt ? { loot: 'PRENDI', car: 'GUIDA', chest: 'APRI', abox: 'APRI', revive: 'RIANIMA' }[this._interactCached(me, now)?.type] || 'USA' : '',
+      holding: !!this.reviveTarget,
+      crouching: !!me?.crouch,
+      lowAmmo: this._lowAmmo(),
+    };
     if (this._hudCache.prompt !== prompt) {
       this._hudCache.prompt = prompt;
       const el = this.$('ry-prompt');

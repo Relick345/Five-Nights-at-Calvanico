@@ -1,3 +1,4 @@
+import { getLookSens, touchBoost } from './look_settings.js';
 import * as THREE from 'three';
 import {
   RACE_TRACKS,
@@ -380,6 +381,15 @@ export class CalvanicoRacingMode {
     if (ls) ls.style.display = 'none';
     const sb = document.getElementById('race-spectate-bar');
     if (sb) sb.style.display = 'none';
+  }
+
+  /** look around while driving: drag (phone) or hold a mouse button; it comes back by itself */
+  onLook(dx, dy, touch = false) {
+    if (!this.active || this.phase === 'finished') return;
+    const k = getLookSens('gp', touch) * (touch ? touchBoost(dx, dy) : 1.6);
+    this.lookYaw = Math.max(-Math.PI, Math.min(Math.PI, (this.lookYaw || 0) - dx * k));
+    this.lookPitch = Math.max(-0.25, Math.min(0.75, (this.lookPitch || 0) + dy * k * 0.6));
+    this.lookAt = performance.now();
   }
 
   toggleCamera() {
@@ -1464,6 +1474,10 @@ export class CalvanicoRacingMode {
         }
       }
 
+      if (this._camFree) {
+        this.engine.camera.position.copy(this._camKeep);
+        this._camFree = false;
+      }
       const isBoost = now < camSubject.boostUntil || camSubject.nitroActive;
       if (this.phase === 'finished') {
         const orbitA = now * 0.0014;
@@ -1496,6 +1510,30 @@ export class CalvanicoRacingMode {
           this.engine.camera.position.lerp(this._camTarget, Math.min(1, clampedDt * 11));
         }
         this.engine.camera.lookAt(this._camLook);
+        if (this.lookYaw || this.lookPitch) {
+          if (now - this.lookAt > 650) {
+            const d = Math.exp(-clampedDt * 5);
+            this.lookYaw *= d;
+            this.lookPitch *= d;
+            if (Math.abs(this.lookYaw) + Math.abs(this.lookPitch) < 0.004) this.lookYaw = this.lookPitch = 0;
+          }
+          // the free look is added on top and taken away again, the follow camera never sees it
+          const c = this.engine.camera;
+          const keep = this._camKeep || (this._camKeep = c.position.clone());
+          keep.copy(c.position);
+          if (this.camMode === 'hood' && !isSpec) {
+            c.rotateOnWorldAxis(c.up, this.lookYaw);
+            c.rotateX(-this.lookPitch);
+          } else {
+            const ox = c.position.x - camSubject.x;
+            const oz = c.position.z - camSubject.z;
+            const s = Math.sin(this.lookYaw);
+            const co = Math.cos(this.lookYaw);
+            c.position.set(camSubject.x + ox * co + oz * s, c.position.y + this.lookPitch * 7, camSubject.z + oz * co - ox * s);
+            c.lookAt(camSubject.x, 1.4 + (camSubject.y || 0), camSubject.z);
+          }
+          this._camFree = true;
+        }
 
         updateRaceEngineAudio(Math.abs(camSubject.speed) / 56, camSubject.drifting, isBoost);
       }

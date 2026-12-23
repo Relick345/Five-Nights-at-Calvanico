@@ -153,8 +153,10 @@ test('computeMobileQualityRecommendation optimizes phone DPR and quality', () =>
 test('sanitizeHudConfig preserves v2 minimal touch layouts, migrates cluttered v1 defaults, and stays under 4096 B', () => {
   const def = createDefaultHudConfig();
   assert.equal(def.m.mv, MOBILE_LAYOUT_VERSION);
-  // Minimal v2 defaults: flashlight tucked low on bottom-left, redundant sprint/inspect hidden by default
-  assert.ok(def.m.s.flash[1] >= 72 && def.m.s.flash[0] <= 30 && def.m.s.flash[3] === 1);
+  // v3 defaults: one button for use + reload, redundant sprint/inspect/reload hidden by default
+  assert.equal(def.m.s.flash[3], 1);
+  assert.equal(def.m.s.use[3], 1);
+  assert.equal(def.m.s.rel[3], 0);
   assert.equal(def.m.s.sprint[3], 0);
   assert.equal(def.m.s.insp[3], 0);
 
@@ -198,4 +200,28 @@ test('sanitizeHudConfig preserves v2 minimal touch layouts, migrates cluttered v
   assert.equal(clamped.sens, 0.45);
   assert.deepEqual(clamped.s.fire, [88, 0, 1.5, 0]);
   assert.ok(createDefaultMobileConfig().s.joy.length === 4);
+});
+
+test('default touch layouts: every visible button is on screen, big enough and overlaps nothing', () => {
+  const SIZE = { fire: 72, gas: 72, steerL: 64, steerR: 64, joy: 112 };
+  const UTIL = new Set(['cctv', 'insp', 'ping', 'menu', 'cam', 'reset']);
+  const cfg = createDefaultMobileConfig();
+  for (const [w, h] of [[667, 375], [750, 342], [844, 390], [932, 430]]) {
+    const k = computeMobileHudScale({ innerWidth: w, innerHeight: h });
+    for (const map of [cfg.s, cfg.r]) {
+      const boxes = Object.entries(map)
+        .filter(([, t]) => t[3])
+        .map(([id, [x, y, s]]) => {
+          const d = (SIZE[id] || (UTIL.has(id) ? 44 : 56)) * s * k;
+          return { id, l: (x / 100) * w, t: (y / 100) * h, d };
+        });
+      for (const b of boxes) {
+        assert.ok(b.l + b.d <= w + 1 && b.t + b.d <= h + 1, `${b.id} leaves a ${w}x${h} screen`);
+        assert.ok(b.d >= 33, `${b.id} is only ${b.d.toFixed(0)} px`);
+      }
+      for (const a of boxes)
+        for (const b of boxes)
+          if (a.id < b.id) assert.ok(a.l + a.d <= b.l + 1 || b.l + b.d <= a.l + 1 || a.t + a.d <= b.t + 1 || b.t + b.d <= a.t + 1, `${a.id} overlaps ${b.id} at ${w}x${h}`);
+    }
+  }
 });
