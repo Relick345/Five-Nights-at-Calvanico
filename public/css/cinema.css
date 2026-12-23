@@ -3,13 +3,15 @@
   --signal: #ef4237;
   --headline: "Barlow Condensed", Impact, "Arial Narrow", sans-serif;
   isolation: isolate;
-  background: #070808 url("../assets/turno.webp") 70% center / cover no-repeat;
+  background: #050506;
   padding: max(24px, env(safe-area-inset-top)) 7.5vw max(24px, env(safe-area-inset-bottom));
   overflow-y: auto;
   justify-content: flex-start;
 }
-#splash-screen #splash-video { opacity: 0; pointer-events: none; }
-#splash-title-mask { background: linear-gradient(90deg, #03040570, transparent 70%); }
+/* the Gaudieri tape: it is a tall video, so it keeps the right part of the
+   screen with all three faces, and the title has the dark left part */
+#splash-screen #splash-video { left: auto; right: 0; width: 66vw; height: 100%; object-fit: cover; object-position: 50% 48%; pointer-events: none; }
+#splash-title-mask { background: linear-gradient(90deg, #050506 35%, #050506d9 43%, #05050659 56%, transparent 74%), linear-gradient(0deg, #050506c0, transparent 22%); }
 #splash-screen .splash-overlay {
   width: fit-content;
   max-width: 100%;
@@ -87,7 +89,7 @@
 #splash-screen .splash-options button:hover { color: white; }
 .splash-options svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 1.65; stroke-linejoin: round; }
 #splash-mute-btn[aria-pressed=true] svg { color: #ff6254; }
-#login-screen { align-items: flex-start; background-image: linear-gradient(90deg,#030405c9,transparent),url("../assets/turno.webp"); }
+#login-screen { align-items: flex-start; background: linear-gradient(90deg, #050506 30%, #05050680 60%, #05050633), #050506 url("../assets/gaudieri.webp") right 48% / 66vw auto no-repeat; }
 #login-screen .glitch-title {
   font: 800 clamp(26px, 3vw, 48px)/1 var(--headline);
   text-transform: uppercase;
@@ -133,7 +135,9 @@
 #royale-hud .ry-slot.sel { box-shadow: inset 0 -3px #fff, 0 6px 14px #0008; }
 #royale-hud .ry-bar { box-shadow: inset 0 1px 3px #0006; }
 @media (max-aspect-ratio: 1/1) {
-  #splash-screen, #login-screen { background-position: 79% center; padding-inline: 6vw; }
+  #splash-screen, #login-screen { padding-inline: 6vw; }
+  #splash-screen #splash-video { width: 100%; object-position: 50% 0; height: 72%; bottom: auto; }
+  #login-screen { background: linear-gradient(#050506b0, #050506e0), #050506 url("../assets/gaudieri.webp") center / cover no-repeat; }
   #splash-title-mask { background: linear-gradient(0deg,#030406fa 0%, #03040691 47%, transparent 76%); }
   #splash-screen .splash-overlay { margin: auto 0 5vh; }
   .game-title { font-size: 15.3vw; margin-bottom: 4vh; }

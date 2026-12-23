@@ -6,7 +6,8 @@
 // In the Record Wall: plays the full track from 0:00 with full seek controls.
 
 import { extractCoverColorsAsync, computeLyricsPalette } from './ui_customizer.js';
-import { VideoPlaylist, VIDEO_TRACKS, PLAYLIST_NAME, videoSleeve, watchUrl } from './video_playlist.js';
+import { VideoPlaylist, VIDEO_TRACKS, PLAYLIST_NAME, videoSleeve, watchUrl, fetchSongLyrics } from './video_playlist.js';
+import { SpotifyPlayer } from './spotify_embed.js';
 
 const STORAGE_KEY = 'fnac_lobby_music_v1';
 const CUSTOM_LRC_KEY = 'fnac_custom_lrc_v1';
@@ -45,16 +46,6 @@ function getSpotifyPkceRedirectUri() {
 export function parseSpotifyLink(text) {
   const m = String(text || '').trim().match(/(?:open\.spotify\.com\/(?:intl-[a-z-]+\/)?(?:embed\/)?|spotify:)(track|album|playlist|artist|episode|show)[/:]([A-Za-z0-9]{10,40})/i);
   return m ? { type: m[1].toLowerCase(), id: m[2] } : null;
-}
-
-export function spotifyEmbedFrame(link) {
-  const f = document.createElement('iframe');
-  f.src = `https://open.spotify.com/embed/${link.type}/${link.id}?utm_source=generator&theme=0`;
-  f.height = link.type === 'track' || link.type === 'episode' ? '152' : '352';
-  f.title = 'Player Spotify';
-  f.loading = 'lazy';
-  f.allow = 'autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture';
-  return f;
 }
 
 function loadSpotifyLink() {
@@ -415,6 +406,33 @@ function saveCustomLrcMap(map) {
   } catch {}
 }
 
+// The songs of the playlist seen as normal tracks (title, colours, words)
+const VIDEO_SONGS = VIDEO_TRACKS.map((t, i) => ({
+  id: `video_${t.id}`,
+  empty: false,
+  isVideo: true,
+  isSong: true,
+  videoIdx: i,
+  title: t.title,
+  subtitle: `${t.game} · ${PLAYLIST_NAME}`,
+  artist: t.artist,
+  tag: `CANZONE ${i + 1} DI ${VIDEO_TRACKS.length}`,
+  cover: videoSleeve(t, i + 1),
+  audioUrl: null,
+  pageUrl: watchUrl(t.id),
+  color: t.color,
+  labelColor: t.accent,
+  lyrics: [],
+  lyricsSource: 'none',
+  lyricsExactWords: false,
+}));
+
+// The cover of the playlist record: the five colours of its songs
+function playlistSleeve() {
+  const bars = VIDEO_TRACKS.map((t, i) => `<rect x="${i * 80}" width="80" height="400" fill="${t.color}"/><rect x="${i * 80}" y="${250 - i * 34}" width="80" height="9" fill="${t.accent}"/><text x="${i * 80 + 40}" y="${238 - i * 34}" text-anchor="middle" font-family="Plus Jakarta Sans,sans-serif" font-weight="900" font-size="30" fill="${t.accent}">${i + 1}</text>`).join('');
+  return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">${bars}<rect y="270" width="400" height="130" fill="#0b0b10"/><text x="24" y="318" font-family="Plus Jakarta Sans,sans-serif" font-weight="900" font-size="34" fill="#fff">Final Taad Freddie</text><text x="24" y="354" font-family="Plus Jakarta Sans,sans-serif" font-weight="900" font-size="28" fill="#f5c518">Song Playlist</text><text x="24" y="382" font-family="JetBrains Mono,monospace" font-size="14" fill="#fff" fill-opacity=".7">5 canzoni con video</text></svg>`)}`;
+}
+
 export const RECORD_TRACKS = [
   {
     id: 'fnac_original',
@@ -443,31 +461,30 @@ export const RECORD_TRACKS = [
     lyricsSource: 'lrc',
     lyricsExactWords: FNAC_ORIGINAL_PARSED.isExactWords,
   },
-  // Final Taad Freddie Song Playlist: official videos, one disc per song
-  ...VIDEO_TRACKS.map((t, i) => ({
-    id: `video_${t.id}`,
+  // Final Taad Freddie Song Playlist: one record, five songs inside
+  {
+    id: 'video_playlist',
     empty: false,
     isVideo: true,
-    videoIdx: i,
-    title: t.title,
-    shortTitle: t.title,
-    subtitle: `${t.game} · ${PLAYLIST_NAME}`,
-    artist: t.artist,
-    year: t.year,
-    tag: 'VIDEO UFFICIALE',
-    genre: t.game,
-    cover: videoSleeve(t, i + 1),
+    title: PLAYLIST_NAME,
+    shortTitle: 'Taad Freddie',
+    subtitle: `${VIDEO_TRACKS.length} canzoni con video ufficiale`,
+    artist: 'The Living Tombstone',
+    year: 2026,
+    tag: 'PLAYLIST · 5 CANZONI',
+    genre: 'FNAF',
+    cover: playlistSleeve(),
     audioUrl: null,
-    pageUrl: watchUrl(t.id),
-    color: t.color,
-    labelColor: t.accent,
-    spineLabel: 'Video',
+    pageUrl: null,
+    color: '#5b1a12',
+    labelColor: '#f5c518',
+    spineLabel: '5 canzoni',
     dark: true,
     highlights: [],
     lyrics: [],
     lyricsSource: 'none',
     lyricsExactWords: false,
-  })),
+  },
   {
     id: 'fnac_talkbox',
     empty: false,
@@ -530,8 +547,8 @@ export const RECORD_TRACKS = [
     return {
       id: `empty_${idx + 1}`,
       empty: true,
-      slotNumber: idx + 9,
-      title: `Slot ${String(idx + 9).padStart(2, '0')}`,
+      slotNumber: idx + 5,
+      title: `Slot ${String(idx + 5).padStart(2, '0')}`,
       shortTitle: 'VUOTO',
       spineLabel: 'Vuoto',
       subtitle: 'In arrivo prossimamente',
@@ -721,7 +738,12 @@ export class RecordWallManager {
       isMutedFn: () => this.muted,
       getVolume: () => this.prefs.volume,
       onActiveChange: (on) => this._onVideoActive(on),
+      onState: (on) => this._onVideoState(on),
+      onSong: (i, shiftOnly) => this._onVideoSong(i, shiftOnly),
+      onLayout: () => this._placeVideo(),
     });
+    this._songWords = new Map(); // words found on line, by song
+    this.spotify = new SpotifyPlayer({ onChange: () => this._onSpotifyChange() });
 
     this._bindAudioEvents();
     this._bindUnlockGesture();
@@ -935,6 +957,12 @@ export class RecordWallManager {
     });
 
     this.audio.addEventListener('play', () => {
+      // a slow record that starts late must not play over a video or Spotify
+      if (this.videoActive || this.spotify.playing) {
+        clearInterval(this.fadeTimer);
+        this.audio.pause();
+        return;
+      }
       this.needsUnlock = false;
       this._ensureAudioAnalyser();
       this._startLiveLoop();
@@ -973,6 +1001,7 @@ export class RecordWallManager {
 
   _setVolumeSmooth(target, ms = 600, onDone = null) {
     clearInterval(this.fadeTimer);
+    if (target > 0 && (this.videoActive || this.spotify.playing)) return;
     const clampedTarget = Math.max(0, Math.min(1, this.muted ? 0 : target));
     const start = this.audio.volume;
     const delta = clampedTarget - start;
@@ -1057,7 +1086,19 @@ export class RecordWallManager {
     this.highlightEndAt = seg.end;
   }
 
+  // what is playing now: the video when it is open, otherwise the record
+  _media() {
+    return this.videoActive ? this.video : this.audio;
+  }
+
+  // the record open on the wall; for the playlist, the song chosen inside it
+  _wallTrack() {
+    const rec = RECORD_TRACKS[this.openIdx];
+    return rec?.isVideo ? VIDEO_SONGS[this.video.idx] : rec;
+  }
+
   _getCurrentLobbyTrack() {
+    if (this.videoActive) return VIDEO_SONGS[this.video.idx];
     if (this.prefs.mode === 'classic' || this.prefs.mode === 'off') return null;
     if (this.prefs.mode === 'shuffle') {
       return PLAYABLE_TRACKS.find((t) => t.id === this.currentLobbyTrackId) || PLAYABLE_TRACKS[0] || null;
@@ -1078,7 +1119,7 @@ export class RecordWallManager {
       !this.pausedForDance &&
       !this.lobbyUserPaused &&
       !this.videoActive &&
-      !this.spotifyActive &&
+      !this.spotify.isOpen &&
       this.lobbyVisible &&
       (this.prefs.mode === 'track' || this.prefs.mode === 'shuffle') &&
       PLAYABLE_TRACKS.length > 0 &&
@@ -1097,6 +1138,9 @@ export class RecordWallManager {
     this.pausedForDance = true;
     if (!this.isOpen) {
       this._fadeOutAndPause(180);
+      this._afterDance = this.video.playing ? this.video : this.spotify.playing ? this.spotify : this._afterDance;
+      this.video.pause();
+      this.spotify.pause();
     }
     this._notifyExternalActive();
     this._syncNavButton();
@@ -1111,6 +1155,9 @@ export class RecordWallManager {
     this._danceResumeTimer = 0;
     if (!this.pausedForDance) return;
     this.pausedForDance = false;
+    const back = this._afterDance;
+    this._afterDance = null;
+    if (back?.isOpen && !back.playing) back.toggle();
     if (!this.isOpen && this._shouldPlayLobbyTrack()) {
       const canResumeInPlace =
         this.activeUrl &&
@@ -1138,17 +1185,185 @@ export class RecordWallManager {
 
   // the video has its own sound: records and lobby synth stay quiet meanwhile
   _onVideoActive(on) {
+    const was = this.videoActive;
     this.videoActive = on;
     const strip = this._lobbyCard?.querySelector('#llw-video-btn');
     strip?.classList.toggle('is-on', on);
-    const em = strip?.querySelector('em');
-    if (em) em.textContent = on ? 'Chiudi' : 'Attiva';
     if (on) {
-      this.stopWallPlayback();
-      this._fadeOutAndPause(200);
-    } else if (this.lobbyVisible && !this.isOpen && this._shouldPlayLobbyTrack()) this._startLobbyHighlight(true);
+      this.spotify.close();
+      this._stopRecordNow();
+    } else if (was && this.lobbyVisible && !this.isOpen && this._shouldPlayLobbyTrack()) this._startLobbyHighlight(true);
     this._notifyExternalActive();
     this._syncNavButton();
+    if (was !== on) {
+      this._syncSongList();
+      this._syncLobbyLyricsWidget();
+      if (this.isOpen) this._placeVideo();
+    }
+  }
+
+  // stops the record at once: no fade, nothing left to start later
+  _stopRecordNow() {
+    clearInterval(this.fadeTimer);
+    clearTimeout(this.highlightCheckTimer);
+    this.isFadingOutForLobbyJump = false;
+    this._radioActive = false;
+    try {
+      this.audio.pause();
+      this.audio.volume = 0;
+    } catch {}
+  }
+
+  _onVideoState(playing) {
+    if (this.isOpen && RECORD_TRACKS[this.openIdx]?.isVideo) {
+      this.wallPlaying = playing;
+      this.room?.classList.toggle('is-play', playing);
+      this._updatePlayerUI();
+    }
+    if (playing) {
+      this._startLiveLoop();
+      const i = this.video.idx;
+      if (!this._songWords.has(i)) this._findWords(i);
+    }
+    this._syncLobbyPlayButtons();
+    this._syncNavButton();
+    this._syncSongList();
+  }
+
+  async _findWords(i) {
+    this._songWords.set(i, null); // asked
+    let raw = '';
+    try {
+      raw = await fetchSongLyrics(i, this.video.idx === i ? this.video.duration || 0 : 0);
+    } catch {
+      this._songWords.delete(i);
+      setTimeout(() => this._onVideoSong(this.video.idx, true), 0);
+      return;
+    }
+    this._songWords.set(i, raw);
+    if (this.video.idx === i) this._onVideoSong(i, true);
+  }
+
+  // new song, or the same one with new words / timing
+  _onVideoSong(i, sameSong = false) {
+    const song = VIDEO_SONGS[i];
+    const raw = this._songWords.get(i);
+    const shift = this.video.shift?.[VIDEO_TRACKS[i].id] || 0;
+    const parsed = raw ? parseLrc(raw, -shift) : null;
+    song.lyrics = parsed?.lines || [];
+    song.lyricsSource = parsed ? 'lrc' : 'none';
+    song.lyricsExactWords = !!parsed?.isExactWords;
+    song.lyricsEmptyTitle = raw === '' ? 'Testo non trovato' : 'Cerco il testo…';
+    song.lyricsEmptySub = raw === '' ? 'Puoi accendere i sottotitoli sul video, o caricare un file .lrc.' : 'Appare appena parte la canzone.';
+    this._lobbyTrackIdRendered = null;
+    if (this.isOpen && RECORD_TRACKS[this.openIdx]?.isVideo) {
+      if (!sameSong) this._fillDeck(song);
+      this._renderLyricsForTrack(song);
+      this._applyLyricsVisualStyle(this._q('#rw-lyrics-panel'), song);
+      this._updatePlayerUI();
+    }
+    this._syncSongList();
+    if (this.videoActive) this._syncLobbyLyricsWidget();
+  }
+
+  _fillDeck(track) {
+    this._q('#rw-player-img').src = track.cover;
+    this._q('#rw-player-title').textContent = track.title;
+    this._q('#rw-player-sub').textContent = track.artist;
+    this.disc.style.setProperty('--rw-lab', track.labelColor);
+    this.room.style.setProperty('--rw-lyrics-bg', track.color);
+    const a = this._q('#rw-ext-link');
+    if (a) {
+      a.href = track.pageUrl;
+      a.style.display = 'inline-flex';
+    }
+  }
+
+  _syncSongList() {
+    this._q('#rw-songs')?.querySelectorAll('button').forEach((b, i) => {
+      const on = i === this.video.idx;
+      b.classList.toggle('is-active', on);
+      b.classList.toggle('is-play', on && this.video.playing);
+      if (on) b.setAttribute('aria-current', 'true');
+      else b.removeAttribute('aria-current');
+    });
+  }
+
+  // Where the video sits: wall panel, lobby card, next to it, or a free window
+  _placeVideo() {
+    if (!this.videoActive) {
+      this._lobbyCard?.classList.remove('has-video', 'mv-top', 'mv-bottom', 'mv-side');
+      this._q('#rw-lyrics-panel')?.classList.remove('has-video', 'mv-top', 'mv-bottom', 'mv-side');
+      document.getElementById('mv-side-host')?.classList.remove('is-on');
+      return;
+    }
+    const lay = this.video.layout;
+    const cfg = this._getLyricsStudioConfig();
+    const wall = this.isOpen;
+    const box = wall ? this._q('#rw-lyrics-panel') : this._lobbyCard;
+    const inWall = wall && RECORD_TRACKS[this.openIdx]?.isVideo;
+    const inCard = !wall && this.lobbyVisible && cfg.enabledInLobby && !cfg.collapsed;
+    const docked = lay !== 'free' && (inWall || inCard) && box;
+    for (const el of [this._q('#rw-lyrics-panel'), this._lobbyCard]) {
+      if (!el) continue;
+      el.classList.toggle('has-video', el === box && !!docked);
+      for (const k of ['top', 'bottom', 'side']) el.classList.toggle(`mv-${k}`, el === box && !!docked && lay === k);
+    }
+    // beside the lobby card there is a small shelf of its own
+    let side = document.getElementById('mv-side-host');
+    const roomy = innerWidth > 1120 && innerHeight > 560;
+    const useSide = docked && !wall && lay === 'side' && roomy;
+    if (useSide && !side) {
+      side = document.createElement('div');
+      side.id = 'mv-side-host';
+      document.body.appendChild(side);
+    }
+    if (side) {
+      side.classList.toggle('is-on', !!useSide);
+      side.classList.toggle('is-left', cfg.side === 'left');
+    }
+    const host = !docked ? null : useSide ? side : box.querySelector('.mv-host');
+    if (docked && !useSide && !wall && lay === 'side') {
+      box.classList.remove('mv-side');
+      box.classList.add('mv-top');
+    }
+    this.video.setHost(host);
+    this.video.win?.classList.toggle('is-wall', wall);
+  }
+
+  // ---- Spotify: one frame, shown where the player is looking ----
+  _placeSpotify() {
+    if (!this.spotify.isOpen) {
+      this._lobbyCard?.classList.remove('has-spotify');
+      return;
+    }
+    const cfg = this._getLyricsStudioConfig();
+    const inWall = this.isOpen && RECORD_TRACKS[this.openIdx]?.isSpotifyHub;
+    const inCard = !this.isOpen && this.lobbyVisible && cfg.enabledInLobby && !cfg.collapsed;
+    this._lobbyCard?.classList.toggle('has-spotify', inCard);
+    const host = inWall ? this._q('#rw-sp-embed') : inCard ? this._lobbyCard?.querySelector('.mv-host') : document.getElementById('radio-spotify-embed');
+    const wallBox = this._q('#rw-sp-embed');
+    if (wallBox) wallBox.style.display = inWall ? 'block' : 'none';
+    this.spotify.setHost(host || this._q('#rw-sp-embed'));
+  }
+
+  _onSpotifyChange() {
+    if (this.spotify.playing) {
+      if (this.videoActive) this.video.close();
+      if (this.wallPlaying) {
+        this.wallPlaying = false;
+        this.room?.classList.remove('is-play');
+      }
+      this._stopRecordNow();
+    }
+    this._syncLobbyLyricsWidget();
+    this._notifyExternalActive();
+    this._syncNavButton();
+    this._syncRadioDrawerUI();
+  }
+
+  get radioEmbedOn() {
+    return this.spotify.isOpen;
   }
 
   // the account's saved preferences have just been written to localStorage: read them again
@@ -1165,7 +1380,7 @@ export class RecordWallManager {
   }
 
   _notifyExternalActive() {
-    if (this.videoActive || this.spotifyActive) {
+    if (this.videoActive || this.spotify.isOpen) {
       this.onExternalAudioChange(true);
       return;
     }
@@ -1288,6 +1503,7 @@ export class RecordWallManager {
       this.close();
     }
     if (screenName !== 'lobby') this.video.close();
+    else if (prevScreen !== 'lobby') setTimeout(() => this.video.warm(), 2500); // the first video then starts quickly
 
     if (!this.lobbyVisible) {
       clearTimeout(this._danceResumeTimer);
@@ -1297,6 +1513,7 @@ export class RecordWallManager {
 
     const radioShouldPlay =
       !this.radioEmbedOn && this._radioWanted(screenName);
+    if (!this.lobbyVisible) this._placeSpotify();
 
     if (this.lobbyVisible && !prevLobby) {
       this._radioActive = false;
@@ -1468,6 +1685,7 @@ export class RecordWallManager {
   setVolume(val) {
     this.prefs.volume = Math.max(0.05, Math.min(1, Number(val) || 0.62));
     this._saveAndNotifyPrefs();
+    this.video.setVolume(this.prefs.volume);
     if (!this.muted && !this.audio.paused) {
       this.audio.volume = this.prefs.volume;
     }
@@ -1482,7 +1700,6 @@ export class RecordWallManager {
     this._danceResumeTimer = 0;
     this.pausedForDance = false;
     this.isOpen = true;
-    this.video.close();
     this.overlay.style.display = 'flex';
     // Re-trigger entrance animation
     requestAnimationFrame(() => {
@@ -1495,6 +1712,7 @@ export class RecordWallManager {
     this._syncNavButton();
     this._notifyExternalActive();
     this._syncLobbyLyricsWidget();
+    if (this.videoActive) this.pullRecord(RECORD_TRACKS.findIndex((t) => t.isVideo), false);
   }
 
   close() {
@@ -1506,8 +1724,6 @@ export class RecordWallManager {
       this.room?.classList.remove('is-play');
     }
     this.openIdx = -1;
-    this.video.close();
-    this._closeSpotifyEmbed();
     const spp = this._q('#rw-spotify-panel');
     if (spp) spp.style.display = 'none';
     this._setLyricsOpen(false);
@@ -1543,9 +1759,8 @@ export class RecordWallManager {
       this.spines[this.openIdx].classList.remove('out');
     }
 
-    this.stopWallPlayback();
+    if (!track.isVideo) this.stopWallPlayback();
     if (!track.isVideo) this.video.close();
-    if (!track.isSpotifyHub) this._closeSpotifyEmbed();
     this.isFadingOutForLobbyJump = false;
     this.highlightEndAt = 0;
     try {
@@ -1605,12 +1820,16 @@ export class RecordWallManager {
       }
     }
 
-    this._renderLyricsForTrack(track);
-    this._applyLyricsVisualStyle(this._q('#rw-lyrics-panel'), track);
+    const shown = this._wallTrack();
+    if (track.isVideo) this._fillDeck(shown);
+    this._renderLyricsForTrack(shown);
+    this._applyLyricsVisualStyle(this._q('#rw-lyrics-panel'), shown);
     const isSpot = !!track.isSpotifyHub;
     this.room.classList.toggle('is-spotify-hub', isSpot);
     this.room.classList.toggle('is-video-disc', !!track.isVideo);
-    if (track.isVideo && noteLine) noteLine.textContent = 'Fa parte della playlist: premi il disco per guardare il video.';
+    const songs = this._q('#rw-songs');
+    if (songs) songs.hidden = !track.isVideo;
+    if (track.isVideo && noteLine) noteLine.textContent = 'Tocca una canzone. Con i tasti sotto al video lo sposti sopra, sotto o accanto al testo.';
     if (isSpot && noteLine) noteLine.textContent = 'Incolla un link di Spotify qui accanto e ascolta senza uscire dal gioco.';
     const spPanel = this._q('#rw-spotify-panel');
     if (spPanel) spPanel.style.display = isSpot ? 'flex' : 'none';
@@ -1620,7 +1839,13 @@ export class RecordWallManager {
       this._setLyricsOpen(false);
       this.refreshSpotifyStatus(true);
     } else {
-      this._setLyricsOpen(!track.empty && resolvedLyrics.lines.length > 0 && window.innerWidth > 1080);
+      this._setLyricsOpen(track.isVideo || (!track.empty && resolvedLyrics.lines.length > 0 && window.innerWidth > 1080));
+    }
+    this._placeSpotify();
+    if (track.isVideo) {
+      this.video.warm();
+      this._placeVideo();
+      this._onVideoState(this.video.playing);
     }
 
     this.focusIdx = idx;
@@ -1674,7 +1899,6 @@ export class RecordWallManager {
     this.stopWallPlayback();
     this.openIdx = -1;
     this.video.close();
-    this._closeSpotifyEmbed();
     this._setLyricsOpen(false);
     this.room.classList.remove('is-out', 'is-spotify-hub', 'is-video-disc');
     const spPanel = this._q('#rw-spotify-panel');
@@ -1724,9 +1948,11 @@ export class RecordWallManager {
   startWallPlayback() {
     const track = RECORD_TRACKS[this.openIdx];
     if (track?.isVideo) {
-      this.video.open(track.videoIdx, { wall: true });
+      if (this.muted) this._showWallToast('Audio di gioco spento: il video parte muto');
+      this.video.open(this.video.idx);
       return;
     }
+    this.spotify.close();
     if (!track || track.empty || !track.audioUrl) return;
     if (this.muted) {
       this._showWallToast('🔇 Audio di gioco disattivato: riattivalo dal menu Option');
@@ -1776,6 +2002,10 @@ export class RecordWallManager {
 
   stopWallPlayback() {
     if (!this.wallPlaying) return;
+    if (this.videoActive) {
+      this.video.pause();
+      return;
+    }
     this.wallPlaying = false;
     this._stopLiveLoop();
     this.room?.classList.remove('is-play');
@@ -1786,6 +2016,7 @@ export class RecordWallManager {
   }
 
   toggleWallPlayback() {
+    if (this.videoActive) return void this.video.toggle();
     const track = RECORD_TRACKS[this.openIdx];
     if (!track || track.empty) return;
     if (this.wallPlaying) this.stopWallPlayback();
@@ -1794,6 +2025,7 @@ export class RecordWallManager {
 
   stepRecord(dir) {
     if (this.openIdx < 0) return;
+    if (this.videoActive) return void this.video.step(dir);
     const next = (this.openIdx + dir + RECORD_TRACKS.length) % RECORD_TRACKS.length;
     this.pullRecord(next, false);
   }
@@ -1882,6 +2114,8 @@ export class RecordWallManager {
               <small id="rw-info-tag">SIGLA ORIGINALE</small>
               <h1 id="rw-info-title">Five Nights at Calvanico</h1>
               <p id="rw-info-sub">Sigla Originale · Club Groove</p>
+              <ol class="rw-songs" id="rw-songs" hidden>${VIDEO_SONGS.map((t, i) => `
+                <li><button type="button" data-song="${i}" style="--vp-a:${t.labelColor}"><i>${i + 1}</i><span><b>${t.title}</b><small>${t.artist}</small></span></button></li>`).join('')}</ol>
 
               <div class="rw-action-row" id="rw-track-actions">
                 <button type="button" id="rw-equip-btn" class="rw-btn-equip">
@@ -1926,7 +2160,7 @@ export class RecordWallManager {
                 </div>
               </div>
               <input type="file" id="rw-lrc-input" accept=".lrc,.txt" hidden />
-              <div class="rw-lyrics-body" id="rw-lyrics-body"></div>
+              <div class="mv-split"><div class="mv-host"></div><div class="rw-lyrics-body" id="rw-lyrics-body"></div></div>
             </aside>
 
             <!-- Spotify Connected Library Studio (shown when opening the Spotify disc) -->
@@ -2134,13 +2368,24 @@ export class RecordWallManager {
     this.disc.addEventListener('click', () => this.toggleWallPlayback());
     this.sleeve.addEventListener('click', () => this.closeRecord());
     this._q('#rw-pp-btn').addEventListener('click', () => this.toggleWallPlayback());
+    this._q('#rw-songs').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-song]');
+      if (b) this.video.open(+b.dataset.song);
+    });
     this._q('#rw-prev-btn').addEventListener('click', () => this.stepRecord(-1));
     this._q('#rw-next-btn').addEventListener('click', () => this.stepRecord(1));
 
     const seek = this._q('#rw-seek');
     seek.addEventListener('input', () => {
-      const track = RECORD_TRACKS[this.openIdx];
-      if (!track || track.empty || !Number.isFinite(this.audio.duration)) return;
+      const track = this._wallTrack();
+      if (!track || track.empty || !Number.isFinite(this._media().duration)) return;
+      if (track.isVideo) {
+        this.video.currentTime = Number(seek.value);
+        this._userScrolledUntil = 0;
+        this._syncLyricsAtTime(Number(seek.value), true);
+        this._updateProgressFill(seek);
+        return;
+      }
       const minStart = this._getTrimStart(track);
       const target = this._clampSeek(minStart + Number(seek.value), track);
       try {
@@ -2292,7 +2537,7 @@ export class RecordWallManager {
 
   _updatePlayerUI() {
     if (!this.overlay) return;
-    const cur = RECORD_TRACKS[this.openIdx];
+    const cur = this._wallTrack();
     const pp = this._q('#rw-pp-btn');
     if (pp) pp.disabled = !cur || cur.empty;
     const seek = this._q('#rw-seek');
@@ -2315,7 +2560,7 @@ export class RecordWallManager {
     const seek = this._q('#rw-seek');
     const curEl = this._q('#rw-time-cur');
     const durEl = this._q('#rw-time-dur');
-    const rec = RECORD_TRACKS[this.openIdx];
+    const rec = this._wallTrack();
     if (!rec || rec.empty) {
       if (seek) {
         seek.max = '100';
@@ -2327,8 +2572,8 @@ export class RecordWallManager {
       return;
     }
     const minStart = this._getTrimStart(rec);
-    const dur = this.audio.duration;
-    const rawCur = this.audio.currentTime || 0;
+    const dur = this._media().duration;
+    const rawCur = this._media().currentTime || 0;
     const dispCur = Math.max(0, rawCur - minStart);
     if (Number.isFinite(dur) && dur > 0) {
       const dispDur = Math.max(0, dur - minStart);
@@ -2367,7 +2612,7 @@ export class RecordWallManager {
   _handleLrcFileChange(input) {
     const file = input?.files?.[0];
     input.value = '';
-    const rec = RECORD_TRACKS[this.openIdx];
+    const rec = this._wallTrack();
     if (!file || !rec || rec.empty) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -2382,7 +2627,7 @@ export class RecordWallManager {
       this._lobbyTrackIdRendered = null;
       this._renderLyricsForTrack(rec);
       this._setLyricsOpen(true);
-      this._syncLyricsAtTime(this.audio.currentTime || 0, true);
+      this._syncLyricsAtTime(this._media().currentTime || 0, true);
       this._syncLobbyLyricsWidget();
       this._showWallToast(
         parsed.isExactWords
@@ -2395,7 +2640,7 @@ export class RecordWallManager {
   }
 
   _resetCustomLrc() {
-    const rec = RECORD_TRACKS[this.openIdx];
+    const rec = this._wallTrack();
     if (!rec || !this.customLrcMap?.[rec.id]) return;
     delete this.customLrcMap[rec.id];
     saveCustomLrcMap(this.customLrcMap);
@@ -2406,12 +2651,18 @@ export class RecordWallManager {
   }
 
   _seekAndPlay(rawTargetSec) {
-    const rec = RECORD_TRACKS[this.openIdx];
+    const rec = this._wallTrack();
     if (!rec || rec.empty) return;
     const minStart = this._getTrimStart(rec);
     const target = Math.max(minStart, rawTargetSec);
     this.wallFreshStart = false;
     this._userScrolledUntil = 0;
+    if (rec.isVideo) {
+      this.video.currentTime = target;
+      if (!this.video.playing) this.video.toggle();
+      this._syncLyricsAtTime(target, true);
+      return;
+    }
     this._loadTrack(rec, target);
     if (!this.wallPlaying) {
       this.startWallPlayback();
@@ -2455,10 +2706,10 @@ export class RecordWallManager {
             </div>
           </div>
 
-          <div class="llw-lyrics-body" id="llw-lyrics-body"></div>
+          <div class="mv-split"><div class="mv-host"></div><div class="llw-lyrics-body" id="llw-lyrics-body"></div></div>
           <button type="button" class="vp-strip" id="llw-video-btn">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm7 4v6l5-3z"/></svg>
-            <span><b>${PLAYLIST_NAME}</b><small>${VIDEO_TRACKS.length} canzoni con video</small></span><em>Attiva</em>
+            <span><b>${PLAYLIST_NAME}</b><small>${VIDEO_TRACKS.length} canzoni con video</small></span><em>Guarda</em>
           </button>
 
           <div class="llw-controls">
@@ -2493,7 +2744,9 @@ export class RecordWallManager {
         lBody.addEventListener('pointerdown', pauseScroll, { passive: true });
       }
 
-      card.querySelector('#llw-video-btn')?.addEventListener('click', () => this.toggleVideoPlaylist());
+      const vbtn = card.querySelector('#llw-video-btn');
+      vbtn?.addEventListener('click', () => this.toggleVideoPlaylist());
+      vbtn?.addEventListener('pointerenter', () => this.video.warm());
       card.querySelector('#llw-style-btn')?.addEventListener('click', () => this.onOpenStudio('lyrics'));
       card.querySelector('#llw-collapse-btn')?.addEventListener('click', () => {
         this.uiCustomizer?.setLyricsCollapsed(true);
@@ -2508,7 +2761,13 @@ export class RecordWallManager {
       const lSeek = card.querySelector('#llw-seek');
       lSeek?.addEventListener('input', () => {
         const track = this._getCurrentLobbyTrack();
-        if (!track || track.empty || !Number.isFinite(this.audio.duration)) return;
+        if (!track || track.empty || !Number.isFinite(this._media().duration)) return;
+        if (track.isVideo) {
+          this.video.currentTime = Number(lSeek.value);
+          this._updateProgressFill(lSeek);
+          this._syncLobbyLyricsAtTime(Number(lSeek.value), true);
+          return;
+        }
         const minStart = this._getTrimStart(track);
         const target = this._clampSeek(minStart + Number(lSeek.value), track);
         this.lobbyFreePlay = true;
@@ -2612,7 +2871,7 @@ export class RecordWallManager {
   }
 
   _applyStudioPreferences() {
-    const wallTrack = RECORD_TRACKS[this.openIdx] || this._getCurrentLobbyTrack();
+    const wallTrack = this._wallTrack() || this._getCurrentLobbyTrack();
     this._applyLyricsVisualStyle(this._q('#rw-lyrics-panel'), wallTrack);
     const lobbyTrack = this._getCurrentLobbyTrack() || PLAYABLE_TRACKS[0];
     this._applyLyricsVisualStyle(this._lobbyCard, lobbyTrack);
@@ -2620,10 +2879,10 @@ export class RecordWallManager {
     this._syncLobbyLyricsWidget();
     // Re-sync indicators immediately when animation style switches
     if (this.isOpen && this.lyricsOpen) {
-      this._syncLyricsAtTime(this.audio.currentTime || 0, false);
+      this._syncLyricsAtTime(this._media().currentTime || 0, false);
     }
     if (this.lobbyVisible && !this.isOpen) {
-      this._syncLobbyLyricsAtTime(this.audio.currentTime || 0, false);
+      this._syncLobbyLyricsAtTime(this._media().currentTime || 0, false);
     }
   }
 
@@ -2632,6 +2891,8 @@ export class RecordWallManager {
     const showAny = this.lobbyVisible && !this.isOpen && cfg.enabledInLobby;
     const isCollapsed = !!cfg.collapsed;
 
+    this._placeVideo();
+    this._placeSpotify();
     if (this._lobbyCard) {
       this._lobbyCard.classList.toggle('ui-block-hidden', !cfg.enabledInLobby || isCollapsed);
     }
@@ -2643,23 +2904,28 @@ export class RecordWallManager {
 
     const track = this._getCurrentLobbyTrack();
     const displayTrack = track || PLAYABLE_TRACKS[0] || null;
-    const modeIsOff = this.prefs.mode === 'off';
-    const modeIsClassic = this.prefs.mode === 'classic';
+    const modeIsOff = !this.videoActive && this.prefs.mode === 'off';
+    const modeIsClassic = !this.videoActive && this.prefs.mode === 'classic';
 
     if (this._lobbyCard) {
+      const spot = this.spotify.isOpen;
       const cov = this._lobbyCard.querySelector('#llw-cover');
       const ttl = this._lobbyCard.querySelector('#llw-title');
       const sub = this._lobbyCard.querySelector('#llw-sub');
       if (cov && displayTrack) cov.src = displayTrack.cover || './assets/logo.png';
       if (ttl) {
-        ttl.textContent = modeIsOff
+        ttl.textContent = spot
+          ? 'Spotify'
+          : modeIsOff
           ? 'Musica Lobby OFF'
           : modeIsClassic
             ? 'Synth Classico Calvanico'
             : displayTrack?.title || 'Musica Lobby';
       }
       if (sub) {
-        sub.textContent = modeIsOff
+        sub.textContent = spot
+          ? 'Player ufficiale'
+          : modeIsOff
           ? 'Premi Play o apri il Muro dei Dischi'
           : modeIsClassic
             ? 'Atmosfera Dark Noir · Strumentale'
@@ -2769,10 +3035,16 @@ export class RecordWallManager {
     };
 
     if (fLyr) fLyr.textContent = resolved.lines[0]?.text || track.title;
-    this._syncLobbyLyricsAtTime(this.audio.currentTime || 0, true);
+    this._syncLobbyLyricsAtTime(this._media().currentTime || 0, true);
   }
 
   _seekLobbyAndPlay(rawTargetSec) {
+    if (this.videoActive) {
+      this.video.currentTime = rawTargetSec;
+      if (!this.video.playing) this.video.toggle();
+      this._syncLobbyLyricsAtTime(rawTargetSec, true);
+      return;
+    }
     let track = this._getCurrentLobbyTrack();
     if (!track) {
       const first = PLAYABLE_TRACKS[0];
@@ -2809,6 +3081,8 @@ export class RecordWallManager {
 
   toggleLobbyPlayback() {
     if (this.muted) return;
+    if (this.videoActive) return void this.video.toggle();
+    if (this.spotify.isOpen) return void this.spotify.toggle();
     if (this.prefs.mode === 'off' || this.prefs.mode === 'classic') {
       const track = PLAYABLE_TRACKS.find((t) => t.id === this.prefs.trackId) || PLAYABLE_TRACKS[0];
       if (!track) return;
@@ -2839,6 +3113,7 @@ export class RecordWallManager {
   }
 
   stepLobbyTrack(dir) {
+    if (this.videoActive) return void this.video.step(dir);
     if (!PLAYABLE_TRACKS.length) return;
     const cur = this._getCurrentLobbyTrack();
     const curIdx = Math.max(0, PLAYABLE_TRACKS.findIndex((t) => t.id === cur?.id));
@@ -2856,7 +3131,9 @@ export class RecordWallManager {
   }
 
   _syncLobbyPlayButtons() {
-    const isPlaying = !this.audio.paused && !this.muted && (this.prefs.mode === 'track' || this.prefs.mode === 'shuffle');
+    const isPlaying = this.spotify.isOpen && !this.videoActive
+      ? this.spotify.playing
+      : !this._media().paused && !this.muted && (this.videoActive || this.prefs.mode === 'track' || this.prefs.mode === 'shuffle');
     this._lobbyCard?.classList.toggle('is-play', isPlaying);
     this._lobbyFloat?.classList.toggle('is-play', isPlaying);
   }
@@ -2869,7 +3146,7 @@ export class RecordWallManager {
     const lDur = this._lobbyCard?.querySelector('#llw-dur');
     const fFill = this._lobbyFloat?.querySelector('#llf-prog-fill');
 
-    if (!track || track.empty || this.prefs.mode === 'off' || this.prefs.mode === 'classic') {
+    if (!track || track.empty || (!this.videoActive && (this.prefs.mode === 'off' || this.prefs.mode === 'classic'))) {
       if (lSeek) {
         lSeek.max = '100';
         lSeek.value = '0';
@@ -2882,8 +3159,8 @@ export class RecordWallManager {
     }
 
     const minStart = this._getTrimStart(track);
-    const dur = this.audio.duration;
-    const rawCur = this.audio.currentTime || 0;
+    const dur = this._media().duration;
+    const rawCur = this._media().currentTime || 0;
     const dispCur = Math.max(0, rawCur - minStart);
     if (Number.isFinite(dur) && dur > 0) {
       const dispDur = Math.max(0.1, dur - minStart);
@@ -3001,11 +3278,11 @@ export class RecordWallManager {
       }
     };
 
-    this._syncLyricsAtTime(this.audio.currentTime || 0, true);
+    this._syncLyricsAtTime(this._media().currentTime || 0, true);
   }
 
   _setLyricsOpen(open) {
-    const rec = RECORD_TRACKS[this.openIdx];
+    const rec = this._wallTrack();
     const isPlayable = Boolean(rec && !rec.empty);
     this.lyricsOpen = Boolean(open && isPlayable);
     const panel = this._q('#rw-lyrics-panel');
@@ -3018,7 +3295,7 @@ export class RecordWallManager {
     if (this.lyricsOpen) {
       this._userScrolledUntil = 0;
       this._applyLyricsVisualStyle(panel, rec);
-      this._syncLyricsAtTime(this.audio.currentTime || 0, true);
+      this._syncLyricsAtTime(this._media().currentTime || 0, true);
       if (this.wallPlaying) this._startLiveLoop();
     }
   }
@@ -3030,7 +3307,7 @@ export class RecordWallManager {
     if (this._liveRafId) return;
     const tick = () => {
       const wallActive = this.isOpen && this.wallPlaying;
-      const lobbyActive = this.lobbyVisible && !this.isOpen && !this.audio.paused;
+      const lobbyActive = this.lobbyVisible && !this.isOpen && !this._media().paused;
       if (!wallActive && !lobbyActive) {
         this._liveRafId = 0;
         this._applyEqAndBassVisuals();
@@ -3038,13 +3315,13 @@ export class RecordWallManager {
       }
 
       this._applyEqAndBassVisuals();
-      const rawCur = this.audio.currentTime || 0;
+      const rawCur = this._media().currentTime || 0;
 
       if (wallActive) {
-        const rec = RECORD_TRACKS[this.openIdx];
+        const rec = this._wallTrack();
         if (rec && !rec.empty) {
           const seek = this._q('#rw-seek');
-          const dur = this.audio.duration;
+          const dur = this._media().duration;
           if (seek && Number.isFinite(dur) && dur > 0) {
             const minStart = this._getTrimStart(rec);
             const dispCur = Math.max(0, rawCur - minStart);
@@ -3058,7 +3335,7 @@ export class RecordWallManager {
         }
       } else if (lobbyActive) {
         const cfg = this._getLyricsStudioConfig();
-        if (cfg.enabledInLobby) {
+        if (cfg.enabledInLobby || this.videoActive) {
           this._updateLobbyProgressUI();
           this._syncLobbyLyricsAtTime(rawCur, false);
         }
@@ -3225,7 +3502,7 @@ export class RecordWallManager {
     const lines = this._lobbyResolvedLyrics?.lines || [];
     if (!lines.length || !this._lobbyLineEls.length) return;
     const cfg = this._getLyricsStudioConfig();
-    if (!cfg.enabledInLobby) return;
+    if (!cfg.enabledInLobby && !this.videoActive) return;
 
     const body = this._lobbyCard?.querySelector('#llw-lyrics-body');
     const res = this._syncLyricsEngine({
@@ -3245,6 +3522,7 @@ export class RecordWallManager {
     this._lobbyActiveLineIdx = res.lineIdx;
     this._lobbyActiveWordIdx = res.wordIdx;
 
+    if (this.videoActive) this.video.setLine(res.activeText || '');
     if (res.activeText) {
       const fLyr = this._lobbyFloat?.querySelector('#llf-lyric');
       if (fLyr && fLyr.textContent !== res.activeText) {
@@ -3298,7 +3576,7 @@ export class RecordWallManager {
       !this.audioError &&
       ((this.prefs.mode === 'track' || this.prefs.mode === 'shuffle') &&
         this.lobbyVisible &&
-        !this.audio.paused);
+        !this.audio.paused) || this.video.playing || this.spotify.playing;
     btn.classList.toggle('is-playing', playingNow);
     const label = btn.querySelector('.nav-music-lbl');
     if (label) {
@@ -3807,52 +4085,33 @@ export class RecordWallManager {
   }
 
   _openSpotifyEmbed(link) {
-    const box = this._q('#rw-sp-embed');
-    if (!box) return;
-    box.replaceChildren(spotifyEmbedFrame(link));
-    box.style.display = 'block';
-    this.spotifyActive = true;
+    this.video.close();
     this.stopWallPlayback();
-    this._fadeOutAndPause(200);
-    this._notifyExternalActive();
-  }
-
-  _closeSpotifyEmbed() {
-    if (!this.spotifyActive) return;
-    this.spotifyActive = false;
-    const box = this._q('#rw-sp-embed');
-    if (box) {
-      box.replaceChildren();
-      box.style.display = 'none';
-    }
-    this._notifyExternalActive();
+    this._stopRecordNow();
+    this.spotify.open(link);
+    this._placeSpotify();
   }
 
   // Same player inside the radio drawer: it keeps playing while you play
   toggleRadioSpotifyEmbed(text = '') {
-    const box = document.getElementById('radio-spotify-embed');
-    if (!box) return;
-    if (this.radioEmbedOn && !text) {
-      box.replaceChildren();
-      this.radioEmbedOn = false;
-    } else {
-      const link = text ? parseSpotifyLink(text) : loadSpotifyLink();
-      if (!link) {
-        this.radioEmbedError = true;
-        this._syncRadioDrawerUI();
-        return;
-      }
-      try {
-        localStorage.setItem(SPOTIFY_LINK_KEY, `spotify:${link.type}:${link.id}`);
-        window.dispatchEvent(new Event('fnac-prefs-changed'));
-      } catch {}
-      box.replaceChildren(spotifyEmbedFrame(link));
-      this.radioEmbedOn = true;
-      this._radioActive = false;
-      this._fadeOutAndPause(200);
-    }
     this.radioEmbedError = false;
-    this._syncRadioDrawerUI();
+    if (this.spotify.isOpen && !text) {
+      this.spotify.close();
+      if (this.lobbyVisible && this._shouldPlayLobbyTrack()) this._startLobbyHighlight(true);
+      else this._applyRadioStateForCurrentScreen();
+      return;
+    }
+    const link = text ? parseSpotifyLink(text) : loadSpotifyLink();
+    if (!link) {
+      this.radioEmbedError = true;
+      this._syncRadioDrawerUI();
+      return;
+    }
+    try {
+      localStorage.setItem(SPOTIFY_LINK_KEY, `spotify:${link.type}:${link.id}`);
+      window.dispatchEvent(new Event('fnac-prefs-changed'));
+    } catch {}
+    this._openSpotifyEmbed(link);
   }
 
   _renderSpotifyPanel() {
