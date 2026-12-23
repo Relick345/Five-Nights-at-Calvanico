@@ -200,6 +200,11 @@ class Buf {
   }
 }
 
+const HEAVY = (g) => [g.attributes.normal, g.attributes.color, g.attributes.aUv, g.attributes.aDet, g.index];
+function dropArray() {
+  this.array = null;
+}
+
 // small chunks for the things that are only drawn close by
 const SIZE = { inner: 30, detail: 45, car: 45, carfar: 45 };
 
@@ -356,7 +361,7 @@ export class ChunkBatcher {
     }
   }
 
-  finish(group, { detail = true, shadows = false, pbr = false, night = false } = {}) {
+  finish(group, { detail = true, shadows = false, pbr = false, night = false, free = false } = {}) {
     const solid = makeBatchMaterial({ detail, pbr, night });
     const glass = makeBatchMaterial({ glass: true, pbr, night });
     this.materials = [solid, glass];
@@ -373,6 +378,8 @@ export class ChunkBatcher {
         g.setAttribute('aDet', new THREE.BufferAttribute(b.det.slice(0, b.n * 4), 4));
         g.setIndex(new THREE.BufferAttribute(b.n > 65535 ? b.idx.slice(0, b.in) : new Uint16Array(b.idx.subarray(0, b.in)), 1));
         g.computeBoundingSphere();
+        // once on the graphics card only the positions are still needed here (breaking pieces)
+        if (free) for (const a of HEAVY(g)) a.onUpload(dropArray);
         const mesh = new THREE.Mesh(g, layer === 'glass' ? glass : solid);
         mesh.matrixAutoUpdate = false;
         mesh.userData.layer = layer;
@@ -387,6 +394,18 @@ export class ChunkBatcher {
       }
     }
     this.layers = null;
+  }
+
+  /** the graphics card lost everything: take the freed arrays from a twin built from the same seed */
+  refill(twin) {
+    this.meshes.forEach((m, i) => {
+      const t = twin.meshes[i];
+      const a = HEAVY(m.geometry);
+      if (!a.some((q) => !q.array)) return;
+      const b = t ? HEAVY(t.geometry) : [];
+      if (!t || a.some((q, k) => q.count !== b[k].count)) m.geometry.setDrawRange(0, 0);
+      a.forEach((q, k) => (q.array = b[k]?.count === q.count ? b[k].array : new Uint8Array(q.count * q.itemSize)));
+    });
   }
 
   static collapse(piece) {

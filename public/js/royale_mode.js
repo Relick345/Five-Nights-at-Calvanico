@@ -264,7 +264,14 @@ export class CalvanicoRoyaleMode {
     this.myKills = 0;
 
     this._setupScene();
-    this.world = new RoyaleIsland({ seed: this.seed, quality: this.quality, isMobile: this.isMobile() });
+    const how = { seed: this.seed, quality: this.quality, isMobile: this.isMobile() };
+    this.world = new RoyaleIsland(how);
+    this.engine.onContextRestored = () => {
+      if (!this.world) return;
+      const twin = new RoyaleIsland(how);
+      this.world.batch.refill(twin.batch);
+      twin.dispose();
+    };
     this.engine.scene.add(this.world.group);
     // sky reflections for guns, armour and metal builds
     this._saved.env = this.engine.scene.environment;
@@ -316,6 +323,7 @@ export class CalvanicoRoyaleMode {
       try { this.builds?.dispose(); } catch {}
       try { this.world.dispose(); } catch {}
       this.world = null;
+      this.engine.onContextRestored = null;
     }
     if (this.lights) for (const l of this.lights) this.engine.scene.remove(l), l.target && this.engine.scene.remove(l.target);
     this.lights = null;

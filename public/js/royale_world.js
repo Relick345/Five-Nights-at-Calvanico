@@ -664,7 +664,7 @@ export class RoyaleIsland {
     const g = new THREE.Group();
     g.name = 'royale_statics';
     this.group.add(g);
-    this.batch.finish(g, { detail: q !== 'potato', shadows: q === 'high' && !this.isMobile, pbr: q === 'high' && !this.isMobile });
+    this.batch.finish(g, { detail: q !== 'potato', shadows: q === 'high' && !this.isMobile, pbr: q === 'high' && !this.isMobile, free: true });
     this._buildGrass(q);
     this._buildMinimapImage();
   }

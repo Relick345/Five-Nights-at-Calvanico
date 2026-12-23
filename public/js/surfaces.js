@@ -72,6 +72,16 @@ export function loadSurfaces() {
   return job;
 }
 
+/** the graphics card lost its memory (phone in the background): fetch the pictures again */
+export function restoreSurfaces() {
+  if (!job) return;
+  uniforms.uSurfOn.value = 0;
+  uniforms.uSurfA.value = blank([127, 127, 127, 255]);
+  uniforms.uSurfN.value = blank([127, 127, 220, 255]);
+  job = null;
+  loadSurfaces().catch(() => {});
+}
+
 /** GLSL: declarations + helpers. Sample with surf(layer, uvMetres) */
 export const SURF_GLSL = `
 precision highp sampler2DArray;

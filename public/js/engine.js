@@ -1,3 +1,4 @@
+import { restoreSurfaces } from './surfaces.js';
 import * as THREE from 'three';
 import { VIEWMODEL_IDS, createViewmodel, applyLiveryToViewmodel, poseViewmodel } from './weapons3d.js';
 import { NightWorld } from './night_world.js';
@@ -248,15 +249,17 @@ export class CalvanicoEngine {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     document.body.appendChild(this.renderer.domElement);
 
-    try {
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      this.scene.environment = envTex;
-      this.scene.environmentIntensity = 0.36;
-      pmrem.dispose();
-    } catch {
-      // Optional fallback
-    }
+    const makeEnv = () => {
+      try {
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        pmrem.dispose();
+      } catch {
+        // Optional fallback
+      }
+    };
+    makeEnv();
+    this.scene.environmentIntensity = 0.36;
 
     this.contextLost = false;
     this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
@@ -264,6 +267,9 @@ export class CalvanicoEngine {
       this.contextLost = true;
     });
     this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      this.onContextRestored?.();
+      restoreSurfaces();
+      makeEnv();
       this.contextLost = false;
     });
 
