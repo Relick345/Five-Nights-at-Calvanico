@@ -269,7 +269,7 @@ export function renderRosterCards(containerEl, activeEntities, isHost, onToggle)
     const shortName = ent.id === 'ziobenni' ? 'Zio Benni' : ent.name.replace('Prof. ', '');
     card.innerHTML = `
       <img src="${ent.cardImg || ent.faceTex}" alt="${escapeHtml(ent.name)}" loading="eager" />
-      ${ent.isGiant ? '<span class="roster-giant-tag">GIGANTE</span>' : ''}
+      ${ent.isGiant ? '<span class="roster-giant-tag">GRANDE</span>' : ''}
       <div class="roster-name">${escapeHtml(shortName)}</div>
       <div class="roster-pill ${active ? 'on' : 'off'}">${active ? 'ATTIVO' : 'OFF'}</div>
     `;
@@ -297,7 +297,7 @@ export function populateNightSelect({
     const opt = document.createElement('option');
     opt.value = String(d.night);
     opt.disabled = !status.unlocked;
-    opt.textContent = `${status.unlocked ? '' : '🔒 '}${d.label} (${d.mapSizeLabel})`;
+    opt.textContent = `${status.unlocked ? '' : '(chiusa) '}${d.label} (${d.mapSizeLabel})`;
     selectEl.appendChild(opt);
   });
 
@@ -320,7 +320,7 @@ export function populateNightSelect({
     if (nextLocked) {
       const info = isNightUnlockedForSquad(nextLocked, members, groupClearedMap);
       hintEl.style.display = 'block';
-      hintEl.textContent = `🔒 Notte ${nextLocked}: ${info.reason}`;
+      hintEl.textContent = `Notte ${nextLocked}: ${info.reason}`;
     } else {
       hintEl.style.display = 'block';
       hintEl.textContent = `🏆 Tutte le ${MAX_NIGHT_NUMBER} Notti sbloccate per questa squadra!`;

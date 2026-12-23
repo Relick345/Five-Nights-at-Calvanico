@@ -483,11 +483,13 @@ button:active {
 
 .roster-giant-tag {
   position: absolute;
-  top: 3px;
-  left: 3px;
+  top: 44px;
+  left: 0;
+  right: 0;
+  text-align: center;
   background: rgba(220, 38, 38, 0.92);
   color: #fff;
-  font-size: var(--fs-2xs);
+  font-size: 0.54rem;
   font-weight: 900;
   letter-spacing: 0.5px;
   padding: 1px 4px;
@@ -496,7 +498,7 @@ button:active {
 }
 
 .roster-name {
-  font-size: var(--fs-2xs);
+  font-size: 0.6rem;
   font-weight: 800;
   text-align: center;
   padding: 3px 2px 1px;
@@ -2775,7 +2777,7 @@ button:active {
 /* Compact Active Preset Card in Lobby */
 .preset-mini-summary {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
 }
 
@@ -2791,7 +2793,8 @@ button:active {
 }
 
 .preset-mini-svg {
-  width: 56px;
+  width: 100%;
+  max-width: 56px;
   height: 26px;
   display: flex;
   align-items: center;
@@ -2804,8 +2807,8 @@ button:active {
 }
 
 .preset-mini-lbl {
-  font-size: var(--fs-2xs);
-  font-weight: 800;
+  font-size: 0.56rem;
+  font-weight: 700;
   color: var(--c-text-2);
   text-transform: uppercase;
   display: flex;

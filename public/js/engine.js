@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { VIEWMODEL_IDS, createViewmodel, applyLiveryToViewmodel, poseViewmodel } from './weapons3d.js';
 import { NightWorld } from './night_world.js';
+import { LobbyStage } from './lobby_stage.js';
 import { LightBudget, bakeJoints, setCheapShading } from './perf.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -32,7 +33,6 @@ import {
   buildBlenderGuard,
   buildCalvanicoEntity,
   createAmmoPickup,
-  createArcadeMachine,
   createBlastDoor,
   createCeilingVentGrate,
   createCoffeePickup,
@@ -45,7 +45,6 @@ import {
   createMedkitPickup,
   createMedkitWallSlot,
   createNarrowAlleyArch,
-  createPartyTable,
   createSecurityCameraProp,
   createSecurityDesk,
   createShockTrapMesh,
@@ -898,95 +897,19 @@ export class CalvanicoEngine {
 
   buildLobbyEnvironment() {
     const TEX = this.TEX;
-    this.lobbyHemi = new THREE.HemisphereLight(0x2d385e, 0x0b0910, 0.85);
-    this.lobbyHemi.userData.base = 0.85;
+    this.lobbyHemi = new THREE.HemisphereLight(0x9fb4c4, 0x3a2a20, 0.55);
+    this.lobbyHemi.userData.base = 0.55;
     this.lobbyGroup.add(this.lobbyHemi);
 
-    const spotRed = new THREE.SpotLight(0xff2a44, 118, 26, Math.PI / 4, 0.55, 1.5);
-    spotRed.position.set(-4.5, 7.5, 4.5);
-    spotRed.castShadow = !this.isSoftwareGl;
-    const spotBlue = new THREE.SpotLight(0x2a7bff, 118, 26, Math.PI / 4, 0.55, 1.5);
-    spotBlue.position.set(4.5, 7.5, 4.5);
-    spotBlue.castShadow = !this.isSoftwareGl;
-    const rimBack = new THREE.PointLight(0xffaa55, 36, 16, 1.5);
-    rimBack.position.set(0, 3.6, -3.5);
-    this.lobbyGroup.add(spotRed, spotBlue, rimBack);
-
-    const lobbyFloor = new THREE.Mesh(
-      new THREE.PlaneGeometry(26, 22),
-      new THREE.MeshStandardMaterial({ map: TEX.floor, bumpMap: TEX.floorBump, bumpScale: 0.015, roughness: 0.7 })
-    );
-    lobbyFloor.rotation.x = -Math.PI / 2;
-    lobbyFloor.position.set(0, -0.45, 0);
-    lobbyFloor.receiveShadow = true;
-    this.lobbyGroup.add(lobbyFloor);
-
-    const stageBase = new THREE.Mesh(
-      new THREE.CylinderGeometry(6.1, 6.4, 0.26, 28),
-      new THREE.MeshStandardMaterial({ color: 0x221d2a, roughness: 0.5 })
-    );
-    stageBase.position.set(0, -0.32, 0);
-    const stageTop = new THREE.Mesh(
-      new THREE.CylinderGeometry(5.5, 5.7, 0.24, 28),
-      new THREE.MeshStandardMaterial({ map: TEX.wood, roughness: 0.55 })
-    );
-    stageTop.position.set(0, -0.12, 0);
-    stageTop.receiveShadow = true;
-    const brassRim = new THREE.Mesh(
-      new THREE.TorusGeometry(5.52, 0.055, 8, 36),
-      new THREE.MeshStandardMaterial({ color: 0xf5c518, metalness: 0.85, roughness: 0.25 })
-    );
-    brassRim.rotation.x = Math.PI / 2;
-    const carpet = new THREE.Mesh(
-      new THREE.BoxGeometry(3.8, 0.03, 5.5),
-      new THREE.MeshStandardMaterial({ color: 0x7c121e, roughness: 0.9 })
-    );
-    carpet.position.set(0, 0.01, 0.8);
-    this.lobbyGroup.add(stageBase, stageTop, brassRim, carpet);
-
-    const backWall = new THREE.Mesh(
-      new THREE.BoxGeometry(22, 8.5, 0.5),
-      new THREE.MeshStandardMaterial({ map: TEX.wall, roughness: 0.85 })
-    );
-    backWall.position.set(0, 3.8, -4.8);
-    this.lobbyGroup.add(backWall);
-
-    const signFrame = new THREE.Mesh(
-      new THREE.BoxGeometry(6.6, 1.5, 0.2),
-      new THREE.MeshStandardMaterial({ color: 0x161620, metalness: 0.6, roughness: 0.4 })
-    );
-    signFrame.position.set(0, 4.65, -4.45);
-    const signFace = new THREE.Mesh(
-      new THREE.PlaneGeometry(6.3, 1.32),
-      new THREE.MeshBasicMaterial({ map: TEX.neonSign })
-    );
-    signFace.position.set(0, 4.65, -4.34);
-    this.lobbyGroup.add(signFrame, signFace);
-
-    const curtainGeo = new THREE.PlaneGeometry(4.0, 7.4, 18, 12);
-    const posAttr = curtainGeo.attributes.position;
-    for (let i = 0; i < posAttr.count; i++) {
-      const vx = posAttr.getX(i);
-      const vy = posAttr.getY(i);
-      posAttr.setZ(i, Math.sin(vx * 5.2) * 0.18 + Math.cos(vy * 0.6) * 0.05);
-    }
-    curtainGeo.computeVertexNormals();
-    const curtainMat = new THREE.MeshStandardMaterial({ color: 0x6b0c18, roughness: 0.88, side: THREE.DoubleSide });
-    const curtL = new THREE.Mesh(curtainGeo, curtainMat);
-    curtL.position.set(-4.6, 3.3, -4.1);
-    const curtR = new THREE.Mesh(curtainGeo, curtainMat);
-    curtR.position.set(4.6, 3.3, -4.1);
-    this.lobbyGroup.add(curtL, curtR);
-
-    this.lobbyGroup.add(createArcadeMachine(TEX, -4.8, -2.5, 0.65, 0xff2a6d, true));
-    this.lobbyGroup.add(createPartyTable(TEX, 4.4, -1.6, -0.4));
+    this.lobbyStage = new LobbyStage({ TEX, shadows: !this.isSoftwareGl });
+    this.lobbyGroup.add(this.lobbyStage.group);
 
     const bgOffsets = [
-      { id: 'votozero', x: -3.25, z: -3.0, ry: 0.35 },
-      { id: 'neko', x: -1.65, z: -3.35, ry: 0.18 },
-      { id: 'gaudieri', x: 0.0, z: -3.55, ry: 0.0 },
-      { id: 'diva', x: 1.65, z: -3.35, ry: -0.18 },
-      { id: 'ziobenni', x: 3.35, z: -3.1, ry: -0.36 },
+      { id: 'votozero', x: -3.6, z: -2.5, ry: 0.4 },
+      { id: 'neko', x: -2.45, z: -3.2, ry: 0.26 },
+      { id: 'gaudieri', x: -1.25, z: -3.45, ry: 0.12 },
+      { id: 'diva', x: 1.4, z: -3.4, ry: -0.14 },
+      { id: 'ziobenni', x: 3.05, z: -2.9, ry: -0.32 },
     ];
     for (const cfg of bgOffsets) {
       const ent = buildCalvanicoEntity(cfg.id, TEX, false);
@@ -1897,7 +1820,7 @@ export class CalvanicoEngine {
     [LB.points, LB.spots] = { potato: [4, 1], low: [5, 2], medium: isMob ? [6, 2] : [8, 3], high: isMob ? [7, 3] : [12, 5] }[valid] || [8, 3];
     LB.scanAt = -1e9;
     // without the reflection map the lobby would be too dark
-    if (this.lobbyHemi) this.lobbyHemi.intensity = isPotato || valid === 'low' ? 3.4 : 0.85;
+    if (this.lobbyHemi) this.lobbyHemi.intensity = isPotato || valid === 'low' ? 1.8 : 0.55;
     setCheapShading(isPotato || valid === 'low' || (isMob && valid === 'medium'), this.scene);
     const isLow = valid === 'low' || this.isSoftwareGl;
 
@@ -2896,6 +2819,7 @@ export class CalvanicoEngine {
     // Keep Lobby / Locker / Livery studio brightly illuminated regardless of in-game darkness state
     if (this.lobbyGroup && this.lobbyGroup.visible) {
       this.scene.environmentIntensity = 0.42;
+      this.lobbyStage?.update(now);
       if (this.scene.fog) this.scene.fog.density = 0.036;
       for (const av of this.lobbyAvatarsGroup.children) {
         if (av.userData && av.userData.auraGroup) {

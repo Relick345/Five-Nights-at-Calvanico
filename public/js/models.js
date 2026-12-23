@@ -136,7 +136,7 @@ export function buildBlenderGuard(
   let sosSprite = null;
   if (showLabel) {
     const label = makeTextSprite(
-      `${name} ${isHostMember ? '👑' : ready ? '✓' : ''}`,
+      `${isHostMember ? '★ ' : ready ? '✓ ' : ''}${name}`,
       isHostMember ? '#f5c518' : ready ? '#4eff8f' : '#ffffff'
     );
     label.position.y = 2.34;
