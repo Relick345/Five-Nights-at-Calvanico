@@ -3870,7 +3870,7 @@ export class CalvanicoRoyaleMode {
       ctx.arc(toX(st.next.x), toY(st.next.z), st.next.r * sc, 0, Math.PI * 2);
       ctx.stroke();
     }
-    ctx.font = 'bold 12px Inter, sans-serif';
+    ctx.font = "bold 12px 'Plus Jakarta Sans', sans-serif";
     ctx.textAlign = 'center';
     for (const p of ROYALE_POIS) {
       ctx.fillStyle = 'rgba(15,23,42,0.75)';

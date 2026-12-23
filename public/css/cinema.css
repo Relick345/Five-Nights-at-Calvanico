@@ -1,7 +1,7 @@
 /* Night shift title and authentication */
 #splash-screen, #login-screen {
-  --signal: #ef4237;
-  --headline: "Barlow Condensed", Impact, "Arial Narrow", sans-serif;
+  --signal: var(--c-danger-hi);
+  --headline: var(--font-title);
   isolation: isolate;
   background: #050506;
   padding: max(24px, env(safe-area-inset-top)) 7.5vw max(24px, env(safe-area-inset-bottom));

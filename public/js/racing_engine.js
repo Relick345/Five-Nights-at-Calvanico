@@ -544,7 +544,7 @@ function createNameplateSprite(text, colorHex = '#f8fafc') {
   ctx.lineWidth = 3;
   ctx.stroke();
   ctx.fillStyle = '#ffffff';
-  ctx.font = '700 21px Inter, system-ui, sans-serif';
+  ctx.font = "700 21px 'Plus Jakarta Sans', system-ui, sans-serif";
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(String(text || '').slice(0, 18), 128, 33);

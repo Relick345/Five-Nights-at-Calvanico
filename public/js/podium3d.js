@@ -22,7 +22,7 @@ function makeNumberTexture(text, color) {
   c.height = 128;
   const g = c.getContext('2d');
   g.clearRect(0, 0, 128, 128);
-  g.font = '900 96px Inter, Arial, sans-serif';
+  g.font = "900 96px 'Barlow Condensed', Arial, sans-serif";
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.lineWidth = 8;

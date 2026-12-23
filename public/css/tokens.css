@@ -1,0 +1,60 @@
+/* Calvanico design tokens. Values and roles are explained in DESIGN.md.
+   Theme colours (--ui-*) live in style.css and change with the chosen theme. */
+:root {
+  /* type */
+  --font-title: 'Barlow Condensed', Impact, 'Arial Narrow', sans-serif;
+  --font-display: 'Chakra Petch', 'Segoe UI', sans-serif;
+  --font-body: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --fs-2xs: 0.68rem; /* tags and HUD labels: the smallest text allowed */
+  --fs-xs: 0.74rem; /* captions */
+  --fs-sm: 0.8rem; /* secondary text, buttons */
+  --fs-md: 0.88rem; /* panel text */
+  --fs-base: 1rem; /* reading text, inputs */
+  --fs-lg: 1.25rem; /* panel titles */
+  --fs-xl: 1.75rem; /* screen titles */
+  --fs-2xl: 2.5rem; /* results, countdown */
+
+  /* fixed colours: same meaning in every theme */
+  --c-gold: #f5c518;
+  --c-gold-hi: #fde047;
+  --c-danger: #c42a2a;
+  --c-danger-hi: #ef4444;
+  --c-ok: #4ade80;
+  --c-info: #38bdf8;
+  --c-warn: #f59e0b;
+  --c-spotify: #1db954;
+  --c-text-2: #cbd5e1;
+  --c-black: #050506;
+
+  /* spacing, 4 px steps */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --sp-7: 48px;
+
+  /* shape: follows the corner choice in the options */
+  --ui-radius: 14px;
+  --ui-radius-sm: 9px;
+  --r-xs: max(2px, calc(var(--ui-radius-sm) - 5px));
+  --r-sm: max(3px, calc(var(--ui-radius-sm) - 2px));
+  --r-md: var(--ui-radius-sm);
+  --r-lg: var(--ui-radius);
+  --r-full: 999px;
+
+  /* depth: two shadows */
+  --sh-1: 0 4px 14px rgba(0, 0, 0, 0.45);
+  --sh-2: 0 18px 42px -12px rgba(0, 0, 0, 0.8);
+
+  --t-fast: 0.14s ease;
+  --t-med: 0.28s ease;
+}
+
+/* keyboard focus looks the same everywhere */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--ui-accent, var(--c-gold));
+  outline-offset: 2px;
+}
