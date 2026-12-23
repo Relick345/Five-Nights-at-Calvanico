@@ -1,0 +1,97 @@
+// ============================================================================
+// CALVANICO GP: the five circuits. Points are [x, z, height]; everything else
+// is a place along the lap (t = 0..1). The scenery of each circuit is built in
+// race_places.js, the road and the ground in race_world.js.
+//   edge     what stands at the side: rail | wall | tyres | concrete | wood | none
+//   bridge   [from, to] the ground stays low, the road stands on pillars
+//   tunnel   [from, to] the road goes through the rock (or a hall)
+//   surf     [from, to, layer] another surface than asphalt
+// ============================================================================
+export const RACE_TRACKS = [
+  {
+    id: 'calvanico_school', level: 1, difficultyTag: 'easy', theme: 'school', laps: 3, roadWidth: 26,
+    name: 'Lv.1 · Istituto Calvanico (Facile)',
+    subtitle: 'Tramonto d’autunno · scuola, campo, pineta · 2 salti',
+    skyColor: 0xb56a44, fogColor: 0xb98a6a, fogDensity: 0.0021, groundColor: 0x5a6236, accentHex: 0xf5c518, night: 0.25,
+    waypoints: [[0, 0, 0], [0, -130, 0], [18, -240, 2], [100, -325, 6], [225, -345, 10], [325, -290, 13], [345, -190, 12], [285, -120, 9], [215, -60, 7], [225, 35, 6], [320, 85, 6], [385, 165, 5], [350, 265, 3], [235, 305, 1], [110, 285, 0], [25, 215, 0], [0, 105, 0]],
+    branches: [{ name: 'Cortile della scuola', width: 14, points: [[100, -325], [135, -235], [160, -130], [215, -60]], boostFracs: [0.5] }],
+    edge: [[0, 1, 'rail'], [0.93, 0.08, 'concrete'], [0.3, 0.45, 'wood'], [0.62, 0.74, 'wood']],
+    bridge: [[0.535, 0.605]], tunnel: [], surf: [],
+    boostT: [0.07, 0.36, 0.66, 0.9],
+    chasmJumps: [{ t: 0.55, chasmLen: 18, launchVy: 15.5, kind: 'river', hasRing: true }, { t: 0.735, chasmLen: 16, launchVy: 15.2, kind: 'pit', hasRing: true }],
+    movingBarriers: [{ t: 0.44, speed: 1.3, width: 5.2 }],
+    staticBarriers: [{ t: 0.3, lat: -6 }, { t: 0.81, lat: 6 }],
+    surfaceZones: [{ t: 0.375, lat: 6.5, radius: 7, kind: 'mud' }, { t: 0.675, lat: -6, radius: 6.5, kind: 'mud' }],
+    itemBoxT: [0.13, 0.41, 0.64, 0.87], ambushT: [0.5],
+  },
+  {
+    id: 'calvanico_night', level: 2, difficultyTag: 'normal', theme: 'village', laps: 3, roadWidth: 24,
+    name: 'Lv.2 · Borgo di Calvanico, notte (Media)',
+    subtitle: 'Pioggia, vicoli, chiesa e cimitero · 2 salti',
+    skyColor: 0x0a0f1c, fogColor: 0x141c2c, fogDensity: 0.0042, groundColor: 0x141722, accentHex: 0xe08a3c, night: 1,
+    waypoints: [[0, 0, 0], [0, -150, 1], [-30, -260, 4], [-120, -330, 9], [-235, -320, 15], [-290, -235, 20], [-385, -215, 24], [-470, -285, 27], [-585, -270, 28], [-630, -165, 26], [-575, -75, 22], [-470, -40, 18], [-435, 50, 14], [-505, 130, 10], [-490, 240, 6], [-380, 290, 3], [-265, 250, 1], [-165, 285, 0], [-55, 260, 0], [0, 150, 0]],
+    branches: [{ name: 'Vicolo Zio Benni', width: 13, points: [[-290, -235], [-330, -125], [-385, -45], [-435, 50]], boostFracs: [0.5] }],
+    edge: [[0, 1, 'wall'], [0.96, 0.05, 'concrete'], [0.63, 0.76, 'rail']],
+    bridge: [[0.74, 0.8]], tunnel: [], surf: [[0.1, 0.55, 'cobble'], [0.86, 0.94, 'cobble']],
+    boostT: [0.05, 0.24, 0.5, 0.69, 0.93],
+    chasmJumps: [{ t: 0.757, chasmLen: 20, launchVy: 16.4, kind: 'river', hasRing: true }, { t: 0.32, chasmLen: 17, launchVy: 15.6, kind: 'pit', hasRing: true }],
+    movingBarriers: [{ t: 0.4, speed: 1.75, width: 5.6 }, { t: 0.71, speed: 1.9, width: 5.6 }],
+    staticBarriers: [{ t: 0.2, lat: 5 }, { t: 0.59, lat: -5.4 }, { t: 0.89, lat: 4.6 }],
+    surfaceZones: [{ t: 0.47, lat: -5, radius: 6.5, kind: 'ice' }, { t: 0.66, lat: 5, radius: 7, kind: 'mud' }],
+    itemBoxT: [0.12, 0.37, 0.62, 0.87], ambushT: [0.52, 0.68],
+  },
+  {
+    id: 'vanta_autodromo', level: 3, difficultyTag: 'normal', theme: 'autodromo', laps: 3, roadWidth: 25.5,
+    name: 'Lv.3 · Autodromo VANTA, blackout (Media-Alta)',
+    subtitle: 'Notturna sotto i riflettori · parabolica, box, tribune · 2 salti',
+    skyColor: 0x070b14, fogColor: 0x0f1724, fogDensity: 0.0024, groundColor: 0x1c2a1c, accentHex: 0x38bdf8, night: 1, bank: 6.5,
+    waypoints: [[0, 0, 0], [0, -200, 0], [0, -400, 0], [35, -520, 0], [150, -585, 1], [265, -530, 3], [290, -410, 5], [365, -330, 6], [490, -355, 6], [600, -300, 5], [625, -180, 4], [540, -95, 3], [420, -95, 3], [335, -20, 4], [370, 90, 6], [480, 150, 8], [560, 250, 8], [525, 375, 6], [400, 430, 3], [270, 395, 1], [170, 310, 0], [55, 295, 0], [0, 190, 0]],
+    branches: [
+      { name: 'Corsia box', width: 14, points: [[265, -530], [390, -470], [500, -440], [600, -300]], boostFracs: [0.5] },
+      { name: 'Taglio stadio', width: 13.5, points: [[480, 150], [385, 210], [330, 300], [270, 395]], boostFracs: [0.5] },
+    ],
+    edge: [[0, 1, 'rail'], [0.9, 0.16, 'concrete'], [0.2, 0.28, 'tyres'], [0.43, 0.55, 'tyres'], [0.7, 0.8, 'tyres']],
+    bridge: [], tunnel: [[0.565, 0.615]], surf: [],
+    boostT: [0.06, 0.2, 0.41, 0.6, 0.78, 0.93],
+    chasmJumps: [{ t: 0.35, chasmLen: 21, launchVy: 16.8, kind: 'pit', hasRing: true }, { t: 0.84, chasmLen: 22, launchVy: 17, kind: 'pit', hasRing: true }],
+    movingBarriers: [{ t: 0.26, speed: 2.1, width: 6 }, { t: 0.52, speed: 2.2, width: 6 }],
+    staticBarriers: [{ t: 0.165, lat: -5.5 }, { t: 0.45, lat: 5.5 }, { t: 0.73, lat: -5 }],
+    surfaceZones: [{ t: 0.3, lat: 5.5, radius: 7, kind: 'ice' }, { t: 0.645, lat: -5.5, radius: 7, kind: 'ice' }],
+    itemBoxT: [0.1, 0.29, 0.48, 0.68, 0.9], ambushT: [0.23, 0.5, 0.75],
+  },
+  {
+    id: 'amalfi_coast', level: 4, difficultyTag: 'hard', theme: 'coastal', laps: 3, roadWidth: 24.4,
+    name: 'Lv.4 · Costiera, tempesta in arrivo (Difficile)',
+    subtitle: 'Scogliere, gallerie, viadotto sul mare · 3 salti',
+    skyColor: 0x7f9bb4, fogColor: 0x9fb4c4, fogDensity: 0.0014, groundColor: 0x6a7040, accentHex: 0xf97316, night: 0,
+    waypoints: [[0, 0, 12], [0, -140, 13], [40, -255, 17], [145, -320, 22], [255, -285, 27], [345, -205, 31], [450, -235, 35], [520, -335, 39], [645, -365, 41], [745, -290, 40], [740, -170, 36], [640, -110, 32], [560, -25, 28], [620, 80, 24], [735, 135, 20], [770, 250, 16], [680, 335, 13], [555, 310, 12], [445, 235, 13], [325, 260, 15], [245, 355, 16], [120, 375, 15], [25, 285, 13], [0, 140, 12]],
+    branches: [{ name: 'Passo della scogliera', width: 13, points: [[345, -205], [430, -130], [480, -70], [560, -25]], boostFracs: [0.5] }],
+    edge: [[0, 1, 'wall'], [0.3, 0.5, 'rail'], [0.62, 0.72, 'rail'], [0.96, 0.05, 'concrete']],
+    bridge: [[0.665, 0.79]], tunnel: [[0.17, 0.2], [0.55, 0.6]], surf: [],
+    boostT: [0.06, 0.24, 0.35, 0.51, 0.63, 0.83, 0.94],
+    chasmJumps: [{ t: 0.15, chasmLen: 22, launchVy: 17.2, kind: 'pit', hasRing: true }, { t: 0.45, chasmLen: 21, launchVy: 17, kind: 'pit', hasRing: true }, { t: 0.71, chasmLen: 25, launchVy: 18, kind: 'sea', hasRing: true }],
+    movingBarriers: [{ t: 0.29, speed: 2.3, width: 6 }, { t: 0.61, speed: 2.4, width: 6 }, { t: 0.87, speed: 2.4, width: 6 }],
+    staticBarriers: [{ t: 0.08, lat: 5 }, { t: 0.38, lat: -5.2 }, { t: 0.53, lat: 5 }, { t: 0.91, lat: -4.8 }],
+    surfaceZones: [{ t: 0.26, lat: -5, radius: 7, kind: 'mud' }, { t: 0.51, lat: 5, radius: 7, kind: 'ice' }, { t: 0.82, lat: -5, radius: 7, kind: 'mud' }],
+    itemBoxT: [0.04, 0.24, 0.41, 0.57, 0.8, 0.95], ambushT: [0.27, 0.46, 0.84],
+  },
+  {
+    id: 'calvanico_nightmare_gp', level: 5, difficultyTag: 'nightmare', theme: 'nightmare', laps: 3, roadWidth: 24.2,
+    name: 'Lv.5 · Incubo: il Luna Park bruciato (Estremo)',
+    subtitle: 'Luna rossa, forno, ospedale, il gigante ti guarda · 4 salti',
+    skyColor: 0x14060a, fogColor: 0x260d10, fogDensity: 0.0036, groundColor: 0x201613, accentHex: 0xef4237, night: 1, bank: 3.6,
+    waypoints: [[0, 0, 0], [0, -160, 0], [-30, -280, 3], [-130, -350, 7], [-250, -320, 10], [-345, -380, 12], [-465, -400, 12], [-550, -315, 10], [-525, -200, 7], [-420, -150, 5], [-340, -70, 4], [-395, 40, 5], [-515, 80, 8], [-585, 180, 12], [-540, 300, 15], [-420, 330, 16], [-310, 275, 14], [-215, 335, 11], [-175, 450, 8], [-60, 505, 6], [65, 470, 5], [115, 355, 4], [55, 260, 2], [0, 140, 0]],
+    branches: [
+      { name: 'Corridoio dell’ospedale', width: 13, points: [[-250, -320], [-300, -215], [-345, -140], [-340, -70]], boostFracs: [0.5] },
+      { name: 'Taglio dell’incubo', width: 13, points: [[-310, 275], [-190, 215], [-70, 235], [55, 260]], boostFracs: [0.5] },
+    ],
+    edge: [[0, 1, 'rail'], [0.94, 0.07, 'concrete'], [0.12, 0.2, 'wood'], [0.52, 0.62, 'wall']],
+    bridge: [[0.622, 0.66]], tunnel: [[0.285, 0.335], [0.455, 0.505]], surf: [[0.07, 0.14, 'planks'], [0.68, 0.8, 'dirt']],
+    boostT: [0.05, 0.22, 0.425, 0.52, 0.67, 0.8, 0.93],
+    chasmJumps: [{ t: 0.15, chasmLen: 23, launchVy: 17.6, kind: 'lava', hasRing: true }, { t: 0.38, chasmLen: 22, launchVy: 17.4, kind: 'lava', hasRing: true }, { t: 0.638, chasmLen: 25, launchVy: 18.2, kind: 'lava', hasRing: true }, { t: 0.89, chasmLen: 23, launchVy: 17.6, kind: 'lava', hasRing: true }],
+    movingBarriers: [{ t: 0.1, speed: 2.6, width: 6.2 }, { t: 0.345, speed: 2.7, width: 6.2 }, { t: 0.54, speed: 2.7, width: 6.2 }, { t: 0.76, speed: 2.8, width: 6.2 }],
+    staticBarriers: [{ t: 0.205, lat: -5.2 }, { t: 0.265, lat: 5.2 }, { t: 0.435, lat: -5 }, { t: 0.7, lat: 5.2 }, { t: 0.935, lat: 4.8 }],
+    surfaceZones: [{ t: 0.235, lat: 5, radius: 7, kind: 'ice' }, { t: 0.53, lat: -5.2, radius: 7, kind: 'mud' }, { t: 0.74, lat: -5, radius: 7, kind: 'mud' }],
+    itemBoxT: [0.03, 0.225, 0.32, 0.5, 0.6, 0.82, 0.96], ambushT: [0.24, 0.42, 0.69, 0.9],
+  },
+];

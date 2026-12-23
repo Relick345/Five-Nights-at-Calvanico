@@ -3351,6 +3351,19 @@ function loadRoyaleAssets() {
 }
 let royaleWaiting = null; // messages that arrive while the island is being prepared
 
+let raceWaiting = null; // the same for a race
+function showMatchLoading(title, text) {
+  $('royale-loading')?.remove();
+  const box = document.createElement('div');
+  box.id = 'royale-loading';
+  for (const [tag, t] of [['b', title], ['span', text], ['i', '']]) {
+    const e = document.createElement(tag);
+    e.textContent = t;
+    box.appendChild(e);
+  }
+  document.body.appendChild(box);
+}
+
 function startRoyaleMatch(initState, hostFlag = false) {
   if (!royaleMode) return;
   draftActive = false;
@@ -3386,10 +3399,7 @@ function startRoyaleMatch(initState, hostFlag = false) {
     for (const m of token) royaleMode.handleNetworkMessage(m);
   };
   if (royaleAssetsReady) return go();
-  const box = document.createElement('div');
-  box.id = 'royale-loading';
-  box.innerHTML = '<b>CALVANICO ROYALE</b><span>Preparo l\'isola…</span><i></i>';
-  document.body.appendChild(box);
+  showMatchLoading('CALVANICO ROYALE', 'Preparo l’isola…');
   // never keep the others waiting: after ten seconds the island starts with what has arrived
   Promise.race([loadRoyaleAssets(), new Promise((r) => setTimeout(r, 10000))]).then(go);
 }
@@ -3485,7 +3495,21 @@ function startRacingMatch(initState, hostFlag = false) {
   mobileControls?.setScreen('race');
   mobileControls?.setModalBlocked(false);
   hudEditor?.applyToLiveDOM('racing');
-  racingMode.start({ initState, localCode: profile.code, isSimHost, quality: profile.quality });
+  if (racingMode.active) racingMode.stop();
+  const token = (raceWaiting = []);
+  const go = () => {
+    if (raceWaiting !== token) return; // left in the meantime
+    raceWaiting = null;
+    $('royale-loading')?.remove();
+    if (screen !== 'race') return;
+    racingMode.start({ initState, localCode: profile.code, isSimHost, quality: profile.quality });
+    for (const m of token) racingMode.handleNetworkMessage(m);
+  };
+  if (royaleAssetsReady) go();
+  else {
+    showMatchLoading('CALVANICO GP', 'Preparo la pista…');
+    Promise.race([loadRoyaleAssets(), new Promise((r) => setTimeout(r, 10000))]).then(go);
+  }
   const botCount = Array.isArray(initState?.activeRaceEntities) ? initState.activeRaceEntities.length : 0;
   const ffTxt = initState?.friendlyFire !== false ? 'Scontri ON (Puoi spingere le auto!)' : 'Scontri OFF (Modalità Ghost)';
   const diffLabel = (RACE_DIFFICULTIES[initState?.difficulty || initState?.raceDifficulty] || RACE_DIFFICULTIES.normal).label;
@@ -5400,6 +5424,7 @@ function returnToLobbyUI() {
     racingMode.stop();
   }
   royaleWaiting = null;
+  raceWaiting = null;
   $('royale-loading')?.remove();
   if (royaleMode && (royaleMode.active || royaleMode.world)) {
     royaleMode.stop();
@@ -6014,6 +6039,10 @@ function handleNetworkMessage(msg) {
     return;
   }
   // Calvanico GP Racing messages
+  if (msg.type.startsWith('RACE_') && raceWaiting) {
+    raceWaiting.push(msg);
+    return;
+  }
   if (msg.type.startsWith('RACE_') && racingMode && racingMode.handleNetworkMessage(msg)) {
     return;
   }
@@ -10601,6 +10630,7 @@ async function boot() {
     },
     onFeed: (msg, color) => addRaceFeed(msg, color),
     onFinish: (standings) => showRacePodium(standings),
+    isMobile: () => !!mobileControls?.isMobileActive(),
   });
 
   royaleMode = new CalvanicoRoyaleMode({

@@ -4,6 +4,7 @@
 // and the gardens: every species is one geometry, drawn with InstancedMesh.
 // ============================================================================
 import * as THREE from 'three';
+import { patchNight } from './nightlight.js';
 import { FOLIAGE, foliageTex, foliageUniform, loadFoliage } from './surfaces.js';
 
 export const wind = { value: 0 };
@@ -239,7 +240,7 @@ export function tuftGeometry(cell = FOLIAGE.grass, w = 0.75, h = 0.6) {
 }
 
 /** shared leaf material (Lambert: the light comes from the baked soft normals) */
-export function foliageMaterial({ sway = 1, still = false } = {}) {
+export function foliageMaterial({ sway = 1, still = false, night = false } = {}) {
   loadFoliage().catch(() => {});
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, map: foliageTex, side: THREE.DoubleSide, alphaTest: 0.4 });
   mat.onBeforeCompile = (sh) => {
@@ -270,8 +271,9 @@ if (vMapUv.x < 0.0) {
   diffuseColor *= tx;
 }`)
       .replace('#include <normal_fragment_begin>', 'float faceDirection = 1.0; vec3 normal = normalize(vNormal); vec3 nonPerturbedNormal = normal;');
+    if (night) patchNight(sh, { glow: false });
   };
-  mat.customProgramCacheKey = () => `flora|${sway}|${still ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `flora|${sway}|${still ? 1 : 0}|${night ? 1 : 0}`;
   return mat;
 }
 

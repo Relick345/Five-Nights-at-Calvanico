@@ -10,8 +10,8 @@ import {
   sanitizeBikeConfig,
   sanitizeVehicleType,
 } from './config.js';
+import { RaceWorld } from './race_world.js';
 import {
-  CalvanicoRacingWorld,
   createVantaCarMesh,
   createSuperbikeMesh,
   createManholeProjectileMesh,
@@ -31,6 +31,8 @@ import {
   playEMPPulse,
   updateRaceEngineAudio,
   stopRaceEngineAudio,
+  playThunder,
+  playBlackout,
 } from './audio.js';
 import { createUnthrottledTicker } from './network.js';
 
@@ -63,7 +65,8 @@ function wrapAngle(a) {
 }
 
 export class CalvanicoRacingMode {
-  constructor({ engine, TEX, net, onFeed, onFinish }) {
+  constructor({ engine, TEX, net, onFeed, onFinish, isMobile }) {
+    this.isMobile = isMobile || (() => false);
     this.engine = engine;
     this.TEX = TEX;
     this.net = net;
@@ -195,18 +198,29 @@ export class CalvanicoRacingMode {
     if (this.engine.liveryPreviewGroup) this.engine.liveryPreviewGroup.visible = false;
     if (this.engine.lobbyCarGroup) this.engine.lobbyCarGroup.visible = false;
 
-    this.engine.scene.background = new THREE.Color(this.trackDef.skyColor || 0x090814);
-    const fogDensity = quality === 'potato' ? 0.0019 : 0.0011;
-    this.engine.scene.fog = new THREE.FogExp2(this.trackDef.fogColor || 0x110e1f, fogDensity);
+    const sc = this.engine.scene;
+    const rd = this.engine.renderer;
+    this._saved = { bg: sc.background, fog: sc.fog, env: sc.environment, envI: sc.environmentIntensity, far: this.engine.camera.far, shadow: rd?.shadowMap?.autoUpdate };
+    sc.background = new THREE.Color(this.trackDef.fogColor);
+    sc.fog = new THREE.FogExp2(this.trackDef.fogColor, this.trackDef.fogDensity * (quality === 'potato' ? 1.7 : 1));
     this.engine.camera.fov = 68;
-    this.engine.camera.far = quality === 'potato' ? 560 : quality === 'low' ? 820 : 1250;
+    this.engine.camera.far = 1250;
     this.engine.camera.updateProjectionMatrix();
 
-    this.world = new CalvanicoRacingWorld(this.trackDef, this.TEX, {
+    this.world = new RaceWorld(this.trackDef, this.TEX, {
       quality,
+      isMobile: this.isMobile(),
       activeRaceEntities: this.activeRaceEntities,
     });
     this.engine.scene.add(this.world.group);
+    this.world.onThunder = () => playThunder(0.5);
+    this.world.onBlackout = () => playBlackout();
+    if (quality === 'high' || quality === 'medium') sc.environment = this.world.makeEnv(rd) || sc.environment;
+    else if (this._saved.env) sc.environment = null;
+    sc.environmentIntensity = this.trackDef.night > 0.5 ? 0.75 : 0.6;
+    // colour of the street lamps on the player's own car
+    this.carLight = quality === 'high' || (quality === 'medium' && !this.isMobile()) ? new THREE.PointLight(0xffffff, 0, 12, 1.4) : null;
+    if (this.carLight) this.world.group.add(this.carLight);
 
     // Hide finish banner & wrong-way banner cleanly on start
     const fb = document.getElementById('race-finish-banner');
@@ -299,8 +313,9 @@ export class CalvanicoRacingMode {
         vehicleType === 'bike'
           ? createSuperbikeMesh(bikeCfg, meshOpts)
           : createVantaCarMesh(carCfg, meshOpts);
-      mesh.position.set(x, 0, z);
+      mesh.position.set(x, this.world.groundY(x, z), z);
       mesh.rotation.y = s.yaw;
+      if (this.world.shadows) mesh.traverse((o) => { if (o.isMesh && !o.material?.transparent) o.castShadow = true; });
       this.world.group.add(mesh);
       this.racerMeshes.set(racer.id, mesh);
     });
@@ -338,8 +353,9 @@ export class CalvanicoRacingMode {
     if (me) {
       const bx = me.x + Math.sin(me.yaw) * 11.2;
       const bz = me.z + Math.cos(me.yaw) * 11.2;
-      this.engine.camera.position.set(bx, 4.4, bz);
-      this.engine.camera.lookAt(me.x, 1.4, me.z);
+      const gy = this.world.groundY(me.x, me.z);
+      this.engine.camera.position.set(bx, gy + 4.4, bz);
+      this.engine.camera.lookAt(me.x, gy + 1.4, me.z);
     }
 
     const botCount = roster.filter((r) => r.isAI).length;
@@ -364,6 +380,19 @@ export class CalvanicoRacingMode {
     stopRaceEngineAudio();
     if (this.world && this.world.group) {
       this.engine.scene.remove(this.world.group);
+      this.world.dispose();
+      const sc = this.engine.scene;
+      const v = this._saved;
+      if (v) {
+        sc.background = v.bg;
+        sc.fog = v.fog;
+        sc.environment = v.env;
+        sc.environmentIntensity = v.envI;
+        this.engine.camera.far = v.far;
+        this.engine.camera.updateProjectionMatrix();
+      }
+      this._saved = null;
+      this.carLight = null;
     }
     this.world = null;
     this.racers.clear();
@@ -672,7 +701,7 @@ export class CalvanicoRacingMode {
   _spawnShockwaveFx(x, z) {
     if (!this.world) return;
     const ring = createShockwaveRingMesh();
-    ring.position.set(x, 0.35, z);
+    ring.position.set(x, this.world.groundY(x, z) + 0.35, z);
     ring.scale.setScalar(1.2);
     this.world.group.add(ring);
     this.shockFx.push({ mesh: ring, life: 0.45, maxLife: 0.45 });
@@ -902,7 +931,7 @@ export class CalvanicoRacingMode {
     else if (h.kind === 'trap') mesh = createTrapHazardMesh();
     else if (h.kind === 'oil') mesh = createOilSlickMesh();
     else mesh = createManholeProjectileMesh();
-    mesh.position.set(h.x, h.y || 0.6, h.z);
+    mesh.position.set(h.x, this.world.groundY(h.x, h.z) + (h.y || 0.6), h.z);
     this.world.group.add(mesh);
     this.hazardMeshes.set(h.id, mesh);
   }
@@ -923,7 +952,7 @@ export class CalvanicoRacingMode {
       }
       const m = this.hazardMeshes.get(h.id);
       if (m) {
-        m.position.set(h.x, h.y, h.z);
+        m.position.set(h.x, this.world.groundY(h.x, h.z) + h.y, h.z);
         if (h.k === 'manhole') m.rotation.y += 0.25;
       }
     }
@@ -1256,7 +1285,7 @@ export class CalvanicoRacingMode {
     if (!this.active || !this.world) return;
     const clampedDt = Math.min(0.05, dt);
 
-    this.world.updateAnimated(now, clampedDt);
+    this.world.updateAnimated(now, clampedDt, this.engine.camera, this._getLocalRacer());
 
     // Update shockwave rings
     for (let i = this.shockFx.length - 1; i >= 0; i--) {
@@ -1404,10 +1433,18 @@ export class CalvanicoRacingMode {
       const spinningOut = now < r.spinUntil;
       const invuln = now < r.invulnUntil;
       m.visible = !invuln || Math.floor(now / 90) % 2 === 0;
-      m.position.set(r.x, r.y || 0, r.z);
+      const foot = (r._foot ||= { y: 0, pitch: 0, roll: 0 });
+      this.world.footing(r.x, r.z, r.yaw, r.lastSampleIdx, foot);
+      const k = r._gy === undefined || Math.abs(r._gy - foot.y) > 3 ? 1 : Math.min(1, clampedDt * 22);
+      r._gy = (r._gy ?? foot.y) + (foot.y - (r._gy ?? foot.y)) * k;
+      const grip = (r.y || 0) > 0.3 ? 0 : 1; // no tilt with the road while flying
+      r._gp = (r._gp || 0) + (foot.pitch * grip - (r._gp || 0)) * Math.min(1, clampedDt * 12);
+      r._gr = (r._gr || 0) + (foot.roll * grip - (r._gr || 0)) * Math.min(1, clampedDt * 12);
+      m.position.set(r.x, r._gy + (r.y || 0), r.z);
       m.rotation.order = 'YXZ';
       m.rotation.y = spinningOut ? r.yaw + (r.spinUntil - now) * 0.012 : r.yaw;
-      m.rotation.x = r.pitch || 0;
+      m.rotation.x = (r.pitch || 0) + r._gp;
+      m.rotation.z = r._gr;
 
       const u = m.userData;
       if (u) {
@@ -1453,7 +1490,11 @@ export class CalvanicoRacingMode {
         }
 
         if (u.nameplate) {
-          u.nameplate.visible = !(r.id === this.localCode && this.camMode === 'hood');
+          // your own name is never in the way, nor one that is right against the lens
+          const cam = this.engine.camera.position;
+          const near = (m.position.x - cam.x) ** 2 + (m.position.z - cam.z) ** 2 < 49;
+          u.nameplate.visible = r.id !== this.localCode && !near;
+          if (near && r.id !== this.localCode && (m.position.x - cam.x) ** 2 + (m.position.z - cam.z) ** 2 < 9) m.visible = false;
         }
       }
     }
@@ -1479,10 +1520,21 @@ export class CalvanicoRacingMode {
         this._camFree = false;
       }
       const isBoost = now < camSubject.boostUntil || camSubject.nitroActive;
+      const gy = camSubject._gy ?? this.world.groundY(camSubject.x, camSubject.z);
+      const jump = Math.max(-6, camSubject.y || 0);
+      this.world.setView(-Math.sin(camSubject.yaw), -Math.cos(camSubject.yaw));
+      this.world.headlights(camSubject.x, gy + jump, camSubject.z, camSubject.yaw, (camSubject._gp || 0) + (camSubject.pitch || 0), 1);
+      if (this.carLight) {
+        const o = this.world.lamps.at(camSubject.x, gy + 1.6, camSubject.z, 0, 1, 0, (this._lampOut ||= [0, 0, 0]), 0.75);
+        const top = Math.max(o[0], o[1], o[2], 0.001);
+        this.carLight.color.setRGB(o[0] / top, o[1] / top, o[2] / top);
+        this.carLight.intensity += (Math.min(1.6, top) * 26 - this.carLight.intensity) * Math.min(1, clampedDt * 9);
+        this.carLight.position.set(camSubject.x, gy + 5, camSubject.z);
+      }
       if (this.phase === 'finished') {
         const orbitA = now * 0.0014;
-        this._camTarget.set(me.x + Math.cos(orbitA) * 11, 4.6, me.z + Math.sin(orbitA) * 11);
-        this._camLook.set(me.x, 1.3, me.z);
+        this._camTarget.set(me.x + Math.cos(orbitA) * 11, gy + 4.6, me.z + Math.sin(orbitA) * 11);
+        this._camLook.set(me.x, gy + 1.3, me.z);
         this.engine.camera.position.lerp(this._camTarget, Math.min(1, clampedDt * 6));
         this.engine.camera.lookAt(this._camLook);
       } else {
@@ -1499,16 +1551,24 @@ export class CalvanicoRacingMode {
         const fx = -Math.sin(camSubject.yaw);
         const fz = -Math.cos(camSubject.yaw);
         if (!isSpec && this.camMode === 'hood') {
-          this._camTarget.set(camSubject.x + fx * 0.4, 1.48, camSubject.z + fz * 0.4);
-          this._camLook.set(camSubject.x + fx * 26, 1.15, camSubject.z + fz * 26);
+          const tilt = (camSubject._gp || 0) + (camSubject.pitch || 0);
+          const up = Math.tan(tilt) * 26;
+          const bike = camSubject.vehicleType === 'bike';
+          const fwd = bike ? 0.1 : 0.95;
+          this._camTarget.set(camSubject.x + fx * fwd, gy + jump + (bike ? 1.52 : 1.42) + Math.tan(tilt) * fwd, camSubject.z + fz * fwd);
+          this._camLook.set(camSubject.x + fx * 26, gy + jump + 1.15 + up, camSubject.z + fz * 26);
           this.engine.camera.position.lerp(this._camTarget, Math.min(1, clampedDt * 22));
         } else {
           const camDist = isBoost ? 11.8 : 10.6;
           const camH = isBoost ? 4.0 : 4.55;
-          this._camTarget.set(camSubject.x - fx * camDist, camH, camSubject.z - fz * camDist);
-          this._camLook.set(camSubject.x + fx * 11.5, 1.35, camSubject.z + fz * 11.5);
+          const bx = camSubject.x - fx * camDist;
+          const bz = camSubject.z - fz * camDist;
+          const up = Math.tan(camSubject._gp || 0) * 11.5;
+          this._camTarget.set(bx, Math.max(gy + camH + Math.max(0, jump) * 0.6 - up * 0.55, this.world.groundY(bx, bz) + 2.4), bz);
+          this._camLook.set(camSubject.x + fx * 11.5, gy + 1.35 + Math.max(0, jump) * 0.75 + up, camSubject.z + fz * 11.5);
           this.engine.camera.position.lerp(this._camTarget, Math.min(1, clampedDt * 11));
         }
+        if (this.engine.camera.position.distanceToSquared(this._camTarget) > 900) this.engine.camera.position.copy(this._camTarget); // put back on the road: no long flight
         this.engine.camera.lookAt(this._camLook);
         if (this.lookYaw || this.lookPitch) {
           if (now - this.lookAt > 650) {
@@ -1530,7 +1590,7 @@ export class CalvanicoRacingMode {
             const s = Math.sin(this.lookYaw);
             const co = Math.cos(this.lookYaw);
             c.position.set(camSubject.x + ox * co + oz * s, c.position.y + this.lookPitch * 7, camSubject.z + oz * co - ox * s);
-            c.lookAt(camSubject.x, 1.4 + (camSubject.y || 0), camSubject.z);
+            c.lookAt(camSubject.x, gy + 1.4 + (camSubject.y || 0), camSubject.z);
           }
           this._camFree = true;
         }
@@ -2110,7 +2170,7 @@ export class CalvanicoRacingMode {
         const ang = Math.atan2(target.x - amb.x, target.z - amb.z);
         const speed = 34;
         const mesh = createManholeProjectileMesh();
-        mesh.position.set(amb.x, 1.4, amb.z);
+        mesh.position.set(amb.x, amb.y, amb.z);
         this.world.group.add(mesh);
         this.hazardMeshes.set(id, mesh);
         this.hazards.push({
@@ -2118,7 +2178,7 @@ export class CalvanicoRacingMode {
           kind: 'manhole',
           ownerId: 'ambusher',
           x: amb.x,
-          y: 1.4,
+          y: 5.2,
           z: amb.z,
           vx: Math.sin(ang) * speed,
           vy: 5.5,
@@ -2185,7 +2245,7 @@ export class CalvanicoRacingMode {
 
       const m = this.hazardMeshes.get(h.id);
       if (m) {
-        m.position.set(h.x, h.y || 0.4, h.z);
+        m.position.set(h.x, this.world.groundY(h.x, h.z) + (h.y || 0.4), h.z);
         if (h.kind === 'manhole') m.rotation.y += dt * 10;
         else if (h.kind === 'rpg' || h.kind === 'blue_shell') m.rotation.y = Math.atan2(-h.vx, -h.vz);
       }

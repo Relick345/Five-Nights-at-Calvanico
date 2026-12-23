@@ -271,6 +271,23 @@ export function playRPGLaunch() {
   setTimeout(() => playNoiseBurst(0.32, 900, 0.35, 'lowpass'), 120);
 }
 
+export function playThunder(v = 0.5) {
+  ensureAudio();
+  playNoiseBurst(1.9, 320, 0.5 * v, 'lowpass');
+  playNoiseBurst(0.5, 900, 0.32 * v, 'lowpass');
+  setTimeout(() => playNoiseBurst(2.2, 180, 0.55 * v, 'lowpass'), 260);
+  setTimeout(() => playNoiseBurst(1.4, 260, 0.3 * v, 'lowpass'), 900);
+}
+
+/** the lamps go out: relays, a dying hum, something breathing */
+export function playBlackout() {
+  ensureAudio();
+  for (const t of [0, 90, 190, 330]) setTimeout(() => playNoiseBurst(0.05, 2600, 0.3, 'bandpass'), t);
+  playTone(110, 0.9, 'sawtooth', 0.12);
+  setTimeout(() => playTone(52, 1.8, 'sine', 0.3), 420);
+  setTimeout(() => playNoiseBurst(1.5, 420, 0.16, 'bandpass'), 1300);
+}
+
 export function playRPGExplosion() {
   ensureAudio();
   playNoiseBurst(0.72, 1200, 0.88, 'lowpass');

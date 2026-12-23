@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { LAYER, SURF_GLSL, surfaceUniforms } from './surfaces.js';
 import { kitNow } from './kit.js';
 import { PROP_DIMS } from './props_dims.js';
+import { patchNight } from './nightlight.js';
 
 export const CHUNK = 80;
 
@@ -77,7 +78,7 @@ if (rLay > -0.5) {
 `;
 
 // One shared material. `transparent` variant is used for window glass; `pbr` adds reflections (high quality).
-export function makeBatchMaterial({ detail = true, glass = false, finish = false, pbr = false } = {}) {
+export function makeBatchMaterial({ detail = true, glass = false, finish = false, pbr = false, night = false } = {}) {
   const std = finish || pbr;
   const mat = std ? new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.18, roughness: 0.36 }) : new THREE.MeshLambertMaterial({ vertexColors: true });
   if (glass) {
@@ -116,8 +117,12 @@ ${detail && !glass ? SURF_GLSL : ''}`
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vDet.w / 255.0;')
         .replace('#include <lights_physical_fragment>', 'roughnessFactor = mix(clamp(rRough, 0.08, 1.0), 0.32, metalnessFactor);\n#include <lights_physical_fragment>');
     }
+    if (night) {
+      patchNight(sh);
+      sh.fragmentShader = sh.fragmentShader.replace('(vDet.y * 0.02)', '(vDet.y * 0.02 * lampsOn())');
+    }
   };
-  mat.customProgramCacheKey = () => `roybatch2|${detail ? 1 : 0}|${glass ? 1 : 0}|${std ? 1 : 0}|${pbr ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `roybatch2|${detail ? 1 : 0}|${glass ? 1 : 0}|${std ? 1 : 0}|${pbr ? 1 : 0}|${night ? 1 : 0}`;
   return mat;
 }
 
@@ -351,9 +356,9 @@ export class ChunkBatcher {
     }
   }
 
-  finish(group, { detail = true, shadows = false, pbr = false } = {}) {
-    const solid = makeBatchMaterial({ detail, pbr });
-    const glass = makeBatchMaterial({ glass: true, pbr });
+  finish(group, { detail = true, shadows = false, pbr = false, night = false } = {}) {
+    const solid = makeBatchMaterial({ detail, pbr, night });
+    const glass = makeBatchMaterial({ glass: true, pbr, night });
     this.materials = [solid, glass];
     for (const [layer, map] of Object.entries(this.layers)) {
       for (const [, b] of map) {

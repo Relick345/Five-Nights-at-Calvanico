@@ -12,6 +12,7 @@ import { ChunkBatcher, DET, F_ALL, F_NY, F_PY } from './royale_batch.js';
 import { batchCar, buildCarMesh, carBoxes, CAR_PAINTS, CAR_TYPES } from './royale_cars.js';
 import { HouseMixin, LH } from './royale_houses.js';
 import { SURF_GLSL, surfaceUniforms, FOLIAGE } from './surfaces.js';
+import { groundMaterial } from './ground.js';
 import { cachedTree, bushGeometry, tuftGeometry, foliageMaterial, wind } from './flora.js';
 
 const CELL = 8;
@@ -208,7 +209,7 @@ export function isLand(x, z) {
 // ---------------------------------------------------------------------------
 // shop signs: one small atlas for the whole island
 // ---------------------------------------------------------------------------
-const SIGNS = [
+export const SIGNS = [
   ['PIZZERIA ZIO BENNI', '#b91c1c', '#fff7ed'], ['BAR CALVANICO', '#14532d', '#fef9c3'], ['FARMACIA', '#ffffff', '#15803d'],
   ['ALIMENTARI', '#1e3a8a', '#fef08a'], ['TABACCHI', '#0b2a6b', '#ffffff'], ['EDICOLA', '#f59e0b', '#1f2937'],
   ['MUNICIPIO', '#e7e5e4', '#44403c'], ['BANCA IRNO', '#0f766e', '#ecfeff'], ['SCUOLA CALVANICO', '#fef3c7', '#7c2d12'],
@@ -802,35 +803,7 @@ void main(){
     const aM = new THREE.BufferAttribute(mix, 4, true);
     const rich = this.quality !== 'potato';
     const bump = rich && !this.isMobile && this.quality !== 'low';
-    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-    mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, surfaceUniforms);
-      sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec4 aCol;\nattribute vec4 aMix;\nvarying vec3 vTc;\nvarying vec4 vMx;\nvarying vec2 vGw;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTc = aCol.rgb; vMx = aMix; vGw = position.xz;');
-      sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', `#include <common>\nvarying vec3 vTc;\nvarying vec4 vMx;\nvarying vec2 vGw;\n${rich ? SURF_GLSL : ''}\nvec3 gN = vec3(0.0);
-float gH(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-float gNo(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(gH(i), gH(i+vec2(1,0)), f.x), mix(gH(i+vec2(0,1)), gH(i+vec2(1,1)), f.x), f.y); }`)
-        .replace('#include <color_fragment>', `diffuseColor.rgb *= vTc * vTc;
-${rich ? `{
-  vec2 g = vGw / 3.0; vec2 dx = dFdx(g), dy = dFdy(g);
-  vec4 w = vMx; float gw = max(0.0, 1.0 - w.x - w.y - w.z - w.w);
-  vec3 a = vec3(0.0); vec2 nn = vec2(0.0);
-  #define LAY(k, l, s) if (k > 0.015) { vec2 u = g * s; a += k * textureGrad(uSurfA, vec3(u, l), dx * s, dy * s).rgb; ${bump ? 'nn += k * (textureGrad(uSurfN, vec3(u, l), dx * s, dy * s).xy * 2.0 - 1.0);' : ''} }
-  LAY(gw, 0.0, 1.0)
-  LAY(w.x, 1.0, 1.0)
-  LAY(w.y, 2.0, 1.0)
-  LAY(w.z, 3.0, 0.55)
-  LAY(w.w, 14.0, 1.3)
-  a /= max(0.001, gw + w.x + w.y + w.z + w.w);
-  float far1 = gNo(vGw * 0.09) * 0.6 + gNo(vGw * 0.31) * 0.4;
-  diffuseColor.rgb *= pow(a * 2.0, vec3(1.5)) * (0.8 + 0.4 * far1);
-  gN = vec3(nn, 1.0);
-}` : ''}`)
-        .replace('#include <normal_fragment_maps>', bump ? '#include <normal_fragment_maps>\nnormal = surfN(normal, -vViewPosition, vGw, vec2(gN.x, -gN.y), 0.8);' : '#include <normal_fragment_maps>');
-    };
-    mat.customProgramCacheKey = () => `royground|${rich ? 1 : 0}|${bump ? 1 : 0}`;
+    const mat = groundMaterial({ rich, bump });
     // tiles share the vertex buffers but are frustum-culled one by one; the open sea floor is skipped
     const T = 10;
     const per = Math.ceil(seg / T);
@@ -1020,7 +993,7 @@ void main(){
     const pr = this.rnd();
     type = type || types[Math.floor(r * types.length)];
     if (paint === null) paint = type === 'taxi' ? 0xf6c21c : type === 'police' ? 0x12316b : CAR_PAINTS[Math.floor(pr * CAR_PAINTS.length)];
-    const gy = y ?? terrainHeight(x, z);
+    const gy = y ?? this.heightAt(x, z);
     const p = this.piece('car', paint, () => {
       batchCar(this.batch, type, paint, x, gy + 0.04, z, yaw);
       for (const b of carBoxes(type, x, gy, z, yaw)) this.addBox(...b, 'car');
@@ -1043,8 +1016,8 @@ void main(){
       const side = this.rnd() < 0.5 ? 1 : -1;
       const x = r.x + Math.cos(r.yaw) * side * 2.3;
       const z = r.z - Math.sin(r.yaw) * side * 2.3;
-      const h = terrainHeight(x, z);
-      if (h < 1.5 || Math.abs(terrainHeight(x + 2, z) - terrainHeight(x - 2, z)) > 0.5) continue;
+      const h = this.heightAt(x, z);
+      if (h < 1.5 || Math.abs(this.heightAt(x + 2, z) - this.heightAt(x - 2, z)) > 0.5) continue;
       if (this.boxesNear(x, z, 4).length) continue;
       this.car(x, z, r.yaw + (side > 0 ? 0 : Math.PI), null, null, h);
       last = i;
@@ -1066,7 +1039,7 @@ void main(){
   tree(x, z, sc, kind = 'oak', h = null) {
     if (kind === true) kind = 'fir';
     else if (!kind) kind = 'oak';
-    const y = h ?? terrainHeight(x, z);
+    const y = h ?? this.heightAt(x, z);
     const t = { x, y: y - 0.12, z, sc, rot: this.rnd() * Math.PI * 2, kind, tint: this.rnd() };
     const p = this.piece('tree', kind === 'fir' || kind === 'cypress' ? 0x35603a : kind === 'autumn' ? 0xb8742c : 0x5d8a3a, () => {
       const r = (kind === 'cypress' ? 0.5 : 0.38) * sc;
@@ -1095,7 +1068,7 @@ void main(){
       const a = Math.min((alongX ? x0 : z0) + (L * i) / n, (alongX ? x0 : z0) + (L * (i + 1)) / n);
       const b = a + Math.abs(L) / n;
       const c = alongX ? z0 : x0;
-      const y = terrainHeight(alongX ? (a + b) / 2 : c, alongX ? c : (a + b) / 2);
+      const y = this.heightAt(alongX ? (a + b) / 2 : c, alongX ? c : (a + b) / 2);
       if (y < 0.6) continue;
       this.piece('fence', hex, () => {
         const box = (p0, y0, p1, y1, t) =>
@@ -1127,7 +1100,7 @@ void main(){
       const a = (alongX ? x0 : z0) + (Math.min(0, L) + (Math.abs(L) * i) / n);
       const b = a + Math.abs(L) / n;
       const c = alongX ? z0 : x0;
-      const y = terrainHeight(alongX ? (a + b) / 2 : c, alongX ? c : (a + b) / 2);
+      const y = this.heightAt(alongX ? (a + b) / 2 : c, alongX ? c : (a + b) / 2);
       if (y < 0.6 || this.nearRoad(alongX ? (a + b) / 2 : c, alongX ? c : (a + b) / 2, 5)) continue;
       this.piece('metal', 0x8b939c, () => {
         const box = (p0, y0, p1, y1, t) => (alongX ? this.batch.box('detail', p0, y0, c - t, p1, y1, c + t, 0x8b939c, DET.paint) : this.batch.box('detail', c - t, y0, p0, c + t, y1, p1, 0x8b939c, DET.paint));
@@ -1146,7 +1119,7 @@ void main(){
     const n = Math.max(1, Math.round((alongX ? x1 - x0 : z1 - z0) / 3));
     for (let i = 0; i < n; i++) {
       const a = alongX ? [x0 + ((x1 - x0) * i) / n, z0, x0 + ((x1 - x0) * (i + 1)) / n, z1] : [x0, z0 + ((z1 - z0) * i) / n, x1, z0 + ((z1 - z0) * (i + 1)) / n];
-      const g = y ?? terrainHeight((a[0] + a[2]) / 2, (a[1] + a[3]) / 2);
+      const g = y ?? this.heightAt((a[0] + a[2]) / 2, (a[1] + a[3]) / 2);
       this.prop('hedge', a[0], g - 0.3, a[1], a[2], g + h, a[3], 0x55803a, DET.leaf, { ao: 0.45 });
     }
   }
@@ -1414,7 +1387,7 @@ void main(){
           const a = a0 + (t % 2 ? 1 : -1) * Math.ceil(t / 2) * 0.17;
           const x = p.x + Math.cos(a) * rad;
           const z = p.z + Math.sin(a) * rad;
-          if (terrainHeight(x, z) < 1.6 || this.nearRoad(x, z, clear + 6)) continue;
+          if (this.heightAt(x, z) < 1.6 || this.nearRoad(x, z, clear + 6)) continue;
           if (this.buildingRects.some((b) => x > b.x0 - clear && x < b.x1 + clear && z > b.z0 - clear && z < b.z1 + clear)) continue;
           cb(x, z, a, i);
           break;
@@ -1535,7 +1508,7 @@ void main(){
           const z = p.z + Math.sin(a) * d;
           const s = 1.1 + rnd() * 2.2;
           if (this.nearRoad(x, z, s + 5)) continue;
-          this.put(`rock${1 + Math.floor(rnd() * 4)}`, x, terrainHeight(x, z) - 0.35, z, rnd() * 6, { kind: 'rock', tone: 0x9a948a, scale: s, shrink: 0.8 });
+          this.put(`rock${1 + Math.floor(rnd() * 4)}`, x, this.heightAt(x, z) - 0.35, z, rnd() * 6, { kind: 'rock', tone: 0x9a948a, scale: s, shrink: 0.8 });
         }
         // conveyor belt to the crusher
         this.piece('metal', 0xc47a1c, () => {
@@ -1594,7 +1567,7 @@ void main(){
           for (let k = 0; k < 15; k++) {
             const px = sx + dx * k * 3.6;
             const pz = sz + dz * k * 3.6;
-            const t = terrainHeight(px, pz);
+            const t = this.heightAt(px, pz);
             const y = Math.max(1.35, Math.min(gy, t + 0.25));
             this.piece('crate', 0x8a6a44, () => {
               this.sbox('main', px - 2.4, y - 0.3, pz - 2.4, px + 2.4, y, pz + 2.4, 0x8f7350, DET.planks);
@@ -1605,7 +1578,7 @@ void main(){
             const k = 8 + i * 2;
             const bx = sx + dx * k * 3.6 - dz * s * 4.3;
             const bz = sz + dz * k * 3.6 + dx * s * 4.3;
-            if (terrainHeight(bx, bz) < -0.8) this.put('boat', bx, -0.12, bz, Math.PI / 4 + (s > 0 ? Math.PI : 0), { scale: 1.35, shrink: 0.7, colors: { white: [0xe9e6df, 0x3a6a9a, 0xa8322a][i] } });
+            if (this.heightAt(bx, bz) < -0.8) this.put('boat', bx, -0.12, bz, Math.PI / 4 + (s > 0 ? Math.PI : 0), { scale: 1.35, shrink: 0.7, colors: { white: [0xe9e6df, 0x3a6a9a, 0xa8322a][i] } });
           }
           this.lamp(sx, sz, gy, dx, dz);
         }
@@ -1616,7 +1589,7 @@ void main(){
             const z = p.z + 12 + j * 7.2;
             if (rnd() < 0.18 || this.nearRoad(x, z, 8)) continue;
             const n = 1 + Math.floor(rnd() * 2.6);
-            const y = terrainHeight(x, z);
+            const y = this.heightAt(x, z);
             for (let k = 0; k < n; k++) this.put('container', x, y + k * 2.6 - 0.05, z, rnd() < 0.5 ? 0 : Math.PI, { colors: { main: cont[Math.floor(rnd() * 6)] }, hp: 300 });
             if (rnd() < 0.5) this.lootSpots.push({ x, y: y + 2.6 * n, z, indoor: false });
           }
@@ -1666,9 +1639,9 @@ void main(){
           const hx = p.x + 4 + rnd() * 30;
           const hz = p.z + 15 + rnd() * 24;
           if (this.nearRoad(hx, hz, 5)) continue;
-          this.put(rnd() < 0.6 ? 'hay' : 'hay_bale', hx, terrainHeight(hx, hz), hz, rnd() * 3, { kind: 'hedge', tone: 0xd2ae5a, shrink: 0.85 });
+          this.put(rnd() < 0.6 ? 'hay' : 'hay_bale', hx, this.heightAt(hx, hz), hz, rnd() * 3, { kind: 'hedge', tone: 0xd2ae5a, shrink: 0.85 });
         }
-        this.put('scarecrow', p.x - 18, terrainHeight(p.x - 18, p.z + 28), p.z + 28, 0.4, { shrink: 0.4, colors: { main: 0x5a6a8a } });
+        this.put('scarecrow', p.x - 18, this.heightAt(p.x - 18, p.z + 28), p.z + 28, 0.4, { shrink: 0.4, colors: { main: 0x5a6a8a } });
         this.put('water_tower', p.x + 12, gy, p.z - 22, 0, { shrink: 0.85, hp: 300 });
         this.put('well', p.x + 14, gy, p.z + 5, 0.3);
         this.fence(p.x - 36, p.z + 44, p.x + 38, p.z + 44, 0x8a6a48, true);
@@ -1678,7 +1651,7 @@ void main(){
         for (let i = 0; i < 5; i++) for (let j = 0; j < 3; j++) {
           const x = p.x + 40 + i * 6;
           const z = p.z - 12 + j * 6;
-          if (terrainHeight(x, z) > 2 && !this.nearRoad(x, z, 5) && waterDist(x, z) > 8) this.tree(x, z, 0.85 + rnd() * 0.3, 'olive');
+          if (this.heightAt(x, z) > 2 && !this.nearRoad(x, z, 5) && waterDist(x, z) > 8) this.tree(x, z, 0.85 + rnd() * 0.3, 'olive');
         }
         this.billboard(p.x - 2, p.z + 12, gy, 21, 'x', 1, 2.6);
         ring(p.houses, p.r * 0.92, (x, z) => this.houseAt(x, z, 'cottage2', { roof: 'gable', doors: ['s'] }));
@@ -1744,7 +1717,7 @@ void main(){
           const a = i * 0.7 + rnd() * 0.3;
           const x = p.x + Math.cos(a) * (24 + rnd() * 12);
           const z = p.z + Math.sin(a) * (24 + rnd() * 12);
-          if (terrainHeight(x, z) > 0.5 && !this.nearRoad(x, z, 6)) this.put(`rock${1 + (i % 4)}`, x, terrainHeight(x, z) - 0.3, z, rnd() * 6, { kind: 'rock', tone: 0x9a948a, scale: 1.2 + rnd(), shrink: 0.8 });
+          if (this.heightAt(x, z) > 0.5 && !this.nearRoad(x, z, 6)) this.put(`rock${1 + (i % 4)}`, x, this.heightAt(x, z) - 0.3, z, rnd() * 6, { kind: 'rock', tone: 0x9a948a, scale: 1.2 + rnd(), shrink: 0.8 });
         }
         this.bench(p.x + 6, p.z + 6, gy, 0.6);
         loot(5, 5);
@@ -1871,8 +1844,8 @@ void main(){
           const a = i * 0.393 + rnd() * 0.2;
           const x = p.x + Math.cos(a) * (42 + rnd() * 6);
           const z = p.z + Math.sin(a) * (40 + rnd() * 6);
-          if (terrainHeight(x, z) < 1.4 || this.nearRoad(x, z, 6) || this.buildingRects.some((b) => x > b.x0 - 3 && x < b.x1 + 3 && z > b.z0 - 3 && z < b.z1 + 3)) continue;
-          if (i % 4 === 0) this.bench(x, z, terrainHeight(x, z), Math.atan2(p.x - x, p.z - z));
+          if (this.heightAt(x, z) < 1.4 || this.nearRoad(x, z, 6) || this.buildingRects.some((b) => x > b.x0 - 3 && x < b.x1 + 3 && z > b.z0 - 3 && z < b.z1 + 3)) continue;
+          if (i % 4 === 0) this.bench(x, z, this.heightAt(x, z), Math.atan2(p.x - x, p.z - z));
           else this.tree(x, z, 0.8 + rnd() * 0.5, ['oak', 'umbrella', 'autumn'][i % 3]);
         }
         break;
@@ -1921,7 +1894,7 @@ void main(){
   }
 
   _pylon(x, z) {
-    const y = terrainHeight(x, z);
+    const y = this.heightAt(x, z);
     if (y < 1) return;
     this.piece('metal', 0x7d858d, () => {
       const B = this.batch;
@@ -2074,7 +2047,7 @@ void main(){
           bar([a[0] - nx, a[1] - 0.1, a[2] - nz], [a[0] + nx, a[1] - 0.1, a[2] + nz], 0.06, 0x3b4450);
           this.addBox(Math.min(a[0], b[0]) - 0.3, Math.min(a[1], b[1]) - 0.3, Math.min(a[2], b[2]) - 0.3, Math.max(a[0], b[0]) + 0.3, Math.max(a[1], b[1]), Math.max(a[2], b[2]) + 0.3);
           if (k % 3 === 0 && !this.nearRoad(a[0], a[2], 5)) {
-            const g = terrainHeight(a[0], a[2]);
+            const g = this.heightAt(a[0], a[2]);
             bar([a[0], g - 0.5, a[2]], [a[0], a[1], a[2]], 0.14, 0xe6e1d4);
             this.addBox(a[0] - 0.16, g, a[2] - 0.16, a[0] + 0.16, a[1], a[2] + 0.16);
           }
@@ -2204,18 +2177,18 @@ void main(){
     if (f && !this.nearRoad(h.cx, zf, 6)) {
       this.fence(h.x0 - 3, zf, h.cx - 1.4, zf);
       this.fence(h.cx + 1.4, zf, h.x1 + 3, zf);
-      this.put('mailbox', h.cx + 1.9, terrainHeight(h.cx + 1.9, zf + f * 0.4), zf + f * 0.4, f > 0 ? 0 : Math.PI, { colors: { red: 0x3a4a5a } });
-      for (const s of [-1, 1]) this.put('planter', h.cx + s * 3.4, terrainHeight(h.cx, zf - f * 3.6), zf - f * 3.8, 0);
+      this.put('mailbox', h.cx + 1.9, this.heightAt(h.cx + 1.9, zf + f * 0.4), zf + f * 0.4, f > 0 ? 0 : Math.PI, { colors: { red: 0x3a4a5a } });
+      for (const s of [-1, 1]) this.put('planter', h.cx + s * 3.4, this.heightAt(h.cx, zf - f * 3.6), zf - f * 3.8, 0);
     }
     const s = rnd() < 0.5 ? -1 : 1;
     const hx = s < 0 ? h.x0 - 3.2 : h.x1 + 3.2;
     if (!this.nearRoad(hx, h.cz, 6)) this.hedge(hx - 0.45, h.z0, hx + 0.45, h.z1);
     const cx = s < 0 ? h.x1 + 3 : h.x0 - 3;
-    if (rnd() < 0.7 && !this.nearRoad(cx, h.cz, 5) && Math.abs(terrainHeight(cx, h.cz + 2) - terrainHeight(cx, h.cz - 2)) < 0.4 && !this.boxesNear(cx, h.cz, 3).some((b) => b.minX < cx + 1.4 && b.maxX > cx - 1.4 && b.minZ < h.cz + 3 && b.maxZ > h.cz - 3)) this.car(cx, h.cz, rnd() < 0.5 ? 0 : Math.PI);
+    if (rnd() < 0.7 && !this.nearRoad(cx, h.cz, 5) && Math.abs(this.heightAt(cx, h.cz + 2) - this.heightAt(cx, h.cz - 2)) < 0.4 && !this.boxesNear(cx, h.cz, 3).some((b) => b.minX < cx + 1.4 && b.maxX > cx - 1.4 && b.minZ < h.cz + 3 && b.maxZ > h.cz - 3)) this.car(cx, h.cz, rnd() < 0.5 ? 0 : Math.PI);
     const back = f ? (f > 0 ? h.z0 - 4 : h.z1 + 4) : h.z0 - 4;
     if (!this.nearRoad(h.cx, back, 5)) {
       const extra = ['cafe', 'swing', 'well', 'slide'][Math.floor(rnd() * 4)];
-      this.put(extra, h.cx + 2, terrainHeight(h.cx + 2, back), back, 0, { shrink: extra === 'cafe' ? 0.3 : extra === 'swing' ? 0.5 : 1, top: extra === 'slide' ? 1.6 : 99 });
+      this.put(extra, h.cx + 2, this.heightAt(h.cx + 2, back), back, 0, { shrink: extra === 'cafe' ? 0.3 : extra === 'swing' ? 0.5 : 1, top: extra === 'slide' ? 1.6 : 99 });
       this.tree(h.cx - 4.5, back, 0.7 + rnd() * 0.2, ['oak', 'autumn', 'olive', 'umbrella'][Math.floor(rnd() * 4)]);
     }
   }

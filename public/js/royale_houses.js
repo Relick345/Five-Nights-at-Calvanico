@@ -213,7 +213,7 @@ export const HouseMixin = {
         }
       }
       // --- partitions
-      for (const e of edges) {
+      for (const e of opts.shell ? [] : edges) {
         const x = x0 + (e.i + (e.ax ? 0 : 1)) * TILE;
         const z = z0 + (e.j + (e.ax ? 1 : 0)) * TILE;
         if (e.open) {
@@ -231,19 +231,20 @@ export const HouseMixin = {
       }
       // --- finished floor of the ground storey (part of the foundation)
       const prev = this._piece;
-      if (f === 0) {
+      if (f === 0 && !opts.shell) {
         this._struct = null;
         for (const r of rooms) for (const [i, j] of r.tiles) this._floorTop(S, i, j, y0 + 0.012, r.type);
         this._struct = st;
       }
       this._piece = prev;
       // --- stairs
-      if (climbs) this._stairs(S, stair, f, y0);
+      if (climbs && !opts.shell) this._stairs(S, stair, f, y0);
       // --- slabs / flat roof
       const flat = isTop && opts.roof !== 'gable';
-      for (let j = 0; j < nz; j++) {
+      if (!opts.shell || flat) for (let j = 0; j < nz; j++) {
         for (let i = 0; i < nx; i++) this._slab(S, i, j, f, y1, y0 + lh, isTop, flat, up ? typeOf(up[j][i]) : 'h', climbs && stair[0] === i && stair[1] === j ? stair : null);
       }
+      if (opts.shell) continue;
       // --- furniture
       for (const r of rooms) this._room(S, r, f, y0, y1, climbs || (stair && f > 0) ? stair : null, plan);
       if (rnd() < (opts.chest ?? 0.55) * (f ? 0.75 : 1)) this._chestIn(S, rooms, y0, f);
@@ -350,8 +351,10 @@ export const HouseMixin = {
           if (how === 'door') {
             // door leaves pushed open against the inside
             const leaf = (q, s) => B.model('detail', 'door', ax ? q : t0 + T / 2 - out * 0.62 * (w > 2 ? 1 : 1), y0, ax ? t0 + T / 2 - out * 0.62 : q, rot + s * 1.75, [w > 2 ? 1.2 : 1.45, b1 / 2.12, 1], { main: S.opts.doorColor ?? S.shutter });
-            leaf(q0 + 0.02, 1);
-            if (w > 2) leaf(q1 - 0.02, -1);
+            if (!S.opts.shell) {
+              leaf(q0 + 0.02, 1);
+              if (w > 2) leaf(q1 - 0.02, -1);
+            }
           }
         } else if (kind === 'shop') {
           strip(q0 - 0.12, b0 - 0.12, q1 + 0.12, b0, 0.12, 0x3a3d42, DET.paint);
@@ -391,6 +394,10 @@ export const HouseMixin = {
     }, { level: f, wall: true });
     p.name = kind;
     // --- glass panes break on their own
+    if (S.opts.shell) {
+      this._shut(S, o, H0, ax, out, t0, y0);
+      return;
+    }
     H0.forEach(([q0, q1, b0, b1, how]) => {
       if (how || kind === 'slit') return;
       const c = t0 + T / 2;
@@ -402,6 +409,25 @@ export const HouseMixin = {
         else this.addBox(c - 0.03, y0 + b0, q0, c + 0.03, y0 + b1, q1, 'glass');
       }, { level: f });
     });
+  },
+
+  // shells (race tracks): panes with a light behind them, closed doors
+  _shut(S, o, H0, ax, out, t0, y0) {
+    const B = this.batch;
+    const lit = S.opts.lit ?? 0;
+    const glow = [0xffc06a, 0xffd592, 0xf2a04e, 0xffcf80];
+    for (const [q0, q1, b0, b1, how] of H0) {
+      const c = t0 + T / 2;
+      const on = !how && this.rnd() < lit;
+      const pick = Math.floor(this.rnd() * 4);
+      const hex = how ? (how === 'gate' ? 0x4a3524 : S.opts.doorColor ?? S.shutter) : on ? glow[pick] : 0x10161d;
+      const r = ax ? [q0, y0 + b0, c - 0.03, q1, y0 + b1, c + 0.03] : [c - 0.03, y0 + b0, q0, c + 0.03, y0 + b1, q1];
+      B.box('main', ...r, hex, how ? DET.planks : DET.flat, { emi: on ? 24 + pick * 7 : 0, met: how || on ? 0 : 120 });
+      if (on && this.windowLight && o.kind !== 'small') {
+        const q = (q0 + q1) / 2;
+        this.windowLight(ax ? q : c + out * 0.8, y0 + (b0 + b1) / 2, ax ? c + out * 0.8 : q);
+      }
+    }
   },
 
   _awning(ax, out, face, m, y0, hex) {
