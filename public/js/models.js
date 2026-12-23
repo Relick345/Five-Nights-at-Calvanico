@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { personRig, dress, gripFrame } from './people.js';
 import { compose, kitMaterial, kitModel, kitNow, loadKit } from './kit.js';
 import { bakeJoints } from './perf.js';
+import { looseMesh } from './night_world.js';
 import { COSMETIC_COLORS, COSMETIC_JACKETS, COSMETIC_PANTS, COSMETIC_SHOES, ENTITIES, SKINS, TILE_SIZE, WEAPON_LIVERIES, isVentNorthSouth } from './config.js';
 
 export function makeTextSprite(text, color = '#ffffff') {
@@ -1034,15 +1035,16 @@ export function createVendingMachine(TEX, x, z, rotY = 0) {
 }
 
 // Tight structural archway ('a' tile): players & normal animatronics pass, GIANT Zio Benni CANNOT squeeze through!
-export function createNarrowAlleyArch(TEX, col, row, isNS = true) {
+export function createNarrowAlleyArch(TEX, col, row, isNS = true, colors = [0x6a625a, 0x33302c]) {
   const cx = (col + 0.5) * TILE_SIZE;
   const cz = (row + 0.5) * TILE_SIZE;
   const g = new THREE.Group();
   g.position.set(cx, 0, cz);
   if (!isNS) g.rotation.y = Math.PI / 2;
 
-  const concrete = new THREE.MeshStandardMaterial({ map: TEX.wall, roughness: 0.86, metalness: 0.06 });
-  const steel = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.78, roughness: 0.34 });
+  // same paint as the walls around it
+  const concrete = new THREE.MeshStandardMaterial({ color: colors[0], bumpMap: TEX.wall, bumpScale: 0.4, roughness: 0.9 });
+  const steel = new THREE.MeshStandardMaterial({ color: colors[1], metalness: 0.3, roughness: 0.6 });
   const haz = new THREE.MeshStandardMaterial({ map: TEX.hazard, roughness: 0.48 });
 
   // Clean non-overlapping bounds inside 4x4 tile (inset 0.03m from adjacent '#' walls -> zero Z-fighting!)
@@ -1074,10 +1076,10 @@ export function createNarrowAlleyArch(TEX, col, row, isNS = true) {
   thresh.position.set(0, 0.0125, 0);
 
   if (TEX.alleySign) {
-    const signMat = new THREE.MeshBasicMaterial({ map: TEX.alleySign });
+    const signMat = new THREE.MeshStandardMaterial({ map: TEX.alleySign, roughness: 0.7 });
     const zSign = archD * 0.5 + 0.02;
-    const s1 = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 0.5), signMat);
-    s1.position.set(0, 3.12, zSign);
+    const s1 = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.33), signMat);
+    s1.position.set(0, 2.8, zSign);
     const s2 = s1.clone();
     s2.position.z = -zSign;
     s2.rotation.y = Math.PI;
@@ -1693,7 +1695,23 @@ function getSharedPropMat(key, factory) {
   return PROP_MAT_CACHE.get(key);
 }
 
+function createPickupRing() {
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.32, 24), new THREE.MeshBasicMaterial({ color: 0x5f9fb8, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.012;
+  return ring;
+}
+
 export function createThrowablePropMesh(propType, TEX) {
+  // the good models (Blender); the shapes below are for when they are not loaded yet
+  const nice = looseMesh(propType);
+  if (nice) {
+    const ring = createPickupRing();
+    ring.scale.setScalar(0.62);
+    nice.add(ring);
+    nice.userData = { propType, ring };
+    return nice;
+  }
   const g = new THREE.Group();
   const darkMetal = getSharedPropMat('darkMetal', () => new THREE.MeshStandardMaterial({ color: 0x1e2430, metalness: 0.78, roughness: 0.34 }));
   const chromeMat = getSharedPropMat('chrome', () => new THREE.MeshStandardMaterial({ color: 0xd4dde8, metalness: 0.9, roughness: 0.16 }));
@@ -2016,12 +2034,7 @@ export function createThrowablePropMesh(propType, TEX) {
     strap.position.y = 0.1;
     g.add(strap);
   }
-  const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.28, 0.34, 16),
-    new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45, side: THREE.DoubleSide })
-  );
-  ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.025;
+  const ring = createPickupRing();
   g.add(ring);
   g.userData = { propType, ring };
   return g;

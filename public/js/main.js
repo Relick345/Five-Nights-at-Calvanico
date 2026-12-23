@@ -107,6 +107,7 @@ import {
   WEAPONS,
   WEAPON_LIVERIES,
   ZONES,
+  furnitureBlocks,
   computeBikeStats,
   computeCarStats,
   getGroupKeyFromMembers,
@@ -3094,6 +3095,7 @@ function openDraftScreen(sec, settings) {
   // Auto-preload the player's active Arsenal Preset so they can click Ready right away or tweak!
   profile.loadoutCfg = sanitizeLoadoutConfig(getActivePreset().loadout);
   draftActive = true;
+  loadNightAssets(); // ready by the time everybody has chosen
   draftSeconds = sec ?? DRAFT_DURATION_SEC;
   draftLocalLocked = false;
   draftReadySet = new Set();
@@ -3349,6 +3351,22 @@ function loadRoyaleAssets() {
   });
   return royaleAssets;
 }
+
+// the same for the nights: models of the furniture, of the professors and the wall textures
+let nightAssets = null;
+let nightAssetsReady = false;
+function loadNightAssets() {
+  if (nightAssets) return nightAssets;
+  const light = ['potato', 'low'].includes(engine?.qualityLevel);
+  const jobs = [loadKit('people'), loadKit('gear'), loadKit('profs'), loadKit('weapons'), loadKit(light ? 'props_lo' : 'props'), loadSurfaces()];
+  nightAssets = Promise.allSettled(jobs).then((r) => {
+    nightAssetsReady = r.every((x) => x.status === 'fulfilled');
+    if (!nightAssetsReady) nightAssets = null;
+  });
+  return nightAssets;
+}
+let nightSyncWaiting = null; // last state that arrived while the building was being prepared
+let nightPreparing = false;
 let royaleWaiting = null; // messages that arrive while the island is being prepared
 
 let raceWaiting = null; // the same for a race
@@ -3645,9 +3663,16 @@ async function runSmoothLoadingAndStart(initState, spectateOnly = false) {
   };
 
   setProg(18, spectateOnly ? `CONNESSIONE SPETTATORE NOTTE ${initState.night}...` : `CARICAMENTO MAPPA NOTTE ${initState.night}...`);
+  nightPreparing = true;
+  nightSyncWaiting = null;
   await new Promise((r) => requestAnimationFrame(r));
+  // never keep the others waiting for a slow connection
+  if (!nightAssetsReady) await Promise.race([loadNightAssets(), new Promise((r) => setTimeout(r, 8000))]);
 
+  nightPreparing = false;
   prepareGameWorld(initState, spectateOnly);
+  if (nightSyncWaiting) applyWorldSyncLocal(nightSyncWaiting);
+  nightSyncWaiting = null;
   setProg(55, 'COSTRUZIONE ARREDI, LUCI E ANIMATRONIC 3D...');
   await new Promise((r) => requestAnimationFrame(r));
 
@@ -3740,7 +3765,7 @@ function prepareGameWorld(initState, spectateOnly = false) {
   const spTile = tileCenter(1, 1);
   localPlayer.x = me ? me.x : spTile.x;
   localPlayer.z = me ? me.z : spTile.z;
-  localPlayer.yaw = 0;
+  localPlayer.yaw = -2.36; // towards the middle of the office, not the wall
   localPlayer.pitch = 0;
   localPlayer.alive = !spectateOnly;
   localPlayer.downed = false;
@@ -4806,6 +4831,10 @@ function applyFastTickLocal(msg) {
 }
 
 function applyWorldSyncLocal(msg) {
+  if (nightPreparing) {
+    nightSyncWaiting = msg;
+    return;
+  }
   if (msg.keys) gameKeys = msg.keys;
   if (msg.doors) {
     const prevDoors = gameDoors || {};
@@ -7189,9 +7218,11 @@ function animate(now) {
       const nx = localPlayer.x + moveVelX * dt;
       const nz = localPlayer.z + moveVelZ * dt;
       const canCrouch = localPlayer.crouching || localPlayer.downed;
-      if (!isSolidAt(nx, localPlayer.z, canCrouch)) localPlayer.x = nx;
+      // furniture stops you too (from inside it you can always walk out)
+      const inTheWay = (x, z) => isSolidAt(x, z, canCrouch) || furnitureBlocks(localPlayer.x, localPlayer.z, x, z);
+      if (!inTheWay(nx, localPlayer.z)) localPlayer.x = nx;
       else moveVelX = 0;
-      if (!isSolidAt(localPlayer.x, nz, canCrouch)) localPlayer.z = nz;
+      if (!inTheWay(localPlayer.x, nz)) localPlayer.z = nz;
       else moveVelZ = 0;
     }
     // Footsteps: one step per stride actually walked, sound + loudness depend on the floor

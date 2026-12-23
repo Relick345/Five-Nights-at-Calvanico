@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
-const VER = '20261224a';
+const VER = '20261224b';
 const base = new URL('../assets/models/', import.meta.url);
 const loading = new Map();
 const ready = new Map();

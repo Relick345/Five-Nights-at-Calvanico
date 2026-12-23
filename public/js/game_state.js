@@ -23,6 +23,7 @@ import {
   setActiveNightMap,
   tileCenter,
 } from './config.js';
+import { pickSecurityDoors } from './night_rooms.js';
 import { createEntityState } from './ai.js';
 import { escapeHtml } from './lobby_ui.js';
 import { getWeaponSvg } from './weapon_icons.js';
@@ -150,30 +151,7 @@ export function createInitialGameState(lobbyMembers, roomSettings) {
 
   // Add closable & breakable Security Corridor Doors on natural 1-tile doorway chokepoints!
   // Players can slam these shut behind them; animatronics take 3-7s to smash them open (2 breaches = destroyed forever!)
-  const existingDoorTiles = new Set(Object.values(doors).map((d) => `${d.col},${d.row}`));
-  const secCandidates = [];
-  for (let r = 2; r < MAP_ROWS - 2; r++) {
-    for (let c = 2; c < MAP_COLS - 2; c++) {
-      if (RAW_MAP[r][c] !== '.') continue;
-      if (c <= 4 && r <= 4) continue; // Keep starting office clear
-      if (existingDoorTiles.has(`${c},${r}`)) continue;
-      const nWall = RAW_MAP[r - 1][c] === '#';
-      const sWall = RAW_MAP[r + 1][c] === '#';
-      const wWall = RAW_MAP[r][c - 1] === '#';
-      const eWall = RAW_MAP[r][c + 1] === '#';
-      const horizPass = nWall && sWall && RAW_MAP[r][c - 1] === '.' && RAW_MAP[r][c + 1] === '.';
-      const vertPass = wWall && eWall && RAW_MAP[r - 1][c] === '.' && RAW_MAP[r + 1][c] === '.';
-      if (horizPass || vertPass) {
-        secCandidates.push({ col: c, row: r, vertical: horizPass });
-      }
-    }
-  }
-  const pickedSec = [];
-  for (const cand of secCandidates) {
-    if (pickedSec.length >= 4) break;
-    if (pickedSec.some((p) => Math.hypot(p.col - cand.col, p.row - cand.row) < 4.5)) continue;
-    pickedSec.push(cand);
-  }
+  const pickedSec = pickSecurityDoors(RAW_MAP);
   pickedSec.forEach((sc, idx) => {
     const id = `sec_${idx}`;
     const c = tileCenter(sc.col, sc.row);

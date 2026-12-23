@@ -144,6 +144,14 @@ const FULL = {
 const SPEC_LINE = 'reflectedLight.directSpecular += irradiance * BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, material );';
 const BUMP_LINE = 'normal = perturbNormalArb( - vViewPosition, normal, dHdxy_fwd(), faceDirection );';
 let cheap = false;
+// A torch held in the hand burns everything near the eye (your own weapon first): soften it there
+{
+  const C = THREE.ShaderChunk;
+  const L = 'getSpotLightInfo( spotLight, geometryPosition, directLight );';
+  if (!C.lights_fragment_begin.includes(L)) console.warn('spot light chunk changed');
+  C.lights_fragment_begin = C.lights_fragment_begin.replace(L, `${L}\n\t\tdirectLight.color *= mix( 0.06, 1.0, smoothstep( 0.45, 2.4, length( geometryPosition ) ) );`);
+}
+
 const baseKey = THREE.Material.prototype.customProgramCacheKey;
 THREE.Material.prototype.customProgramCacheKey = function () {
   return `${baseKey.call(this)}${cheap ? '|cheap' : ''}`;

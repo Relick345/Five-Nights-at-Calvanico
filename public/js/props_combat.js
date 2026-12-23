@@ -656,35 +656,8 @@ export function hostStepFlyingProps({
     // 4. Check Furniture collision (tables, booths, counters, desks, lab benches, shelves, benches, cabinets, arcades, vending, plants)
     if (!impacted && Array.isArray(FURNITURE_SPOTS)) {
       for (const f of FURNITURE_SPOTS) {
-        if (f.kind === 'extinguisher_slot' || f.kind === 'medkit_slot') continue;
-        let fRad = 0.85;
-        let fHeight = 1.5;
-        if (f.kind === 'party_table' || f.kind === 'rug_table' || f.kind === 'lab_bench' || f.kind === 'dining_booth') {
-          fRad = 1.02;
-          fHeight = 1.05;
-        } else if (f.kind === 'restaurant_counter') {
-          fRad = 1.12;
-          fHeight = 1.02;
-        } else if (f.kind === 'desk_chair' || f.kind === 'teacher_desk') {
-          fRad = 0.88;
-          fHeight = 0.92;
-        } else if (f.kind === 'hall_bench') {
-          fRad = 0.82;
-          fHeight = 0.78;
-        } else if (f.kind === 'bookshelf' || f.kind === 'vending' || f.kind === 'arcade' || f.kind === 'storage_shelf') {
-          fRad = 0.78;
-          fHeight = 2.15;
-        } else if (f.kind === 'cabinet') {
-          fRad = 0.62;
-          fHeight = 1.55;
-        } else if (f.kind === 'chalkboard') {
-          fRad = 0.72;
-          fHeight = 2.4;
-        } else if (f.kind === 'plant') {
-          fRad = 0.52;
-          fHeight = 1.3;
-        }
-        if (ny <= fHeight && Math.hypot(nx - f.x, nz - f.z) <= fRad) {
+        if (f.thin && f.kind !== 'chalkboard') continue;
+        if (ny <= f.h && Math.abs(nx - f.x) <= f.hx + 0.12 && Math.abs(nz - f.z) <= f.hz + 0.12) {
           impacted = true;
           break;
         }

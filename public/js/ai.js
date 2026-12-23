@@ -8,6 +8,7 @@ import {
   TILE_SIZE,
   findNearestWalkableTile,
   tileCenter,
+  BUSY_TILES,
   worldToGrid,
 } from './config.js';
 
@@ -115,7 +116,8 @@ export function findNextStepAStar(sc, sr, gc, gr, doors, isGiant = false) {
       const breakableDoor = !walkable && isClosableClosedDoorAt(nc, nr, doors);
       if (!walkable && !breakableDoor) continue;
       // Allow routing through closed closable doors with moderate extra cost so animatronics walk up and bash them!
-      const tentativeG = cur.g + (breakableDoor ? 3.2 : 1);
+      // (and around tables and shelves, unless the prey is right there)
+      const tentativeG = cur.g + (breakableDoor ? 3.2 : 1) + (nk !== goalKey && BUSY_TILES.has(nk) ? 1.6 : 0);
       if (tentativeG < (gScore.get(nk) ?? Infinity)) {
         cameFrom.set(nk, curKey);
         gScore.set(nk, tentativeG);

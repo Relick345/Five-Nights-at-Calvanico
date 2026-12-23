@@ -1439,6 +1439,7 @@ button:active {
   color: var(--c-text-2);
   text-align: right;
   line-height: 1.4;
+  max-width: min(390px, 30vw);
 }
 
 /* Live 3D CCTV Tablet (Full-Screen Zero-Freeze WebGL Bezel) */
@@ -5476,7 +5477,7 @@ input[type="range"]::-moz-range-thumb {
 #ammo-hud {
   position: absolute;
   right: 16px;
-  bottom: 78px;
+  bottom: 98px;
   min-width: 190px;
   padding: 10px 14px 10px;
   flex-direction: column;
@@ -9379,6 +9380,10 @@ body.is-mobile #race-menu-btn {
   border: 1.5px solid rgba(148, 163, 184, 0.36);
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
 }
+.mc-btn:not(.mc-kind-fire) .mc-btn-lbl {
+  font-size: 0.56rem;
+  letter-spacing: 0;
+}
 .mc-btn.mc-kind-util .mc-btn-lbl {
   display: none;
 }
@@ -9514,15 +9519,15 @@ body.is-mobile #minimap-canvas {
   width: 74px !important;
   height: 74px !important;
 }
+body.is-mobile #minimap-header span:first-child {
+  display: none;
+}
 body.is-mobile #minimap-header {
   font-size: var(--fs-2xs);
 }
+/* the hotbar already shows rounds and reserve */
 body.is-mobile #ammo-hud {
-  bottom: auto;
-  top: calc(max(5px, env(safe-area-inset-top)) + 76px * var(--mc-vp-scale, 1));
-  right: max(6px, env(safe-area-inset-right));
-  transform: scale(calc(0.62 * var(--mc-vp-scale, 1)));
-  transform-origin: top right;
+  display: none !important;
 }
 body.is-mobile #bottom-hud-center {
   bottom: max(5px, env(safe-area-inset-bottom));
@@ -9543,13 +9548,15 @@ body.is-mobile .hotbar-cube {
   touch-action: manipulation;
 }
 body.is-mobile #prompt {
-  bottom: 62px;
+  top: 60%;
+  bottom: auto;
+  max-width: 44vw;
   font-size: var(--fs-xs);
   padding: 4px 10px;
 }
 body.is-mobile #feed,
 body.is-mobile .race-feed {
-  top: 40px !important;
+  top: 58px !important;
   bottom: auto !important;
   left: 50% !important;
   right: auto !important;

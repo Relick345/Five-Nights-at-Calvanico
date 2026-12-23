@@ -468,7 +468,7 @@ export class MobileTouchController {
         useBtn.classList.toggle('mc-highlight', hasTarget);
         const lbl = useBtn.querySelector('.mc-btn-lbl');
         if (lbl) {
-          const shortLbl = hasTarget ? String(ctx.interactLabel).replace(/^\[E\]\s*/i, '').slice(0, 10).toUpperCase() : ctx.throwLabel || 'RICARICA';
+          const shortLbl = hasTarget ? String(ctx.interactLabel).replace(/^\[E\]\s*/i, '').split(/[\s:·(]+/)[0].slice(0, 10).toUpperCase() : ctx.throwLabel || 'RICARICA';
           useBtn.classList.toggle('mc-low', !hasTarget && !!ctx.lowAmmo);
           if (lbl.textContent !== shortLbl) lbl.textContent = shortLbl;
         }

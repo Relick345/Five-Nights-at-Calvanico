@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { VIEWMODEL_IDS, createViewmodel, applyLiveryToViewmodel, poseViewmodel } from './weapons3d.js';
-import { buildWallDetails } from './visual_meshes.js';
-import { LightBudget, setCheapShading } from './perf.js';
+import { NightWorld } from './night_world.js';
+import { LightBudget, bakeJoints, setCheapShading } from './perf.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -17,8 +17,8 @@ import {
   CHARGE_STATION,
   ENTITY_ORDER,
   FURNITURE_SPOTS,
+  NIGHT_LOOK,
   DECOR_SPOTS,
-  FLOOR_SURFACES,
   LOCKERS,
   MAP_COLS,
   MAP_ROWS,
@@ -33,41 +33,24 @@ import {
   buildCalvanicoEntity,
   createAmmoPickup,
   createArcadeMachine,
-  createAreaRug,
   createBlastDoor,
-  createBookshelf,
   createCeilingVentGrate,
-  createChalkboard,
   createCoffeePickup,
-  createDiningBooth,
   createExplosionMesh,
   createExtinguisherWallSlot,
-  createFilingCabinet,
   createFlashbangBlastMesh,
   createFusePanel,
-  createHallBench,
   createKeyPickup,
-  createLabBench,
   createLockerMesh,
   createMedkitPickup,
   createMedkitWallSlot,
   createNarrowAlleyArch,
-  createPartyChair,
   createPartyTable,
-  createPottedPlant,
-  createRestaurantCounter,
-  createKitchenIsland,
-  createStoveRange,
-  createKitchenFridge,
-  createSchoolDesk,
   createSecurityCameraProp,
   createSecurityDesk,
   createShockTrapMesh,
-  createStorageShelf,
-  createTeacherDesk,
   createThrowablePropMesh,
   createThrownDecoyMesh,
-  createVendingMachine,
   createVentTile,
   updateAnimatedLiveryMaterials,
 } from './models.js';
@@ -413,6 +396,7 @@ export class CalvanicoEngine {
     this.doorMeshes = {};
     this.lockerMeshes = [];
     this.fusePanels = {};
+    this.nightCells = new Map();
     this.batteryMeshes = {};
     this.coffeeMeshes = {};
     this.ammoMeshes = {};
@@ -1206,6 +1190,13 @@ export class CalvanicoEngine {
   }
 
   clearGameWorld() {
+    this.nightCells = new Map();
+    if (this.nightWorld) {
+      this.nightWorld.dispose();
+      this.nightWorld = null;
+      this.scene.background.setHex(0x05050a);
+      if (this.scene.fog) this.scene.fog.color.setHex(0x05050a);
+    }
     const sharedGeos = new Set([this._bloodFloorGeo, this._bloodWallGeo, this._dropGeo, this._shardGeo]);
     const sharedMats = new Set([
       this._bloodFloorMat,
@@ -1457,74 +1448,13 @@ export class CalvanicoEngine {
     const worldW = MAP_COLS * TILE_SIZE;
     const worldH = MAP_ROWS * TILE_SIZE;
 
-    // Match repeating floor/ceiling textures to active map size (16x16 .. 26x26)
-    if (TEX.floor) TEX.floor.repeat.set(MAP_COLS, MAP_ROWS);
-    if (TEX.floorBump) TEX.floorBump.repeat.set(MAP_COLS, MAP_ROWS);
-    if (TEX.ceiling) TEX.ceiling.repeat.set(MAP_COLS, MAP_ROWS);
-
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(worldW, worldH),
-      new THREE.MeshStandardMaterial({
-        map: TEX.floor,
-        bumpMap: TEX.floorBump,
-        bumpScale: 0.028,
-        roughness: 0.48,
-        metalness: 0.14,
-      })
-    );
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.set(worldW / 2, 0, worldH / 2);
-    floor.receiveShadow = true;
-    this.gameGroup.add(floor);
-
-    // Themed room floors: one merged quad mesh per finish, laid just above the base checkerboard
-    const FLOOR_LOOK = {
-      parquet: { roughness: 0.52, metalness: 0.0 },
-      kitchen_tile: { roughness: 0.34, metalness: 0.02 },
-      pastry_tile: { roughness: 0.3, metalness: 0.0 },
-      linoleum: { roughness: 0.46, metalness: 0.0 },
-      marble: { roughness: 0.16, metalness: 0.04 },
-      epoxy: { roughness: 0.28, metalness: 0.06 },
-    };
-    const bySurface = new Map();
-    for (const f of FLOOR_SURFACES || []) {
-      if (!f.overlay || !TEX.floorThemes || !TEX.floorThemes[f.surface]) continue;
-      if (!bySurface.has(f.surface)) bySurface.set(f.surface, []);
-      bySurface.get(f.surface).push(f);
-    }
-    for (const [surface, tiles] of bySurface) {
-      const pos = new Float32Array(tiles.length * 18);
-      const uv = new Float32Array(tiles.length * 12);
-      const nrm = new Float32Array(tiles.length * 18);
-      tiles.forEach((t, i) => {
-        const x0 = t.col * TILE_SIZE, x1 = x0 + TILE_SIZE, z0 = t.row * TILE_SIZE, z1 = z0 + TILE_SIZE;
-        // two triangles, counter-clockwise seen from above (normal +Y)
-        pos.set([x0, 0, z0, x0, 0, z1, x1, 0, z1, x0, 0, z0, x1, 0, z1, x1, 0, z0], i * 18);
-        uv.set([0, 1, 0, 0, 1, 0, 0, 1, 1, 0, 1, 1], i * 12);
-        for (let k = 0; k < 6; k++) nrm.set([0, 1, 0], i * 18 + k * 3);
-      });
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
-      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-      g.computeBoundingSphere();
-      const look = FLOOR_LOOK[surface] || { roughness: 0.5, metalness: 0 };
-      const m = new THREE.Mesh(
-        g,
-        new THREE.MeshStandardMaterial({
-          map: TEX.floorThemes[surface],
-          roughness: look.roughness,
-          metalness: look.metalness,
-          polygonOffset: true,
-          polygonOffsetFactor: -1,
-          polygonOffsetUnits: -2,
-        })
-      );
-      m.position.y = 0.003;
-      m.receiveShadow = true;
-      m.name = `floor_${surface}`;
-      this.gameGroup.add(m);
-    }
+    // walls, floors, ceilings, furniture, windows: all from the plan of the night
+    const place = NIGHT_LOOK.place;
+    this.ambientHemi.color.setHex(place.dark);
+    this.scene.background.setHex(place.fog);
+    if (this.scene.fog) this.scene.fog.color.setHex(place.fog);
+    this.nightWorld = new NightWorld(NIGHT_LOOK, { quality: this.isSoftwareGl && this.qualityLevel === 'high' ? 'medium' : this.qualityLevel, TEX, decor: DECOR_SPOTS });
+    this.gameGroup.add(this.nightWorld.group);
 
     const dustCount = this.isSoftwareGl ? 130 : Math.min(420, Math.round(MAP_COLS * MAP_ROWS * 0.72));
     const dustGeo = new THREE.BufferGeometry();
@@ -1548,31 +1478,19 @@ export class CalvanicoEngine {
     );
     this.gameGroup.add(this.corridorDust);
 
-    const ceil = new THREE.Mesh(
-      new THREE.PlaneGeometry(worldW, worldH),
-      new THREE.MeshStandardMaterial({ map: TEX.ceiling, roughness: 0.92 })
-    );
-    ceil.rotation.x = Math.PI / 2;
-    ceil.position.set(worldW / 2, 3.8, worldH / 2);
-    this.gameGroup.add(ceil);
-
     const fuseList = Object.values(gameState.fuses || {});
     const fuseCount = Math.max(1, fuseList.length);
 
-    const wallPositions = [];
-    const fixtureHousings = [];
     for (let r = 0; r < MAP_ROWS; r++) {
       for (let c = 0; c < MAP_COLS; c++) {
         const ch = RAW_MAP[r][c];
         const cx = (c + 0.5) * TILE_SIZE;
         const cz = (r + 0.5) * TILE_SIZE;
 
-        if (ch === '#') {
-          wallPositions.push({ cx, cz });
-        } else if (ch === 'V') {
+        if (ch === 'V') {
           this.gameGroup.add(createVentTile(TEX, c, r, this.ventFans));
         } else if (ch === 'a') {
-          this.gameGroup.add(createNarrowAlleyArch(TEX, c, r, isVentNorthSouth(c, r)));
+          this.gameGroup.add(createNarrowAlleyArch(TEX, c, r, isVentNorthSouth(c, r), this.nightWorld.wallPaint(c, r)));
         } else if (ch === 'R' || ch === 'B' || ch === 'G' || ch === 'E') {
           const isVertical =
             r > 0 && r < MAP_ROWS - 1 && RAW_MAP[r - 1][c] === '#' && RAW_MAP[r + 1][c] === '#';
@@ -1590,52 +1508,6 @@ export class CalvanicoEngine {
             this.exitBeacon = { meshMat: beaconMat, light: beaconLight };
           }
         } else {
-          if ((r + c) % 6 === 0 && ch === '.') {
-            // Map each ceiling fixture to the nearest fuse sector so repairing a fuse physically ignites its corridor lights!
-            let sectorIdx = 0;
-            if (fuseList.length > 0) {
-              let bestD = Infinity;
-              fuseList.forEach((f, idx) => {
-                const d = (f.x - cx) * (f.x - cx) + (f.z - cz) * (f.z - cz);
-                if (d < bestD) {
-                  bestD = d;
-                  sectorIdx = idx;
-                }
-              });
-            }
-            const fixtureMat = new THREE.MeshBasicMaterial({ color: 0x3b1218 });
-            const fixture = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.08, 0.36), fixtureMat);
-            fixture.position.set(cx, 3.74, cz);
-            const haloMat = new THREE.SpriteMaterial({
-              map: TEX.glow,
-              color: 0x7f1d1d,
-              transparent: true,
-              opacity: 0.14,
-              blending: THREE.AdditiveBlending,
-            });
-            const halo = new THREE.Sprite(haloMat);
-            halo.position.set(cx, 3.55, cz);
-            halo.scale.set(3.2, 2.2, 1);
-            // The luminous insert sits inside a ceiling-mounted metal housing.
-            fixtureHousings.push([cx, cz]);
-            this.gameGroup.add(fixture, halo);
-
-            this.corridorLightSpots.push({
-              x: cx,
-              y: 3.42,
-              z: cz,
-              baseX: cx,
-              baseZ: cz,
-              fixture,
-              fixtureMat,
-              halo,
-              haloMat,
-              sectorIdx: sectorIdx % fuseCount,
-              alwaysOn: false,
-              seed: r * 11 + c * 7,
-              poweredAt: 0,
-            });
-          }
           if (ch === 'P') {
             this.corridorLightSpots.push({
               x: cx,
@@ -1656,6 +1528,27 @@ export class CalvanicoEngine {
         }
       }
     }
+
+    // every lamp belongs to the nearest fuse box: repair it and that part of the building lights up
+    for (const l of this.nightWorld.lampSpots) {
+      let sectorIdx = 0;
+      let bestD = Infinity;
+      fuseList.forEach((f, idx) => {
+        const d = (f.x - l.x) ** 2 + (f.z - l.z) ** 2;
+        if (d < bestD) {
+          bestD = d;
+          sectorIdx = idx;
+        }
+      });
+      const haloMat = new THREE.SpriteMaterial({ map: TEX.glow, color: 0x7f1d1d, transparent: true, opacity: 0.1, depthWrite: false, blending: THREE.AdditiveBlending });
+      const halo = new THREE.Sprite(haloMat);
+      halo.position.set(l.x, l.baseY - 0.06, l.z);
+      halo.scale.set(l.big ? 3.4 : 2.4, l.big ? 2.6 : 1.7, 1);
+      this._cell(l.x, l.z, 44).add(halo);
+      this.corridorLightSpots.push({ ...l, halo, haloMat, sectorIdx: sectorIdx % fuseCount, alwaysOn: false, seed: Math.round(l.x * 11 + l.z * 7), poweredAt: 0 });
+    }
+    // small lights that never went out: moon, candles, boilers, screens
+    if (this.qualityLevel !== 'potato') for (const g of NIGHT_LOOK.glows) this.corridorLightSpots.push({ ...g, glow: true, seed: Math.round(g.x * 5 + g.z * 3) });
 
     // Dynamic Corridor Light Pool (1 in potato, 2 in low/perf, 4 in medium, 6 in high)
     const poolCount = this.qualityLevel === 'potato'
@@ -1682,90 +1575,6 @@ export class CalvanicoEngine {
     this.cctvNvLight.position.set(6, 3.2, 6);
     this.gameGroup.add(this.cctvNvLight);
 
-    // Instanced walls & trims (super fast even on 26x26 Night 5! Walls receiveShadow without redundant castShadow -> huge GPU win, identical quality!)
-    const wallMat = new THREE.MeshStandardMaterial({
-      map: TEX.wall,
-      bumpMap: TEX.grimeBump,
-      bumpScale: 0.02,
-      roughness: 0.86,
-    });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x101016, roughness: 0.6, metalness: 0.3 });
-    const wallInst = new THREE.InstancedMesh(new THREE.BoxGeometry(TILE_SIZE, 3.8, TILE_SIZE), wallMat, wallPositions.length);
-    const baseInst = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(TILE_SIZE + 0.08, 0.22, TILE_SIZE + 0.08),
-      trimMat,
-      wallPositions.length
-    );
-    const crownInst = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(TILE_SIZE + 0.08, 0.18, TILE_SIZE + 0.08),
-      trimMat,
-      wallPositions.length
-    );
-    wallInst.castShadow = false;
-    wallInst.receiveShadow = true;
-    wallInst.frustumCulled = false;
-    baseInst.frustumCulled = false;
-    crownInst.frustumCulled = false;
-
-    const dummy = new THREE.Object3D();
-    if (fixtureHousings.length) {
-      const housing = new THREE.InstancedMesh(new THREE.BoxGeometry(1.58, 0.08, 0.52),
-        new THREE.MeshStandardMaterial({ color: 0x3a414b, roughness: 0.53, metalness: 0.55 }), fixtureHousings.length);
-      fixtureHousings.forEach(([x, z], i) => {
-        dummy.position.set(x, 3.78, z);
-        dummy.updateMatrix();
-        housing.setMatrixAt(i, dummy.matrix);
-      });
-      this.gameGroup.add(housing);
-    }
-    const railInst =
-      this.perfTier !== 'potato'
-        ? new THREE.InstancedMesh(
-            new THREE.BoxGeometry(TILE_SIZE + 0.06, 0.11, TILE_SIZE + 0.06),
-            new THREE.MeshStandardMaterial({ color: 0x3b1f24, roughness: 0.52, metalness: 0.32 }),
-            wallPositions.length
-          )
-        : null;
-    if (railInst) railInst.frustumCulled = false;
-
-    wallPositions.forEach((wp, idx) => {
-      dummy.position.set(wp.cx, 1.9, wp.cz);
-      dummy.updateMatrix();
-      wallInst.setMatrixAt(idx, dummy.matrix);
-      dummy.position.set(wp.cx, 0.11, wp.cz);
-      dummy.updateMatrix();
-      baseInst.setMatrixAt(idx, dummy.matrix);
-      dummy.position.set(wp.cx, 3.71, wp.cz);
-      dummy.updateMatrix();
-      crownInst.setMatrixAt(idx, dummy.matrix);
-      if (railInst) {
-        dummy.position.set(wp.cx, 1.18, wp.cz);
-        dummy.updateMatrix();
-        railInst.setMatrixAt(idx, dummy.matrix);
-      }
-    });
-    this.gameGroup.add(wallInst, baseInst, crownInst);
-    if (this.qualityLevel !== 'potato') this.gameGroup.add(buildWallDetails(RAW_MAP, TILE_SIZE));
-    if (railInst) this.gameGroup.add(railInst);
-
-    // Overhead industrial pipes & structural ceiling beams scaled to map width/height
-    const pipeMat = new THREE.MeshStandardMaterial({ color: 0x3b424d, roughness: 0.38, metalness: 0.78 });
-    const beamMat = new THREE.MeshStandardMaterial({ color: 0x171b24, roughness: 0.7, metalness: 0.35 });
-    for (let z = 10; z < worldH - 6; z += 18) {
-      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, worldW - 8, 8), pipeMat);
-      pipe.rotation.z = Math.PI / 2;
-      pipe.position.set(worldW / 2, 3.58, z);
-      this.gameGroup.add(pipe);
-      if (this.perfTier !== 'potato') {
-        const pipe2 = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, worldW - 8, 6), pipeMat);
-        pipe2.rotation.z = Math.PI / 2;
-        pipe2.position.set(worldW / 2, 3.52, z + 0.36);
-        const beam = new THREE.Mesh(new THREE.BoxGeometry(worldW - 8, 0.24, 0.32), beamMat);
-        beam.position.set(worldW / 2, 3.68, z - 0.65);
-        this.gameGroup.add(pipe2, beam);
-      }
-    }
-
     // Battery Recharger in Security Office
     const chGroup = new THREE.Group();
     chGroup.position.set(CHARGE_STATION.x, 1.4, CHARGE_STATION.z);
@@ -1787,67 +1596,10 @@ export class CalvanicoEngine {
     const staticRoot = new THREE.Group();
     staticRoot.name = 'static_furniture';
     this.gameGroup.add(staticRoot);
-    // Rich Structured Interior Furniture Placement (tables, booths, counters, desks, benches, storage racks, wall extinguisher & medkit cabinets!)
+    // Boxes for extinguishers and first aid kits (the rest of the furniture is in the NightWorld)
     for (const fs of FURNITURE_SPOTS || []) {
-      const rot = fs.ry ?? fs.rot ?? 0;
-      const fKind = fs.kind || fs.type;
-      if (fKind === 'party_table') {
-        staticRoot.add(createPartyTable(TEX, fs.x, fs.z, rot));
-      } else if (fKind === 'rug_table') {
-        staticRoot.add(createAreaRug(fs.x, fs.z, rot, 3.0, 2.3, 0x7f1d1d));
-        staticRoot.add(createPartyTable(TEX, fs.x, fs.z, rot));
-      } else if (fKind === 'dining_booth') {
-        staticRoot.add(createDiningBooth(TEX, fs.x, fs.z, rot));
-      } else if (fKind === 'restaurant_counter') {
-        staticRoot.add(createRestaurantCounter(TEX, fs.x, fs.z, rot));
-      } else if (fKind === 'teacher_desk') {
-        staticRoot.add(createTeacherDesk(TEX, fs.x, fs.z, rot));
-      } else if (fKind === 'desk_chair') {
-        staticRoot.add(createSchoolDesk(TEX, fs.x, fs.z, rot));
-      } else if (fKind === 'lab_bench') {
-        staticRoot.add(createLabBench(fs.x, fs.z, rot));
-      } else if (fKind === 'hall_bench') {
-        staticRoot.add(createHallBench(TEX, fs.x, fs.z, rot));
-      } else if (fKind === 'storage_shelf') {
-        staticRoot.add(createStorageShelf(TEX, fs.x, fs.z, rot));
-      } else if (fKind === 'extinguisher_slot') {
-        staticRoot.add(createExtinguisherWallSlot(TEX, fs.x, fs.z, rot));
-      } else if (fKind === 'medkit_slot') {
-        staticRoot.add(createMedkitWallSlot(TEX, fs.x, fs.z, rot));
-      } else if (fKind === 'vending') {
-        staticRoot.add(createVendingMachine(TEX, fs.x, fs.z, rot));
-      } else if (fKind === 'bookshelf') {
-        staticRoot.add(createBookshelf(TEX, fs.x, fs.z, rot));
-      } else if (fKind === 'arcade') {
-        staticRoot.add(createArcadeMachine(TEX, fs.x, fs.z, rot, 0xf59e0b, true));
-      } else if (fKind === 'plant') {
-        staticRoot.add(createPottedPlant(fs.x, fs.z, rot));
-      } else if (fKind === 'chalkboard') {
-        staticRoot.add(createChalkboard(TEX, fs.x, fs.z, rot));
-      } else if (fKind === 'cabinet') {
-        staticRoot.add(createFilingCabinet(fs.x, fs.z, rot));
-      } else if (fKind === 'kitchen_island') {
-        staticRoot.add(createKitchenIsland(TEX, fs.x, fs.z, rot));
-      } else if (fKind === 'stove_range') {
-        staticRoot.add(createStoveRange(TEX, fs.x, fs.z, rot));
-      } else if (fKind === 'fridge') {
-        staticRoot.add(createKitchenFridge(TEX, fs.x, fs.z, rot));
-      } else if (fKind === 'party_chairs') {
-        staticRoot.add(createAreaRug(fs.x, fs.z, rot, 2.5, 2.0, 0x1e3a5f));
-      }
-    }
-
-    // Static decor: same models as throwables but not interactive (over the per-night prop budget)
-    for (const d of DECOR_SPOTS || []) {
-      const m = createThrowablePropMesh(d.type, TEX);
-      if (m.userData && m.userData.ring) {
-        m.remove(m.userData.ring);
-        m.userData.ring = null;
-      }
-      m.position.set(d.x, d.y || 0, d.z);
-      m.rotation.y = d.ry || 0;
-      m.userData.staticDecor = true;
-      staticRoot.add(m);
+      if (fs.kind === 'extinguisher_slot') staticRoot.add(createExtinguisherWallSlot(TEX, fs.x, fs.z, fs.ry));
+      else if (fs.kind === 'medkit_slot') staticRoot.add(createMedkitWallSlot(TEX, fs.x, fs.z, fs.ry));
     }
 
     // Ambient eerie blood puddles spread dynamically across map
@@ -1862,45 +1614,10 @@ export class CalvanicoEngine {
       this.spawnBloodDecal(bx, 0.02, bz, 'floor', 1.25, oil);
     }
 
-    // Wall Posters placed safely along outer perimeter walls inside any map size
-    const posters = [
-      { tex: TEX.poster_fng_dark, x: Math.min(worldW - 10, 26), z: 4.08, ry: 0, w: 1.9, h: 1.1 },
-      { tex: TEX.poster_gtg_cover, x: worldW * 0.5, z: 4.08, ry: 0, w: 1.1, h: 1.45 },
-      { tex: TEX.poster_votozero, x: 4.08, z: worldH * 0.45, ry: Math.PI / 2, w: 0.95, h: 1.45 },
-      { tex: TEX.poster_ziobenni_stage, x: worldW - 4.08, z: worldH * 0.45, ry: -Math.PI / 2, w: 0.95, h: 1.45 },
-      { tex: TEX.poster_fng_smile, x: worldW * 0.5, z: worldH - 4.08, ry: Math.PI, w: 1.9, h: 1.1 },
-    ];
-    for (const p of posters) {
-      if (!p.tex) continue;
-      const pm = new THREE.Mesh(
-        new THREE.PlaneGeometry(p.w, p.h),
-        new THREE.MeshStandardMaterial({ map: p.tex, roughness: 0.65 })
-      );
-      pm.position.set(p.x, 1.95, p.z);
-      pm.rotation.y = p.ry;
-      this.gameGroup.add(pm);
-    }
-
-    // Glowing overhead corridor emergency signs for richer institutional atmosphere (single shared material!)
-    if (TEX.corridorSign) {
-      const signMat = new THREE.MeshBasicMaterial({ map: TEX.corridorSign });
-      const signGeo = new THREE.BoxGeometry(1.45, 0.48, 0.08);
-      const signSpots = [
-        { x: worldW * 0.25, z: 4.16, ry: 0 },
-        { x: worldW * 0.75, z: 4.16, ry: 0 },
-        { x: worldW * 0.5, z: worldH - 4.16, ry: Math.PI },
-      ];
-      for (const ss of signSpots) {
-        const sm = new THREE.Mesh(signGeo, signMat);
-        sm.position.set(ss.x, 3.28, ss.z);
-        sm.rotation.y = ss.ry;
-        this.gameGroup.add(sm);
-      }
-    }
-
     LOCKERS.forEach((lk) => {
       const lm = createLockerMesh(lk);
-      this.gameGroup.add(lm);
+      bakeJoints(lm);
+      this._cell(lk.x, lk.z, 40).add(lm);
       this.lockerMeshes.push(lm);
     });
 
@@ -1925,7 +1642,8 @@ export class CalvanicoEngine {
     // Ceiling Vent Ambush Grates (rattle & slam open when an animatronic drops from above!)
     (CEILING_VENT_SPOTS || []).forEach((v) => {
       const grate = createCeilingVentGrate(TEX, v.x, v.z);
-      this.gameGroup.add(grate);
+      bakeJoints(grate);
+      this._cell(v.x, v.z, 32).add(grate);
       this.ceilingVentMeshes[v.id] = grate;
     });
 
@@ -1957,25 +1675,29 @@ export class CalvanicoEngine {
       bg.position.set(b.x, baseY > 0.05 ? baseY : 0.42, b.z);
       bg.rotation.y = b.ry || 0;
       bg.userData = { baseY, onSurface: baseY > 0.05 };
-      this.gameGroup.add(bg);
+      this._cell(b.x, b.z, 30).add(bg);
+      bg.scale.setScalar(0.6);
       this.batteryMeshes[b.id] = bg;
     });
 
     (gameState.coffees || []).forEach((c) => {
       const cg = createCoffeePickup(c.x, c.z, c.y || 0, c.ry || 0);
-      this.gameGroup.add(cg);
+      cg.scale.setScalar(0.8);
+      this._cell(c.x, c.z, 30).add(cg);
       this.coffeeMeshes[c.id] = cg;
     });
 
     (gameState.ammos || []).forEach((a) => {
       const ag = createAmmoPickup(TEX, a.x, a.z, a.y || 0, a.ry || 0);
-      this.gameGroup.add(ag);
+      ag.scale.setScalar(0.62);
+      this._cell(a.x, a.z, 30).add(ag);
       this.ammoMeshes[a.id] = ag;
     });
 
     (gameState.medkits || []).forEach((m) => {
       const mg = createMedkitPickup(TEX, m.x, m.z, m.y || 0, m.ry || 0);
-      this.gameGroup.add(mg);
+      mg.scale.setScalar(0.72);
+      this._cell(m.x, m.z, 30).add(mg);
       this.medkitMeshes[m.id] = mg;
     });
 
@@ -2011,6 +1733,29 @@ export class CalvanicoEngine {
     } catch (err) {
       console.warn('Static batching skipped:', err);
       this.staticBatchStats = null;
+    }
+  }
+
+  /** things standing in the same 12 m square and visible up to the same distance share a group */
+  _cell(x, z, far) {
+    const k = `${Math.floor(x / 12)}|${Math.floor(z / 12)}|${far}`;
+    let g = this.nightCells.get(k);
+    if (!g) {
+      g = new THREE.Group();
+      g.userData.cell = [(Math.floor(x / 12) + 0.5) * 12, (Math.floor(z / 12) + 0.5) * 12, far + 8.5];
+      this.nightCells.set(k, g);
+      this.gameGroup.add(g);
+    }
+    return g;
+  }
+
+  _cullNight() {
+    const { x, z } = this.camera.position;
+    const k = this.qualityLevel === 'potato' ? 0.6 : this.qualityLevel === 'low' ? 0.75 : 1;
+    this.nightWorld?.cull(x, z, 52 * k);
+    for (const g of this.nightCells.values()) {
+      const [cx, cz, far] = g.userData.cell;
+      g.visible = Math.hypot(cx - x, cz - z) < far * k;
     }
   }
 
@@ -2406,7 +2151,7 @@ export class CalvanicoEngine {
     const activeIds = new Set(Object.keys(propsMap || {}));
     for (const id of Object.keys(this.propMeshes)) {
       if (!activeIds.has(id)) {
-        this.gameGroup.remove(this.propMeshes[id]);
+        this.propMeshes[id].removeFromParent();
         delete this.propMeshes[id];
       }
     }
@@ -2414,15 +2159,15 @@ export class CalvanicoEngine {
       let mesh = this.propMeshes[id];
       if (!mesh) {
         mesh = this.instantiatePropMesh(pr.type);
-        this.gameGroup.add(mesh);
         this.propMeshes[id] = mesh;
       }
       mesh.visible = !pr.broken && !pr.heldBy;
+      if (mesh.visible) this._cell(pr.x, pr.z, 26).add(mesh);
       mesh.position.set(pr.x, pr.y || 0, pr.z);
       mesh.rotation.y = pr.ry || 0;
       if (mesh.userData && mesh.userData.ring) {
         mesh.userData.ring.visible = pr.surface !== 'wall_slot';
-        mesh.userData.ring.material.opacity = (pr.y || 0) > 0.05 ? 0.28 : 0.42;
+        mesh.userData.ring.material.opacity = (pr.y || 0) > 0.05 ? 0.16 : 0.26;
       }
     }
   }
@@ -2719,7 +2464,7 @@ export class CalvanicoEngine {
       const sp = this.corridorLightSpots[i];
       const dx = sp.x - cx;
       const dz = sp.z - cz;
-      sp._d2 = dx * dx + dz * dz;
+      sp._d2 = (dx * dx + dz * dz) * (sp.glow ? (sp.type === 'moon' ? 3 : 1.2) : 1);
     }
     this.corridorLightSpots.sort((a, b) => a._d2 - b._d2);
 
@@ -2773,6 +2518,7 @@ export class CalvanicoEngine {
 
     // Update fixture visuals + physical vibration/flicker whenever their sector's Fuse is repaired!
     if (!skipFixtureFrame) for (const spot of this.corridorLightSpots) {
+      if (spot.glow) continue;
       const sectorFuse = spot.sectorIdx >= 0 ? fuseArr[spot.sectorIdx] : null;
       const isPowered = spot.alwaysOn || (sectorFuse && sectorFuse.fixed) || allFusesFixed;
 
@@ -2786,8 +2532,8 @@ export class CalvanicoEngine {
           const bootSurge = ageSec < 2.2 ? Math.sin(now * 0.085 + spot.seed) > -0.25 : true;
           const vibBuzz = Math.sin(now * 0.062 + spot.seed) * Math.sin(now * 0.023 + spot.seed * 1.7);
           const onNow = bootSurge && vibBuzz > -0.68 && surgeFlicker > 0.5;
-          spot.fixtureMat.color.setHex(onNow ? 0xe0f2fe : 0x334155);
-          spot.haloMat.color.setHex(0x93c5fd);
+          spot.fixtureMat.color.setHex(onNow ? spot.color : 0x2a2a2c);
+          spot.haloMat.color.setHex(spot.color);
           spot.haloMat.opacity = onNow ? 0.36 + vibBuzz * 0.08 : 0.05;
           const jitter = (ageSec < 2.5 ? 0.026 : 0.008) * Math.sin(now * 0.14 + spot.seed);
           spot.fixture.position.x = spot.baseX + jitter;
@@ -2807,11 +2553,16 @@ export class CalvanicoEngine {
     this.updateTeammateFlashlightPool();
     for (const slot of this.corridorLightPool) {
       if (!slot.spot) continue;
-      if (slot.spot._powered) {
+      if (slot.spot.glow) {
+        const g = slot.spot;
+        slot.light.color.setHex(g.color);
+        const f = g.type === 'fire' ? 0.8 + 0.2 * Math.sin(now * 0.011 + g.seed) * Math.sin(now * 0.017 + g.seed * 2) : g.type === 'screen' ? 0.85 + 0.15 * Math.sin(now * 0.02 + g.seed) : 1;
+        slot.light.intensity = g.power * 2.2 * f;
+      } else if (slot.spot._powered) {
         const ageSec = (now - (slot.spot.poweredAt || 0)) / 1000;
         const n = Math.sin(now * 0.055 + slot.spot.seed) * Math.sin(now * 0.019 + slot.spot.seed * 2);
-        slot.light.color.setHex(slot.spot.alwaysOn ? 0x93c5fd : 0xe0f2fe);
-        const baseInt = slot.spot.alwaysOn ? 11 : 26;
+        slot.light.color.setHex(slot.spot.color || 0xffe2b8);
+        const baseInt = slot.spot.alwaysOn ? 6 : slot.spot.big ? 28 : 13;
         slot.light.intensity =
           (ageSec < 2.2
             ? n > -0.2
@@ -3189,6 +2940,7 @@ export class CalvanicoEngine {
 
   render() {
     if (this.contextLost) return;
+    if (this.gameGroup.visible) this._cullNight();
     this.lightBudget.update(performance.now());
     if (this.useComposer && this.composer) {
       this.composer.render();

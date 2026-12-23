@@ -174,10 +174,10 @@ async function testMapAndAStar() {
 
   console.log('✓ Map geometry, A* pathfinding, roster assets, SVG icons & anti-wallhack/lunge tests passed');
 
-  // Verify Sound Lure (including wall-adjacent CCTV camera CAM-02 at x=74.5, z=5.0)
+  // Verify Sound Lure (including wall-adjacent CCTV camera CAM-02)
   const lureEnt = ai.createEntityState('gaudieri');
-  // Place Gaudieri at row 3, col 15 (x=62, z=14) and a distant player at x=62, z=30 (16m away)
-  lureEnt.x = 62.0;
+  // Place Gaudieri at row 3, col 18 (x=74, z=14), far from the camera, and a distant player behind walls
+  lureEnt.x = 74.0;
   lureEnt.z = 14.0;
   lureEnt.mode = 'CHASE';
   const distantPlayer = { code: 'FAR1', alive: true, downed: false, hiding: false, invulnTimer: 0, x: 62.0, z: 30.0, noise: 0, flashlight: false };
@@ -508,10 +508,12 @@ async function testMapAndAStar() {
   assert.strictEqual(sightEntOn.mode, 'CHASE', 'Player with flashlight ON at 27m must be spotted and chased');
 
   // Verify Zone-Themed Furniture placement, tabletop/shelf item surfaces & wall-mounted extinguisher/medkit slots
-  cfg.setActiveNightMap(3);
+  cfg.setActiveNightMap(1);
   const classroomFurn = cfg.FURNITURE_SPOTS.filter((f) => f.zone === 'AULA VOTO=0');
   const labFurn = cfg.FURNITURE_SPOTS.filter((f) => f.zone === 'LAB SCIENZE');
+  cfg.setActiveNightMap(2);
   const partyFurn = cfg.FURNITURE_SPOTS.filter((f) => f.zone === 'SALA FESTE ZIO BENNI');
+  cfg.setActiveNightMap(3);
   const extSlots = cfg.FURNITURE_SPOTS.filter((f) => f.kind === 'extinguisher_slot');
   const medSlots = cfg.FURNITURE_SPOTS.filter((f) => f.kind === 'medkit_slot');
   assert.ok(cfg.FURNITURE_SPOTS.length >= 45, `Night 3 must have rich furniture density (>=45), got ${cfg.FURNITURE_SPOTS.length}`);

@@ -6,7 +6,7 @@
 // ============================================================================
 import * as THREE from 'three';
 
-export const VER = '20261224a';
+export const VER = '20261224b';
 export const LAYER = {
   grass: 0, dirt: 1, sand: 2, rock: 3, asphalt: 4, plaster: 5, brick: 6, planks: 7, roof: 8, stone: 9,
   paving: 10, metal: 11, tile: 12, concrete: 13, leaf: 14, parquet: 15, cobble: 16, bark: 17, paint: 18, wood: 19, fabric: 20,
