@@ -60,7 +60,7 @@ import {
   toggleMute,
   updateHorrorMusic,
 } from './audio.js';
-import { VantaCarConfigurator } from './car_configurator.js';
+import { VehicleGarage } from './garage.js';
 import { LiveCCTVSystem } from './cctv.js';
 import { HudEditorManager } from './hud_editor.js';
 import { MobileTouchController, computeMobileQualityRecommendation } from './mobile_controls.js';
@@ -1969,14 +1969,14 @@ function renderVantaLobbySummary() {
     const sw = $('vanta-lobby-swatch');
     if (sw) sw.style.background = paint.swatch;
     if ($('vanta-lobby-spec')) {
-      $('vanta-lobby-spec').textContent = `🏍️ ${paint.name} · ${eng.name} · ${tire.name}`;
+      $('vanta-lobby-spec').textContent = `${paint.name} · ${eng.name} · ${tire.name}`;
     }
     if ($('vanta-lobby-stats')) {
       $('vanta-lobby-stats').innerHTML = `
         <div class="vanta-mini-stat"><div class="v">${stats.maxSpeedKmh}</div><div class="l">KM/H</div></div>
         <div class="vanta-mini-stat"><div class="v">${Math.round(stats.accel * 10)}</div><div class="l">SCATTO</div></div>
         <div class="vanta-mini-stat"><div class="v">${Math.round(stats.grip * 100)}</div><div class="l">GRIP</div></div>
-        <div class="vanta-mini-stat"><div class="v">${stats.leanAngleDeg}°</div><div class="l">PIEGA</div></div>
+        <div class="vanta-mini-stat"><div class="v">${Math.round(stats.drift * 100)}</div><div class="l">DRIFT</div></div>
       `;
     }
     return;
@@ -3342,7 +3342,7 @@ let royaleAssetsReady = false;
 function loadRoyaleAssets() {
   if (royaleAssets) return royaleAssets;
   const light = !!mobileControls?.isMobileActive() || ['potato', 'low'].includes(engine?.qualityLevel);
-  const jobs = [loadKit('people'), loadKit('gear'), loadKit('profs'), loadKit('weapons'), loadKit(light ? 'props_lo' : 'props'), loadSurfaces(), loadFoliage()];
+  const jobs = [loadKit('people'), loadKit('gear'), loadKit('profs'), loadKit('weapons'), loadKit('vehicles'), loadKit(light ? 'props_lo' : 'props'), loadSurfaces(), loadFoliage()];
   royaleAssets = Promise.allSettled(jobs).then((r) => {
     royaleAssetsReady = r.every((x) => x.status === 'fulfilled');
     if (!royaleAssetsReady) royaleAssets = null; // try again before the next match
@@ -7018,6 +7018,7 @@ function animate(now) {
     }
     // The lobby is nearly still: weak devices draw it ~30 times a second, and
     // hardly at all while the record wall covers it. Less heat, smoother menus.
+    if (carConfigurator?.isOpen) return; // the garage has its own picture
     const gap = recordWall?.isOpen ? 400 : engine.qualityLevel === 'low' || engine.qualityLevel === 'potato' ? 27 : 0;
     if (gap && now - _lastLobbyDraw < gap) return;
     _lastLobbyDraw = now;
@@ -10564,10 +10565,11 @@ async function boot() {
   if (qualityAuto) applyAutoQuality(pickInitialAutoQuality(), false);
   else engine.setQuality(profile.quality);
 
-  // VANTA R Luxury Car & Superbike Dual Garage Configurator
-  const vantaRoot = $('vanta-configurator');
-  if (vantaRoot) {
-    carConfigurator = new VantaCarConfigurator(vantaRoot, {
+  // one 3D garage for the car and the bike
+  const garageRoot = $('garage');
+  if (garageRoot) {
+    carConfigurator = new VehicleGarage(garageRoot, {
+      quality: () => engine?.qualityLevel || 'high',
       initialConfig: profile.carConfig,
       initialBikeConfig: profile.bikeConfig,
       initialVehicleType: profile.vehicleType,
@@ -10609,9 +10611,7 @@ async function boot() {
         });
         setLobbyNavTab('lobby');
         showToast(
-          profile.vehicleType === 'bike'
-            ? '🏍️ Configurazione Superbike GP salvata sul tuo account!'
-            : '🏎️ Configurazione VANTA R salvata sul tuo account!',
+          'Garage salvato',
           '#4ade80'
         );
       },

@@ -3,7 +3,7 @@
 // (parked cars) and the standalone mesh used when somebody drives one.
 // Local axes: forward = -Z, up = +Y, wheels touch y = 0.
 // ============================================================================
-import { createSuperbikeMesh } from './racing_engine.js';
+import { bikeZones } from './vehicles.js';
 import { bevel } from './sculpt.js';
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -29,27 +29,11 @@ function bx(x0, y0, z0, x1, y1, z1) {
   return g;
 }
 
-// Bake the GP bike once. Both parked and moving vehicles use the same local axes.
+// The GP bike, cut in the pieces the batcher wants. Boxes until the model has arrived.
 function motorcycleParts() {
-  const bike = createSuperbikeMesh({}, { quality:'low', showroomClean:true });
-  const { chassis, wheels } = bike.userData;
-  bike.updateMatrixWorld(true);
-  const paint = chassis.children[0].material;
-  const wheelPaint = wheels[0].userData.spinGroup.children[1].material;
-  const parts = [];
-  for(const root of [chassis,...wheels]) {
-    const wheel = root === chassis ? null : root.position.clone();
-    root.traverseVisible(o => {
-      if(!o.isMesh || o.material.opacity < .4) return;
-      const lit = o.material.isMeshBasicMaterial;
-      const color = paint === o.material ? null
-        : (wheel && (wheelPaint === o.material || o.material.color.getHex() === wheelPaint.color.getHex()))
-          ? 0x997545 : o.material.color.getHex();
-      const spin = wheel && o.parent === root.userData.spinGroup;
-      parts.push([o.geometry.clone().applyMatrix4(o.matrixWorld),color,DET.flat,lit?22:0,spin ? wheel : null]);
-    });
-  }
-  return parts;
+  const zones = bikeZones();
+  if (!zones) return [[bx(-0.16, 0.5, -0.9, 0.16, 1.05, 0.8), null, DET.flat, 0], [bx(-0.08, 0, -1.2, 0.08, 0.62, 1.2), 0x15171a, DET.flat, 0]];
+  return zones.map(([g, zone, hex, axle]) => [g, zone === 'main' ? null : hex, DET.flat, { lamp: 30, brake: 22 }[zone] || 0, axle ? new THREE.Vector3(...axle) : null]);
 }
 
 // each part: [geometry, colour (null = paint), pattern, emissive 0-50]
@@ -58,7 +42,7 @@ function carParts(type) {
   if (cache.has(type)) return cache.get(type);
   if(type === 'bike') {
     const bike = motorcycleParts();
-    cache.set(type,bike);
+    if (bike.length > 2) cache.set(type, bike);
     return bike;
   }
   const t = CAR_TYPES[type] || CAR_TYPES.sedan;

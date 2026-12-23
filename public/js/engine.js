@@ -27,7 +27,7 @@ import {
   getSquadColorHex,
   isVentNorthSouth,
 } from './config.js';
-import { createVantaCarMesh, createSuperbikeMesh } from './racing_engine.js';
+import { createVantaCarMesh, createSuperbikeMesh } from './vehicles.js';
 import {
   buildBlenderGuard,
   buildCalvanicoEntity,

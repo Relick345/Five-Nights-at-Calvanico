@@ -11,9 +11,8 @@ import {
   sanitizeVehicleType,
 } from './config.js';
 import { RaceWorld } from './race_world.js';
+import { createVantaCarMesh, createSuperbikeMesh } from './vehicles.js';
 import {
-  createVantaCarMesh,
-  createSuperbikeMesh,
   createManholeProjectileMesh,
   createRpgProjectileMesh,
   createBlueShellProjectileMesh,
@@ -1457,7 +1456,11 @@ export class CalvanicoRacingMode {
           u.leanGroup.rotation.z += (targetLean - u.leanGroup.rotation.z) * Math.min(1, clampedDt * 9.5);
           // Subtle front-end wheelie lift under Nitro boost!
           const targetWheelie = isBoost && r.speed > 14 && (r.y || 0) < 0.15 ? 0.14 : 0;
-          u.chassis.rotation.x += (targetWheelie - u.chassis.rotation.x) * Math.min(1, clampedDt * 8);
+          const w = (r._wheelie = (r._wheelie || 0) + (targetWheelie - (r._wheelie || 0)) * Math.min(1, clampedDt * 8));
+          // the whole bike turns around the rear axle, so the wheel stays on the road
+          u.leanGroup.rotation.x = w;
+          u.leanGroup.position.y = 0.4 - (0.4 * Math.cos(w) - 0.86 * Math.sin(w));
+          u.leanGroup.position.z = 0.86 - (0.4 * Math.sin(w) + 0.86 * Math.cos(w));
         } else {
           const targetRoll = (r.steer || 0) * (r.drifting ? 0.12 : 0.06);
           u.chassis.rotation.z += (targetRoll - u.chassis.rotation.z) * Math.min(1, clampedDt * 10);
@@ -1550,17 +1553,24 @@ export class CalvanicoRacingMode {
 
         const fx = -Math.sin(camSubject.yaw);
         const fz = -Math.cos(camSubject.yaw);
+        let roll = 0;
         if (!isSpec && this.camMode === 'hood') {
           const tilt = (camSubject._gp || 0) + (camSubject.pitch || 0);
           const up = Math.tan(tilt) * 26;
           const bike = camSubject.vehicleType === 'bike';
-          const fwd = bike ? 0.1 : 0.95;
-          this._camTarget.set(camSubject.x + fx * fwd, gy + jump + (bike ? 1.52 : 1.42) + Math.tan(tilt) * fwd, camSubject.z + fz * fwd);
+          const fwd = bike ? 0.5 : 0.8;
+          roll = bike ? this.racerMeshes.get(camSubject.id)?.userData.leanGroup.rotation.z || 0 : 0;
+          const high = bike ? 1.47 : 1.4;
+          const side = -Math.sin(roll) * high; // the eye leans in with the bike
+          this._camTarget.set(camSubject.x + fx * fwd - fz * side, gy + jump + high * Math.cos(roll) + Math.tan(tilt) * fwd, camSubject.z + fz * fwd + fx * side);
           this._camLook.set(camSubject.x + fx * 26, gy + jump + 1.15 + up, camSubject.z + fz * 26);
-          this.engine.camera.position.lerp(this._camTarget, Math.min(1, clampedDt * 22));
+          const y = this.engine.camera.position.y;
+          this.engine.camera.position.copy(this._camTarget); // bolted to the vehicle: any delay would show its inside
+          if (Math.abs(y - this._camTarget.y) < 1) this.engine.camera.position.y += (y - this._camTarget.y) * Math.exp(-clampedDt * 30);
         } else {
-          const camDist = isBoost ? 11.8 : 10.6;
-          const camH = isBoost ? 4.0 : 4.55;
+          const near = camSubject.vehicleType === 'bike' ? 0.72 : 0.92;
+          const camDist = (isBoost ? 11.8 : 10.6) * near;
+          const camH = (isBoost ? 4.0 : 4.55) * near;
           const bx = camSubject.x - fx * camDist;
           const bz = camSubject.z - fz * camDist;
           const up = Math.tan(camSubject._gp || 0) * 11.5;
@@ -1570,6 +1580,7 @@ export class CalvanicoRacingMode {
         }
         if (this.engine.camera.position.distanceToSquared(this._camTarget) > 900) this.engine.camera.position.copy(this._camTarget); // put back on the road: no long flight
         this.engine.camera.lookAt(this._camLook);
+        if (roll) this.engine.camera.rotateZ(roll * 0.7);
         if (this.lookYaw || this.lookPitch) {
           if (now - this.lookAt > 650) {
             const d = Math.exp(-clampedDt * 5);

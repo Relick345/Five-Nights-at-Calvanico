@@ -1,0 +1,72 @@
+/* CALVANICO GP garage: the 3D room fills the screen, one panel on the side. */
+.gr { position: fixed; inset: 0; z-index: 60; overflow: hidden; background: var(--c-black); color: var(--ui-text); font-family: var(--font-body); font-size: var(--fs-md); user-select: none; -webkit-user-select: none; }
+.gr-view { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.gr-view:active { cursor: grabbing; }
+.gr.loading .gr-view { visibility: hidden; }
+.gr-wait { display: none; position: absolute; left: var(--sp-5); right: 390px; top: 46%; margin: 0; text-align: center; color: var(--c-text-2); }
+.gr.loading .gr-wait { display: block; }
+
+.gr-top { position: absolute; top: max(var(--sp-4), env(safe-area-inset-top)); left: max(var(--sp-5), env(safe-area-inset-left)); display: flex; gap: var(--sp-3); }
+.gr button { font: 700 var(--fs-sm)/1 var(--font-display); color: inherit; border: 0; background: none; cursor: pointer; touch-action: manipulation; }
+.gr .gr-btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-2); min-height: 44px; padding: 0 var(--sp-4); border: 1px solid var(--ui-border); border-radius: var(--r-sm); background: rgba(var(--ui-surface-elev-rgb), 0.94); transition: background var(--t-fast); }
+.gr .gr-btn:hover { background: rgb(var(--ui-surface-elev-rgb)); border-color: var(--ui-text-muted); }
+.gr-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.gr .gr-main { background: var(--ui-accent); color: var(--ui-accent-ink); border-color: transparent; flex: 1; font-size: var(--fs-base); }
+.gr .gr-main:hover { background: var(--ui-accent); filter: brightness(1.08); }
+.gr-seg { display: flex; padding: 3px; border: 1px solid var(--ui-border); border-radius: var(--r-sm); background: rgba(var(--ui-surface-rgb), 0.94); }
+.gr-seg button { min-width: 84px; min-height: 38px; border-radius: var(--r-xs); color: var(--c-text-2); }
+.gr-seg button.on { background: var(--ui-accent); color: var(--ui-accent-ink); }
+
+.gr-name { position: absolute; left: max(var(--sp-5), env(safe-area-inset-left)); bottom: max(var(--sp-5), env(safe-area-inset-bottom)); pointer-events: none; text-shadow: 0 2px 10px #000; }
+.gr-name h2 { margin: 0; font: 900 var(--fs-2xl)/1.05 var(--font-title); text-transform: uppercase; }
+.gr-name p { margin: var(--sp-1) 0 0; color: var(--c-text-2); }
+
+.gr-panel { position: absolute; top: max(var(--sp-4), env(safe-area-inset-top)); right: max(var(--sp-4), env(safe-area-inset-right)); bottom: max(var(--sp-4), env(safe-area-inset-bottom)); width: 360px; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3); box-sizing: border-box; border: 1px solid var(--ui-border); border-radius: var(--r-lg); background: rgba(var(--ui-surface-rgb), 0.95); box-shadow: var(--sh-2); }
+.gr-tabs { display: flex; flex: none; border-bottom: 1px solid var(--ui-border); }
+.gr-tabs button { flex: 1; border-radius: 0; min-height: 44px; padding: 0 2px; color: var(--ui-text-muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.gr-tabs button:hover { color: var(--ui-text); }
+.gr-tabs button[aria-selected='true'] { color: var(--ui-accent); border-bottom-color: var(--ui-accent); }
+.gr-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: var(--sp-2); scrollbar-width: thin; }
+.gr-list button { flex: none; display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: 56px; padding: var(--sp-2); text-align: left; border: 1px solid var(--ui-border); border-radius: var(--r-md); background: rgb(var(--ui-surface-elev-rgb)); transition: border-color var(--t-fast); }
+.gr-list button:hover { border-color: var(--ui-text-muted); }
+.gr-list button.on { border-color: var(--ui-accent); box-shadow: inset 0 0 0 1px var(--ui-accent); }
+.gr-list i { flex: none; width: 58px; height: 42px; border-radius: var(--r-xs); border: 1px solid var(--ui-border); }
+.gr-list canvas { flex: none; width: 75px; height: 54px; border-radius: var(--r-xs); }
+.gr-list b { flex: none; width: 58px; text-align: center; font: 700 var(--fs-lg)/1 var(--font-mono); }
+.gr-list b small { display: block; margin-top: 3px; font-size: var(--fs-2xs); color: var(--ui-text-muted); }
+.gr-list strong { display: block; font: 700 var(--fs-md)/1.25 var(--font-body); }
+.gr-list em { display: block; margin-top: 3px; font: 400 var(--fs-xs)/1.35 var(--font-body); color: var(--ui-text-muted); }
+.gr-stats { flex: none; margin: 0; padding-top: var(--sp-3); border-top: 1px solid var(--ui-border); display: grid; gap: var(--sp-2); }
+.gr-stats div { display: grid; grid-template-columns: 1fr auto; }
+.gr-stats dt { color: var(--c-text-2); font-size: var(--fs-sm); }
+.gr-stats dd { margin: 0; font: 700 var(--fs-sm)/1.4 var(--font-mono); }
+.gr-stats dd span { margin-right: var(--sp-2); }
+.gr-stats .up { color: var(--c-ok); }
+.gr-stats .down { color: var(--c-danger-hi); }
+.gr-stats i { grid-column: 1 / -1; height: 4px; margin-top: 3px; border-radius: var(--r-full); background: linear-gradient(var(--ui-accent), var(--ui-accent)) no-repeat 0 / var(--v) 100% rgb(255 255 255 / 0.12); transition: background-size var(--t-med); }
+.gr-panel footer { flex: none; display: flex; gap: var(--sp-2); }
+
+/* phone held sideways */
+@media (max-height: 520px) {
+  .gr-panel { width: min(310px, 42vw); top: max(var(--sp-2), env(safe-area-inset-top)); bottom: max(var(--sp-2), env(safe-area-inset-bottom)); padding: var(--sp-2); gap: var(--sp-2); }
+  .gr-wait { right: 320px; }
+  .gr-top { top: max(var(--sp-2), env(safe-area-inset-top)); gap: var(--sp-2); }
+  .gr-seg button { min-width: 60px; }
+  .gr-tabs button { font-size: var(--fs-2xs); }
+  .gr-list em, .gr-name p { display: none; }
+  .gr-name h2 { font-size: var(--fs-xl); }
+  .gr-stats { grid-template-columns: repeat(5, 1fr); gap: var(--sp-1); padding-top: var(--sp-2); }
+  .gr-stats div { grid-template-columns: 1fr; }
+  .gr-stats dt { font-size: var(--fs-2xs); overflow: hidden; }
+  .gr-stats dd { display: none; }
+}
+/* phone held upright */
+@media (max-width: 720px) and (min-height: 521px) {
+  .gr-panel { left: 0; right: 0; bottom: 0; top: auto; width: auto; height: 54%; padding-bottom: max(var(--sp-3), env(safe-area-inset-bottom)); border-radius: var(--r-lg) var(--r-lg) 0 0; }
+  .gr-wait { right: var(--sp-5); top: 24%; }
+  .gr-top { left: var(--sp-3); right: var(--sp-3); justify-content: space-between; }
+  .gr-name { bottom: calc(54% + var(--sp-2)); left: var(--sp-3); }
+  .gr-name h2 { font-size: var(--fs-xl); }
+  .gr-tabs button { font-size: var(--fs-xs); }
+  .gr-stats { grid-template-columns: 1fr 1fr; column-gap: var(--sp-4); }
+}

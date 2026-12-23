@@ -111,7 +111,9 @@ let _mat = null;
 /** one material for everything composed from the kit */
 export function kitMaterial(opts = {}) {
   const make = (extra) => {
-    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, side: THREE.DoubleSide, ...extra });
+    const m = opts.coat
+      ? new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 1, metalness: 1, side: THREE.DoubleSide, clearcoat: 1, clearcoatRoughness: 0.05, ...extra })
+      : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, side: THREE.DoubleSide, ...extra });
     m.onBeforeCompile = (sh) => {
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nattribute vec4 aSurf;\nvarying vec4 vSurf;\nvarying vec3 vRest;')
@@ -130,8 +132,10 @@ float kHash(vec3 p){ p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * 
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vSurf.x;')
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vSurf.y;')
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor.rgb * vSurf.z * 1.7;');
+      // clear coat only on paint, not on tyres or steel
+      if (opts.coat) sh.fragmentShader = sh.fragmentShader.replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= (1. - step(.3, vSurf.x)) * step(.1, vSurf.y) * (1. - step(.75, vSurf.y));');
     };
-    m.customProgramCacheKey = () => 'calvkit1';
+    m.customProgramCacheKey = () => (opts.coat ? 'calvkit1c' : 'calvkit1');
     m.userData.shared = true;
     return m;
   };
