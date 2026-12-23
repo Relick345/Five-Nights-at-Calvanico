@@ -523,9 +523,9 @@ export function renderTeamHUD(containerEl, players, localCode) {
       const sqCol = getSquadColorHex(p);
       const tag = p.code === localCode ? ' (Tu)' : '';
       const st = !p.alive
-        ? '<span style="color:#ef4444;">☠️ KO</span>'
+        ? '<span style="color:#ef4444;">KO</span>'
         : p.downed
-          ? `<span style="color:#f59e0b;">🩸 A terra (${Math.ceil(p.bleedout || 0)}s)</span>`
+          ? `<span style="color:#f59e0b;">A terra (${Math.ceil(p.bleedout || 0)}s)</span>`
           : `<span style="color:#4ade80;">♥ ${Math.round(p.hp ?? 100)}</span>`;
       const propTag = p.heldPropType && THROWABLE_PROP_TYPES[p.heldPropType]
         ? ` ${THROWABLE_PROP_TYPES[p.heldPropType].icon}`
@@ -554,7 +554,7 @@ export function findNearestInteractable({
   if (localPlayer.downed) {
     const totalAdr = (localPlayer.selfRevives || 0) + (localAmmo?.adrenaline || 0);
     if (totalAdr > 0) {
-      return { type: 'self_revive', label: `[Tieni E] Auto-Rianimati (💉 Adrenalina x${totalAdr})` };
+      return { type: 'self_revive', label: `[Tieni E] Auto-Rianimati (Adrenalina x${totalAdr})` };
     }
     return null;
   }
@@ -585,7 +585,7 @@ export function findNearestInteractable({
       return {
         type: 'door_broken',
         target: d,
-        label: `💥 ${d.label} distrutta definitivamente (${maxB}/${maxB}) — Non richiudibile!`,
+        label: `${d.label} distrutta definitivamente (${maxB}/${maxB}) — Non richiudibile!`,
       };
     }
     if (!d.unlocked) {
@@ -594,13 +594,13 @@ export function findNearestInteractable({
         const fuseArr = Object.values(gameFuses || {});
         const allFixed = fuseArr.every((f) => f.fixed);
         if (!allFixed) {
-          return { type: 'door_locked', target: d, label: '⚡ Ripara prima tutti i Quadri Elettrici!' };
+          return { type: 'door_locked', target: d, label: 'Ripara prima tutti i Quadri Elettrici!' };
         }
       }
       return {
         type: 'door',
         target: d,
-        label: hasKey ? `[E] Sblocca e Apri ${d.label}` : `🔒 Serve ${gameKeys[d.keyId]?.name || 'la Chiave'}`,
+        label: hasKey ? `[E] Sblocca e Apri ${d.label}` : `Serve ${gameKeys[d.keyId]?.name || 'la Chiave'}`,
       };
     }
     if (d.closable) {
@@ -614,7 +614,7 @@ export function findNearestInteractable({
         label: isOpen
           ? `[E] Chiudi ${d.label} (Resistenza ${rem}/${maxB})`
           : underAttack
-            ? `[E] Apri ${d.label} — ⚠️ SFONDAMENTO ${hpPct}% (${rem}/${maxB})`
+            ? `[E] Apri ${d.label} — SFONDAMENTO ${hpPct}% (${rem}/${maxB})`
             : `[E] Apri ${d.label} (Resistenza ${rem}/${maxB})`,
       };
     }
@@ -635,17 +635,17 @@ export function findNearestInteractable({
   }
   for (const b of gameBatteries || []) {
     if (!b.taken && Math.hypot(b.x - localPlayer.x, b.z - localPlayer.z) < 2.55) {
-      return { type: 'battery', target: b, label: '[E] Raccogli 🔋 Batteria (+45%)' };
+      return { type: 'battery', target: b, label: '[E] Raccogli Batteria (+45%)' };
     }
   }
   for (const a of gameAmmos || []) {
     if (!a.taken && Math.hypot(a.x - localPlayer.x, a.z - localPlayer.z) < 2.55) {
-      return { type: 'ammo', target: a, label: '[E] Raccogli 📦 Cassa Munizioni' };
+      return { type: 'ammo', target: a, label: '[E] Raccogli Cassa Munizioni' };
     }
   }
   for (const m of gameMedkits || []) {
     if (!m.taken && Math.hypot(m.x - localPlayer.x, m.z - localPlayer.z) < 2.55) {
-      return { type: 'medkit', target: m, label: '[E] Usa 🩹 Medikit (+60 HP)' };
+      return { type: 'medkit', target: m, label: '[E] Usa Medikit (+60 HP)' };
     }
   }
 

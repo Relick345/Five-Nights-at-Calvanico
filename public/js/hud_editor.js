@@ -307,8 +307,8 @@ export class HudEditorManager {
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
             <strong style="font-family:var(--font-display);font-size:0.96rem;letter-spacing:1.1px;color:#f5c518;">✦ EDITOR HUD &amp; CONTROLLI</strong>
             <div class="hude-tabs" role="tablist" aria-label="Dispositivo">
-              <button type="button" class="hude-tab" data-hude-device="desktop">🖥 PC</button>
-              <button type="button" class="hude-tab" data-hude-device="mobile">📱 Telefono</button>
+              <button type="button" class="hude-tab" data-hude-device="desktop">PC</button>
+              <button type="button" class="hude-tab" data-hude-device="mobile">Telefono</button>
             </div>
             <div class="hude-tabs" role="tablist" aria-label="Modalità">
               <button type="button" class="hude-tab is-active" data-hude-tab="survival">Five Nights</button>
@@ -601,7 +601,7 @@ export class HudEditorManager {
     const badge = this.overlayEl.querySelector('#hude-detected-badge');
     if (badge) {
       const isMob = this.getIsMobileActive();
-      badge.textContent = isMob ? '📱 Modalità Attiva: Telefono' : '🖥 Modalità Attiva: PC';
+      badge.textContent = isMob ? 'Modalità Attiva: Telefono' : 'Modalità Attiva: PC';
     }
     this._renderStagePreview();
     this._renderSidePanel();
@@ -652,11 +652,11 @@ export class HudEditorManager {
 
     const activeTools = [];
     if (preset.tools.fpsPing) activeTools.push('60 FPS · 28ms');
-    if (mode === 'survival' && preset.tools.compass) activeTools.push('🧭 N 004°');
-    if (preset.tools.timer) activeTools.push('⏱ 02:14');
-    if (mode === 'survival' && preset.tools.exactHpPct) activeTools.push('❤ 100%');
-    if (mode === 'survival' && preset.tools.ammoReserve) activeTools.push('🔫 12/48');
-    if (mode === 'racing' && preset.tools.rpmGforce) activeTools.push('⚙ 8400 RPM · 1.4G');
+    if (mode === 'survival' && preset.tools.compass) activeTools.push('N 004°');
+    if (preset.tools.timer) activeTools.push('02:14');
+    if (mode === 'survival' && preset.tools.exactHpPct) activeTools.push('100%');
+    if (mode === 'survival' && preset.tools.ammoReserve) activeTools.push('12/48');
+    if (mode === 'racing' && preset.tools.rpmGforce) activeTools.push('8400 RPM · 1.4G');
     if (preset.tools.miniRadio) activeTools.push('♫ Radio Live');
 
     const toolsPreview = activeTools.length
@@ -710,8 +710,8 @@ export class HudEditorManager {
         <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
           ${[
             ['auto', 'Auto'],
-            ['mobile', '📱 Telefono'],
-            ['desktop', '🖥 PC'],
+            ['mobile', 'Telefono'],
+            ['desktop', 'PC'],
           ]
             .map(
               ([id, lbl]) => `
@@ -920,23 +920,23 @@ export class HudEditorManager {
       chips.push(`<span class="hud-tool-chip">${Math.round(fps)} FPS · ${pTxt}</span>`);
     }
     if (mode === 'game' && tools.compass) {
-      chips.push(`<span class="hud-tool-chip">🧭 ${yawToCompass(yawRad)}</span>`);
+      chips.push(`<span class="hud-tool-chip">${yawToCompass(yawRad)}</span>`);
     }
     if (tools.timer) {
-      chips.push(`<span class="hud-tool-chip">⏱ ${formatSec(matchSec)}</span>`);
+      chips.push(`<span class="hud-tool-chip">${formatSec(matchSec)}</span>`);
     }
     if (mode === 'game' && tools.exactHpPct) {
       const hpInt = Math.max(0, Math.min(100, Math.round(hpPct)));
       const col = hpInt <= 30 ? '#f87171' : hpInt <= 60 ? '#fbbf24' : '#4ade80';
-      chips.push(`<span class="hud-tool-chip" style="color:${col};">❤ ${hpInt}%</span>`);
+      chips.push(`<span class="hud-tool-chip" style="color:${col};">${hpInt}%</span>`);
     }
     if (mode === 'game' && tools.ammoReserve) {
-      chips.push(`<span class="hud-tool-chip" style="color:#fde047;">🔫 ${ammoMag}/${ammoRes}</span>`);
+      chips.push(`<span class="hud-tool-chip" style="color:#fde047;">${ammoMag}/${ammoRes}</span>`);
     }
     if (mode === 'racing' && tools.rpmGforce) {
       const rpmVal = Math.round(1400 + Math.max(0, Math.min(1, rpmPct)) * 8200);
       chips.push(
-        `<span class="hud-tool-chip" style="color:#38bdf8;">⚙ ${rpmVal} RPM · ${gForce.toFixed(1)}G · ${Math.round(speedKmh)} km/h</span>`
+        `<span class="hud-tool-chip" style="color:#38bdf8;">${rpmVal} RPM · ${gForce.toFixed(1)}G · ${Math.round(speedKmh)} km/h</span>`
       );
     }
     if (tools.miniRadio && radioInfo && radioInfo.playing && radioInfo.title) {

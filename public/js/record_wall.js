@@ -1955,7 +1955,7 @@ export class RecordWallManager {
     this.spotify.close();
     if (!track || track.empty || !track.audioUrl) return;
     if (this.muted) {
-      this._showWallToast('🔇 Audio di gioco disattivato: riattivalo dal menu Option');
+      this._showWallToast('Audio di gioco disattivato: riattivalo dal menu Option');
       return;
     }
 
@@ -1993,8 +1993,8 @@ export class RecordWallManager {
         this.room.classList.remove('is-play');
         this._showWallToast(
           track.pageUrl
-            ? '⚠️ Impossibile avviare la traccia: prova ad aprire FlowMusic'
-            : '⚠️ Impossibile avviare il file audio'
+            ? 'Impossibile avviare la traccia: prova ad aprire FlowMusic'
+            : 'Impossibile avviare il file audio'
         );
         this._updatePlayerUI();
       });
@@ -2619,7 +2619,7 @@ export class RecordWallManager {
       const raw = String(reader.result || '');
       const parsed = parseLrc(raw);
       if (!parsed.lines.length) {
-        this._showWallToast('⚠️ Nessun timestamp [mm:ss.xx] valido trovato nel file');
+        this._showWallToast('Nessun timestamp [mm:ss.xx] valido trovato nel file');
         return;
       }
       this.customLrcMap[rec.id] = raw;
@@ -2635,7 +2635,7 @@ export class RecordWallManager {
           : `✓ Testo LRC sincronizzato caricato (${parsed.lines.length} righe)`
       );
     };
-    reader.onerror = () => this._showWallToast('⚠️ Impossibile leggere il file .lrc');
+    reader.onerror = () => this._showWallToast('Impossibile leggere il file .lrc');
     reader.readAsText(file, 'utf-8');
   }
 

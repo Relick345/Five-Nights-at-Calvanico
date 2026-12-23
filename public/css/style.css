@@ -10253,3 +10253,7 @@ body:not(.perf-high) *::after {
   #controls-hint { display: none; }
   #pause-banner { max-width: 34vw; font-size: var(--fs-2xs); }
 }
+
+/* cosmetics are chosen by name and seen on the 3D character */
+.cos-ic { display: none; }
+.preset-mini-lbl { white-space: normal; text-align: center; line-height: 1.05; justify-content: center; letter-spacing: 0; }

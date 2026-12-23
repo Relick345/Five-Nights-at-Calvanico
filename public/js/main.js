@@ -952,7 +952,7 @@ function hydrateProfileFromAccount(accountId, remote) {
     }
     if (typeof mergedSettings.muted === 'boolean' && mergedSettings.muted !== getMuted()) {
       toggleMute();
-      if ($('mute-btn')) $('mute-btn').textContent = getMuted() ? '🔇 Audio OFF' : '🔊 Audio ON';
+      if ($('mute-btn')) $('mute-btn').textContent = getMuted() ? 'Audio OFF' : 'Audio ON';
       recordWall?.setMuted(getMuted());
     }
   }
@@ -1058,7 +1058,7 @@ function updateAccountMetaUI() {
   }
   const setPassBtn = $('account-set-pass-btn');
   if (setPassBtn) {
-    setPassBtn.textContent = authSession.hasPassword ? '🔑 Cambia Password' : '🔑 Imposta Password';
+    setPassBtn.textContent = authSession.hasPassword ? 'Cambia Password' : 'Imposta Password';
     setPassBtn.style.display = authSession.accountId ? 'block' : 'none';
   }
   const linkGoogleBtn = $('account-link-google-btn');
@@ -1318,6 +1318,7 @@ let draftTimerInterval = null;
 let draftLocalLocked = false;
 
 // Engine & Systems
+const eyeIcon = (off) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>${off ? '<path d="M4 4l16 16"/>' : ''}</svg>`;
 let TEX = null;
 let engine = null;
 let net = null;
@@ -1727,7 +1728,7 @@ function rebuildCCTVButtons() {
     if (st.broken) cls += ' cam-broken';
     else if ((st.lureUses || 0) >= 1) cls += ' cam-suspicious';
     b.className = cls;
-    const prefix = st.broken ? '✖ ' : (st.lureUses || 0) >= 1 ? '⚠ ' : '';
+    const prefix = st.broken ? '✖ ' : (st.lureUses || 0) >= 1 ? '' : '';
     b.textContent = `${prefix}${cam.name.split(' ')[0]}`;
     b.title = st.broken ? `${cam.name} — DISTRUTTA` : cam.name;
     b.onclick = () => {
@@ -1743,10 +1744,10 @@ function rebuildCCTVButtons() {
     lureBtn.disabled = !!activeSt.broken;
     lureBtn.style.opacity = activeSt.broken ? '0.45' : '1';
     lureBtn.textContent = activeSt.broken
-      ? '💥 TELECAMERA DISTRUTTA — SEGNALE ASSENTE'
+      ? 'TELECAMERA DISTRUTTA — SEGNALE ASSENTE'
       : (activeSt.lureUses || 0) >= 1
-        ? '⚠️ Sirena Allarme [R] (PERICOLO: 100% Batteria · Tutti arrivano!)'
-        : '🔊 Sirena Allarme [R] (Consuma 100% Batteria)';
+        ? 'Sirena Allarme [R] (PERICOLO: 100% Batteria · Tutti arrivano!)'
+        : 'Sirena Allarme [R] (Consuma 100% Batteria)';
   }
 }
 
@@ -2097,13 +2098,13 @@ function showAdminBroadcastBanner(text, fromName = 'Amministratore') {
   const senderEl = $('admin-broadcast-sender');
   const textEl = $('admin-broadcast-text');
   if (!banner || !textEl) return;
-  if (senderEl) senderEl.textContent = `📢 ANNUNCIO ADMIN · ${String(fromName || 'Admin').toUpperCase()}`;
+  if (senderEl) senderEl.textContent = `ANNUNCIO ADMIN · ${String(fromName || 'Admin').toUpperCase()}`;
   textEl.textContent = String(text || '');
   banner.style.display = 'block';
   playAdminBroadcastChime();
-  addChatLine(`👑 ADMIN (${fromName})`, text, true);
-  if (screen === 'game') addFeed(`📢 ADMIN: ${text}`, '#fde047');
-  if (screen === 'race') addRaceFeed(`📢 ADMIN: ${text}`, '#fde047');
+  addChatLine(`ADMIN (${fromName})`, text, true);
+  if (screen === 'game') addFeed(`ADMIN: ${text}`, '#fde047');
+  if (screen === 'race') addRaceFeed(`ADMIN: ${text}`, '#fde047');
   if (adminBroadcastTimer) clearTimeout(adminBroadcastTimer);
   adminBroadcastTimer = setTimeout(() => {
     banner.style.display = 'none';
@@ -2221,12 +2222,12 @@ function renderAdminAccountsList() {
     const customAlias = adminAliases[acc.code] || '';
     const nameEl = document.createElement('div');
     nameEl.className = 'admin-acc-name';
-    nameEl.textContent = `${acc.online ? '🟢' : '⚫'} ${customAlias ? `${customAlias} (${acc.name})` : acc.name}${acc.isAdmin || isCloudAdminEmail(acc.email) ? ' 👑' : ''}${isMe ? ' (Tu)' : ''}`;
+    nameEl.textContent = `${acc.online ? '●' : '○'} ${customAlias ? `${customAlias} (${acc.name})` : acc.name}${acc.isAdmin || isCloudAdminEmail(acc.email) ? ' 👑' : ''}${isMe ? ' (Tu)' : ''}`;
     const metaEl = document.createElement('div');
     metaEl.className = 'admin-acc-meta';
     const nightsTxt = acc.clearedNights?.length ? `Notti ${acc.clearedNights.join(',')}` : 'Nessuna notte';
     const lastTxt = acc.online ? 'Online ora' : `Ultimo accesso: ${formatLastSeen(acc.lastOnline || acc.lastSeenAt)}`;
-    const emailTxt = acc.email ? `📧 ${acc.email} · ` : '';
+    const emailTxt = acc.email ? `${acc.email} · ` : '';
     metaEl.textContent = `${emailTxt}Nick: ${acc.name}${acc.username ? ` (@${acc.username})` : ''} · ${lastTxt} · Skin: ${acc.skin} · ${nightsTxt}${acc.inGame ? ' · IN PARTITA' : ''}`;
     info.appendChild(nameEl);
     info.appendChild(metaEl);
@@ -2239,7 +2240,7 @@ function renderAdminAccountsList() {
       invBtn.type = 'button';
       invBtn.className = 'btn-green';
       invBtn.style.cssText = 'padding:5px 9px; font-size:0.72rem;';
-      invBtn.textContent = '📨 Invita';
+      invBtn.textContent = 'Invita';
       invBtn.title = 'Invita nella tua lobby (anche se non è amico o è offline)';
       invBtn.onclick = async () => {
         const myRoom = myRoomId || profile.code;
@@ -2256,11 +2257,11 @@ function renderAdminAccountsList() {
             hostName: profile.name,
           });
           if (res.ok) {
-            showToast(`👑 Invito Admin inviato a ${customAlias || acc.name}!`, '#4ade80');
+            showToast(`Invito Admin inviato a ${customAlias || acc.name}!`, '#4ade80');
             return;
           }
         }
-        showToast(`👑 Invito inviato a ${customAlias || acc.name}!`, '#38bdf8');
+        showToast(`Invito inviato a ${customAlias || acc.name}!`, '#38bdf8');
       };
       actions.appendChild(invBtn);
 
@@ -2268,7 +2269,7 @@ function renderAdminAccountsList() {
       aliasBtn.type = 'button';
       aliasBtn.className = 'btn-dark';
       aliasBtn.style.cssText = 'padding:5px 9px; font-size:0.72rem; color:#fde047; border-color:rgba(245,197,24,0.45);';
-      aliasBtn.textContent = customAlias ? '🏷️ Modifica Alias' : '🏷️ Alias';
+      aliasBtn.textContent = customAlias ? 'Modifica Alias' : 'Alias';
       aliasBtn.title = 'Imposta un nickname visibile SOLO a te (Admin)';
       aliasBtn.onclick = async () => {
         const next = window.prompt(
@@ -2283,7 +2284,7 @@ function renderAdminAccountsList() {
         renderAdminAccountsList();
         renderSocialUI();
         renderLobbyState();
-        showToast(trimmed ? `🏷️ Alias "${trimmed}" salvato (visibile solo a te).` : '🏷️ Alias rimosso.', '#f5c518');
+        showToast(trimmed ? `Alias "${trimmed}" salvato (visibile solo a te).` : 'Alias rimosso.', '#f5c518');
       };
       actions.appendChild(aliasBtn);
     }
@@ -2305,7 +2306,7 @@ function renderAdminAccountsList() {
     editBtn.type = 'button';
     editBtn.className = 'btn-dark';
     editBtn.style.cssText = 'padding:5px 9px; font-size:0.72rem;';
-    editBtn.textContent = '✏️ Modifica';
+    editBtn.textContent = 'Modifica';
     editBtn.onclick = () => openAdminAccountEditor(acc);
     actions.appendChild(editBtn);
 
@@ -2317,7 +2318,7 @@ function renderAdminAccountsList() {
       delBtn.style.cssText = confirming
         ? 'padding:5px 9px; font-size:0.72rem; font-weight:800;'
         : 'padding:5px 9px; font-size:0.72rem; color:#fca5a5; border-color:rgba(239,68,68,0.45);';
-      delBtn.textContent = confirming ? '⚠️ Conferma Elimina' : '🗑️ Elimina';
+      delBtn.textContent = confirming ? 'Conferma Elimina' : 'Elimina';
       delBtn.onclick = async () => {
         if (adminConfirmDeleteCode !== acc.code) {
           adminConfirmDeleteCode = acc.code;
@@ -2520,10 +2521,10 @@ async function sendFriendRequestAction(targetQuery, targetCode = '') {
       if (res.ok) {
         await refreshCloudSocial(true);
         if (res.autoAccepted) {
-          showToast(`🤝 Tu e ${res.targetName} ora siete amici!`, '#4ade80');
+          showToast(`Tu e ${res.targetName} ora siete amici!`, '#4ade80');
           net?.send({ type: 'FRIEND_ACCEPT', fromCode: res.targetUid, silentIfOffline: true });
         } else {
-          showToast(`📨 Richiesta di amicizia inviata a ${res.targetName}! (La riceverà anche se è offline)`, '#38bdf8');
+          showToast(`Richiesta di amicizia inviata a ${res.targetName}! (La riceverà anche se è offline)`, '#38bdf8');
           net?.send({ type: 'FRIEND_REQUEST', toCode: res.targetUid, toName: res.targetName, silentIfOffline: true });
         }
         return;
@@ -2615,7 +2616,7 @@ function openLobbyContextMenu(member, clientX, clientY) {
   } else if (isInPending) {
     const btn = document.createElement('button');
     btn.className = 'ctx-item ctx-green';
-    btn.textContent = '🤝 Accetta Richiesta di Amicizia';
+    btn.textContent = 'Accetta Richiesta di Amicizia';
     btn.onclick = () => {
       acceptFriendRequestAction(member.code);
       closeLobbyContextMenu();
@@ -2624,12 +2625,12 @@ function openLobbyContextMenu(member, clientX, clientY) {
   } else if (isOutPending) {
     const item = document.createElement('div');
     item.className = 'ctx-info';
-    item.textContent = '⏳ Richiesta amicizia già inviata';
+    item.textContent = 'Richiesta amicizia già inviata';
     menu.appendChild(item);
   } else {
     const btn = document.createElement('button');
     btn.className = 'ctx-item';
-    btn.textContent = '🤝 Invia Richiesta di Amicizia';
+    btn.textContent = 'Invia Richiesta di Amicizia';
     btn.onclick = () => {
       sendFriendRequestAction(member.name, member.code);
       closeLobbyContextMenu();
@@ -2643,7 +2644,7 @@ function openLobbyContextMenu(member, clientX, clientY) {
     menu.appendChild(divLine);
     const hostBtn = document.createElement('button');
     hostBtn.className = 'ctx-item ctx-gold';
-    hostBtn.textContent = '👑 Cedi Ruolo di Host';
+    hostBtn.textContent = 'Cedi Ruolo di Host';
     hostBtn.onclick = () => {
       net?.send({ type: 'TRANSFER_HOST', toCode: member.code });
       closeLobbyContextMenu();
@@ -2728,7 +2729,7 @@ function renderSocialUI() {
                 hostName: profile.name,
               });
             }
-            showToast(`📨 Invito inviato a ${displayFriendName}!`, '#38bdf8');
+            showToast(`Invito inviato a ${displayFriendName}!`, '#38bdf8');
           };
         }
         const jn = row.querySelector('.act-join');
@@ -2807,7 +2808,7 @@ function renderSocialUI() {
         const row = document.createElement('div');
         row.className = 'friend-row inv-row';
         const hostLabel = inv.hostName || inv.fromName || 'Host';
-        const modeLabel = inv.mode === 'racing' ? '🏎️ Calvanico GP' : `Notte ${inv.night || 1}`;
+        const modeLabel = inv.mode === 'racing' ? 'Calvanico GP' : `Notte ${inv.night || 1}`;
         const countPart = inv.count ? ` · <span class="mono-num">${inv.count}/${inv.max || 8}</span>` : '';
         row.innerHTML = `
           <div class="friend-info">
@@ -2884,7 +2885,7 @@ function renderLobbyState() {
         : `<span class="badge ${m.ready || m.isHost ? 'badge-ready' : 'badge-wait'}">${m.ready || m.isHost ? 'PRONTO' : 'IN ATTESA'}</span>`;
       const transferBtnHtml =
         isHost && lobbyRoomState === 'lobby' && !isMe && !m.isHost
-          ? `<button class="btn-transfer-host" data-code="${escapeHtml(m.code)}" title="Cedi il ruolo di Host a ${escapeHtml(m.name)}">👑 Cedi Host</button>`
+          ? `<button class="btn-transfer-host" data-code="${escapeHtml(m.code)}" title="Cedi il ruolo di Host a ${escapeHtml(m.name)}">Cedi Host</button>`
           : '';
       div.innerHTML = `
         <div style="min-width:0; flex:1;">
@@ -2992,7 +2993,7 @@ function renderLobbyState() {
   const startHint = $('start-ready-hint');
   if (startBtn) {
     startBtn.style.display = isHost && !teamStillInMatch ? 'inline-block' : 'none';
-    startBtn.textContent = isRacingMode ? '🏁 AVVIA GRAN PREMIO' : '▶ AVVIA PARTITA';
+    startBtn.textContent = isRacingMode ? 'AVVIA GRAN PREMIO' : '▶ AVVIA PARTITA';
     startBtn.disabled = !canStartNow;
     startBtn.style.opacity = canStartNow ? '1' : '0.48';
     startBtn.style.cursor = canStartNow ? 'pointer' : 'not-allowed';
@@ -3000,7 +3001,7 @@ function renderLobbyState() {
   if (startHint) {
     if (isHost && !teamStillInMatch && notReadyMembers.length > 0) {
       startHint.style.display = 'block';
-      startHint.textContent = `⏳ In attesa di Pronto: ${notReadyMembers.map((m) => m.name).join(', ')}`;
+      startHint.textContent = `In attesa di Pronto: ${notReadyMembers.map((m) => m.name).join(', ')}`;
     } else {
       startHint.style.display = 'none';
     }
@@ -3020,7 +3021,7 @@ function renderLobbyState() {
     $('ready-btn').disabled = teamStillInMatch;
     $('ready-btn').style.opacity = teamStillInMatch ? '0.45' : '1';
     $('ready-btn').textContent = teamStillInMatch
-      ? '⏳ PRONTO BLOCCATO (SQUADRA IN PARTITA)'
+      ? 'PRONTO BLOCCATO (SQUADRA IN PARTITA)'
       : me.ready
         ? '✓ PRONTO (annulla)'
         : 'SEGNA PRONTO';
@@ -3266,8 +3267,8 @@ function showRacePodium(payload = []) {
   const winner = standings[0];
   if (title) {
     title.textContent = winner
-      ? `🏆 ${String(winner.name || 'PILOTA').toUpperCase()} VINCE IL GP!`
-      : '🏆 FINE GRAN PREMIO CALVANICO!';
+      ? `${String(winner.name || 'PILOTA').toUpperCase()} VINCE IL GP!`
+      : 'FINE GRAN PREMIO CALVANICO!';
   }
   if (sub) {
     sub.textContent = `${String(trackLabel).toUpperCase()} · ${roomSettings.raceLaps || 3} GIRI`;
@@ -3279,8 +3280,8 @@ function showRacePodium(payload = []) {
       const isMe = r.id === profile.code;
       const timeTxt = r.finished ? `${Number(r.finishTime || 0).toFixed(1)}s` : 'DNF';
       return `<div class="race-podium-row ${cls}${isMe ? ' is-me' : ''}">
-        <div class="race-podium-rank">${rank <= 3 ? ['🥇', '🥈', '🥉'][rank - 1] : `#${rank}`}</div>
-        <div class="race-podium-name">${r.isAI ? '🤖 ' : '🏎️ '}${escapeHtml(r.name || 'Pilota')}${isMe ? ' (Tu)' : ''}</div>
+        <div class="race-podium-rank">${rank <= 3 ? ['1º', '2º', '3º'][rank - 1] : `#${rank}`}</div>
+        <div class="race-podium-name">${r.isAI ? '' : ''}${escapeHtml(r.name || 'Pilota')}${isMe ? ' (Tu)' : ''}</div>
         <div class="race-podium-time">${timeTxt}</div>
       </div>`;
     })
@@ -3439,8 +3440,8 @@ function handleRoyaleFinish(res) {
   const { state, info, unlockedNow } = applyRoyaleResult(getRoyaleProfile(), res);
   setRoyaleProfile(state);
   if (info) royaleMode?.setRankInfo(info);
-  for (const name of unlockedNow) showToast(`⛏ Nuovo piccone sbloccato: ${name}!`, '#c084fc');
-  if (info?.promoted) showToast(`🏆 Promozione Ranked: ${info.name}!`, '#f5c518');
+  for (const name of unlockedNow) showToast(`Nuovo piccone sbloccato: ${name}!`, '#c084fc');
+  if (info?.promoted) showToast(`Promozione Ranked: ${info.name}!`, '#f5c518');
 }
 
 function openPickaxeLocker() {
@@ -3452,7 +3453,7 @@ function openPickaxeLocker() {
         st.pick = id;
         setRoyaleProfile(st);
         playTone(880, 0.06, 'triangle', 0.08);
-        showToast(`⛏ Piccone equipaggiato!`, '#c084fc');
+        showToast(`Piccone equipaggiato!`, '#c084fc');
       },
     });
   }
@@ -3531,7 +3532,7 @@ function startRacingMatch(initState, hostFlag = false) {
   const botCount = Array.isArray(initState?.activeRaceEntities) ? initState.activeRaceEntities.length : 0;
   const ffTxt = initState?.friendlyFire !== false ? 'Scontri ON (Puoi spingere le auto!)' : 'Scontri OFF (Modalità Ghost)';
   const diffLabel = (RACE_DIFFICULTIES[initState?.difficulty || initState?.raceDifficulty] || RACE_DIFFICULTIES.normal).label;
-  addRaceFeed(`🏁 CALVANICO GP · ${diffLabel} · ${botCount} Bot · ${ffTxt} · Usa [E / Click] per Oggetti!`, '#f5c518');
+  addRaceFeed(`CALVANICO GP · ${diffLabel} · ${botCount} Bot · ${ffTxt} · Usa [E / Click] per Oggetti!`, '#f5c518');
 }
 
 function beginHostDraft() {
@@ -3700,10 +3701,10 @@ async function runSmoothLoadingAndStart(initState, spectateOnly = false) {
   if (pb) pb.style.display = !spectateOnly && !pointerLocked && !mobileControls?.isMobileActive() ? 'block' : 'none';
 
   if (spectateOnly) {
-    addFeed('👁️ Modalità Spettatore attiva — stai osservando la squadra in partita. Premi [P] per il menu.', '#38bdf8');
+    addFeed('Modalità Spettatore attiva — stai osservando la squadra in partita. Premi [P] per il menu.', '#38bdf8');
   } else {
     addFeed(
-      `🔦 Notte ${initState.night} avviata (${(GAME_DIFFICULTIES[initState.difficulty] || GAME_DIFFICULTIES.normal).label}) · Fuoco Amico ${initState.friendlyFire ? 'ATTIVO' : 'OFF'}!`,
+      `Notte ${initState.night} avviata (${(GAME_DIFFICULTIES[initState.difficulty] || GAME_DIFFICULTIES.normal).label}) · Fuoco Amico ${initState.friendlyFire ? 'ATTIVO' : 'OFF'}!`,
       '#f5c518'
     );
     if (initState.endless) {
@@ -3891,13 +3892,13 @@ function handleCctvCamEventLocal(msg) {
   }
   if (msg.phase === 'suspicious') {
     if (gameCctv[idx]) gameCctv[idx].lureUses = Math.max(1, gameCctv[idx].lureUses || 0);
-    showHorrorEventBanner(`⚠️ GLI ANIMATRONIC SI STANNO INSOSPETTENDO DI ${camName.toUpperCase()}!`, 'warn', 3400);
-    addFeed(`⚠️ Gli animatronic si stanno insospettendo di ${camName}... un altro richiamo li farà impazzire!`, '#f59e0b');
+    showHorrorEventBanner(`GLI ANIMATRONIC SI STANNO INSOSPETTENDO DI ${camName.toUpperCase()}!`, 'warn', 3400);
+    addFeed(`Gli animatronic si stanno insospettendo di ${camName}... un altro richiamo li farà impazzire!`, '#f59e0b');
     rebuildCCTVButtons();
   } else if (msg.phase === 'rush') {
     if (gameCctv[idx]) gameCctv[idx].lureUses = Math.max(2, gameCctv[idx].lureUses || 0);
-    showHorrorEventBanner(`🚨 ALLARME! TUTTI GLI ANIMATRONIC STANNO CORRENDO VERSO ${camName.toUpperCase()}!`, 'danger', 3600);
-    addFeed(`🚨 TUTTI gli animatronic hanno scoperto il trucco e stanno caricando ${camName}!`, '#ef4444');
+    showHorrorEventBanner(`ALLARME! TUTTI GLI ANIMATRONIC STANNO CORRENDO VERSO ${camName.toUpperCase()}!`, 'danger', 3600);
+    addFeed(`TUTTI gli animatronic hanno scoperto il trucco e stanno caricando ${camName}!`, '#ef4444');
     rebuildCCTVButtons();
   } else if (msg.phase === 'smashed') {
     if (gameCctv[idx]) {
@@ -3910,8 +3911,8 @@ function handleCctvCamEventLocal(msg) {
     if (tabletOpen && cctv && cctv.activeCamIndex === idx) {
       screenShake = Math.max(screenShake, 0.9);
     }
-    showHorrorEventBanner(`💥 ${(msg.entityName || 'UN ANIMATRONIC').toUpperCase()} HA DISTRUTTO ${camName.toUpperCase()} CON UN PUGNO! SEGNALE PERSO!`, 'broken', 3800);
-    addFeed(`💥 ${msg.entityName || 'Un animatronic'} ha tirato un pugno a ${camName} e l'ha distrutta definitivamente!`, '#ef4444');
+    showHorrorEventBanner(`${(msg.entityName || 'UN ANIMATRONIC').toUpperCase()} HA DISTRUTTO ${camName.toUpperCase()} CON UN PUGNO! SEGNALE PERSO!`, 'broken', 3800);
+    addFeed(`${msg.entityName || 'Un animatronic'} ha tirato un pugno a ${camName} e l'ha distrutta definitivamente!`, '#ef4444');
     rebuildCCTVButtons();
   }
 }
@@ -3939,14 +3940,14 @@ function handleDoorBreachEventLocal(msg) {
     screenShake = Math.max(screenShake, broken ? 0.85 : 0.45);
   }
   if (broken) {
-    showHorrorEventBanner(`💥 ${(msg.entityName || 'ANIMATRONIC').toUpperCase()} HA DISTRUTTO ${doorLabel.toUpperCase()} (${maxB}/${maxB})!`, 'broken', 3600);
-    addFeed(`💥 ${msg.entityName || 'Animatronic'} ha distrutto ${doorLabel} definitivamente (${maxB}/${maxB})!`, '#ef4444');
+    showHorrorEventBanner(`${(msg.entityName || 'ANIMATRONIC').toUpperCase()} HA DISTRUTTO ${doorLabel.toUpperCase()} (${maxB}/${maxB})!`, 'broken', 3600);
+    addFeed(`${msg.entityName || 'Animatronic'} ha distrutto ${doorLabel} definitivamente (${maxB}/${maxB})!`, '#ef4444');
     if (dist < 10 && localPlayer.alive && !localPlayer.downed && !inLocker && !tabletOpen) {
       playCinematicSting();
     }
   } else {
-    showHorrorEventBanner(`🚪 ${(msg.entityName || 'ANIMATRONIC').toUpperCase()} HA SFONDATO ${doorLabel.toUpperCase()} (${count}/${maxB})!`, 'warn', 2800);
-    addFeed(`🚪 ${msg.entityName || 'Animatronic'} ha sfondato ${doorLabel} (${count}/${maxB})!`, '#f59e0b');
+    showHorrorEventBanner(`${(msg.entityName || 'ANIMATRONIC').toUpperCase()} HA SFONDATO ${doorLabel.toUpperCase()} (${count}/${maxB})!`, 'warn', 2800);
+    addFeed(`${msg.entityName || 'Animatronic'} ha sfondato ${doorLabel} (${count}/${maxB})!`, '#f59e0b');
   }
 }
 
@@ -3957,8 +3958,8 @@ function handleLockerAmbushEventLocal(msg) {
   }
   playLockerBust();
   playCharacterCue(msg.entityId || 'gaudieri');
-  showHorrorEventBanner(`🚪😱 ${(msg.entityName || 'ANIMATRONIC').toUpperCase()} È SBUCATO FUORI DA UN ARMADIETTO!`, 'danger', 3400);
-  addFeed(`😱 AGGUATO DALL'ARMADIETTO! ${msg.entityName || 'Un animatronic'} ha sfondato lo sportello!`, '#ef4444');
+  showHorrorEventBanner(`${(msg.entityName || 'ANIMATRONIC').toUpperCase()} È SBUCATO FUORI DA UN ARMADIETTO!`, 'danger', 3400);
+  addFeed(`AGGUATO DALL'ARMADIETTO! ${msg.entityName || 'Un animatronic'} ha sfondato lo sportello!`, '#ef4444');
   const dist = Math.hypot((localPlayer.x || 0) - (msg.x || 0), (localPlayer.z || 0) - (msg.z || 0));
   if (dist < 12 && localPlayer.alive && !localPlayer.downed && !inLocker && !tabletOpen) {
     screenShake = Math.max(screenShake, 0.72);
@@ -3988,7 +3989,7 @@ function hostHandleCctvLure(playerCode, camIdx) {
     const ev = { type: 'CCTV_CAM_EVENT', phase: 'suspicious', camIdx: idx, camName: cam.name };
     net.send(ev);
     handleCctvCamEventLocal(ev);
-    hostEmitEvent(`🔊 ${senderName} ha suonato la sirena su ${cam.name} (${luredCount} prof attirati · 1/2)`, '#38bdf8');
+    hostEmitEvent(`${senderName} ha suonato la sirena su ${cam.name} (${luredCount} prof attirati · 1/2)`, '#38bdf8');
   } else {
     applySoundLure(hostState.entities, cam.x, cam.z, 120, 18.0, hostState.doors, null, { forceAll: true, destroyCamIdx: idx });
     const ev = { type: 'CCTV_CAM_EVENT', phase: 'rush', camIdx: idx, camName: cam.name };
@@ -4101,11 +4102,11 @@ function startHostSimulationLoops() {
       escalationMult = 1 + Math.min(0.6, ((hostState.endlessWave || 1) - 1) * 0.065);
     } else if (!hostState.escalationWarned1 && matchElapsedMin >= 3) {
       hostState.escalationWarned1 = true;
-      hostEmitEvent('⚠️ I Professori iniziano a muoversi più in fretta...', '#f97316');
+      hostEmitEvent('I Professori iniziano a muoversi più in fretta...', '#f97316');
     }
     if (!hostState.endless && !hostState.escalationWarned2 && matchElapsedMin >= 6.5) {
       hostState.escalationWarned2 = true;
-      hostEmitEvent('🔴 ALLERTA MASSIMA: i Professori sono scatenati!', '#dc2626');
+      hostEmitEvent('ALLERTA MASSIMA: i Professori sono scatenati!', '#dc2626');
     }
     const totalSpeedMult = (nightDef.speedMult || 1) * (diffDef.enemySpeedMult || 1) * escalationMult;
 
@@ -4159,7 +4160,7 @@ function startHostSimulationLoops() {
             p.bleedout = 0;
             hostState.pendingDefeatAt = now + 1750;
             hostState.pendingDefeatKiller = ent.id;
-            hostEmitEvent(`☠️ ${ent.name} ti ha preso! Nessun kit di rianimazione: HAI PERSO!`, '#dc2626');
+            hostEmitEvent(`${ent.name} ti ha preso! Nessun kit di rianimazione: HAI PERSO!`, '#dc2626');
             if (p.code === profile.code) {
               localPlayer.hp = 0;
               localPlayer.alive = false;
@@ -4172,7 +4173,7 @@ function startHostSimulationLoops() {
           } else {
             p.downed = true;
             p.bleedout = 28;
-            hostEmitEvent(`🩸 ${ent.name} ha abbattuto ${p.name}! Correte a rianimarlo!`, '#ef4444');
+            hostEmitEvent(`${ent.name} ha abbattuto ${p.name}! Correte a rianimarlo!`, '#ef4444');
             if (p.code === profile.code) {
               localPlayer.hp = 0;
               localPlayer.downed = true;
@@ -4188,7 +4189,7 @@ function startHostSimulationLoops() {
             bloodFlash = 1.0;
             screenShake = 0.78;
             playBloodHit();
-            addFeed(`🩸 ${ent.name} ti ha colpito (-${dmg} HP)! (${p.hp} HP rimasti)`, '#ef4444');
+            addFeed(`${ent.name} ti ha colpito (-${dmg} HP)! (${p.hp} HP rimasti)`, '#ef4444');
           } else {
             net.send({ type: 'PLAYER_HIT', targetCode: p.code, hp: p.hp, damage: dmg, entityId: ent.id });
           }
@@ -4197,13 +4198,13 @@ function startHostSimulationLoops() {
       },
       onLockerCheck: (p, ent) => {
         if (!p || !p.hiding) return;
-        hostEmitEvent(`👁️ ${ent.name} sta fiutando l'armadietto di ${p.name}!`, '#f59e0b');
+        hostEmitEvent(`${ent.name} sta fiutando l'armadietto di ${p.name}!`, '#f59e0b');
       },
       onLungeStart: (p, ent) => {
         if (ent) playCharacterCue(ent.id);
       },
       onTrapTrigger: (trap, ent) => {
-        hostEmitEvent(`⚙️ ${ent.name} è finito nella Trappola Shock! (-45 HP, 2.8s)`, '#facc15');
+        hostEmitEvent(`${ent.name} è finito nella Trappola Shock! (-45 HP, 2.8s)`, '#facc15');
         playTrapSnap();
         hostSyncWorld();
       },
@@ -4226,7 +4227,7 @@ function startHostSimulationLoops() {
               pl.invulnTimer = Math.max(pl.invulnTimer || 0, 1.85);
             }
           }
-          hostEmitEvent(`😱 ${entity.name} è piombato dal condotto in ${vent.zone || 'corridoio'}! SCAPPA!`, '#ef4444');
+          hostEmitEvent(`${entity.name} è piombato dal condotto in ${vent.zone || 'corridoio'}! SCAPPA!`, '#ef4444');
         }
       },
       onDoorBang: ({ entity, door, breachHp }) => {
@@ -4300,8 +4301,8 @@ function startHostSimulationLoops() {
       onAmbushBurst: (ent, chased) => {
         if (!ent) return;
         playCharacterCue(ent.id);
-        showHorrorEventBanner(`⚡ AGGUATO! ${ent.name.toUpperCase()} È SBUCATO DALL'OMBRA!`, 'danger', 2600);
-        hostEmitEvent(`⚡ AGGUATO! ${ent.name} è sbucato dall'ombra contro ${chased?.name || 'la squadra'}!`, '#f97316');
+        showHorrorEventBanner(`AGGUATO! ${ent.name.toUpperCase()} È SBUCATO DALL'OMBRA!`, 'danger', 2600);
+        hostEmitEvent(`AGGUATO! ${ent.name} è sbucato dall'ombra contro ${chased?.name || 'la squadra'}!`, '#f97316');
       },
     });
 
@@ -4339,7 +4340,7 @@ function startHostSimulationLoops() {
           p.downed = false;
           aliveCount--;
           const killerId = p.caughtBy || hostState.entities[0]?.id || 'gaudieri';
-          hostEmitEvent(`☠️ ${p.name} è stato catturato definitivamente!`, '#dc2626');
+          hostEmitEvent(`${p.name} è stato catturato definitivamente!`, '#dc2626');
           if (p.code === profile.code) {
             localPlayer.alive = false;
             localPlayer.downed = false;
@@ -4371,7 +4372,7 @@ function startHostSimulationLoops() {
           if (p.code === profile.code) {
             localPlayer.battery = Math.min(100, localPlayer.battery + 45);
             playTone(760, 0.1, 'sine', 0.15);
-            addFeed('🔋 Batteria raccolta (+45%)', '#facc15');
+            addFeed('Batteria raccolta (+45%)', '#facc15');
           } else {
             net.send({ type: 'GIVE_BATTERY', targetCode: p.code, amount: 45 });
           }
@@ -4414,7 +4415,7 @@ function startHostSimulationLoops() {
           if (isSameCode(p.code, profile.code)) {
             localPlayer.hp = p.hp;
             playMedkitUse();
-            addFeed('🩹 Medikit raccolto! (+60 HP)', '#4ade80');
+            addFeed('Medikit raccolto! (+60 HP)', '#4ade80');
           } else {
             net.send({ type: 'GIVE_MEDKIT', targetCode: p.code, hp: p.hp, selfRevives: p.selfRevives ?? 0 });
           }
@@ -4572,7 +4573,7 @@ function hostEndlessNextWave(wave) {
   }
   hostEmitEvent(
     reinforcement
-      ? `♾️ ONDATA ${wave}! 👹 RINFORZI: ${reinforcement} si unisce alla caccia! Rifornimenti ricomparsi.`
+      ? `♾️ ONDATA ${wave}! RINFORZI: ${reinforcement} si unisce alla caccia! Rifornimenti ricomparsi.`
       : `♾️ ONDATA ${wave}! I Professori accelerano — rifornimenti ricomparsi in tutto l'Istituto.`,
     wave >= 6 ? '#dc2626' : '#a78bfa'
   );
@@ -4850,7 +4851,7 @@ function applyWorldSyncLocal(msg) {
     const newFixed = Object.values(msg.fuses).filter((f) => f.fixed).length;
     if (newFixed > lastFixedFusesCount) {
       playFusePowerOn();
-      showToast(`⚡ Quadro Elettrico ATTIVATO! Le luci del settore si sono accese!`, '#38bdf8');
+      showToast(`Quadro Elettrico ATTIVATO! Le luci del settore si sono accese!`, '#38bdf8');
     }
     lastFixedFusesCount = newFixed;
     gameFuses = msg.fuses;
@@ -4969,7 +4970,7 @@ function applyFriendlyFireHitLocal(info) {
   screenShake = Math.max(screenShake, 0.72);
   playFriendlyFireAlert();
   playBloodHit();
-  showToast(`⚠️ FUOCO AMICO da ${info.attackerName} (${info.weaponName}) -${info.damage} HP!`, '#f97316');
+  showToast(`FUOCO AMICO da ${info.attackerName} (${info.weaponName}) -${info.damage} HP!`, '#f97316');
 }
 
 let ammoHudFlashUntil = 0;
@@ -4990,7 +4991,7 @@ function refillAllLocalAmmo() {
   playAmmoPickup();
   ammoHudFlashUntil = performance.now() + 900;
   addFeed(
-    gained.length ? `📦 Cassa munizioni: ${gained.join(' · ')} (riserva)` : '📦 Munizioni armi già piene!',
+    gained.length ? `Cassa munizioni: ${gained.join(' · ')} (riserva)` : 'Munizioni armi già piene!',
     '#facc15'
   );
   refreshHotbar(performance.now());
@@ -5035,9 +5036,9 @@ function handleVentDropEventLocal({ phase, ventId, x, z, entityId, entityName })
 
   if (phase === 'rattle') {
     playVentRattle();
-    showHorrorEventBanner('⚠️ GRIGLIA SUL SOFFITTO VIBRA... QUALCUNO STA SCENDENDO DAL TETTO!', 'warn', 2400);
+    showHorrorEventBanner('GRIGLIA SUL SOFFITTO VIBRA... QUALCUNO STA SCENDENDO DAL TETTO!', 'warn', 2400);
     if (dist < 18 && banner) {
-      banner.textContent = '⚠️ GRIGLIA SUL SOFFITTO VIBRA... GUARDA IN ALTO!';
+      banner.textContent = 'GRIGLIA SUL SOFFITTO VIBRA... GUARDA IN ALTO!';
       banner.classList.remove('drop');
       banner.style.display = 'block';
       clearTimeout(ventBannerTimeout);
@@ -5048,12 +5049,12 @@ function handleVentDropEventLocal({ phase, ventId, x, z, entityId, entityName })
   } else if (phase === 'drop') {
     playVentDropScream(entityId);
     engine?.triggerPowerSurge(2.4);
-    showHorrorEventBanner(`😱 AHHH! ${(entityName || 'ANIMATRONIC').toUpperCase()} È PIOMBATO DAL CONDOTTO SUL TETTO! SCAPPA!`, 'danger', 3400);
+    showHorrorEventBanner(`AHHH! ${(entityName || 'ANIMATRONIC').toUpperCase()} È PIOMBATO DAL CONDOTTO SUL TETTO! SCAPPA!`, 'danger', 3400);
     if (dist < 14) {
       screenShake = Math.max(screenShake, dist < 7 ? 0.92 : 0.48);
       if (dist < 8.5) bloodFlash = Math.max(bloodFlash, 0.38);
       if (banner) {
-        banner.textContent = `😱 AHHH! ${(entityName || 'ANIMATRONIC').toUpperCase()} È CADUTO DAL CONDOTTO! SCAPPA!`;
+        banner.textContent = `AHHH! ${(entityName || 'ANIMATRONIC').toUpperCase()} È CADUTO DAL CONDOTTO! SCAPPA!`;
         banner.classList.add('drop');
         banner.style.display = 'block';
         clearTimeout(ventBannerTimeout);
@@ -5167,7 +5168,7 @@ function showEndScreen(payload) {
     rankBadge.style.boxShadow = '0 0 36px #a78bfa99';
     killerImg.style.display = 'none';
     if (subEl) subEl.textContent = `NOTTE INFINITA · NOTTE ${payload.night || 1} · DIFFICOLTÀ ${diffDef.label.toUpperCase()}`;
-    titleEl.textContent = rec.isNew ? `🏆 NUOVO RECORD: ${formatClock(sec)}` : `SOPRAVVISSUTI ${formatClock(sec)}`;
+    titleEl.textContent = rec.isNew ? `NUOVO RECORD: ${formatClock(sec)}` : `SOPRAVVISSUTI ${formatClock(sec)}`;
     titleEl.style.color = rec.isNew ? '#facc15' : '#c4b5fd';
     msgEl.textContent = rec.isNew
       ? `Avete resistito fino all'ondata ${payload.wave || 1} prima che ${killer.name} vi prendesse tutti. Miglior tempo di sempre su questa notte!`
@@ -5244,7 +5245,7 @@ function renderIngameMenuContent() {
   const inRoyale = screen === 'royale';
   const inMatch = inGame || inRace || inRoyale;
   if ($('my-nick-display')) $('my-nick-display').textContent = profile.name;
-  if ($('mute-btn')) $('mute-btn').textContent = getMuted() ? '🔇 Audio OFF' : '🔊 Audio ON';
+  if ($('mute-btn')) $('mute-btn').textContent = getMuted() ? 'Audio OFF' : 'Audio ON';
   if ($('quality-select')) $('quality-select').value = profile.quality;
   if ($('drawer-ingame-social-extra')) $('drawer-ingame-social-extra').style.display = inGame ? 'block' : 'none';
   if ($('drawer-ingame-actions')) $('drawer-ingame-actions').style.display = inMatch ? 'flex' : 'none';
@@ -5253,7 +5254,7 @@ function renderIngameMenuContent() {
 
   const lvBtn = $('ig-leave-lobby-btn');
   const lvHint = $('ig-leave-hint');
-  if (lvBtn) lvBtn.textContent = inRoyale ? '🏠 ABBANDONA E TORNA IN LOBBY' : inRace ? '🏠 TORNA ALLA LOBBY GP' : '🏠 TORNA ALLA LOBBY (SOLO TU)';
+  if (lvBtn) lvBtn.textContent = inRoyale ? 'ABBANDONA E TORNA IN LOBBY' : inRace ? 'TORNA ALLA LOBBY GP' : 'TORNA ALLA LOBBY (SOLO TU)';
   if (lvHint) {
     lvHint.textContent = inRoyale
       ? 'Abbandonare conta come eliminazione per il Ranked. Gli altri giocatori continuano la partita.'
@@ -5332,7 +5333,7 @@ function updateTeammateMarkers() {
       el.innerHTML = `
         <span class="tm-dot" style="background:${sqCol}; box-shadow:0 0 8px ${sqCol};"></span>
         <span class="tm-name">${escapeHtml(p.name)}</span>
-        <span class="tm-meta">${p.downed ? '🆘 A TERRA' : `${Math.round(p.hp ?? 100)}HP`} · ${dist}m</span>
+        <span class="tm-meta">${p.downed ? 'A TERRA' : `${Math.round(p.hp ?? 100)}HP`} · ${dist}m</span>
       `;
     }
   }
@@ -5443,7 +5444,7 @@ function leaveMatchIndividually() {
   hostState = null;
   net?.send({ type: 'LEAVE_MATCH_TO_LOBBY', simSnapshot });
   returnToLobbyUI();
-  showToast('🏠 Sei tornato in Lobby! I compagni continuano normalmente la partita.', '#38bdf8');
+  showToast('Sei tornato in Lobby! I compagni continuano normalmente la partita.', '#38bdf8');
 }
 
 function returnToLobbyUI() {
@@ -5549,14 +5550,14 @@ function fireCurrentWeaponOrThrow(chargeFrac = 0) {
       triggerReload(weaponId);
     } else {
       playTone(180, 0.08, 'square', 0.12);
-      addFeed(`❌ ${def.shortName} scarico! Trova casse munizioni o usa la Cintura Munizioni.`, '#f87171');
+      addFeed(`${def.shortName} scarico! Trova casse munizioni o usa la Cintura Munizioni.`, '#f87171');
     }
     return;
   }
 
   if (!hasMagSys && !def.melee && (localAmmo[weaponId] || 0) <= 0) {
     playTone(180, 0.08, 'square', 0.12);
-    addFeed(`❌ ${def.shortName} scarico! Trova casse munizioni o usa la Cintura Munizioni.`, '#f87171');
+    addFeed(`${def.shortName} scarico! Trova casse munizioni o usa la Cintura Munizioni.`, '#f87171');
     return;
   }
 
@@ -5586,7 +5587,7 @@ function fireCurrentWeaponOrThrow(chargeFrac = 0) {
     if (isSimHost && hostState) {
       const tid = `trap_${Date.now()}`;
       hostState.traps[tid] = { id: tid, x: tx, z: tz, owner: profile.code, triggered: false };
-      hostEmitEvent(`⚙️ ${profile.name} ha piazzato una Trappola Shock!`, '#facc15');
+      hostEmitEvent(`${profile.name} ha piazzato una Trappola Shock!`, '#facc15');
       hostSyncWorld();
     } else {
       net.send({ type: 'PLACE_TRAP', x: tx, z: tz });
@@ -5671,17 +5672,17 @@ function updateAmmoHUD(now = performance.now()) {
   } else if (def.magSize) {
     if (mag <= 0 && reserve <= 0) {
       state = 'empty';
-      hint = '📦 Cerca una cassa munizioni!';
+      hint = 'Cerca una cassa munizioni!';
     } else if (mag <= Math.max(1, Math.floor(def.magSize * 0.25)) && reserve > 0) {
       state = 'low';
       hint = '[R] Ricarica';
     } else if (reserve <= 0) {
       state = 'low';
-      hint = 'Ultimo caricatore · cerca una cassa 📦';
+      hint = 'Ultimo caricatore · cerca una cassa';
     }
   } else if (reserve <= 0) {
     state = 'empty';
-    hint = '📦 Cerca una cassa munizioni!';
+    hint = 'Cerca una cassa munizioni!';
   }
 
   const name = def.shortName || def.name || wId;
@@ -5710,7 +5711,7 @@ function triggerReload(weaponId) {
   if ((localMag[weaponId] || 0) >= def.magSize) return;
   if ((localAmmo[weaponId] || 0) <= 0) {
     playTone(180, 0.08, 'square', 0.12);
-    addFeed(`❌ Nessuna riserva per ${def.shortName}: trova una cassa munizioni 📦`, '#f87171');
+    addFeed(`Nessuna riserva per ${def.shortName}: trova una cassa munizioni`, '#f87171');
     return;
   }
   const dur = def.reloadTime || 2.0;
@@ -5879,7 +5880,7 @@ function hostHandleInteract(playerCode, kind, id) {
   if (kind === 'key' && hostState.keys[id] && !hostState.keys[id].collected) {
     hostState.keys[id].collected = true;
     playTone(880, 0.14, 'sine', 0.2);
-    hostEmitEvent(`🔑 ${p.name} ha raccolto: ${hostState.keys[id].name}!`, '#facc15');
+    hostEmitEvent(`${p.name} ha raccolto: ${hostState.keys[id].name}!`, '#facc15');
     hostSyncWorld();
     return;
   }
@@ -5906,8 +5907,8 @@ function hostHandleInteract(playerCode, kind, id) {
     playDoorSlide(false);
     hostEmitEvent(
       d.id !== 'E'
-        ? `🚪 ${p.name} ha sbloccato ${d.label}! Ora è richiudibile (resiste a 2 sfondamenti).`
-        : `🚪 ${p.name} ha sbloccato ${d.label}!`,
+        ? `${p.name} ha sbloccato ${d.label}! Ora è richiudibile (resiste a 2 sfondamenti).`
+        : `${p.name} ha sbloccato ${d.label}!`,
       '#4ade80'
     );
     hostSyncWorld();
@@ -5930,8 +5931,8 @@ function hostHandleInteract(playerCode, kind, id) {
     playDoorSlide(!d.open);
     hostEmitEvent(
       d.open
-        ? `🚪 ${p.name} ha riaperto ${d.label || 'la porta'}.`
-        : `🔒 ${p.name} ha chiuso ${d.label || 'la porta'} (Resistenza ${rem}/${maxB})!`,
+        ? `${p.name} ha riaperto ${d.label || 'la porta'}.`
+        : `${p.name} ha chiuso ${d.label || 'la porta'} (Resistenza ${rem}/${maxB})!`,
       d.open ? '#94a3b8' : '#38bdf8'
     );
     hostSyncWorld();
@@ -5963,7 +5964,7 @@ function hostHandleInteract(playerCode, kind, id) {
     if (p.code === profile.code) {
       localPlayer.battery = Math.min(100, localPlayer.battery + 45);
       playTone(760, 0.1, 'sine', 0.15);
-      addFeed('🔋 Batteria raccolta (+45%)', '#facc15');
+      addFeed('Batteria raccolta (+45%)', '#facc15');
     } else {
       net.send({ type: 'GIVE_BATTERY', targetCode: p.code, amount: 45 });
     }
@@ -5992,7 +5993,7 @@ function hostHandleInteract(playerCode, kind, id) {
     if (isSameCode(p.code, profile.code)) {
       localPlayer.hp = p.hp;
       playMedkitUse();
-      addFeed('🩹 Medikit usato! (+60 HP)', '#4ade80');
+      addFeed('Medikit usato! (+60 HP)', '#4ade80');
     } else {
       net.send({ type: 'GIVE_MEDKIT', targetCode: p.code, hp: p.hp, selfRevives: p.selfRevives ?? 0 });
     }
@@ -6008,7 +6009,7 @@ function hostHandleFuseProgress(playerCode, fuseId, amount) {
   if (f.progress >= 1) {
     f.fixed = true;
     const p = hostState.players[playerCode];
-    hostEmitEvent(`⚡ ${p ? p.name : 'Squadra'} ha riparato ${f.name}! Luci settore attive!`, '#38bdf8');
+    hostEmitEvent(`${p ? p.name : 'Squadra'} ha riparato ${f.name}! Luci settore attive!`, '#38bdf8');
     hostSyncWorld();
   }
 }
@@ -6027,7 +6028,7 @@ function hostHandleRevive(reviverCode, targetCode) {
   }
   if (hostState.stats) hostState.stats.revives++;
   playSelfReviveComplete();
-  hostEmitEvent(`💉 ${r ? r.name : 'Compagno'} ha rianimato ${t.name}!`, '#4ade80');
+  hostEmitEvent(`${r ? r.name : 'Compagno'} ha rianimato ${t.name}!`, '#4ade80');
 }
 
 function hostHandleSelfRevive(playerCode, useInventoryAdrenaline = false) {
@@ -6052,7 +6053,7 @@ function hostHandleSelfRevive(playerCode, useInventoryAdrenaline = false) {
   }
   if (hostState.stats) hostState.stats.revives++;
   playSelfReviveComplete();
-  hostEmitEvent(`💉 ${p.name} si è AUTO-RIANIMATO con l'Adrenalina!`, '#4ade80');
+  hostEmitEvent(`${p.name} si è AUTO-RIANIMATO con l'Adrenalina!`, '#4ade80');
 }
 
 // =========================================================
@@ -6098,7 +6099,7 @@ function handleNetworkMessage(msg) {
     net?.send({ type: 'LIST_ONLINE' });
     net?.send({ type: 'LIST_ROOMS' });
     if (authSession.isAdmin) {
-      showToast('👑 Accesso Admin Verificato attivo!', '#fde047');
+      showToast('Accesso Admin Verificato attivo!', '#fde047');
     }
     if (pendingJoinRoomId) {
       const targetRoom = pendingJoinRoomId;
@@ -6121,7 +6122,7 @@ function handleNetworkMessage(msg) {
   }
 
   if (msg.type === 'ADMIN_BROADCAST_SENT') {
-    showToast(`📢 Annuncio inviato a ${msg.deliveredCount || 1} giocatori online!`, '#4ade80');
+    showToast(`Annuncio inviato a ${msg.deliveredCount || 1} giocatori online!`, '#4ade80');
     return;
   }
 
@@ -6139,12 +6140,12 @@ function handleNetworkMessage(msg) {
   }
 
   if (msg.type === 'ADMIN_ACCOUNT_DELETED') {
-    showToast(`🗑️ Account "${msg.name || msg.code}" eliminato dal server!`, '#f59e0b');
+    showToast(`Account "${msg.name || msg.code}" eliminato dal server!`, '#f59e0b');
     return;
   }
 
   if (msg.type === 'ADMIN_ERROR') {
-    showToast(`⚠️ ${msg.reason || 'Operazione Admin non consentita.'}`, '#ef4444');
+    showToast(`${msg.reason || 'Operazione Admin non consentita.'}`, '#ef4444');
     return;
   }
 
@@ -6155,7 +6156,7 @@ function handleNetworkMessage(msg) {
     }
     saveProfile();
     renderLobbyState();
-    showToast('👑 Il tuo profilo è stato aggiornato dall\'Amministratore.', '#fde047');
+    showToast('Il tuo profilo è stato aggiornato dall\'Amministratore.', '#fde047');
     return;
   }
 
@@ -6232,8 +6233,8 @@ function handleNetworkMessage(msg) {
   if (msg.type === 'HOST_TRANSFERRED') {
     if (msg.newHostCode) isHost = isSameCode(msg.newHostCode, profile.code);
     const text = msg.dueToLeave || msg.leftName
-      ? `👑 ${msg.oldHostName || msg.leftName} ha abbandonato la squadra — il nuovo Host è ${msg.newHostName}!`
-      : `👑 ${msg.oldHostName} ha ceduto il ruolo di Host a ${msg.newHostName}!`;
+      ? `${msg.oldHostName || msg.leftName} ha abbandonato la squadra — il nuovo Host è ${msg.newHostName}!`
+      : `${msg.oldHostName} ha ceduto il ruolo di Host a ${msg.newHostName}!`;
     showToast(text, '#f5c518');
     addChatLine('Sistema', text, true);
     if (screen === 'game') {
@@ -6256,8 +6257,8 @@ function handleNetworkMessage(msg) {
     const leaveName = msg.name || msg.code || 'Un giocatore';
     const text =
       msg.wasHost && msg.newHostName
-        ? `🚪 ${leaveName} ha abbandonato la squadra — il nuovo Host è ${msg.newHostName} 👑`
-        : `🚪 ${leaveName} ha abbandonato la squadra.`;
+        ? `${leaveName} ha abbandonato la squadra — il nuovo Host è ${msg.newHostName}`
+        : `${leaveName} ha abbandonato la squadra.`;
     if (!msg.wasHost) {
       showToast(text, '#f59e0b');
       addChatLine('Sistema', text, true);
@@ -6295,7 +6296,7 @@ function handleNetworkMessage(msg) {
 
   if (msg.type === 'PLAYER_LEFT_MATCH') {
     const leaverName = msg.name || clientPlayers[msg.code]?.name || msg.code || 'Un compagno';
-    const text = `🏠 ${leaverName} è tornato in Lobby.`;
+    const text = `${leaverName} è tornato in Lobby.`;
     showToast(text, '#38bdf8');
     addChatLine('Sistema', text, true);
     if (screen === 'game') addFeed(text, '#94a3b8');
@@ -6329,7 +6330,7 @@ function handleNetworkMessage(msg) {
       return;
     }
     hydrateHostStateFromHandoff(msg);
-    addFeed('🔄 Continuità partita attiva: simulazione sincronizzata.', '#38bdf8');
+    addFeed('Continuità partita attiva: simulazione sincronizzata.', '#38bdf8');
     return;
   }
 
@@ -6365,7 +6366,7 @@ function handleNetworkMessage(msg) {
   }
 
   if (msg.type === 'START_BLOCKED') {
-    showToast(`⏳ ${msg.reason || 'Tutti i giocatori devono mettere Pronto prima di avviare!'}`, '#f59e0b');
+    showToast(`${msg.reason || 'Tutti i giocatori devono mettere Pronto prima di avviare!'}`, '#f59e0b');
     return;
   }
 
@@ -6443,7 +6444,7 @@ function handleNetworkMessage(msg) {
   }
   if (msg.type === 'FRIEND_ACCEPTED') {
     playFriendNotify();
-    showToast(`🤝 Tu e ${msg.fromName} ora siete amici!`, '#4ade80');
+    showToast(`Tu e ${msg.fromName} ora siete amici!`, '#4ade80');
     if (authSession.firebaseUser?.uid) {
       invalidateCloudSocialCache();
       refreshCloudSocial({ forceGraph: true, forceProfiles: false });
@@ -6483,15 +6484,15 @@ function handleNetworkMessage(msg) {
       isHost = true;
       isSimHost = true;
       royaleMode?.promoteToSimHost(true);
-      showToast(`👑 L'Host ha lasciato la partita — ora gestisci tu i bot. La partita continua!`, '#f5c518');
+      showToast(`L'Host ha lasciato la partita — ora gestisci tu i bot. La partita continua!`, '#f5c518');
       return;
     }
     if (msg.type === 'HOST_LEFT' && (screen === 'game' || screen === 'race')) {
       // NEVER kick remaining teammates back to lobby! Take over as Host and keep the match alive!
       isHost = true;
-      showToast(`👑 L'Host ha abbandonato la squadra — ora sei il nuovo Host (${profile.name})! La partita continua!`, '#f5c518');
+      showToast(`L'Host ha abbandonato la squadra — ora sei il nuovo Host (${profile.name})! La partita continua!`, '#f5c518');
       if (screen === 'game') {
-        addFeed(`👑 L'Host ha abbandonato la squadra — ora sei il nuovo Host!`, '#f5c518');
+        addFeed(`L'Host ha abbandonato la squadra — ora sei il nuovo Host!`, '#f5c518');
         if (!isSimHost) hydrateHostStateFromHandoff({});
       } else if (screen === 'race' && racingMode && typeof racingMode.promoteToSimHost === 'function') {
         racingMode.promoteToSimHost();
@@ -6647,7 +6648,7 @@ function handleNetworkMessage(msg) {
   if (msg.type === 'GIVE_BATTERY') {
     localPlayer.battery = Math.min(100, localPlayer.battery + (msg.amount || 45));
     playTone(760, 0.1, 'sine', 0.15);
-    addFeed('🔋 Batteria raccolta!', '#facc15');
+    addFeed('Batteria raccolta!', '#facc15');
     return;
   }
   if (msg.type === 'GIVE_COFFEE') {
@@ -6665,7 +6666,7 @@ function handleNetworkMessage(msg) {
     const nextHp = typeof msg.hp === 'number' ? Math.max(0, Math.min(100, msg.hp)) : Math.min(100, (localPlayer.hp || 0) + 60);
     localPlayer.hp = nextHp;
     playMedkitUse();
-    addFeed(`🩹 Medikit usato! (${Math.round(localPlayer.hp)}% HP)`, '#4ade80');
+    addFeed(`Medikit usato! (${Math.round(localPlayer.hp)}% HP)`, '#4ade80');
     return;
   }
   if (msg.type === 'PING_BROADCAST') {
@@ -6700,7 +6701,7 @@ function handleNetworkMessage(msg) {
       initState: hostState,
       settings: roomSettings,
     });
-    hostEmitEvent(`👁️ ${msg.name || msg.code} sta osservando la partita!`, '#38bdf8');
+    hostEmitEvent(`${msg.name || msg.code} sta osservando la partita!`, '#38bdf8');
     return;
   }
 
@@ -6775,7 +6776,7 @@ function handleNetworkMessage(msg) {
   } else if (msg.type === 'PLACE_TRAP') {
     const tid = `trap_${Date.now()}_${msg.code}`;
     hostState.traps[tid] = { id: tid, x: msg.x, z: msg.z, owner: msg.code, triggered: false };
-    hostEmitEvent(`⚙️ ${sender.name} ha piazzato una Trappola Shock!`, '#facc15');
+    hostEmitEvent(`${sender.name} ha piazzato una Trappola Shock!`, '#facc15');
     hostSyncWorld();
   } else if (msg.type === 'DOOR_TOGGLE') {
     hostHandleInteract(msg.code, 'door_toggle', msg.doorId);
@@ -6785,26 +6786,26 @@ function handleNetworkMessage(msg) {
     const luredRes = applySoundLure(hostState.entities, msg.x, msg.z, 54, 9.5, hostState.doors);
     const luredCount = luredRes?.luredIds?.length || 0;
     hostState.decoys.push({ x: msg.x, z: msg.z, born: performance.now() });
-    hostEmitEvent(`🔊 ${sender.name} ha attivato un richiamo sonoro! (${luredCount} prof attirati)`, '#38bdf8');
+    hostEmitEvent(`${sender.name} ha attivato un richiamo sonoro! (${luredCount} prof attirati)`, '#38bdf8');
     hostSyncWorld();
   } else if (msg.type === 'TAUNT_SHOUT') {
     const luredRes = applySoundLure(hostState.entities, sender.x, sender.z, 56, 8.5, hostState.doors);
     const luredCount = luredRes?.luredIds?.length || 0;
-    hostEmitEvent(`📢 ${sender.name}: "${msg.line}" (${luredCount} prof ti hanno sentito!)`, '#f97316');
+    hostEmitEvent(`${sender.name}: "${msg.line}" (${luredCount} prof ti hanno sentito!)`, '#f97316');
   } else if (msg.type === 'PING_MARKER') {
     const sqCol = getSquadColorHex(sender);
     activePings.push({ x: msg.x, z: msg.z, color: sqCol, label: sender.name, createdAt: performance.now() });
     if (activePings.length > 12) activePings.shift();
     engine?.spawnPingBeacon(msg.x, msg.z, sender.name);
     net.send({ type: 'PING_BROADCAST', code: sender.code, name: sender.name, x: msg.x, z: msg.z, color: sqCol });
-    hostEmitEvent(`📍 ${sender.name} ha segnalato una posizione sulla minimappa!`, sqCol);
+    hostEmitEvent(`${sender.name} ha segnalato una posizione sulla minimappa!`, sqCol);
   } else if (msg.type === 'FLASH_STUN') {
     for (const ent of hostState.entities) {
       if (ent.koTimer <= 0 && Math.hypot(ent.x - sender.x, ent.z - sender.z) < 8.5) {
         ent.stunTimer = Math.max(ent.stunTimer || 0, 2.8);
       }
     }
-    hostEmitEvent(`⚡ ${sender.name} ha usato Flash Stun ravvicinato!`, '#fde047');
+    hostEmitEvent(`${sender.name} ha usato Flash Stun ravvicinato!`, '#fde047');
   }
 }
 
@@ -6851,7 +6852,7 @@ function applyAutoQuality(level, announce = true) {
   }
   if (announce) {
     const names = { potato: 'PC Scrauso', low: 'Prestazioni', medium: 'Media', high: 'Alta' };
-    showToast(`⚙️ Qualità automatica: ${names[level]}`, '#38bdf8');
+    showToast(`Qualità automatica: ${names[level]}`, '#38bdf8');
   }
 }
 
@@ -7310,10 +7311,10 @@ function animate(now) {
     holdProgress = Math.min(1, holdProgress + rate * dt);
     $('hold-bar-label').textContent =
       inter.type === 'self_revive'
-        ? '💉 Auto-Rianimazione con Adrenalina...'
+        ? 'Auto-Rianimazione con Adrenalina...'
         : inter.type === 'revive'
-          ? `💉 Rianimando ${inter.target.name}...`
-          : `⚡ Riparando ${inter.target.name}...`;
+          ? `Rianimando ${inter.target.name}...`
+          : `Riparando ${inter.target.name}...`;
     $('hold-bar-fill').style.width = `${Math.round(holdProgress * 100)}%`;
 
     if (inter.type === 'fuse') {
@@ -7554,8 +7555,8 @@ function animate(now) {
           $('bleedout-sec').textContent = String(Math.ceil(localPlayer.bleedout || 0));
           $('self-revive-prompt').textContent =
             totalAdrCount > 0
-              ? `💉 TIENI PREMUTO [E] PER AUTO-RIANIMARTI (Adrenalina x${totalAdrCount})`
-              : '⚠️ Nessuna Adrenalina — striscia verso un compagno!';
+              ? `TIENI PREMUTO [E] PER AUTO-RIANIMARTI (Adrenalina x${totalAdrCount})`
+              : 'Nessuna Adrenalina — striscia verso un compagno!';
         }
       }
 
@@ -7636,8 +7637,8 @@ function animate(now) {
       if (doorHud.style.display !== 'block') doorHud.style.display = 'block';
       doorHud.classList.toggle('under-attack', isUnder);
       const titleText = isUnder
-        ? `⚠️ ${focusDoor.breachingByName || 'ANIMATRONIC'} STA SFONDANDO ${focusDoor.label.toUpperCase()}!`
-        : `🔒 ${focusDoor.label.toUpperCase()} — CHIUSA`;
+        ? `${focusDoor.breachingByName || 'ANIMATRONIC'} STA SFONDANDO ${focusDoor.label.toUpperCase()}!`
+        : `${focusDoor.label.toUpperCase()} — CHIUSA`;
       const metaText = `${hpPct}% · Resistenza ${rem}/${maxB}`;
       const dTitle = $('door-hp-title');
       const dMeta = $('door-hp-meta');
@@ -7678,7 +7679,7 @@ function animate(now) {
   const totalAdrHud = (localPlayer.selfRevives || 0) + (localAmmo.adrenaline || 0);
   if (hc.adr !== totalAdrHud) {
     hc.adr = totalAdrHud;
-    $('self-revive-badge').textContent = `💉x${totalAdrHud}`;
+    $('self-revive-badge').textContent = `+${totalAdrHud} adrenalina`;
   }
   const noiseRound = Math.min(100, Math.round(localPlayer.noise));
   if (hc.noise !== noiseRound) {
@@ -7694,7 +7695,7 @@ function animate(now) {
   const boostOn = now < localPlayer.speedBoostUntil;
   if (hc.boost !== boostOn) {
     hc.boost = boostOn;
-    $('boost-txt').textContent = boostOn ? '⚡ TURBO!' : '';
+    $('boost-txt').textContent = boostOn ? 'TURBO!' : '';
   }
   const batRound = Math.round(localPlayer.battery);
   if (hc.bat !== batRound) {
@@ -7775,7 +7776,7 @@ function animate(now) {
         mb.textContent = '✖ SEGNALE ASSENTE — TELECAMERA DISTRUTTA';
         mb.classList.add('alert');
       } else if (det.motionDetected) {
-        mb.textContent = `⚠ MOVIMENTO: ${det.detectedNames.join(', ')}`;
+        mb.textContent = `MOVIMENTO: ${det.detectedNames.join(', ')}`;
         mb.classList.add('alert');
       } else {
         mb.textContent = '● NESSUN MOVIMENTO';
@@ -7920,7 +7921,7 @@ function initInputsAndUI() {
       if (!inp) return;
       const show = inp.type === 'password';
       inp.type = show ? 'text' : 'password';
-      btn.textContent = show ? '🙈' : '👁️';
+      btn.innerHTML = eyeIcon(show);
     });
   });
 
@@ -8011,7 +8012,7 @@ function initInputsAndUI() {
           '',
           `✓ Email inviata a ${res.email}! Apri il link nell'email (controlla anche Spam) per impostare la nuova password, poi torna su Accedi.`
         );
-        showToast('✉️ Email di ripristino password inviata!', '#38bdf8');
+        showToast('Email di ripristino password inviata!', '#38bdf8');
       } catch (err) {
         setAuthFeedback(err?.message || 'Impossibile inviare l\'email di ripristino.', '');
       } finally {
@@ -8063,7 +8064,7 @@ function initInputsAndUI() {
         serverMsg.style.color = '#4ade80';
         await restorePersistentServerSession();
       } else {
-        serverMsg.textContent = '⚠ Server non raggiungibile: controlla l\'URL oppure svuota il campo per usare Cloud P2P.';
+        serverMsg.textContent = 'Server non raggiungibile: controlla l\'URL oppure svuota il campo per usare Cloud P2P.';
         serverMsg.style.color = '#f59e0b';
       }
     };
@@ -8555,7 +8556,7 @@ function initInputsAndUI() {
       try {
         const res = await sendFirebasePasswordReset(authSession.email);
         if (errEl) errEl.style.display = 'none';
-        showToast(`✉️ Email di ripristino inviata a ${res.email}!`, '#38bdf8');
+        showToast(`Email di ripristino inviata a ${res.email}!`, '#38bdf8');
       } catch (err) {
         if (errEl) {
           errEl.textContent = err?.message || 'Impossibile inviare l\'email di ripristino.';
@@ -8807,7 +8808,7 @@ function initInputsAndUI() {
   };
   $('mute-btn').onclick = () => {
     toggleMute();
-    $('mute-btn').textContent = getMuted() ? '🔇 Audio OFF' : '🔊 Audio ON';
+    $('mute-btn').textContent = getMuted() ? 'Audio OFF' : 'Audio ON';
     recordWall?.setMuted(getMuted());
     saveProfile();
   };
@@ -8949,7 +8950,7 @@ function initInputsAndUI() {
       roomSettings.raceActiveEntities = [...ENTITY_ORDER];
       sendRoomSettings();
       renderLobbyState();
-      showToast('🤖 Tutti i 5 Animatronic GP attivati!', '#4ade80');
+      showToast('Tutti i 5 Animatronic GP attivati!', '#4ade80');
     };
   }
   if ($('race-bots-all-off')) {
@@ -8958,7 +8959,7 @@ function initInputsAndUI() {
       roomSettings.raceActiveEntities = [];
       sendRoomSettings();
       renderLobbyState();
-      showToast('🏎️ Tutti i Bot spenti! Gara pura solo tra giocatori.', '#38bdf8');
+      showToast('Tutti i Bot spenti! Gara pura solo tra giocatori.', '#38bdf8');
     };
   }
 
@@ -9025,7 +9026,7 @@ function initInputsAndUI() {
           clearedNights,
         });
         if (res.ok) {
-          showToast('✅ Profilo aggiornato su Cloud!', '#4ade80');
+          showToast('Profilo aggiornato su Cloud!', '#4ade80');
           if ($('admin-edit-box')) $('admin-edit-box').style.display = 'none';
           adminEditingCode = '';
           refreshAdminAccountsList();
@@ -9088,7 +9089,7 @@ function initInputsAndUI() {
   if (doneLocker) {
     doneLocker.onclick = () => {
       setLobbyNavTab('lobby');
-      showToast('🎨 Skin e accessori salvati!', '#4ade80');
+      showToast('Skin e accessori salvati!', '#4ade80');
     };
   }
   if ($('locker-rot-slider')) {
@@ -9115,7 +9116,7 @@ function initInputsAndUI() {
     $('close-arsenal-btn').onclick = () => {
       saveProfile();
       setLobbyNavTab('lobby');
-      showToast(`⚔️ Preset "${getActivePreset().name}" salvato e pronto per la partita!`, '#4ade80');
+      showToast(`Preset "${getActivePreset().name}" salvato e pronto per la partita!`, '#4ade80');
     };
   }
 
@@ -9125,7 +9126,7 @@ function initInputsAndUI() {
     $('liveries-done-btn').onclick = () => {
       saveProfile();
       setLobbyNavTab('lobby');
-      showToast('✨ Livree salvate e applicate al tuo Arsenale!', '#4ade80');
+      showToast('Livree salvate e applicate al tuo Arsenale!', '#4ade80');
     };
   }
   if ($('livery-apply-all-btn')) {
@@ -9137,7 +9138,7 @@ function initInputsAndUI() {
       refreshLiveriesUI();
       refreshLobbyPresetSummary();
       const spec = WEAPON_LIVERIES.find((l) => l.id === chosen);
-      showToast(`✨ Livrea "${spec ? spec.name : chosen}" applicata a tutti e 4 gli slot!`, '#f5c518');
+      showToast(`Livrea "${spec ? spec.name : chosen}" applicata a tutti e 4 gli slot!`, '#f5c518');
     };
   }
 
@@ -9432,7 +9433,7 @@ function initInputsAndUI() {
   if (spectateMatchBtn) {
     spectateMatchBtn.onclick = () => {
       net?.send({ type: 'SPECTATE_MATCH' });
-      showToast('👁️ Connessione alla partita in modalità Spettatore...', '#38bdf8');
+      showToast('Connessione alla partita in modalità Spettatore...', '#38bdf8');
     };
   }
 
@@ -9513,7 +9514,7 @@ function initInputsAndUI() {
       const val = e.target.value;
       hudEditor?.setMobileDevicePreference(val, true);
       uiCustomizer?.renderCustomizerPane();
-      const label = val === 'mobile' ? '📱 Telefono (Touch)' : val === 'desktop' ? '🖥 PC (Mouse/Tastiera)' : '⚙️ Automatico';
+      const label = val === 'mobile' ? 'Telefono (Touch)' : val === 'desktop' ? 'PC (Mouse/Tastiera)' : 'Automatico';
       showToast(`Controlli dispositivo: ${label}`, '#38bdf8');
     };
   }
@@ -9931,19 +9932,19 @@ function triggerCCTVLure() {
   const camState = gameCctv[camIdx];
   if (camState && camState.broken) {
     playTone(130, 0.14, 'sawtooth', 0.14);
-    showToast('💥 Questa telecamera è DISTRUTTA! Impossibile emettere suoni.', '#ef4444');
+    showToast('Questa telecamera è DISTRUTTA! Impossibile emettere suoni.', '#ef4444');
     return;
   }
   if (localPlayer.battery <= 0) {
     playTone(160, 0.12, 'square', 0.12);
-    showToast('🔋 Batteria scarica! Ricarica la batteria per usare la sirena CCTV.', '#ef4444');
+    showToast('Batteria scarica! Ricarica la batteria per usare la sirena CCTV.', '#ef4444');
     return;
   }
 
   // Drain 100% of remaining battery!
   localPlayer.battery = 0;
   localPlayer.flashOn = false;
-  showToast('🔋 Sirena CCTV attivata — tutta la batteria è stata consumata (0%)!', '#f59e0b');
+  showToast('Sirena CCTV attivata — tutta la batteria è stata consumata (0%)!', '#f59e0b');
 
   if (isSimHost && hostState) {
     hostHandleCctvLure(profile.code, camIdx);
@@ -9980,7 +9981,7 @@ function triggerPing() {
       z: localPlayer.z,
       color: sqCol,
     });
-    hostEmitEvent(`📍 ${profile.name} ha segnalato un punto sulla minimappa!`, sqCol);
+    hostEmitEvent(`${profile.name} ha segnalato un punto sulla minimappa!`, sqCol);
   }
 }
 
@@ -10451,7 +10452,7 @@ function showCloudInvites(list) {
     deleteCloudInvite(inv.id);
     const normalizedInv = {
       fromCode: inv.fromCode,
-      fromName: inv.isAdminInvite ? `👑 ${inv.fromName} (Admin)` : inv.fromName,
+      fromName: inv.isAdminInvite ? `${inv.fromName} (Admin)` : inv.fromName,
       hostName: inv.hostName || inv.fromName || 'Host',
       roomId: inv.roomId,
       mode: inv.mode || 'survival',
@@ -10474,7 +10475,7 @@ function showCloudInvites(list) {
     }
     applyMergedSocialState();
     playFriendNotify();
-    showToast(`📨 ${inv.isAdminInvite ? '👑 ADMIN ' : ''}${inv.fromName} ti ha invitato in lobby!`, '#4ade80');
+    showToast(`${inv.isAdminInvite ? 'ADMIN ' : ''}${inv.fromName} ti ha invitato in lobby!`, '#4ade80');
   }
 }
 function showWaitingCloudInvites() {

@@ -635,7 +635,7 @@ export class MobileTouchController {
     joyWrap.className = 'mc-joystick-wrap';
     joyWrap.dataset.mcBtn = 'joy';
     joyWrap.innerHTML = `
-      <div class="mc-joy-sprint-badge">⚡ CORSA</div>
+      <div class="mc-joy-sprint-badge">CORSA</div>
       <div class="mc-joy-ring">
         <div class="mc-joy-crosshair"></div>
         <div class="mc-joy-knob"></div>

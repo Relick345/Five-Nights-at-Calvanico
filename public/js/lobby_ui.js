@@ -323,7 +323,7 @@ export function populateNightSelect({
       hintEl.textContent = `Notte ${nextLocked}: ${info.reason}`;
     } else {
       hintEl.style.display = 'block';
-      hintEl.textContent = `🏆 Tutte le ${MAX_NIGHT_NUMBER} Notti sbloccate per questa squadra!`;
+      hintEl.textContent = `Tutte le ${MAX_NIGHT_NUMBER} Notti sbloccate per questa squadra!`;
     }
   }
 }
@@ -457,7 +457,7 @@ export function renderDraftSquadStatus(containerEl, members, readySet) {
     const ok = readySet.has(m.code);
     const pill = document.createElement('div');
     pill.className = 'draft-member-chip' + (ok ? ' ready' : '');
-    pill.textContent = `${ok ? '✓' : '⏳'} ${m.name}`;
+    pill.textContent = `${ok ? '✓' : '…'} ${m.name}`;
     containerEl.appendChild(pill);
   });
 }

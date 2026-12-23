@@ -309,7 +309,7 @@ export class LiveCCTVSystem {
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
       ctx.font = 'bold 20px monospace';
-      ctx.fillText(`💥 ${(camState.punchedBy || 'ANIMATRONIC').toUpperCase()} HA COLPITO LA CAM!`, cw * 0.5, ch * 0.5 + 7);
+      ctx.fillText(`${(camState.punchedBy || 'ANIMATRONIC').toUpperCase()} HA COLPITO LA CAM!`, cw * 0.5, ch * 0.5 + 7);
       ctx.restore();
     } else if (motionDetected) {
       const pulse = Math.floor(now / 320) % 2 === 0;
@@ -317,7 +317,7 @@ export class LiveCCTVSystem {
       ctx.fillRect(m + 8, m + 42, 330, 26);
       ctx.fillStyle = '#fef2f2';
       ctx.font = 'bold 12px monospace';
-      ctx.fillText(`⚠ MOVIMENTO: ${detectedNames.slice(0, 2).join(', ')}`, m + 16, m + 59);
+      ctx.fillText(`MOVIMENTO: ${detectedNames.slice(0, 2).join(', ')}`, m + 16, m + 59);
     }
 
     const d = new Date();

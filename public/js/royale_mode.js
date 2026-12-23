@@ -307,7 +307,7 @@ export class CalvanicoRoyaleMode {
 
     if (this._netTicker) try { this._netTicker(); } catch {}
     this._netTicker = createUnthrottledTicker(() => this._netStep(), 50);
-    this.onFeed(`🪂 CALVANICO ROYALE · ${ROYALE_TEAM_MODES[initState.teamMode]?.name || 'Solo'} · ${(initState.players || []).length} giocatori${this.ranked ? ' · RANKED' : ''}`, '#f5c518');
+    this.onFeed(`CALVANICO ROYALE · ${ROYALE_TEAM_MODES[initState.teamMode]?.name || 'Solo'} · ${(initState.players || []).length} giocatori${this.ranked ? ' · RANKED' : ''}`, '#f5c518');
   }
 
   stop() {

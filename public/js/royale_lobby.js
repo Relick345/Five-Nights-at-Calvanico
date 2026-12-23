@@ -268,7 +268,7 @@ export class PickaxeLocker {
     const rar = this.el.querySelector('#ry-locker-rarity');
     rar.textContent = RARITIES[p.rarity].name;
     rar.style.color = RARITIES[p.rarity].color;
-    this.el.querySelector('#ry-locker-req').textContent = un.unlocked ? (p.id === st.pick ? 'Equipaggiato' : 'Sbloccato') : `🔒 ${un.label}`;
+    this.el.querySelector('#ry-locker-req').textContent = un.unlocked ? (p.id === st.pick ? 'Equipaggiato' : 'Sbloccato') : `${un.label}`;
     const btn = this.el.querySelector('#ry-locker-equip');
     btn.disabled = !un.unlocked || p.id === st.pick;
     btn.textContent = p.id === st.pick ? 'Equipaggiato' : un.unlocked ? 'Equipaggia' : 'Bloccato';

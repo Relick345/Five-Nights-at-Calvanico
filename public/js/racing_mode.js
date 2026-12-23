@@ -145,7 +145,7 @@ export class CalvanicoRacingMode {
   promoteToSimHost() {
     if (!this.active) return;
     this.isSimHost = true;
-    this.onFeed('👑 Sei diventato il nuovo Host della gara! La corsa continua!', '#f5c518');
+    this.onFeed('Sei diventato il nuovo Host della gara! La corsa continua!', '#f5c518');
   }
 
   cycleSpectator(dir = 1) {
@@ -360,7 +360,7 @@ export class CalvanicoRacingMode {
     const botCount = roster.filter((r) => r.isAI).length;
     const ffTxt = this.friendlyFire ? 'Scontri Auto ON' : 'Passa-Attraverso Amici ON';
     this.onFeed(
-      `🏁 ${this.trackDef.name} (${this.totalLaps} giri · ${this.diffSpec.label} · ${botCount} Bot · ${ffTxt})`,
+      `${this.trackDef.name} (${this.totalLaps} giri · ${this.diffSpec.label} · ${botCount} Bot · ${ffTxt})`,
       '#f5c518'
     );
     return totalGrid;
@@ -436,7 +436,7 @@ export class CalvanicoRacingMode {
     me.vzBump = 0;
     me.spinUntil = 0;
     this.wrongWayActive = false;
-    this.onFeed('🔄 Auto riposizionata sulla carreggiata!', '#38bdf8');
+    this.onFeed('Auto riposizionata sulla carreggiata!', '#38bdf8');
   }
 
   // Single-press Nitro toggle on [F] / [Q] — requires >= 50% gauge, burns until empty or pressed again!
@@ -451,7 +451,7 @@ export class CalvanicoRacingMode {
     if (me.nitro >= 50) {
       me.nitroActive = true;
       playRaceBoost();
-      this.onFeed('🔥 NITRO ATTIVATO!', '#38bdf8');
+      this.onFeed('NITRO ATTIVATO!', '#38bdf8');
     } else {
       this.onFeed(`⛽ Nitro al ${Math.round(me.nitro)}% — serve almeno il 50% per attivarlo!`, '#f59e0b');
     }
@@ -578,7 +578,7 @@ export class CalvanicoRacingMode {
         me.invulnUntil = now + 2600;
         me.speed *= 0.42;
         playManholeClang();
-        this.onFeed(msg.reason || '💥 Colpito da un ostacolo!', '#ef4444');
+        this.onFeed(msg.reason || 'Colpito da un ostacolo!', '#ef4444');
       }
       return true;
     }
@@ -684,7 +684,7 @@ export class CalvanicoRacingMode {
         racer.itemRollUntil = now + 520;
         playItemPickup();
         const slotTxt = racer.items.length === 1 ? 'Pronto [SPAZIO / Click]' : 'In coda (2/2)';
-        if (def) this.onFeed(`📦 Preso: ${def.icon} ${def.name} · ${slotTxt}`, def.color);
+        if (def) this.onFeed(`Preso: ${def.icon} ${def.name} · ${slotTxt}`, def.color);
       }
     } else {
       // Max 2 items reached: shatter box cleanly with zero extra item!
@@ -692,7 +692,7 @@ export class CalvanicoRacingMode {
       if (isLocal && now - this.lastFullBagToastAt > 2800) {
         this.lastFullBagToastAt = now;
         playManholeClang();
-        this.onFeed('📦 Cubo rotto! Inventario pieno (max 2 oggetti).', '#94a3b8');
+        this.onFeed('Cubo rotto! Inventario pieno (max 2 oggetti).', '#94a3b8');
       }
     }
   }
@@ -713,7 +713,7 @@ export class CalvanicoRacingMode {
     if (itemId === 'turbo_coffee') {
       racer.boostUntil = Math.max(racer.boostUntil, now + 2250 * (racer.stats?.boostMult || 1));
       if (racer.id === this.localCode) playRaceBoost();
-      this._broadcastRaceEvent(`⚡ ${racer.name} attiva TURBO CAFFÈ!`, '#38bdf8');
+      this._broadcastRaceEvent(`${racer.name} attiva TURBO CAFFÈ!`, '#38bdf8');
       return;
     }
 
@@ -721,14 +721,14 @@ export class CalvanicoRacingMode {
       racer.nitro = 100;
       racer.boostUntil = Math.max(racer.boostUntil, now + 1100);
       if (racer.id === this.localCode) playRaceBoost();
-      this._broadcastRaceEvent(`🔥 ${racer.name} ricarica NITRO al 100%!`, '#fb7185');
+      this._broadcastRaceEvent(`${racer.name} ricarica NITRO al 100%!`, '#fb7185');
       return;
     }
 
     if (itemId === 'emp_shield') {
       racer.shieldUntil = Math.max(racer.shieldUntil, now + 6200);
       if (racer.id === this.localCode) playEMPPulse();
-      this._broadcastRaceEvent(`🛡️ ${racer.name} attiva Scudo EMP!`, '#a855f7');
+      this._broadcastRaceEvent(`${racer.name} attiva Scudo EMP!`, '#a855f7');
       return;
     }
 
@@ -745,7 +745,7 @@ export class CalvanicoRacingMode {
         const dist = Math.hypot(dx, dz);
         if (dist < 15.5) {
           if (now < other.shieldUntil) {
-            this._broadcastRaceEvent(`🛡️ ${other.name} blocca l'Onda d'Urto con lo Scudo!`, '#a855f7');
+            this._broadcastRaceEvent(`${other.name} blocca l'Onda d'Urto con lo Scudo!`, '#a855f7');
             continue;
           }
           hitCount++;
@@ -758,19 +758,19 @@ export class CalvanicoRacingMode {
           other.speed *= 0.5;
           if (other.id === this.localCode) {
             playEMPPulse();
-            this.onFeed(`💥 Travolto dall'Onda d'Urto di ${racer.name}!`, '#facc15');
+            this.onFeed(`Travolto dall'Onda d'Urto di ${racer.name}!`, '#facc15');
           } else if (!other.isAI) {
             this.net?.send({
               type: 'RACE_HIT',
               targetCode: other.id,
-              reason: `💥 Travolto dall'Onda d'Urto di ${racer.name}!`,
+              reason: `Travolto dall'Onda d'Urto di ${racer.name}!`,
             });
           }
         }
       }
       this._broadcastHazardFx(
         'shock_wave',
-        hitCount > 0 ? `💥 ${racer.name} scatena ONDA D'URTO (${hitCount} colpiti)!` : `💥 ${racer.name} rilascia un'Onda d'Urto!`,
+        hitCount > 0 ? `${racer.name} scatena ONDA D'URTO (${hitCount} colpiti)!` : `${racer.name} rilascia un'Onda d'Urto!`,
         '#facc15'
       );
       return;
@@ -795,7 +795,7 @@ export class CalvanicoRacingMode {
         life: 4.2,
       });
       if (racer.id === this.localCode) playManholeClang();
-      this._broadcastHazardFx('manhole_throw', `🕳️ ${racer.name} lancia un TOMBINO!`, '#e2e8f0');
+      this._broadcastHazardFx('manhole_throw', `${racer.name} lancia un TOMBINO!`, '#e2e8f0');
       return;
     }
 
@@ -839,7 +839,7 @@ export class CalvanicoRacingMode {
         life: 5.0,
       });
       if (racer.id === this.localCode) playRPGExplosion();
-      this._broadcastHazardFx('explosion', `🚀 ${racer.name} lancia un RAZZO RPG-7!`, '#ef4444');
+      this._broadcastHazardFx('explosion', `${racer.name} lancia un RAZZO RPG-7!`, '#ef4444');
       return;
     }
 
@@ -870,7 +870,7 @@ export class CalvanicoRacingMode {
         life: 9.0,
       });
       if (racer.id === this.localCode) playRPGExplosion();
-      this._broadcastHazardFx('explosion', `🔵 ${racer.name} scatena il GUSCIO BLU sul primo in classifica!`, '#2563eb');
+      this._broadcastHazardFx('explosion', `${racer.name} scatena il GUSCIO BLU sul primo in classifica!`, '#2563eb');
       return;
     }
 
@@ -888,7 +888,7 @@ export class CalvanicoRacingMode {
         vz: 0,
         life: 16,
       });
-      this._broadcastRaceEvent(`🧯 ${racer.name} lascia una Trappola Estintore!`, '#f97316');
+      this._broadcastRaceEvent(`${racer.name} lascia una Trappola Estintore!`, '#f97316');
       return;
     }
 
@@ -906,7 +906,7 @@ export class CalvanicoRacingMode {
         vz: 0,
         life: 18,
       });
-      this._broadcastRaceEvent(`🛢️ ${racer.name} versa una Chiazza d'Olio!`, '#14b8a6');
+      this._broadcastRaceEvent(`${racer.name} versa una Chiazza d'Olio!`, '#14b8a6');
     }
   }
 
@@ -1073,7 +1073,7 @@ export class CalvanicoRacingMode {
           racer.nitro = Math.min(100, (racer.nitro || 0) + 16);
           if (isLocal) {
             playRaceBoost();
-            this.onFeed('🚀 SUPER SALTO! +Turbo & +Nitro all\'atterraggio!', '#38bdf8');
+            this.onFeed('SUPER SALTO! +Turbo & +Nitro all\'atterraggio!', '#38bdf8');
           }
         }
       }
@@ -1099,7 +1099,7 @@ export class CalvanicoRacingMode {
         racer.boostUntil = Math.max(racer.boostUntil || 0, now + 1500);
         if (isLocal) {
           playRaceBoost();
-          this.onFeed('💍 ANELLO AEREO! +35% Nitro & Super Turbo!', '#facc15');
+          this.onFeed('ANELLO AEREO! +35% Nitro & Super Turbo!', '#facc15');
         }
       }
     }
@@ -1124,7 +1124,7 @@ export class CalvanicoRacingMode {
           racer.invulnUntil = Math.max(racer.invulnUntil || 0, now + 1400);
           if (isLocal) {
             playManholeClang();
-            this.onFeed('🕳️ Caduto nel crepaccio! Prendi la rampa in velocità per saltarlo!', '#ef4444');
+            this.onFeed('Caduto nel crepaccio! Prendi la rampa in velocità per saltarlo!', '#ef4444');
           }
           break;
         }
@@ -1148,7 +1148,7 @@ export class CalvanicoRacingMode {
             racer.vzBump = (racer.vzBump || 0) + mb.tz * pushSign * 14;
             if (isLocal) {
               playManholeClang();
-              this.onFeed('🚧 Barriera mobile colpita!', '#f97316');
+              this.onFeed('Barriera mobile colpita!', '#f97316');
             }
           }
         }
@@ -1171,7 +1171,7 @@ export class CalvanicoRacingMode {
             racer.vzBump = (racer.vzBump || 0) + nz * 11;
             if (isLocal) {
               playManholeClang();
-              this.onFeed('🚧 Ostacolo in pista!', '#f59e0b');
+              this.onFeed('Ostacolo in pista!', '#f59e0b');
             }
           }
         }
@@ -1219,7 +1219,7 @@ export class CalvanicoRacingMode {
           racer.nitro = Math.min(100, (racer.nitro || 0) + 6 * dt);
           if (isLocal && now - (racer.lastDraftFeedAt || 0) > 4500) {
             racer.lastDraftFeedAt = now;
-            this.onFeed('💨 SCIA AERODINAMICA! Velocità aumentata!', '#38bdf8');
+            this.onFeed('SCIA AERODINAMICA! Velocità aumentata!', '#38bdf8');
           }
         }
       } else {
@@ -1732,7 +1732,7 @@ export class CalvanicoRacingMode {
           me.boostUntil = Math.max(me.boostUntil, now + 1850 * boostMult);
           me.nitro = Math.min(100, me.nitro + 12);
           playRaceBoost();
-          this.onFeed('🔥 ULTRA MINI-TURBO!', '#c42a2a');
+          this.onFeed('ULTRA MINI-TURBO!', '#c42a2a');
         } else if (me.driftCharge >= 0.85) {
           me.boostUntil = Math.max(me.boostUntil, now + 1100 * boostMult);
           playRaceBoost();
@@ -2196,7 +2196,7 @@ export class CalvanicoRacingMode {
           vz: Math.cos(ang) * speed,
           expiresAt: now + 3600,
         });
-        this.onFeed(`⚠️ ${amb.name || 'Animatronic'} ha lanciato un tombino in pista!`, '#f97316');
+        this.onFeed(`${amb.name || 'Animatronic'} ha lanciato un tombino in pista!`, '#f97316');
         break;
       }
     }
@@ -2273,21 +2273,21 @@ export class CalvanicoRacingMode {
         if (d < hitRadiusBase * (r.scale || 1) && (h.y || 0) < hitCeiling) {
           hit = true;
           if (now < r.shieldUntil && h.kind !== 'blue_shell') {
-            this._broadcastRaceEvent(`🛡️ ${r.name} ha respinto l'attacco con lo Scudo EMP!`, '#a855f7');
+            this._broadcastRaceEvent(`${r.name} ha respinto l'attacco con lo Scudo EMP!`, '#a855f7');
           } else {
             r.spinUntil = now + (h.kind === 'oil' ? 1300 : h.kind === 'blue_shell' ? 1500 : 1150);
             r.invulnUntil = now + 2600;
             r.speed *= h.kind === 'oil' ? 0.52 : h.kind === 'blue_shell' ? 0.35 : 0.42;
             const reason =
               h.kind === 'rpg'
-                ? `🚀 ${r.name} colpito dal Razzo RPG di ${h.ownerName}!`
+                ? `${r.name} colpito dal Razzo RPG di ${h.ownerName}!`
                 : h.kind === 'blue_shell'
-                  ? `🔵 ${r.name} centrato dal GUSCIO BLU di ${h.ownerName}! Niente scudo che tenga!`
+                  ? `${r.name} centrato dal GUSCIO BLU di ${h.ownerName}! Niente scudo che tenga!`
                   : h.kind === 'trap'
-                    ? `🧯 ${r.name} ha centrato la Trappola di ${h.ownerName}!`
+                    ? `${r.name} ha centrato la Trappola di ${h.ownerName}!`
                     : h.kind === 'oil'
-                      ? `🛢️ ${r.name} è scivolato sull'Olio di ${h.ownerName}!`
-                      : `🕳️ ${r.name} colpito dal TOMBINO di ${h.ownerName}!`;
+                      ? `${r.name} è scivolato sull'Olio di ${h.ownerName}!`
+                      : `${r.name} colpito dal TOMBINO di ${h.ownerName}!`;
             if (r.id === this.localCode) {
               playManholeClang();
               this.onFeed(reason, '#ef4444');
@@ -2344,7 +2344,7 @@ export class CalvanicoRacingMode {
         } else {
           playLapFanfare(false);
           this.onFeed(
-            r.lap === this.totalLaps ? '🔥 ULTIMO GIRO! Spingi al massimo!' : `🏁 Giro ${r.lap} / ${this.totalLaps}!`,
+            r.lap === this.totalLaps ? 'ULTIMO GIRO! Spingi al massimo!' : `Giro ${r.lap} / ${this.totalLaps}!`,
             '#facc15'
           );
         }
@@ -2353,7 +2353,7 @@ export class CalvanicoRacingMode {
         r.finished = true;
         r.finishTime = Math.max(1, (now - this.raceStartedAt) / 1000);
         if (r.id === this.localCode) {
-          this.onFeed(`🏆 TRAGUARDO! Tempo finale: ${formatRaceTime(r.finishTime)} — Classifica provvisoria attiva!`, '#4ade80');
+          this.onFeed(`TRAGUARDO! Tempo finale: ${formatRaceTime(r.finishTime)} — Classifica provvisoria attiva!`, '#4ade80');
           if (!this.isSimHost) {
             this._sendLocalRaceState(r, now);
           }

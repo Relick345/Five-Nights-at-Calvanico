@@ -78,9 +78,9 @@ export function applyFriendlyFireDamage({
     victim.downed = true;
     victim.bleedout = 28;
     victim.caughtBy = null;
-    emitEvent(`⚠️ FUOCO AMICO! ${attacker.name} ha abbattuto ${victim.name} con ${weaponName}!`, '#f97316');
+    emitEvent(`FUOCO AMICO! ${attacker.name} ha abbattuto ${victim.name} con ${weaponName}!`, '#f97316');
   } else {
-    emitEvent(`⚠️ Fuoco amico: ${attacker.name} ha colpito ${victim.name} (-${dmg} HP)!`, '#fb923c');
+    emitEvent(`Fuoco amico: ${attacker.name} ha colpito ${victim.name} (-${dmg} HP)!`, '#fb923c');
   }
 
   sendFriendlyFireHit(victim.code, {
@@ -139,14 +139,14 @@ export function hostProcessWeaponAction({
       p.speedBoostUntil = Math.max(now, p.speedBoostUntil || 0) + 10000;
       p.stamina = 100;
       broadcastConsumableFx(p.code, weaponId, p.x, p.z);
-      emitEvent(`🥫 ${p.name} ha bevuto Energy Drink Turbo (+50% velocità 10s)!`, '#38bdf8');
+      emitEvent(`${p.name} ha bevuto Energy Drink Turbo (+50% velocità 10s)!`, '#38bdf8');
       return { hitCount: 0, koName: null };
     }
     if (weaponId === 'adrenaline') {
       p.selfRevives = Math.min(3, (p.selfRevives ?? 0) + 1);
       p.hp = Math.min(100, (p.hp ?? 100) + 40);
       broadcastConsumableFx(p.code, weaponId, p.x, p.z);
-      emitEvent(`💉 ${p.name} ha usato Adrenalina (+40 HP, Auto-Rianima x${p.selfRevives})!`, '#4ade80');
+      emitEvent(`${p.name} ha usato Adrenalina (+40 HP, Auto-Rianima x${p.selfRevives})!`, '#4ade80');
       return { hitCount: 0, koName: null };
     }
     if (weaponId === 'medkit_bag') {
@@ -157,15 +157,15 @@ export function hostProcessWeaponAction({
         }
       }
       broadcastConsumableFx(p.code, weaponId, p.x, p.z);
-      emitEvent(`🩹 ${p.name} ha usato la Borsa Medica sulla squadra!`, '#4ade80');
+      emitEvent(`${p.name} ha usato la Borsa Medica sulla squadra!`, '#4ade80');
       return { hitCount: 0, koName: null };
     }
     if (weaponId === 'battery_pack' || weaponId === 'ammo_pouch') {
       broadcastConsumableFx(p.code, weaponId, p.x, p.z);
       emitEvent(
         weaponId === 'battery_pack'
-          ? `🔋 ${p.name} ha inserito un Pacco Batterie (+85% Torcia)!`
-          : `🎒 ${p.name} ha ricaricato tutte le munizioni sul campo!`,
+          ? `${p.name} ha inserito un Pacco Batterie (+85% Torcia)!`
+          : `${p.name} ha ricaricato tutte le munizioni sul campo!`,
         '#facc15'
       );
       return { hitCount: 0, koName: null };
@@ -191,8 +191,8 @@ export function hostProcessWeaponAction({
     }
     emitEvent(
       affected.length > 0
-        ? `📡 ${p.name} ha lanciato un IMPULSO EMP! ${affected.length} prof paralizzati!`
-        : `📡 ${p.name} ha attivato un Impulso EMP nel corridoio!`,
+        ? `${p.name} ha lanciato un IMPULSO EMP! ${affected.length} prof paralizzati!`
+        : `${p.name} ha attivato un Impulso EMP nel corridoio!`,
       '#38bdf8'
     );
     return { hitCount: affected.length, koName: affected.find((x) => x.ko)?.ent.name || null };
@@ -213,8 +213,8 @@ export function hostProcessWeaponAction({
     gameState.decoys.push({ x: wall.x, z: wall.z, born: now });
     emitEvent(
       luredCount > 0
-        ? `📻 ${p.name} ha lanciato una Radiolina Esca! ${luredCount} prof attirati!`
-        : `📻 ${p.name} ha lanciato una Radiolina Esca!`,
+        ? `${p.name} ha lanciato una Radiolina Esca! ${luredCount} prof attirati!`
+        : `${p.name} ha lanciato una Radiolina Esca!`,
       '#38bdf8'
     );
     if (onSyncWorld) onSyncWorld();
@@ -262,8 +262,8 @@ export function hostProcessWeaponAction({
     }
     emitEvent(
       affected.length > 0
-        ? `💣 ${p.name} ha stordito ${affected.length} prof con la Flashbang!`
-        : `💣 ${p.name} ha lanciato una Flashbang!`,
+        ? `${p.name} ha stordito ${affected.length} prof con la Flashbang!`
+        : `${p.name} ha lanciato una Flashbang!`,
       '#fde047'
     );
     return { hitCount: affected.length, koName: affected.find((x) => x.ko)?.ent.name || null };
@@ -341,11 +341,11 @@ export function hostProcessWeaponAction({
 
     const koEnt = affected.find((a) => a.ko)?.ent || null;
     if (koEnt) {
-      emitEvent(`🚀 ${p.name} ha POLVERIZZATO ${koEnt.name} col Lanciarazzi RPG-7!`, '#f97316');
+      emitEvent(`${p.name} ha POLVERIZZATO ${koEnt.name} col Lanciarazzi RPG-7!`, '#f97316');
     } else if (affected.length > 0) {
-      emitEvent(`🚀 BOOOM! ${p.name} ha centrato ${affected.length} prof con l'RPG-7!`, '#fb923c');
+      emitEvent(`BOOOM! ${p.name} ha centrato ${affected.length} prof con l'RPG-7!`, '#fb923c');
     } else {
-      emitEvent(`🚀 ${p.name} ha sparato un razzo RPG-7!`, '#facc15');
+      emitEvent(`${p.name} ha sparato un razzo RPG-7!`, '#facc15');
     }
     return { hitCount: affected.length, koName: koEnt ? koEnt.name : null };
   }
@@ -382,15 +382,15 @@ export function hostProcessWeaponAction({
         koName = ent.name;
         emitEvent(
           isHeavyCharge
-            ? `💥 ${p.name} ha SFONDATO ${ent.name} con un colpo CARICO di ${def.shortName}! (KO 15s)`
+            ? `${p.name} ha SFONDATO ${ent.name} con un colpo CARICO di ${def.shortName}! (KO 15s)`
             : `${def.icon} ${p.name} ha steso ${ent.name} con ${def.shortName}! (KO 15s)`,
           '#facc15'
         );
       } else if (res.damageStunned) {
         damageStunned = true;
-        emitEvent(`⚡ ${p.name} ha STORDITO ${ent.name} a forza di danni!`, '#38bdf8');
+        emitEvent(`${p.name} ha STORDITO ${ent.name} a forza di danni!`, '#38bdf8');
       } else if (isHeavyCharge) {
-        emitEvent(`💥 ${p.name} ha caricato un colpo pesante con ${def.shortName}!`, '#fb923c');
+        emitEvent(`${p.name} ha caricato un colpo pesante con ${def.shortName}!`, '#fb923c');
       }
     }
 
@@ -467,10 +467,10 @@ export function hostProcessWeaponAction({
       koName = h.ent.name;
       emitEvent(`${def.icon} ${p.name} ha mandato KO ${h.ent.name} con ${def.shortName}!`, '#facc15');
     } else if (weaponId === 'taser') {
-      emitEvent(`⚡ ${p.name} ha paralizzato ${h.ent.name} col Taser!`, '#38bdf8');
+      emitEvent(`${p.name} ha paralizzato ${h.ent.name} col Taser!`, '#38bdf8');
     } else if (res.damageStunned) {
       damageStunned = true;
-      emitEvent(`⚡ ${p.name} ha STORDITO ${h.ent.name} a forza di danni!`, '#38bdf8');
+      emitEvent(`${p.name} ha STORDITO ${h.ent.name} a forza di danni!`, '#38bdf8');
     }
   }
 
@@ -719,8 +719,8 @@ export function hostStepFlyingProps({
       for (const a of affected) broadcastBlood(a.ent.x, 1.3, a.ent.z, true, 1.15);
       emitEvent(
         affected.length > 0
-          ? `🧊🧯 ${fp.ownerName} ha RESPINTO e CONGELATO ${affected.length} prof con l'Estintore!`
-          : `🧯 ${fp.ownerName} ha fatto esplodere un Estintore!`,
+          ? `${fp.ownerName} ha RESPINTO e CONGELATO ${affected.length} prof con l'Estintore!`
+          : `${fp.ownerName} ha fatto esplodere un Estintore!`,
         '#38bdf8'
       );
     } else if (hitEntity) {
@@ -762,7 +762,7 @@ export function hostStepFlyingProps({
           { freeze: !!hitDef.freeze }
         );
         for (const a of chainHits) broadcastBlood(a.ent.x, 1.3, a.ent.z, true, 1.45);
-        emitEvent(`🧊💥 REAZIONE A CATENA! ${hitDef.name} esploso e congelante!`, '#38bdf8');
+        emitEvent(`REAZIONE A CATENA! ${hitDef.name} esploso e congelante!`, '#38bdf8');
       }
       broadcastPropShatter({
         id: null,

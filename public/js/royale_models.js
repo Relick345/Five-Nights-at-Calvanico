@@ -108,16 +108,6 @@ export function mergeColored(group, castShadow = true) {
   out.userData.shared = true;
   return out;
 }
-const mergedCache = new Map();
-function cached(key, make) {
-  let g = mergedCache.get(key);
-  if (!g) {
-    g = mergeColored(make());
-    mergedCache.set(key, g);
-  }
-  return g.clone();
-}
-
 export function rarityHex(r) {
   return parseInt((RARITIES[r] || RARITIES[0]).color.slice(1), 16);
 }
