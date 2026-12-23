@@ -669,7 +669,12 @@ export class CalvanicoNetwork {
           this._initPeer(toPeerId(this.code));
         }
       } else if (err && err.type === 'peer-unavailable') {
-        this._emit({ type: 'JOIN_REJECTED', reason: 'Amico offline o codice non raggiungibile.' });
+        // "is my friend online?" checks end here too: only a room we are really joining deserves a message
+        const joining = !this.isHost && this.hostConn && !this.hostConn.open && String(err.message || '').includes(toPeerId(this.roomId));
+        if (joining) {
+          this._emit({ type: 'JOIN_REJECTED', reason: 'Amico offline o codice non raggiungibile.' });
+          this._resetToSoloHostRoom();
+        }
       }
     });
 
@@ -1023,7 +1028,7 @@ export class CalvanicoNetwork {
     let joinedConfirmed = false;
 
     const joinTimeout = setTimeout(() => {
-      if (!conn.open && this.hostConn === conn) {
+      if (!conn.open && this.hostConn === conn && !this.isHost) {
         this._emit({ type: 'JOIN_REJECTED', reason: `Impossibile connettersi a ${cleanTarget}.` });
         this._resetToSoloHostRoom();
       }

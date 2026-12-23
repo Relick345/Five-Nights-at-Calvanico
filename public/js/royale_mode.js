@@ -1,5 +1,5 @@
 // ============================================================================
-// CALVANICO ROYALE — battle royale mode (zero build).
+// CALVANICO ROYALE — battle royale mode with building.
 // Host-authoritative: the sim host runs bots, storm, loot ownership, health and
 // eliminations. Every client moves its own player and reports hits it sees.
 // ============================================================================
@@ -28,14 +28,25 @@ import {
   applyConsumable,
   nextStormCircle,
   makeBotName,
+  ROYALE_MATS,
+  ROYALE_MAT_IDS,
+  ROYALE_MAT_CAP,
+  ROYALE_BUILD_COST,
+  HARVEST,
 } from './royale_data.js';
 import { RoyaleIsland, terrainHeight, isLand } from './royale_world.js';
 import { RoyaleFx, SoundRadar } from './royale_fx.js';
 import { RoyalePlay, PIECE_LABEL } from './royale_play.js';
+import { RoyaleBuild, BUILD_PIECES } from './royale_build.js';
+import { makePoser, holdItem, animateBody, muzzleWorld, modelId } from './royale_pose.js';
+import { weaponPicture, weaponsReady } from './weapons3d.js';
+import { whenKits } from './kit.js';
+import { getLookSens, touchBoost, lookSettings } from './look_settings.js';
 import {
   buildWeaponMesh,
   buildPickaxeMesh,
   buildLootVisual,
+  buildConsumableMesh,
   buildChestMesh,
   buildAmmoBoxMesh,
   buildRoyaleBus,
@@ -44,7 +55,8 @@ import {
   getAnimatronicTemplates,
   rigFromNamed,
   buildPlayerAvatar,
-  rarityHex,
+  bodiesReady,
+  cloneRig,
 } from './royale_models.js';
 import { createUnthrottledTicker } from './network.js';
 import {
@@ -176,15 +188,19 @@ const PROJ = {
   green: new THREE.MeshLambertMaterial({ color: 0x3f6212 }),
 };
 
+const buildLootModel = (id) => buildConsumableMesh(id);
+
 export class CalvanicoRoyaleMode {
-  constructor({ engine, TEX, net, onFeed, onFinish, getPickaxeId, isMobile }) {
+  constructor({ engine, TEX, net, onFeed, onFinish, getPickaxeId, getLivery, isMobile }) {
     this.engine = engine;
     this.TEX = TEX;
     this.net = net;
     this.onFeed = onFeed || (() => {});
     this.onFinish = onFinish || (() => {});
     this.getPickaxeId = getPickaxeId || (() => 'pick');
+    this.getLivery = getLivery || (() => null);
     this.isMobile = isMobile || (() => false);
+    whenKits('people', 'gear', 'profs', 'weapons').catch(() => {});
     this.active = false;
   }
 
@@ -250,6 +266,9 @@ export class CalvanicoRoyaleMode {
     this._setupScene();
     this.world = new RoyaleIsland({ seed: this.seed, quality: this.quality, isMobile: this.isMobile() });
     this.engine.scene.add(this.world.group);
+    // sky reflections for guns, armour and metal builds
+    this._saved.env = this.engine.scene.environment;
+    this.engine.scene.environment = this.world.makeEnv(this.engine.renderer) || this._saved.env;
 
     this.bus = buildRoyaleBus();
     this.world.group.add(this.bus);
@@ -259,6 +278,7 @@ export class CalvanicoRoyaleMode {
     this.world.group.add(this.fxGroup);
     this.fx = new RoyaleFx(this.fxGroup, { low: this.quality === 'potato' || this.quality === 'low' || this.isMobile() });
     this._initPlay();
+    this._initBuild();
     this.lootGroup = new THREE.Group();
     this.world.group.add(this.lootGroup);
 
@@ -271,8 +291,9 @@ export class CalvanicoRoyaleMode {
     const q = [];
     for (const id of new Set([...this.actors.values()].filter((a) => a.isAI).map((a) => a.entityId || 'gaudieri'))) q.push(() => getAnimatronicTemplates(id, this.TEX));
     q.push(() => buildChestMesh(), () => buildAmmoBoxMesh());
-    for (const [id, w] of Object.entries(ROYALE_WEAPONS)) for (const r of w.rarities) q.push(() => buildWeaponMesh(id, r));
+    for (const id of Object.keys(ROYALE_WEAPONS)) q.push(() => buildWeaponMesh(id));
     this._warm = q;
+    weaponsReady().then(() => (this._hudDirty = true), () => {});
 
     const me = this.actors.get(this.localId);
     if (me) this.camYaw = Math.atan2(-(bus.bx - bus.ax), -(bus.bz - bus.az));
@@ -292,6 +313,7 @@ export class CalvanicoRoyaleMode {
     this._stopEngine?.();
     if (this.world) {
       this.engine.scene.remove(this.world.group);
+      try { this.builds?.dispose(); } catch {}
       try { this.world.dispose(); } catch {}
       this.world = null;
     }
@@ -350,19 +372,19 @@ export class CalvanicoRoyaleMode {
     e.gameGroup.visible = false;
     if (e.liveryPreviewGroup) e.liveryPreviewGroup.visible = false;
     if (e.lobbyCarGroup) e.lobbyCarGroup.visible = false;
-    e.scene.background = new THREE.Color(0x9cc8ec);
+    e.scene.background = new THREE.Color(0xc9dae6);
     const mob = this.isMobile();
     // draw distance on the ground; from the bus / while gliding it opens up a little (see _updateView)
     this.viewDist = { potato: 230, low: 300, medium: mob ? 340 : 460, high: mob ? 420 : 680 }[this.quality] || 400;
     this._viewNow = this.viewDist;
-    e.scene.fog = new THREE.Fog(0xc9dcea, this.viewDist * 0.35, this.viewDist);
+    e.scene.fog = new THREE.Fog(0xc9dae6, this.viewDist * 0.35, this.viewDist);
     e.scene.environmentIntensity = 0.55;
     e.camera.fov = 72;
     e.camera.near = 0.12;
     e.camera.far = 1000;
     e.camera.updateProjectionMatrix();
     e.renderer.toneMappingExposure = 1.0;
-    const hemi = new THREE.HemisphereLight(0xcfe4ff, 0x7a7552, 1.55);
+    const hemi = new THREE.HemisphereLight(0xcfe0f4, 0x8f8676, 1.5);
     const sun = new THREE.DirectionalLight(0xffeccb, 2.9);
     sun.position.set(180, 260, 120);
     const shadows = e.renderer.shadowMap.enabled && this.quality === 'high' && !mob;
@@ -411,6 +433,7 @@ export class CalvanicoRoyaleMode {
     e.scene.background = s.bg;
     e.scene.fog = s.fog;
     e.scene.environmentIntensity = s.envI;
+    if (s.env !== undefined) e.scene.environment = s.env;
     e.camera.fov = s.fov;
     e.camera.far = s.far;
     e.camera.near = s.near;
@@ -489,33 +512,39 @@ export class CalvanicoRoyaleMode {
     if (!L) {
       const root = new THREE.Group();
       let rig = null;
+      let poser = null;
+      if (!bodiesReady(a.isAI)) {
+        // models still on their way: try again in a moment
+        a.lod = -1;
+        a.mesh = null;
+        return null;
+      }
       if (a.isAI) {
         const t = getAnimatronicTemplates(a.entityId || 'gaudieri', this.TEX);
-        const inner = (lod === 0 ? t.near : t.far).clone(true);
+        const inner = lod === 0 ? cloneRig(t.near) : t.far.clone(true);
         inner.scale.setScalar(t.scale);
         root.add(inner);
         rig = lod === 0 ? rigFromNamed(inner) : null;
+        if (rig) poser = makePoser(inner, rig, false);
       } else {
         const isMate = a.team === this.myTeam && a.id !== this.localId;
-        const avatar = buildPlayerAvatar(this.TEX, a.name, a.skin, a.custom, isMate ? 0x38bdf8 : null);
+        const avatar = buildPlayerAvatar(this.TEX, a.name, a.skin, a.custom, isMate ? 0x38bdf8 : null, this.quality === 'potato' && a.id !== this.localId);
         root.add(avatar);
         rig = rigFromNamed(avatar);
+        poser = makePoser(avatar, rig, true);
       }
-      const held = new THREE.Group();
-      held.position.set(-0.24, 1.3, 0.42);
-      root.add(held);
       if (a.team === this.myTeam && a.id !== this.localId) {
         const tag = makeTag(a.name, TEAM_COLORS[0]);
         tag.position.y = 2.45;
         root.add(tag);
       }
       this.world.group.add(root);
-      L = a.lods[lod] = { root, rig, held, heldKey: '', glider: null };
+      L = a.lods[lod] = { root, rig, poser, glider: null };
     }
     L.root.visible = true;
     a.mesh = L.root;
     a.rig = L.rig;
-    a.held = L.held;
+    a.poser = L.poser;
     a.L = L;
     return L.root;
   }
@@ -531,24 +560,6 @@ export class CalvanicoRoyaleMode {
     L.glider.visible = on;
   }
 
-  _setHeld(a, key) {
-    if (!a.held || a.L.heldKey === key) return;
-    a.L.heldKey = key;
-    while (a.held.children.length) a.held.remove(a.held.children[0]);
-    if (!key) return;
-    if (key.startsWith('pk:')) {
-      const p = buildPickaxeMesh(key.slice(3));
-      p.rotation.x = 0.35;
-      p.position.set(0, -0.3, 0);
-      a.held.add(p);
-    } else {
-      const [wid, r] = key.split(':');
-      const w = buildWeaponMesh(wid, +r || 0);
-      w.rotation.y = Math.PI;
-      a.held.add(w);
-    }
-  }
-
   // =========================================================
   // LOOT
   // =========================================================
@@ -562,10 +573,13 @@ export class CalvanicoRoyaleMode {
       const id = `L${n++}`;
       if (roll < 0.52) {
         const w = rollWeapon(rnd, 0);
-        this._addLootLocal({ id, kind: 'weapon', wid: w.id, r: w.rarity, m: ROYALE_WEAPONS[w.id].mag, x: s.x, y: s.y, z: s.z });
+        this._addLootLocal({ id, kind: 'weapon', wid: w.id, r: w.rarity, m: ROYALE_WEAPONS[w.id].mag || 0, x: s.x, y: s.y, z: s.z });
         const ammoT = ROYALE_WEAPONS[w.id].ammo;
-        this._addLootLocal({ id: `L${n++}`, kind: 'ammo', wid: ammoT, c: AMMO_TYPES[ammoT].pickup, x: s.x + 0.7, y: s.y, z: s.z + 0.3 });
-      } else if (roll < 0.8) {
+        if (ammoT) this._addLootLocal({ id: `L${n++}`, kind: 'ammo', wid: ammoT, c: AMMO_TYPES[ammoT].pickup, x: s.x + 0.7, y: s.y, z: s.z + 0.3 });
+      } else if (roll < 0.62) {
+        const m = ROYALE_MAT_IDS[Math.floor(rnd() * 3)];
+        this._addLootLocal({ id, kind: 'mat', wid: m, c: ROYALE_MATS[m].pickup, x: s.x, y: s.y, z: s.z });
+      } else if (roll < 0.86) {
         const c = rollConsumable(rnd, 0);
         this._addLootLocal({ id, kind: 'item', wid: c.id, c: c.count, x: s.x, y: s.y, z: s.z });
       } else {
@@ -595,16 +609,19 @@ export class CalvanicoRoyaleMode {
   _lootLabel(it) {
     if (it.kind === 'weapon') return `${ROYALE_WEAPONS[it.wid]?.name || 'Arma'} · ${RARITIES[it.r]?.name || ''}`;
     if (it.kind === 'item') return `${ROYALE_CONSUMABLES[it.wid]?.name || 'Oggetto'} ×${it.c}`;
+    if (it.kind === 'mat') return `${ROYALE_MATS[it.wid]?.name || 'Materiale'} ×${it.c}`;
     return `${AMMO_TYPES[it.wid]?.name || 'Munizioni'} ×${it.c}`;
   }
 
   _chestLoot(rnd, x, y, z, bias = 1) {
     const out = [];
     const w = rollWeapon(rnd, bias);
-    out.push({ id: `D${this.nextDynId++}`, kind: 'weapon', wid: w.id, r: w.rarity, m: ROYALE_WEAPONS[w.id].mag, x: x + 0.8, y, z });
+    out.push({ id: `D${this.nextDynId++}`, kind: 'weapon', wid: w.id, r: w.rarity, m: ROYALE_WEAPONS[w.id].mag || 0, x: x + 0.8, y, z });
     const c = rollConsumable(rnd, bias);
     out.push({ id: `D${this.nextDynId++}`, kind: 'item', wid: c.id, c: c.count, x: x - 0.8, y, z });
-    const at = ROYALE_WEAPONS[w.id].ammo;
+    const at = ROYALE_WEAPONS[w.id].ammo || 'light';
+    const mt = ROYALE_MAT_IDS[Math.floor(rnd() * 3)];
+    out.push({ id: `D${this.nextDynId++}`, kind: 'mat', wid: mt, c: 30, x: x - 0.1, y, z: z + 1.25 });
     out.push({ id: `D${this.nextDynId++}`, kind: 'ammo', wid: at, c: AMMO_TYPES[at].pickup, x, y, z: z + 0.8 });
     return out;
   }
@@ -614,7 +631,9 @@ export class CalvanicoRoyaleMode {
   // =========================================================
   _resetInventory() {
     this.slots = new Array(ROYALE_INV_SLOTS).fill(null);
-    this.ammo = { light: 0, medium: 0, heavy: 0, shells: 0, rockets: 0 };
+    this.ammo = { light: 0, medium: 0, heavy: 0, shells: 0, rockets: 0, arrows: 0 };
+    this.mats = { wood: 0, stone: 0, metal: 0 };
+    this.boostUntil = 0;
     this.sel = 0; // 0 = pickaxe, 1..5 slots
     this.reloadUntil = 0;
     this.useUntil = 0;
@@ -627,8 +646,11 @@ export class CalvanicoRoyaleMode {
   }
 
   _select(i) {
+    if (this.buildMode) this.setBuildMode(false);
+    if (this.editing) this._endEdit(false);
     if (i === this.sel) return;
     this.sel = clamp(i, 0, ROYALE_INV_SLOTS);
+    this.pullAt = performance.now();
     this.reloadUntil = 0;
     this.useUntil = 0;
     this.useItem = null;
@@ -669,6 +691,9 @@ export class CalvanicoRoyaleMode {
         left -= add;
       }
       playItemPickup();
+    } else if (it.kind === 'mat') {
+      this.addMat(it.wid, it.c);
+      playItemPickup();
     } else {
       this.ammo[it.wid] = Math.min(AMMO_TYPES[it.wid].stack, (this.ammo[it.wid] || 0) + it.c);
       playAmmoPickup();
@@ -693,6 +718,7 @@ export class CalvanicoRoyaleMode {
       else out.push(['i', s.id, s.count]);
     }
     for (const [k, v] of Object.entries(this.ammo)) if (v > 0) out.push(['a', k, Math.min(v, 120)]);
+    for (const k of ROYALE_MAT_IDS) if (this.mats[k] > 0) out.push(['m', k, this.mats[k]]);
     return out;
   }
 
@@ -731,6 +757,9 @@ export class CalvanicoRoyaleMode {
         mv: me.moving ? 1 : 0,
         cr: me.crouch ? 1 : 0,
         w: me.heldKeyNet || '',
+        pt: Math.round(this.camPitch * 100) / 100,
+        ai: this.input.ads ? 1 : 0,
+        fa: me.lastFireAt && now - me.lastFireAt < 400 ? 1 : 0,
         pk: this.getPickaxeId(),
       };
       if (now - this.lastInvSentAt > 1000) {
@@ -756,6 +785,8 @@ export class CalvanicoRoyaleMode {
         flags,
         b.isAI ? (b.wid ? `${b.wid}:${b.wr}` : '') : b.heldKeyNet || '',
         b.kills,
+        b.isAI ? 0 : Math.round((b.id === this.localId ? this.camPitch : b.pitch || 0) * 50),
+        (b.lastFireAt && now - b.lastFireAt < 400 ? 1 : 0) | ((b.id === this.localId ? this.input.ads : b.aiming) ? 2 : 0),
       ]);
     }
     const msg = { type: 'ROY_TICK', t: Math.round(now - this.t0), a, fx: this.fxQueue.splice(0, 60) };
@@ -800,6 +831,9 @@ export class CalvanicoRoyaleMode {
           b.seen = true;
         }
         b.netHeld = r[8] || '';
+        b.pitch = (r[10] || 0) / 50;
+        b.aiming = !!((r[11] || 0) & 2);
+        if (r[11] & 1 && now - (b.lastFireAt || 0) > 350) b.lastFireAt = now;
         if (b.isAI) {
           const [w, rr] = String(r[8] || '').split(':');
           b.wid = ROYALE_WEAPONS[w] ? w : null;
@@ -825,11 +859,14 @@ export class CalvanicoRoyaleMode {
         b.phase = PHASE_NAME[msg.ph] || 'ground';
         b.moving = !!msg.mv;
         b.crouch = !!msg.cr;
-        b.heldKeyNet = String(msg.w || '').slice(0, 24);
+        b.heldKeyNet = String(msg.w || '').slice(0, 48);
+        b.pitch = clamp(+msg.pt || 0, -1.4, 1.4);
+        b.aiming = !!msg.ai;
+        if (msg.fa && now - (b.lastFireAt || 0) > 350) b.lastFireAt = now;
         b.netHeld = b.heldKeyNet;
         b.seen = true;
       }
-      if (Array.isArray(msg.inv)) b.inv = msg.inv.slice(0, 12);
+      if (Array.isArray(msg.inv)) b.inv = msg.inv.slice(0, 16);
       return true;
     }
     if (msg.type === 'ROY_ACTION') {
@@ -863,6 +900,17 @@ export class CalvanicoRoyaleMode {
       case 'brk':
         if (p.alive) this._hostBreakHit(p, a);
         break;
+      case 'bld':
+        this._hostPlace(p, a);
+        break;
+      case 'bed':
+        if (p.alive) this._hostEdit(p, a);
+        break;
+      case 'push': {
+        const t = this.actors.get(a.t);
+        if (t && t.alive && t.team !== p.team && Math.hypot(t.x - p.x, t.z - p.z) < 5) this._emit({ k: 'push', t: t.id, x: r2(clamp(+a.x || 0, -12, 12)), z: r2(clamp(+a.z || 0, -12, 12)), st: a.st ? 1 : 0 });
+        break;
+      }
       case 'drive':
         this._hostDrive(p, a.id);
         break;
@@ -905,7 +953,7 @@ export class CalvanicoRoyaleMode {
       }
       case 'drop': {
         const it = a.item || {};
-        const kind = ['weapon', 'item', 'ammo'].includes(it.kind) ? it.kind : null;
+        const kind = ['weapon', 'item', 'ammo', 'mat'].includes(it.kind) ? it.kind : null;
         if (!kind) return;
         const item = { id: `D${this.nextDynId++}`, kind, wid: String(it.wid || ''), r: clamp(+it.r || 0, 0, 4), m: +it.m || 0, c: clamp(+it.c || 1, 1, 999), x: +a.x, y: +a.y, z: +a.z };
         this._emit({ k: 'lootAdd', items: [this._lootWire(item)] });
@@ -914,6 +962,11 @@ export class CalvanicoRoyaleMode {
       case 'use': {
         if (!p.alive || p.knocked) return;
         const res = applyConsumable(a.item, p.hp, p.sh);
+        const bag = ROYALE_CONSUMABLES[a.item];
+        if (bag?.team) for (const m of this._teammates(p)) if (m.alive && !m.knocked && Math.hypot(m.x - p.x, m.z - p.z) < bag.team) {
+          m.hp = 100;
+          m.sh = Math.min(100, m.sh + 50);
+        }
         if (res) {
           p.hp = res.hp;
           p.sh = res.sh;
@@ -924,7 +977,7 @@ export class CalvanicoRoyaleMode {
         this._emit({ k: 'proj', t: 'rocket', id: `P${this.nextDynId++}`, by: fromId, x: +a.x, y: +a.y, z: +a.z, vx: +a.dx * 70, vy: +a.dy * 70, vz: +a.dz * 70, r: clamp(+a.r || 3, 0, 4) });
         break;
       case 'nade':
-        this._emit({ k: 'proj', t: 'nade', id: `P${this.nextDynId++}`, by: fromId, x: +a.x, y: +a.y, z: +a.z, vx: +a.vx, vy: +a.vy, vz: +a.vz, r: 1 });
+        this._emit({ k: 'proj', t: ['flashbang', 'emp', 'decoy', 'trap'].includes(a.t) ? a.t : 'nade', id: `P${this.nextDynId++}`, by: fromId, x: +a.x, y: +a.y, z: +a.z, vx: +a.vx, vy: +a.vy, vz: +a.vz, r: 1 });
         break;
       case 'revive': {
         const t = this.actors.get(a.t);
@@ -993,6 +1046,7 @@ export class CalvanicoRoyaleMode {
         }
         if (ev.t === this.localId) {
           const src = this.actors.get(ev.by);
+          this.shake = Math.min(1, (this.shake || 0) + 0.35);
           if (src) this.dmgDirs.push({ x: src.x, z: src.z, until: performance.now() + 1200 });
           this.hitFlash = 1;
         }
@@ -1031,7 +1085,34 @@ export class CalvanicoRoyaleMode {
         this._explosionFx(ev.x, ev.y, ev.z, ev.s || 4.8);
         this.radar.push('boom', `b${Math.round(ev.x)}`, ev.x, ev.y, ev.z, this._listener(), performance.now());
         break;
+      case 'bld':
+        this._applyBuild(ev);
+        break;
+      case 'bhit':
+        this._applyBuildHit(ev);
+        break;
+      case 'bgone':
+        this._applyBuildGone(ev);
+        break;
+      case 'bed':
+        this._applyBuildEdit(ev);
+        break;
+      case 'push': {
+        const t = this.actors.get(ev.t);
+        if (t) {
+          if (ev.st) t.stunUntil = performance.now() + 1600;
+          if (t.id === this.localId || t.ai) {
+            t.vx += ev.x;
+            t.vz += ev.z;
+          }
+        }
+        break;
+      }
+      case 'effect':
+        this._applyEffect(ev);
+        break;
       case 'broken':
+        if (this.isSimHost) this._supportAt = performance.now() + 150;
         this._applyBroken(ev.ids || []);
         break;
       case 'carin':
@@ -1076,6 +1157,7 @@ export class CalvanicoRoyaleMode {
     if (t.ai && by && by.id !== t.id) {
       t.ai.threat = by.id;
       t.ai.threatAt = performance.now();
+      this._botDefend(t, by, performance.now());
     }
     if (!isStorm && by && (!t.isAI || !by.isAI)) {
       this._emit({ k: 'dmg', t: t.id, by: by.id, d: Math.round(dmg), hs: headshot ? 1 : 0, s: sh0 > 0 ? 1 : 0 });
@@ -1124,8 +1206,9 @@ export class CalvanicoRoyaleMode {
     const rnd = mulberry32((this.seed + hashStr(t.id) + this.nextDynId) >>> 0);
     const push = (o, i) => items.push({ id: `D${this.nextDynId++}`, x: t.x + Math.cos(i * 1.3) * 1.1, y: t.y, z: t.z + Math.sin(i * 1.3) * 1.1, ...o });
     if (t.isAI) {
-      if (t.wid) push({ kind: 'weapon', wid: t.wid, r: t.wr, m: ROYALE_WEAPONS[t.wid].mag }, 0);
-      if (t.wid) push({ kind: 'ammo', wid: ROYALE_WEAPONS[t.wid].ammo, c: AMMO_TYPES[ROYALE_WEAPONS[t.wid].ammo].pickup }, 1);
+      if (t.wid) push({ kind: 'weapon', wid: t.wid, r: t.wr, m: ROYALE_WEAPONS[t.wid].mag || 0 }, 0);
+      push({ kind: 'mat', wid: ROYALE_MAT_IDS[Math.floor(rnd() * 3)], c: 30 + Math.floor(rnd() * 5) * 10 }, 4);
+      if (t.wid && ROYALE_WEAPONS[t.wid].ammo) push({ kind: 'ammo', wid: ROYALE_WEAPONS[t.wid].ammo, c: AMMO_TYPES[ROYALE_WEAPONS[t.wid].ammo].pickup }, 1);
       const c = rollConsumable(rnd, 0);
       push({ kind: 'item', wid: c.id, c: c.count }, 2);
       if (rnd() < 0.4) push({ kind: 'item', wid: 'minishield', c: 2 }, 3);
@@ -1133,6 +1216,7 @@ export class CalvanicoRoyaleMode {
       t.inv.forEach((e, i) => {
         if (e[0] === 'w' && ROYALE_WEAPONS[e[1]]) push({ kind: 'weapon', wid: e[1], r: clamp(+e[2] || 0, 0, 4), m: +e[3] || 0 }, i);
         else if (e[0] === 'i' && ROYALE_CONSUMABLES[e[1]]) push({ kind: 'item', wid: e[1], c: clamp(+e[2] || 1, 1, 30) }, i);
+        else if (e[0] === 'm' && ROYALE_MATS[e[1]]) push({ kind: 'mat', wid: e[1], c: clamp(+e[2] || 1, 1, ROYALE_MAT_CAP) }, i);
         else if (e[0] === 'a' && AMMO_TYPES[e[1]]) push({ kind: 'ammo', wid: e[1], c: clamp(+e[2] || 1, 1, 120) }, i);
       });
     }
@@ -1196,26 +1280,28 @@ export class CalvanicoRoyaleMode {
   // =========================================================
   // INPUT
   // =========================================================
-  onMouseMove(dx, dy) {
+  onMouseMove(dx, dy, touch = false) {
     if (!this.active || this.mapOpen) return;
     const me = this.actors.get(this.localId);
-    const scoped = this._isScoped();
-    const sens = (this.input.ads ? 0.6 : 1) * (scoped ? 0.32 : 1) * 0.0022;
+    const L = lookSettings();
+    let sens = getLookSens('royale', touch) * (this._isScoped() ? L.scope : this.input.ads ? L.ads : 1);
+    if (touch) sens *= touchBoost(dx, dy);
     this.camYaw -= dx * sens;
-    this.camPitch = clamp(this.camPitch - dy * sens, -1.35, 1.2);
+    this.camPitch = clamp(this.camPitch - dy * sens * (L.invert ? -1 : 1), -1.35, 1.2);
     this._carLookAt = performance.now();
     if (me && me.phase === 'ground') me.yaw = this.camYaw;
   }
 
   onLookDelta(dx, dy) {
-    // touch look (pixels)
-    this.onMouseMove(dx * 1.6, dy * 1.6);
+    this.onMouseMove(dx, dy, true);
   }
 
   onMouseDown(btn) {
     if (!this.active) return;
     if (this.mapOpen) return;
     if (btn === 0) this._fireDown();
+    if (btn === 2 && this.editing) return this.resetEdit();
+    if (btn === 2 && this.buildMode) return this._nextMat();
     if (btn === 2) this.input.ads = !this._isUsingItem() && !!this._selSlot()?.kind && this._selSlot().kind === 'weapon';
   }
 
@@ -1225,7 +1311,12 @@ export class CalvanicoRoyaleMode {
   }
 
   onWheel(dir) {
-    if (!this.active) return;
+    if (!this.active || this.editing) return;
+    if (this.buildMode) {
+      const i = BUILD_PIECES.findIndex((b) => b.t === this.buildPiece);
+      this.setBuildMode(true, BUILD_PIECES[(i + (dir > 0 ? 1 : 3)) % 4].t);
+      return;
+    }
     let i = this.sel;
     for (let k = 0; k < 6; k++) {
       i = (i + (dir > 0 ? 1 : -1) + 6) % 6;
@@ -1248,8 +1339,21 @@ export class CalvanicoRoyaleMode {
         else this._jump();
         return true;
       }
-      if (code === 'KeyV') {
+      if (code === 'KeyN') {
         this.toggleVisualSound();
+        return true;
+      }
+      if (code === 'KeyQ') {
+        this.setBuildMode(!this.buildMode);
+        return true;
+      }
+      const bp = BUILD_PIECES.find((b) => `Key${b.key}` === code);
+      if (bp && !this.editing) {
+        this.setBuildMode(true, bp.t);
+        return true;
+      }
+      if (code === 'KeyG') {
+        this.toggleEdit();
         return true;
       }
       if (code === 'KeyF') {
@@ -1264,7 +1368,7 @@ export class CalvanicoRoyaleMode {
         this._reload();
         return true;
       }
-      if (code === 'KeyC' || code === 'ControlLeft') {
+      if (code === 'ControlLeft' || code === 'KeyB') {
         if (me && me.phase === 'ground') me.crouch = !me.crouch;
         return true;
       }
@@ -1274,7 +1378,7 @@ export class CalvanicoRoyaleMode {
         this._interact(true);
         return true;
       }
-      if (code === 'KeyQ' || code === 'KeyG') {
+      if (code === 'KeyT') {
         if (this.sel > 0 && this.slots[this.sel - 1]) {
           this._dropSlot(this.sel - 1);
           this._hudDirty = true;
@@ -1299,7 +1403,18 @@ export class CalvanicoRoyaleMode {
     if (name === 'jump' && down) return this._jump();
     if (name === 'brake') return (this.input.brake = down);
     if (name === 'reload' && down) return this._reload();
-    if (name === 'crouch' && down) return this.onKey('KeyC', true);
+    if (name === 'crouch' && down) return this.onKey('KeyB', true);
+    if (name === 'build' && down) return this.setBuildMode(!this.buildMode);
+    if (name === 'edit' && down) return this.toggleEdit();
+    if (name === 'resetedit' && down) return this.resetEdit();
+    if (name === 'mat' && down) return this._nextMat();
+    if (name.startsWith('piece:') && down) {
+      // like on console: one tap picks the piece and puts it down
+      this.setBuildMode(true, name.slice(6));
+      return (this.input.fire = true);
+    }
+    if (name.startsWith('piece:')) return (this.input.fire = false);
+    if (name === 'drop' && down) return this.onKey('KeyT', true);
     if (name === 'map' && down) return this.onKey('KeyM', true);
     if (name === 'ads' && down) this.input.ads = !this.input.ads;
     return null;
@@ -1310,11 +1425,12 @@ export class CalvanicoRoyaleMode {
     if (!me || !me.alive) return;
     if (me.phase === 'bus') return this._jump();
     this.input.fire = true;
+    if (this.buildMode || this.editing) return;
     const s = this._selSlot();
     if (s && s.kind === 'item') {
       const c = ROYALE_CONSUMABLES[s.id];
       if (c.throwable) {
-        this._throwGrenade();
+        this._throwGrenade(s.id);
         this.input.fire = false;
       } else if (!this.useUntil) {
         if (!applyConsumable(s.id, me.hp, me.sh)) {
@@ -1392,7 +1508,7 @@ export class CalvanicoRoyaleMode {
     const s = this._selSlot();
     if (!s || s.kind !== 'weapon' || this.reloadUntil) return;
     const w = ROYALE_WEAPONS[s.id];
-    if (s.mag >= w.mag) return;
+    if (w.melee || s.mag >= w.mag) return;
     if ((this.ammo[w.ammo] || 0) <= 0) {
       this._banner(`Niente ${AMMO_TYPES[w.ammo].name.toLowerCase()}!`, '#f87171', 1000);
       return;
@@ -1506,6 +1622,9 @@ export class CalvanicoRoyaleMode {
     if (this.isSimHost) this._hostStep(now, dt, t);
     this._stepRemoteActors(now, dt);
     this._stepProjectiles(now, dt);
+    this._stepBuild(me, now);
+    this.builds.update(now, this.engine.camera.position);
+    this._stepWeak(now);
     this._stepVehicles(now, dt);
     this._stepSounds(now, me);
     this._updateBus(t, dt);
@@ -1614,6 +1733,8 @@ export class CalvanicoRoyaleMode {
     let speed = crawling ? 1.6 : me.crouch ? M.crouch : this.input.sprint && this.input.fwd > 0.3 && !this.input.ads ? M.sprint : M.walk;
     if (this.input.ads && !crawling) speed *= M.adsMult;
     if (this.useUntil) speed = Math.min(speed, M.walk * 0.55);
+    if (now < (this.boostUntil || 0)) speed *= 1.22;
+    if (now < (me.stunUntil || 0)) speed *= 0.35;
     const inWater = terrainHeight(me.x, me.z) < -0.9 && me.y < 0.2;
     if (inWater) speed *= 0.55;
     const accel = me.onGround ? 14 : 3;
@@ -1694,6 +1815,9 @@ export class CalvanicoRoyaleMode {
       this.useItem = null;
       if (s && s.kind === 'item' && s.id === id) {
         this._sendAction({ k: 'use', item: id });
+        const C = ROYALE_CONSUMABLES[id];
+        if (C.boost) this.boostUntil = now + C.boost * 1000;
+        if (C.ammo) for (const [k, v] of Object.entries(AMMO_TYPES)) this.ammo[k] = Math.min(v.stack, (this.ammo[k] || 0) + v.pickup);
         s.count--;
         if (s.count <= 0) this.slots[this.sel - 1] = null;
         playTone(880, 0.12, 'sine', 0.06);
@@ -1710,13 +1834,13 @@ export class CalvanicoRoyaleMode {
       }
     }
     // firing
-    if (this.input.fire) this._tryFire(me, now);
+    if (this.input.fire && !this.buildMode && !this.editing) this._tryFire(me, now);
     this.bloom = Math.max(0, this.bloom - dt * 0.09);
     this.recoil = Math.max(0, this.recoil - dt * 4);
 
     // held item (for others to see)
     const s = this._selSlot();
-    me.heldKeyNet = this.sel === 0 ? `pk:${this.getPickaxeId()}` : s && s.kind === 'weapon' ? `${s.id}:${s.r}` : '';
+    me.heldKeyNet = this.buildMode || this.editing ? 'build' : this.sel === 0 || !s ? `pk:${this.getPickaxeId()}` : s.kind === 'weapon' ? `${s.id}:${s.r}:${this.getLivery(s.id) || ''}` : `it:${s.id}`;
   }
 
   _surfaceAt(x, z, y) {
@@ -1736,6 +1860,10 @@ export class CalvanicoRoyaleMode {
     const s = this._selSlot();
     if (!s || s.kind !== 'weapon') return;
     const w = ROYALE_WEAPONS[s.id];
+    if (w.melee) {
+      this._swingMelee(me, now, s, w);
+      return;
+    }
     if (s.mag <= 0) {
       this.input.fire = false;
       if ((this.ammo[w.ammo] || 0) > 0) this._reload();
@@ -1751,7 +1879,8 @@ export class CalvanicoRoyaleMode {
     const cam = this.engine.camera;
     const dir = new THREE.Vector3();
     cam.getWorldDirection(dir);
-    const origin = cam.position.clone().addScaledVector(dir, this._camDist + 0.3);
+    // the ray starts level with the chest: nothing between camera and player can stop it
+    const origin = cam.position.clone().addScaledVector(dir, Math.max(0.1, (me.x - cam.position.x) * dir.x + (me.y + 1.4 - cam.position.y) * dir.y + (me.z - cam.position.z) * dir.z + 0.35));
     let spread = w.spread + this.bloom;
     if (w.hipSpread && !this.input.ads) spread = w.hipSpread;
     if (this.input.ads) spread *= w.scope ? 0 : 0.45;
@@ -1759,6 +1888,7 @@ export class CalvanicoRoyaleMode {
     if (me.moving) spread *= 1.5;
     if (!me.onGround) spread *= 2.2;
     this.bloom = Math.min(w.maxBloom, this.bloom + w.bloom);
+    this.shake = Math.min(1, (this.shake || 0) + (w.cls === 'sniper' || w.cls === 'rocket' ? 0.5 : w.cls === 'shotgun' ? 0.42 : 0.1));
     this.recoil = Math.min(0.06, this.recoil + (w.cls === 'sniper' ? 0.05 : w.cls === 'shotgun' ? 0.04 : 0.012));
     this.camPitch += w.cls === 'sniper' ? 0.035 : w.cls === 'shotgun' ? 0.03 : 0.006;
     me.lastFireAt = now;
@@ -1803,6 +1933,7 @@ export class CalvanicoRoyaleMode {
       this.hitMarkerAt = now;
       this.hitMarkerHead = rec.hs;
       playRoyaleHitMarker(rec.hs, rec.a.sh > 0);
+      if (w.stun) this._sendAction({ k: 'push', t: rec.a.id, x: 0, z: 0, st: 1 });
     }
     if (endPt) {
       this._tracer(muzzle, endPt, w.cls);
@@ -1833,35 +1964,134 @@ export class CalvanicoRoyaleMode {
       }
     }
     // no enemy in reach: hit the wall / tree / car in front of us
+    this._hitWorld(me, now, 55, true);
+  }
+
+  /** pickaxe or melee blow against the world; the pickaxe also collects material */
+  _hitWorld(me, now, dmg, harvest) {
     const dir = new THREE.Vector3();
     this.engine.camera.getWorldDirection(dir);
     const ey = me.y + (me.crouch ? 1.0 : 1.45);
-    const h = this.world.raycast(me.x, ey, me.z, dir.x, dir.y, dir.z, 2.9);
+    const h = this.world.raycast(me.x, ey, me.z, dir.x, dir.y, dir.z, 3.1);
     const o = { x: me.x, y: ey, z: me.z };
     const v = this._rayVehicles(o, dir, h.dist, null);
+    const at = (D) => ({ x: o.x + dir.x * D, y: o.y + dir.y * D, z: o.z + dir.z * D });
+    const strike = 170; // the head lands a moment after the click
     if (v || h.box?.vehicle !== undefined) {
       const id = v ? v.v.id : h.box.vehicle;
-      const D = v ? v.dist : h.dist;
-      this.fx.impact(o.x + dir.x * D, o.y + dir.y * D, o.z + dir.z * D, 0xffd27a);
-      this._sendAction({ k: 'brk', id, d: 50 });
-      playPropShatter('metal');
-    } else if (h.box?.piece) {
+      const q = at(v ? v.dist : h.dist);
+      setTimeout(() => {
+        if (!this.active) return;
+        this.fx.impact(q.x, q.y, q.z, 0xffd27a);
+        this._sendAction({ k: 'brk', id, d: dmg });
+        playPropShatter('metal');
+        if (harvest) this.addMat('metal', 8);
+      }, strike);
+    } else if (h.box?.piece && !h.box.piece.dead) {
       const p = h.box.piece;
-      this._hitPiece(p, p.kind === 'tree' || p.kind === 'rock' ? 65 : 55, { x: o.x + dir.x * h.dist, y: o.y + dir.y * h.dist, z: o.z + dir.z * h.dist });
-      this.hitMarkerAt = now;
-      this.hitMarkerHead = false;
-      playTone(p.kind === 'tree' ? 130 : 210, 0.08, 'square', 0.07);
+      const q = at(h.dist);
+      // the blue target: hit it for double damage and extra material
+      const W = this.weak;
+      const crit = harvest && W && W.piece === p && Math.hypot(W.x - q.x, W.y - q.y, W.z - q.z) < 0.5;
+      const chain = crit ? Math.min(6, (W.n || 0) + 1) : 0;
+      const d = Math.round(dmg * (crit ? 2 : 1) * (p.kind === 'tree' || p.kind === 'rock' ? 1.15 : 1));
+      setTimeout(() => {
+        if (!this.active) return;
+        this._hitPiece(p, d, q);
+        this.hitMarkerAt = performance.now();
+        this.hitMarkerHead = crit;
+        this.shake = Math.min(1, (this.shake || 0) + 0.16);
+        playTone((p.kind === 'tree' ? 130 : p.kind === 'build' && p.mat === 'metal' ? 320 : 210) * (1 + chain * 0.12), 0.08, 'square', 0.07);
+        if (!harvest) return;
+        const m = p.build ? p.mat : HARVEST[p.kind];
+        if (m) this.addMat(m, (p.kind === 'tree' ? 9 : p.kind === 'rock' ? 10 : p.build ? 5 : p.kind === 'car' ? 9 : 6) + (crit ? 5 : 0));
+        if (p.hp > d && p.size > 0.9) this._newWeak(p, q, me, chain);
+        else this.weak = null;
+      }, strike);
     }
   }
 
-  _throwGrenade() {
+  _newWeak(p, q, me, n) {
+    // somewhere near the last blow, facing us
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const a = this.camYaw + side * 0.25;
+    const w = 0.35 + Math.random() * 0.4;
+    const y = clamp(q.y + (Math.random() - 0.5) * 0.9, me.y + 0.7, me.y + 2.1);
+    const tx = q.x + Math.cos(a) * w * side;
+    const tz = q.z - Math.sin(a) * w * side;
+    const ey = me.y + 1.45;
+    const L = Math.hypot(tx - me.x, y - ey, tz - me.z) || 1;
+    const h = this.world.raycast(me.x, ey, me.z, (tx - me.x) / L, (y - ey) / L, (tz - me.z) / L, 3.4);
+    if (h.box?.piece !== p) return void (this.weak = null);
+    this.weak = { piece: p, n, x: me.x + ((tx - me.x) / L) * h.dist, y: ey + ((y - ey) / L) * h.dist, z: me.z + ((tz - me.z) / L) * h.dist, until: performance.now() + 5000 };
+  }
+
+  _stepWeak(now) {
+    const W = this.weak;
+    if (!this.weakSprite) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const x = c.getContext('2d');
+      x.strokeStyle = '#7fd4ff';
+      x.lineWidth = 6;
+      x.beginPath();
+      x.arc(32, 32, 24, 0, 7);
+      x.stroke();
+      x.fillStyle = '#fff';
+      x.beginPath();
+      x.arc(32, 32, 9, 0, 7);
+      x.fill();
+      this.weakSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false, transparent: true, fog: false }));
+      this.weakSprite.renderOrder = 9;
+      this.fxGroup.add(this.weakSprite);
+    }
+    const on = W && !W.piece.dead && now < W.until && this.sel === 0 && !this.buildMode;
+    this.weakSprite.visible = !!on;
+    if (on) {
+      this.weakSprite.position.set(W.x, W.y, W.z);
+      this.weakSprite.scale.setScalar(0.3 + 0.03 * Math.sin(now * 0.012));
+    } else if (W) this.weak = null;
+  }
+
+  _swingMelee(me, now, s, w) {
+    this.nextFireAt = now + 1000 / w.rate;
+    me.lastFireAt = now;
+    if (!w.auto && !this.isMobile()) this.input.fire = false;
+    playTone(150, 0.08, 'triangle', 0.06);
+    const fx = -Math.sin(this.camYaw);
+    const fz = -Math.cos(this.camYaw);
+    let hit = false;
+    for (const a of this.actors.values()) {
+      if (a.id === me.id || !a.alive || a.team === me.team) continue;
+      const dx = a.x - me.x;
+      const dz = a.z - me.z;
+      const d = Math.hypot(dx, dz);
+      if (d > w.reach || Math.abs(a.y - me.y) > 1.7 || (dx * fx + dz * fz) / (d || 1) < 0.35) continue;
+      // a dagger in the back hurts twice as much
+      const back = w.back && -Math.sin(a.yaw) * fx - Math.cos(a.yaw) * fz > 0.5;
+      const dmg = Math.round(weaponDamage(s.id, s.r, 0, false) * (back ? w.back : 1));
+      this._sendAction({ k: 'hit', t: a.id, d: dmg, hs: back ? 1 : 0, w: w.name });
+      if (w.push) this._sendAction({ k: 'push', t: a.id, x: fx * w.push, z: fz * w.push });
+      if (!this.isSimHost) this._spawnDmgNumber(a.id, dmg, back, a.sh > 0 ? 1 : 0);
+      playRoyaleHitMarker(!!back, a.sh > 0);
+      this.hitMarkerAt = now;
+      this.hitMarkerHead = !!back;
+      this.shake = Math.min(1, (this.shake || 0) + 0.25);
+      hit = true;
+      break;
+    }
+    if (!hit) this._hitWorld(me, now, w.wall || 25, false);
+  }
+
+  _throwGrenade(kind = 'grenade') {
     const me = this.actors.get(this.localId);
     const s = this._selSlot();
     if (!me || !s) return;
     const dir = new THREE.Vector3();
     this.engine.camera.getWorldDirection(dir);
     const p = this._muzzlePos(me);
-    this._sendAction({ k: 'nade', x: p.x, y: p.y + 0.2, z: p.z, vx: dir.x * 19, vy: dir.y * 19 + 5, vz: dir.z * 19 });
+    me.lastFireAt = performance.now();
+    this._sendAction({ k: 'nade', t: kind, x: p.x, y: p.y + 0.2, z: p.z, vx: dir.x * 19, vy: dir.y * 19 + 5, vz: dir.z * 19 });
     s.count--;
     if (s.count <= 0) this.slots[this.sel - 1] = null;
     this._hudDirty = true;
@@ -1879,6 +2109,8 @@ export class CalvanicoRoyaleMode {
   }
 
   _muzzlePos(me) {
+    const m = me.poser && muzzleWorld(me.poser, new THREE.Vector3());
+    if (m && Math.hypot(m.x - me.x, m.z - me.z) < 2) return m;
     return new THREE.Vector3(me.x + Math.cos(me.yaw) * 0.28 - Math.sin(me.yaw) * 0.6, me.y + (me.crouch ? 0.9 : 1.35), me.z - Math.sin(me.yaw) * 0.28 - Math.cos(me.yaw) * 0.6);
   }
 
@@ -1950,7 +2182,7 @@ export class CalvanicoRoyaleMode {
       mesh.add(flame);
       if (this._near(ev.x, ev.z, 120)) playRoyaleShot('rocket', 0.6, 0);
     } else {
-      mesh.add(new THREE.Mesh(PROJ.nade, PROJ.green));
+      mesh.add(buildLootModel(ev.t === 'nade' ? 'grenade' : ev.t));
     }
     mesh.position.set(ev.x, ev.y, ev.z);
     this.fxGroup.add(mesh);
@@ -1961,7 +2193,7 @@ export class CalvanicoRoyaleMode {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       const age = (now - p.born) / 1000;
-      if (p.t === 'nade') p.vy -= 22 * dt;
+      if (p.t !== 'rocket') p.vy -= 22 * dt;
       const nx = p.x + p.vx * dt;
       const ny = p.y + p.vy * dt;
       const nz = p.z + p.vz * dt;
@@ -1982,6 +2214,7 @@ export class CalvanicoRoyaleMode {
           p.vx *= -0.35;
           p.vz *= -0.35;
           p.vy = Math.abs(p.vy) * 0.35;
+          if (p.t === 'trap') explode = true;
         }
       } else {
         p.x = nx;
@@ -1994,7 +2227,7 @@ export class CalvanicoRoyaleMode {
           if (Math.abs(a.x - p.x) < 0.6 && Math.abs(a.z - p.z) < 0.6 && p.y > a.y && p.y < a.y + 2) explode = true;
         }
       }
-      if ((p.t === 'nade' && age > 2.3) || (p.t === 'rocket' && age > 6)) explode = true;
+      if ((p.t === 'nade' && age > 2.3) || (['flashbang', 'emp', 'decoy'].includes(p.t) && age > 1.5) || (p.t === 'trap' && age > 4) || (p.t === 'rocket' && age > 6)) explode = true;
       p.mesh.position.set(p.x, p.y, p.z);
       if (p.t === 'rocket') p.mesh.lookAt(p.x - p.vx, p.y - p.vy, p.z - p.vz);
       if (explode) {
@@ -2007,6 +2240,7 @@ export class CalvanicoRoyaleMode {
 
   _hostExplode(p) {
     const by = this.actors.get(p.by);
+    if (['flashbang', 'emp', 'decoy', 'trap'].includes(p.t)) return this._hostEffect(p, by);
     const isRocket = p.t === 'rocket';
     const rad = isRocket ? ROYALE_WEAPONS.rocket.splash : 5.5;
     const base = isRocket ? ROYALE_WEAPONS.rocket.dmg[clamp(p.r, 3, 4)] : 100;
@@ -2022,11 +2256,94 @@ export class CalvanicoRoyaleMode {
     }
   }
 
+  // flash, EMP, decoy and bear trap
+  _hostEffect(p, by) {
+    const C = ROYALE_CONSUMABLES[p.t];
+    const y = p.t === 'trap' ? this.world.groundAt(p.x, p.z, p.y + 0.5) : p.y;
+    this._emit({ k: 'effect', t: p.t, id: p.id, x: r2(p.x), y: r2(y), z: r2(p.z), by: p.by });
+    for (const a of this.actors.values()) {
+      if (!a.alive || a.phase !== 'ground') continue;
+      const d = Math.hypot(a.x - p.x, a.y + 1 - y, a.z - p.z);
+      if (d > C.splash) continue;
+      const foe = !by || a.team !== by.team;
+      if (p.t === 'flashbang' && a.ai && foe) {
+        a.ai.fireAt = performance.now() + 3200;
+        a.ai.target = null;
+        a.ai.healUntil = Math.max(a.ai.healUntil, performance.now() + 1800);
+        a.ai.pendingHeal = '';
+      } else if (p.t === 'emp' && foe && a.sh > 0) this._damage(a, Math.min(a.sh, C.dmg), by, C.name, false);
+      else if (p.t === 'decoy' && a.ai && foe && !a.ai.target) {
+        a.ai.tx = p.x + (Math.random() - 0.5) * 5;
+        a.ai.tz = p.z + (Math.random() - 0.5) * 5;
+        a.ai.lootTarget = null;
+        a.ai.nextThink = performance.now() + 4500;
+      }
+    }
+    if (p.t === 'emp') for (const v of this.vehicles.values()) if (Math.hypot(v.x - p.x, v.z - p.z) < C.splash) v.speed *= 0.1;
+  }
+
+  _applyEffect(ev) {
+    const me = this.actors.get(this.localId);
+    const d = me ? Math.hypot(me.x - ev.x, me.z - ev.z) : 99;
+    if (ev.t === 'trapgone') {
+      const t = this.traps?.get(ev.id);
+      if (t) {
+        this.fxGroup.remove(t.mesh);
+        this.traps.delete(ev.id);
+        if (d < 40) playPropShatter('metal');
+      }
+      return;
+    }
+    if (ev.t === 'trap') {
+      this.traps = this.traps || new Map();
+      const mesh = buildLootModel('trap');
+      mesh.position.set(ev.x, ev.y + 0.06, ev.z);
+      mesh.scale.setScalar(1.5);
+      this.fxGroup.add(mesh);
+      const o = this.actors.get(ev.by);
+      this.traps.set(ev.id, { ...ev, mesh, team: o ? o.team : -1, armAt: performance.now() + 900 });
+      return;
+    }
+    if (ev.t === 'flashbang') {
+      this.fx.explosion(ev.x, ev.y + 0.3, ev.z, 1.6);
+      playTone(2400, 0.5, 'sine', d < 30 ? 0.07 : 0.02);
+      const by = this.actors.get(ev.by);
+      if (me && me.alive && d < 12 && (!by || by.team !== me.team || by.id === me.id)) {
+        const see = this.world.lineOfSight(me.x, me.y + 1.5, me.z, ev.x, ev.y + 0.3, ev.z);
+        if (see) this.blind = 1;
+      }
+    } else if (ev.t === 'emp') {
+      this.fx.sparkle(ev.x, ev.y + 0.4, ev.z, 0x67e8f9);
+      this.fx.explosion(ev.x, ev.y + 0.2, ev.z, 1.2);
+      playTone(90, 0.7, 'sawtooth', d < 40 ? 0.09 : 0.02);
+    } else if (ev.t === 'decoy') {
+      this.radar.push('boom', ev.id, ev.x, ev.y, ev.z, this._listener(), performance.now());
+      for (let i = 0; i < 5; i++) setTimeout(() => this.active && playTone(880 + (i % 2) * 220, 0.16, 'square', d < 40 ? 0.05 : 0.015), i * 420);
+      this.fx.sparkle(ev.x, ev.y + 0.4, ev.z, 0xfb923c);
+    }
+  }
+
+  _hostTraps(now) {
+    if (!this.traps?.size) return;
+    for (const t of this.traps.values()) {
+      if (now < t.armAt) continue;
+      for (const a of this.actors.values()) {
+        if (!a.alive || a.team === t.team || a.phase !== 'ground' || Math.abs(a.y - t.y) > 1 || Math.hypot(a.x - t.x, a.z - t.z) > 0.85) continue;
+        this._emit({ k: 'effect', t: 'trapgone', id: t.id, x: t.x, y: t.y, z: t.z });
+        this._emit({ k: 'push', t: a.id, x: 0, z: 0, st: 1 });
+        this._damage(a, ROYALE_CONSUMABLES.trap.dmg, this.actors.get(t.by) || null, 'Tagliola', false);
+        break;
+      }
+    }
+  }
+
   // =========================================================
   // HOST SIMULATION: storm damage, bots
   // =========================================================
   _hostStep(now, dt, t) {
     const st = this.stormState(t);
+    this._hostTraps(now);
+    this._stepSupport(now);
     if (st.phase !== this.lastStormPhaseAnnounced && st.stage === 'wait') {
       this.lastStormPhaseAnnounced = st.phase;
     }
@@ -2143,6 +2460,7 @@ export class CalvanicoRoyaleMode {
     let mx = 0;
     let mz = 0;
     let speed = M.walk;
+    if (now < (a.stunUntil || 0)) speed *= 0.35;
     if (ai.healUntil > now) {
       speed = 0;
     } else if (a.knocked) {
@@ -2157,7 +2475,7 @@ export class CalvanicoRoyaleMode {
       const dz = tgt.z - a.z;
       const d = Math.hypot(dx, dz) || 1;
       const w = a.wid ? ROYALE_WEAPONS[a.wid] : null;
-      const pref = !w ? 1.6 : w.cls === 'shotgun' ? 5 : w.cls === 'smg' ? 12 : w.cls === 'sniper' ? 70 : w.cls === 'pistol' ? 16 : 28;
+      const pref = !w || w.melee ? 1.5 : w.cls === 'shotgun' ? 5 : w.cls === 'smg' ? 12 : w.cls === 'sniper' ? 70 : w.cls === 'pistol' ? 16 : 28;
       const radial = d > pref + 3 ? 1 : d < pref - 3 ? -0.7 : 0;
       if (now > ai.strafeUntil) {
         ai.strafe = -ai.strafe;
@@ -2223,7 +2541,8 @@ export class CalvanicoRoyaleMode {
       ai.stuckCount = (ai.stuckCount || 0) + 1;
       // blocked again and again: break through with the pickaxe
       const bp = col.box?.piece;
-      if (ai.stuckCount > 1 && bp && !bp.dead && bp.kind !== 'rock') {
+      if (ai.stuckCount > 1 && bp?.build && !bp.dead) this._hostHitBuild(bp, 120, a);
+      else if (ai.stuckCount > 1 && bp && !bp.dead && bp.kind !== 'rock') {
         a.lastFireAt = now;
         bp.hp -= 90;
         if (bp.hp <= 0) this._hostBreak([bp.id], a.id);
@@ -2291,7 +2610,7 @@ export class CalvanicoRoyaleMode {
     }
     // perception
     // unarmed bots only fight what is right next to them (or whoever hits them) and keep looting
-    const range = a.wid === 'sniper' ? 150 : a.wid ? 85 : 7;
+    const range = a.wid === 'sniper' ? 150 : a.wid && !ROYALE_WEAPONS[a.wid].melee ? 85 : a.wid ? 18 : 7;
     let best = null;
     let bestD = range;
     const cx = Math.floor(a.x / 40);
@@ -2326,6 +2645,19 @@ export class CalvanicoRoyaleMode {
           ai.seenAt = now;
         }
       } else if (ai.target === best.id) {
+        // covered by a build: shoot it down
+        if (a.wid && !ROYALE_WEAPONS[a.wid].melee) {
+          const L = Math.hypot(best.x - a.x, best.y - a.y, best.z - a.z) || 1;
+          const h = this.world.raycast(a.x, a.y + 1.5, a.z, (best.x - a.x) / L, (best.y - 0.2 - a.y) / L, (best.z - a.z) / L, L, true);
+          if (h.box?.piece?.build) {
+            a.lastFireAt = now;
+            const w = ROYALE_WEAPONS[a.wid];
+            this._hostHitBuild(h.box.piece, Math.min(110, (w.dmg[a.wr] || 30) * Math.min(4, w.rate * 0.4 + 0.6)), a);
+            ai.keep = (ai.keep || 0) + 1;
+            if (ai.keep < 12) return;
+          }
+        }
+        ai.keep = 0;
         ai.tx = best.x;
         ai.tz = best.z;
         ai.target = null;
@@ -2363,13 +2695,13 @@ export class CalvanicoRoyaleMode {
       }
     }
     // looting: walk to the nearest useful item
-    const wantsWeapon = !a.wid || (a.wr < 2 && Math.random() < 0.3);
+    const wantsWeapon = !a.wid || ROYALE_WEAPONS[a.wid].melee || (a.wr < 2 && Math.random() < 0.3);
     if (!ai.lootTarget && (wantsWeapon || a.sh < 50 || Math.random() < 0.15)) {
       let bi = null;
       let bd = a.wid ? 45 : 70;
       for (const it of this.loot.values()) {
         if (ai.ignoreLoot.has(it.id)) continue;
-        if (it.kind === 'ammo') continue;
+        if (it.kind === 'ammo' || it.kind === 'mat') continue;
         if (it.kind === 'weapon' && !wantsWeapon && !(it.r > a.wr)) continue;
         if (it.kind === 'item' && !['shield', 'minishield', 'medkit', 'bandage', 'espresso'].includes(it.wid)) continue;
         const dx = Math.abs(it.x - a.x);
@@ -2425,13 +2757,13 @@ export class CalvanicoRoyaleMode {
 
   _botTakeLoot(b, it) {
     if (it.kind === 'weapon') {
-      if (!b.wid || it.r >= b.wr || ROYALE_WEAPONS[it.wid].cls !== 'pistol') {
+      if (!b.wid || ROYALE_WEAPONS[b.wid].melee || (!ROYALE_WEAPONS[it.wid].melee && (it.r >= b.wr || ROYALE_WEAPONS[it.wid].cls !== 'pistol'))) {
         if (b.wid) {
-          this._emit({ k: 'lootAdd', items: [this._lootWire({ id: `D${this.nextDynId++}`, kind: 'weapon', wid: b.wid, r: b.wr, m: ROYALE_WEAPONS[b.wid].mag, x: b.x + 0.6, y: b.y, z: b.z })] });
+          this._emit({ k: 'lootAdd', items: [this._lootWire({ id: `D${this.nextDynId++}`, kind: 'weapon', wid: b.wid, r: b.wr, m: ROYALE_WEAPONS[b.wid].mag || 0, x: b.x + 0.6, y: b.y, z: b.z })] });
         }
         b.wid = it.wid;
         b.wr = it.r;
-        b.ai.mag = ROYALE_WEAPONS[it.wid].mag;
+        b.ai.mag = ROYALE_WEAPONS[it.wid].mag || 0;
       }
     } else if (it.kind === 'item') {
       if (it.wid === 'shield') b.ai.shieldPots += it.c;
@@ -2443,12 +2775,13 @@ export class CalvanicoRoyaleMode {
 
   _botShoot(a, tgt, d, now) {
     const ai = a.ai;
-    if (!a.wid) {
-      // pickaxe swing
+    const mw = a.wid && ROYALE_WEAPONS[a.wid].melee ? ROYALE_WEAPONS[a.wid] : null;
+    if (!a.wid || mw) {
+      // pickaxe or melee swing
       if (d < 2.3 && now >= ai.fireAt) {
         ai.fireAt = now + 650;
         a.lastFireAt = now;
-        this._damage(tgt, tgt.isAI ? 12 : 20, a, 'Piccone', false);
+        this._damage(tgt, (mw ? mw.dmg[a.wr] * 0.55 : 20) * (tgt.isAI ? 0.6 : 1), a, mw ? mw.name : 'Piccone', false);
       }
       return;
     }
@@ -2640,80 +2973,55 @@ export class CalvanicoRoyaleMode {
       m.rotation.y = a.yaw + Math.PI;
       const gl = a.phase === 'glide';
       this._showGlider(a, gl);
-      // held item
-      const heldKey = a.id === this.localId ? a.heldKeyNet || '' : a.isAI ? (a.wid ? `${a.wid}:${a.wr}` : a.netHeld || '') : a.netHeld || '';
-      if (lod === 0) this._setHeld(a, a.phase === 'ground' && !a.knocked ? heldKey || (a.isAI ? '' : `pk:${a.pick}`) : '');
-      if (a.held) a.held.visible = lod === 0 && a.phase === 'ground' && !a.knocked;
-      if (lod !== 0 || !a.rig) {
-        m.rotation.x = 0;
-        continue;
-      }
-      if (a.veh) {
-        // seated
-        if (a.rig.torso) a.rig.torso.rotation.set(0, 0, 0);
-        if (a.rig.head) a.rig.head.rotation.y = 0;
-        const r = a.rig;
-        const v = this.vehicles.get(a.veh);
-        if (a.seat === 0 && v) {
+      m.rotation.x = 0;
+      if (lod !== 0 || !a.poser) continue;
+      const local = a.id === this.localId;
+      let key = local ? a.heldKeyNet || '' : a.isAI ? (a.wid ? `${a.wid}:${a.wr}` : a.netHeld || '') : a.netHeld || `pk:${a.pick}`;
+      if (a.phase !== 'ground' || a.knocked || a.veh) key = '';
+      holdItem(a.poser, key, this.TEX);
+      const v = a.veh ? this.vehicles.get(a.veh) : null;
+      const bike = v?.type === 'bike';
+      if (v) {
+        if (a.seat === 0) {
           this._seatPos(v, 0, m.position);
           m.rotation.y = v.yaw + Math.PI;
         }
-        const bike = v?.type === 'bike';
-        m.position.y = a.y + (bike ? .07 : -.42);
-        if (bike) {
-          m.rotation.z = -v.mesh.rotation.z;
-          if (r.torso) r.torso.rotation.x = .49;
-        }
-        m.rotation.x = 0;
-        if (a.held) a.held.visible = false;
-        if (r.legLHip) r.legLHip.rotation.x = bike ? -.91 : -1.45;
-        if (r.legRHip) r.legRHip.rotation.x = bike ? -.91 : -1.45;
-        if (r.legLKnee) r.legLKnee.rotation.x = bike ? 1.52 : 1.2;
-        if (r.legRKnee) r.legRKnee.rotation.x = bike ? 1.52 : 1.2;
-        if (r.armRSh) r.armRSh.rotation.x = bike ? -1.6 : -1.1;
-        if (r.armLSh) r.armLSh.rotation.x = bike ? -1.6 : -1.1;
-        continue;
+        m.position.y = a.y + (bike ? 0.07 : -0.42);
+        if (bike) m.rotation.z = -v.mesh.rotation.z;
       }
-      // animation
-      const r = a.rig;
-      const stepping = a.moving && a.phase === 'ground' && !a.knocked;
-      const weight = 1 - Math.exp(-14 * dt);
-      a.gait = THREE.MathUtils.lerp(a.gait || 0, stepping ? 1 : 0, weight);
-      a.walkPhase = (a.walkPhase || 0) + dt * a.gait * (a.crouch ? 7 : 10);
-      const sw = Math.sin(a.walkPhase) * a.gait * (a.crouch ? 0.32 : 0.55);
-      if (r.torso) {
-        r.torso.rotation.y = -sw * 0.18;
-        r.torso.rotation.x = (a.crouch ? 0.19 : 0.07 * a.gait) + 0.012 * Math.sin(now * 0.003);
+      let pitch = local ? this.camPitch : a.pitch || 0;
+      if (a.isAI && a.ai?.target) {
+        const t = this.actors.get(a.ai.target);
+        if (t) pitch = Math.atan2(t.y - a.y, Math.hypot(t.x - a.x, t.z - a.z));
       }
-      if (r.head) r.head.rotation.y = sw * 0.1;
-      const bob = Math.abs(sw) * 0.058;
-      m.position.y += bob;
-      const fall = a.phase === 'fall';
-      if (r.legLHip) r.legLHip.rotation.x = fall ? -0.3 : gl ? 0.2 : sw;
-      if (r.legRHip) r.legRHip.rotation.x = fall ? -0.5 : gl ? 0.1 : -sw;
-      if (r.legLKnee) r.legLKnee.rotation.x = fall ? 0.6 : Math.max(0, -sw) * 0.9 + (a.crouch ? 0.9 : 0);
-      if (r.legRKnee) r.legRKnee.rotation.x = fall ? 0.9 : Math.max(0, sw) * 0.9 + (a.crouch ? 0.9 : 0);
-      const aiming = a.phase === 'ground' && !a.knocked && heldKey && !heldKey.startsWith('pk:');
-      const swing = a.lastFireAt && now - a.lastFireAt < 300 && heldKey.startsWith('pk:') ? Math.sin(((now - a.lastFireAt) / 300) * Math.PI) : 0;
-      if (r.armRSh) {
-        r.armRSh.rotation.x = fall ? -2.6 : gl ? -2.9 : aiming ? -1.45 : -sw * 0.6 - swing * 1.8;
-        r.armRSh.rotation.z = fall ? -0.6 : 0;
+      m.position.y += animateBody(a.poser, {
+        phase: a.phase,
+        moving: a.moving,
+        crouch: a.crouch,
+        knocked: a.knocked,
+        onGround: a.onGround,
+        pitch,
+        aim: local ? this.input.ads : a.aiming || !!a.ai?.target,
+        fireAt: a.lastFireAt || 0,
+        reload: local && this.reloadUntil ? clamp(1 - (this.reloadUntil - now) / (this.reloadUntil - this.reloadStart), 0.001, 1) : 0,
+        use: local && this.useUntil ? clamp(1 - (this.useUntil - now) / (this.useUntil - this.useStart), 0.001, 1) : 0,
+        now,
+        dt: Math.max(dt, 0.001),
+        x: a.x,
+        z: a.z,
+        yaw: a.yaw,
+        veh: !!v,
+        bike,
+      });
+      if (local && this.pullAt && now - this.pullAt < 260) {
+        // the new tool comes up from the side
+        const q = 1 - (now - this.pullAt) / 260;
+        a.poser.gun.position.y -= q * q * 0.35;
       }
-      if (r.armLSh) {
-        r.armLSh.rotation.x = fall ? -2.6 : gl ? -2.9 : aiming ? -1.35 : sw * 0.6;
-        r.armLSh.rotation.z = fall ? 0.6 : aiming ? -0.45 : 0;
-      }
-      if (r.armREl) r.armREl.rotation.x = aiming ? -0.2 : -0.25;
-      if (r.armLEl) r.armLEl.rotation.x = aiming ? -0.5 : -0.25;
-      m.rotation.x = fall ? 1.1 : a.knocked ? 1.25 : 0;
-      if (a.knocked) m.position.y = a.y + 0.35;
-      if (a.crouch && !a.knocked) m.position.y = a.y - 0.35 + bob;
-      if (a.held && heldKey.startsWith('pk:')) a.held.rotation.x = swing * 1.4;
-      else if (a.held) a.held.rotation.x = 0;
     }
     // hide the local avatar when scoped
     const self = me && me.mesh;
-    if (self) self.visible = !this._isScoped();
+    if (self) self.visible = !this._isScoped() && !(this._camDist < 0.75 && !me.veh);
   }
 
   _updateCamera(me, now, dt, t) {
@@ -2728,76 +3036,113 @@ export class CalvanicoRoyaleMode {
       if (this.spectateId) target = this.actors.get(this.spectateId);
     }
     if (!target) return;
-    let dist = 3.1;
-    let right = 0.62;
-    let height = target.crouch ? 1.15 : 1.62;
-    let fov = 72;
+    // over the right shoulder: every value glides, so nothing ever snaps
+    const mine = target === me;
+    const hold = mine ? this._selSlot() : null;
+    let dist = 3.35;
+    let right = 0.74;
+    let height = target.crouch ? 1.28 : 1.72;
+    let fov = 78;
+    let soft = 9;
     if (target.phase === 'bus') {
       dist = 22;
       right = 0;
       height = 6;
     } else if (target.phase === 'fall' || target.phase === 'glide') {
-      dist = 7.5;
+      dist = target.phase === 'fall' ? 7.8 : 6.6;
       right = 0;
       height = 2.4;
-    } else if (this.input.ads && target === me) {
-      const s = this._selSlot();
-      const z = s && s.kind === 'weapon' ? ROYALE_WEAPONS[s.id].zoom : 1.3;
-      dist = 1.5;
-      right = 0.48;
-      fov = 72 / z;
+      fov = target.phase === 'fall' ? 88 : 80;
+      soft = 3;
+    } else if (this.buildMode || this.editing) {
+      dist = 4.1;
+      right = 0.62;
+      height = target.crouch ? 1.4 : 1.95;
+      fov = 82;
+    } else if (this.input.ads && mine) {
+      const w = hold && hold.kind === 'weapon' ? ROYALE_WEAPONS[hold.id] : null;
+      dist = 1.55;
+      right = 0.56;
+      height = target.crouch ? 1.2 : 1.62;
+      fov = 78 / (w ? w.zoom : 1.25);
+      soft = 16;
+    } else if (mine && target.moving && this.input.sprint && this.input.fwd > 0.3 && !target.crouch) {
+      dist = 3.6;
+      fov = 84;
     }
     if (target.veh) {
-      dist = this.input.ads && target === me && me.seat ? 3.4 : 7.4;
+      dist = this.input.ads && mine && me.seat ? 3.4 : 7.4;
       right = 0;
       height = 2.1;
+      const v = this.vehicles.get(target.veh);
+      fov = 74 + Math.min(16, Math.abs(v?.speed || 0) * 0.5);
     }
-    if (target === me && me.knocked) {
+    if (mine && me.knocked) {
       dist = 3.6;
       height = 0.9;
     }
     this._firstPerson = this._isScoped();
+    const C = this._cam || (this._cam = { dist, right, height, y: target.y, free: 1, id: target.id });
+    if (C.id !== target.id || Math.abs(C.y - target.y) > 6) Object.assign(C, { id: target.id, y: target.y, dist, right, height });
+    const k = 1 - Math.exp(-soft * dt);
+    C.dist += (dist - C.dist) * k;
+    C.right += (right - C.right) * k;
+    C.height += (height - C.height) * k;
+    // steps and ramps do not shake the view
+    C.y += (target.y - C.y) * (target.onGround === false ? 1 : 1 - Math.exp(-16 * dt));
+    if (Math.abs(C.y - target.y) > 0.9) C.y = target.y + Math.sign(C.y - target.y) * 0.9;
+    dist = C.dist;
+    right = C.right;
+    height = C.height;
+    let ty = C.y;
     if (this._firstPerson) {
       dist = 0;
       right = 0;
       height = 1.6;
+      ty = target.y;
     }
-    const yaw = target === me || !me || !me.alive ? this.camYaw : target.yaw;
-    const pitch = this.camPitch - this.recoil * 0.5;
+    const yaw = mine || !me || !me.alive ? this.camYaw : target.yaw;
+    const pitch = clamp(this.camPitch + this.recoil * 0.5, -1.45, 1.45);
     const cy = Math.cos(pitch);
     const fx = -Math.sin(yaw) * cy;
     const fy = Math.sin(pitch);
     const fz = -Math.cos(yaw) * cy;
     const rx = Math.cos(yaw);
     const rz = -Math.sin(yaw);
-    const px = target.x + rx * right;
-    const py = target.y + height;
-    const pz = target.z + rz * right;
+    const world = this.world;
+    // shoulder first: never put the pivot inside a wall
+    let side = right;
+    if (right > 0.05) {
+      const h = world.raycast(target.x, ty + height, target.z, rx, 0, rz, right + 0.25);
+      if (h.dist < right + 0.25) side = Math.max(0, h.dist - 0.25);
+    }
+    const px = target.x + rx * side;
+    const py = ty + height;
+    const pz = target.z + rz * side;
+    if (dist > 0) {
+      // three thin rays instead of one: corners do not pop in front of the lens
+      let ok = dist;
+      for (const [ox, oy] of [[0, 0], [0.2, 0.1], [-0.2, 0.1]]) {
+        const h = world.raycast(px + rx * ox, py + oy, pz + rz * ox, -fx, -fy, -fz, dist + 0.25);
+        ok = Math.min(ok, Math.max(0.3, h.dist - 0.25));
+      }
+      const f = ok / dist;
+      // in at once, out slowly
+      C.free = f < C.free ? f : C.free + (f - C.free) * (1 - Math.exp(-6 * dt));
+      dist *= C.free;
+    }
     let cx = px - fx * dist;
     let cyy = py - fy * dist;
     let cz = pz - fz * dist;
-    // keep the camera out of walls
-    if (dist > 0) {
-      const dx = cx - px;
-      const dy = cyy - py;
-      const dz = cz - pz;
-      const L = Math.hypot(dx, dy, dz) || 1;
-      const hit = this.world.raycast(px, py, pz, dx / L, dy / L, dz / L, L);
-      const ok = Math.max(0.25, hit.dist - 0.25);
-      if (ok < L) {
-        cx = px + (dx / L) * ok;
-        cyy = py + (dy / L) * ok;
-        cz = pz + (dz / L) * ok;
-      }
-      const g = terrainHeight(cx, cz) + 0.3;
-      if (cyy < g) cyy = g;
-    }
+    if (dist > 0) cyy = Math.max(cyy, terrainHeight(cx, cz) + 0.3);
+    this.shake = Math.max(0, (this.shake || 0) - dt * 3.2);
+    const sh = this.shake * this.shake * 0.045 * (this.input.ads ? 0.5 : 1);
     this._camDist = Math.hypot(cx - px, cyy - py, cz - pz);
     cam.position.set(cx, cyy, cz);
     cam.rotation.order = 'YXZ';
-    cam.rotation.set(pitch, yaw, 0);
-    if (Math.abs(cam.fov - fov) > 0.1) {
-      cam.fov += (fov - cam.fov) * Math.min(1, dt * 14);
+    cam.rotation.set(pitch + Math.sin(now * 0.067) * sh, yaw + Math.sin(now * 0.083) * sh, Math.sin(now * 0.051) * sh * 0.7);
+    if (Math.abs(cam.fov - fov) > 0.05) {
+      cam.fov += (fov - cam.fov) * (1 - Math.exp(-(this.input.ads ? 16 : 9) * dt));
       cam.updateProjectionMatrix();
     }
   }
@@ -2931,9 +3276,9 @@ export class CalvanicoRoyaleMode {
       <div class="ry-topright">
         <canvas id="ry-minimap" width="200" height="200"></canvas>
         <div class="ry-stats">
-          <span class="ry-stat" title="Zona"><i>⏱</i><b id="ry-storm-time">0:00</b></span>
-          <span class="ry-stat" title="Giocatori in vita"><i>👥</i><b id="ry-alive">0</b></span>
-          <span class="ry-stat" title="Eliminazioni"><i>💀</i><b id="ry-kills">0</b></span>
+          <span class="ry-stat" title="Zona"><i>${ICO.time}</i><b id="ry-storm-time">0:00</b></span>
+          <span class="ry-stat" title="Giocatori in vita"><i>${ICO.alive}</i><b id="ry-alive">0</b></span>
+          <span class="ry-stat" title="Eliminazioni"><i>${ICO.kill}</i><b id="ry-kills">0</b></span>
         </div>
         <div class="ry-poi" id="ry-poi"></div>
       </div>
@@ -2956,15 +3301,26 @@ export class CalvanicoRoyaleMode {
         <div class="ry-bar ry-shield"><div class="ry-fill" id="ry-sh-fill"></div><span id="ry-sh-txt">0</span></div>
         <div class="ry-bar ry-health"><div class="ry-fill" id="ry-hp-fill"></div><span id="ry-hp-txt">100</span></div>
       </div>
-      <div class="ry-hotbar" id="ry-hotbar"></div>
-      <div class="ry-ammo" id="ry-ammo"></div>
-      <div class="ry-map" id="ry-map"><canvas id="ry-bigmap" width="640" height="640"></canvas><div class="ry-map-hint">[M] chiudi mappa · [V] visualizza suoni sì/no</div></div>
+      <div class="ry-blind" id="ry-blind"></div>
+      <div class="ry-kit">
+        <div class="ry-matpop" id="ry-matpop"></div>
+        <div class="ry-ammo" id="ry-ammo"></div>
+        <div class="ry-mats" id="ry-mats"></div>
+        <div class="ry-hotbar" id="ry-hotbar"></div>
+        <div class="ry-pieces" id="ry-pieces"></div>
+      </div>
+      <div class="ry-hint" id="ry-hint"></div>
+      <div class="ry-map" id="ry-map"><canvas id="ry-bigmap" width="640" height="640"></canvas><div class="ry-map-hint">[M] chiudi mappa · [N] visualizza suoni sì/no</div></div>
       <div class="ry-result" id="ry-result"></div>
       <div class="ry-touch" id="ry-touch">
-        <button class="ry-tbtn ry-t-jump" data-act="jump">⤒<small>SALTA</small></button>
-        <button class="ry-tbtn ry-t-ads" data-act="ads">◎<small>MIRA</small></button>
-        <button class="ry-tbtn ry-t-map" data-act="map">🗺<small>MAPPA</small></button>
-        <button class="ry-tbtn ry-t-brake" data-act="brake">⛔<small>FRENO</small></button>
+        <button class="ry-tbtn ry-t-jump" data-act="jump" aria-label="Salta">${ICO.jump}</button>
+        <button class="ry-tbtn ry-t-ads" data-act="ads" aria-label="Mira">${ICO.ads}</button>
+        <button class="ry-tbtn ry-t-build" data-act="build" aria-label="Costruisci">${ICO.build}</button>
+        <button class="ry-tbtn ry-t-edit" data-act="edit" aria-label="Modifica">${ICO.edit}</button>
+        <button class="ry-tbtn ry-t-reset" data-act="resetedit" aria-label="Annulla modifica">${ICO.reset}</button>
+        <button class="ry-tbtn ry-t-map" data-act="map" aria-label="Mappa">${ICO.map}</button>
+        <button class="ry-tbtn ry-t-brake" data-act="brake" aria-label="Freno">${ICO.brake}</button>
+        ${BUILD_PIECES.map((b) => `<button class="ry-tbtn ry-t-pc ry-t-pc-${b.t}" data-act="piece:${b.t}" aria-label="${b.name}">${ICO[b.t]}</button>`).join('')}
       </div>
     `;
     document.body.appendChild(root);
@@ -2984,7 +3340,19 @@ export class CalvanicoRoyaleMode {
         e.stopPropagation();
         this.touchAction(b.dataset.act, true);
       });
-      for (const e2 of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(e2, () => b.dataset.act === 'brake' && this.touchAction('brake', false));
+      for (const e2 of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(e2, () => /^(brake|piece)/.test(b.dataset.act) && this.touchAction(b.dataset.act, false));
+    });
+    this.$('ry-pieces').addEventListener('pointerdown', (e) => {
+      const b = e.target.closest('[data-pc]');
+      if (!b) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.setBuildMode(true, b.dataset.pc);
+    });
+    this.$('ry-mats').addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this._nextMat();
     });
     this.$('ry-hotbar').addEventListener('pointerdown', (e) => {
       const slot = e.target.closest('[data-slot]');
@@ -3046,6 +3414,29 @@ export class CalvanicoRoyaleMode {
     while (el.children.length > 6) el.lastChild.remove();
     setTimeout(() => row.classList.add('fade'), 6500);
     setTimeout(() => row.remove(), 7400);
+  }
+
+  /** "+9 legno" next to the materials; repeated hits add up */
+  _matPop(id, n) {
+    const el = this.$ && this.$('ry-matpop');
+    if (!el) return;
+    const now = performance.now();
+    const L = this.matPopLast;
+    if (L && L.id === id && now - L.at < 1600 && L.el.isConnected) {
+      L.n += n;
+      L.at = now;
+      L.el.innerHTML = `+${L.n} ${ICO[`m_${id}`]}`;
+      L.el.classList.remove('go');
+      void L.el.offsetWidth;
+      L.el.classList.add('go');
+      return;
+    }
+    const d = document.createElement('div');
+    d.className = 'go';
+    d.innerHTML = `+${n} ${ICO[`m_${id}`]}`;
+    el.append(d);
+    d.addEventListener('animationend', () => d.remove());
+    this.matPopLast = { id, n, at: now, el: d };
   }
 
   _spawnDmgNumber(targetId, d, hs, shield) {
@@ -3119,39 +3510,47 @@ export class CalvanicoRoyaleMode {
     if (this._hudDirty || this._hudCache.sel !== this.sel) {
       this._hudCache.sel = this.sel;
       const pk = getPickaxe(this.getPickaxeId());
-      let html = `<div class="ry-slot ry-slot-pick${this.sel === 0 ? ' sel' : ''}" data-slot="0" style="--rc:${RARITIES[pk.rarity].color}"><span class="ry-ico">⛏</span><span class="ry-key">F</span></div>`;
+      const pic = (id, o = {}) => {
+        const u = weaponPicture(id, { w: 160, h: 160, TEX: this.TEX, ...o });
+        return u ? `<img alt="" src="${u}">` : '';
+      };
+      const on = this.buildMode || this.editing;
+      const sel = (i) => (this.sel === i && !on ? ' sel' : '');
+      let html = `<div class="ry-slot ry-slot-pick${sel(0)}" data-slot="0" style="--rc:#64748b">${pic(`pick:${this.getPickaxeId()}`, { pick: pk })}<span class="ry-key">F</span></div>`;
       this.slots.forEach((sl, i) => {
-        if (!sl) {
-          html += `<div class="ry-slot empty${this.sel === i + 1 ? ' sel' : ''}" data-slot="${i + 1}"><span class="ry-key">${i + 1}</span></div>`;
-          return;
-        }
-        if (sl.kind === 'weapon') {
-          const w = ROYALE_WEAPONS[sl.id];
-          html += `<div class="ry-slot${this.sel === i + 1 ? ' sel' : ''}" data-slot="${i + 1}" style="--rc:${RARITIES[sl.r].color}"><span class="ry-ico">${weaponIcon(sl.id)}</span><span class="ry-cnt">${sl.mag}</span><span class="ry-key">${i + 1}</span></div>`;
-        } else {
-          const c = ROYALE_CONSUMABLES[sl.id];
-          html += `<div class="ry-slot${this.sel === i + 1 ? ' sel' : ''}" data-slot="${i + 1}" style="--rc:${RARITIES[c.rarity].color}"><span class="ry-ico">${c.icon}</span><span class="ry-cnt">${sl.count}</span><span class="ry-key">${i + 1}</span></div>`;
+        if (!sl) html += `<div class="ry-slot empty${sel(i + 1)}" data-slot="${i + 1}"><span class="ry-key">${i + 1}</span></div>`;
+        else {
+          const gun = sl.kind === 'weapon';
+          const D = gun ? ROYALE_WEAPONS[sl.id] : ROYALE_CONSUMABLES[sl.id];
+          const n = gun ? (D.melee ? '' : sl.mag) : sl.count;
+          html += `<div class="ry-slot${sel(i + 1)}${gun && !D.melee && !sl.mag ? ' dry' : ''}" data-slot="${i + 1}" title="${esc(D.name)}" style="--rc:${RARITIES[gun ? sl.r : D.rarity].color}">${pic(modelId(sl.id), { livery: gun ? this.getLivery(sl.id) : null })}<span class="ry-cnt">${n}</span><span class="ry-key">${i + 1}</span></div>`;
         }
       });
       this.$('ry-hotbar').innerHTML = html;
+      this.$('ry-mats').innerHTML = ROYALE_MAT_IDS.map((m) => `<span class="ry-mat${on && this.buildMat === m ? ' sel' : ''}${this.mats[m] < ROYALE_BUILD_COST ? ' low' : ''}">${ICO[`m_${m}`]}<b>${this.mats[m]}</b></span>`).join('');
+      this.$('ry-pieces').innerHTML = on ? BUILD_PIECES.map((b) => `<div class="ry-pc${this.buildPiece === b.t && !this.editing ? ' sel' : ''}" data-pc="${b.t}">${ICO[b.t]}<span class="ry-key">${b.key}</span></div>`).join('') : '';
+      this.hudRoot.classList.toggle('ry-building', !!on);
+      this.hudRoot.classList.toggle('ry-editing', !!this.editing);
+      const mob = this.isMobile();
+      this.$('ry-hint').innerHTML = mob ? '' : this.editing ? '<kbd>Clic</kbd> scegli i quadri <kbd>Destro</kbd> azzera <kbd>G</kbd> conferma' : on ? '<kbd>Clic</kbd> costruisci <kbd>Destro</kbd> materiale <kbd>G</kbd> modifica <kbd>Q</kbd> armi' : '';
       let ammoHtml = '';
-      let name = this.sel === 0 ? pk.name : '';
+      let name = this.sel === 0 || !s ? pk.name : '';
+      let rar = null;
       if (s && s.kind === 'weapon') {
         const w = ROYALE_WEAPONS[s.id];
-        name = `${w.name} · ${RARITIES[s.r].name}`;
-        ammoHtml = `<div class="ry-ammo-main"><b>${s.mag}</b><span>/ ${this.ammo[w.ammo] || 0}</span></div>`;
+        name = w.name;
+        rar = RARITIES[s.r];
+        if (!w.melee) ammoHtml = `<div class="ry-ammo-main"><b>${s.mag}</b><span>${this.ammo[w.ammo] || 0}</span></div>`;
       } else if (s && s.kind === 'item') {
         name = ROYALE_CONSUMABLES[s.id].name;
+        rar = RARITIES[ROYALE_CONSUMABLES[s.id].rarity];
       }
-      const reserve = Object.entries(AMMO_TYPES)
-        .map(([k, v]) => `<span class="ry-res" style="--ac:${v.color}">${v.short} <b>${this.ammo[k] || 0}</b></span>`)
-        .join('');
-      this.$('ry-ammo').innerHTML = `<div class="ry-ammo-name" style="color:${s ? (s.kind === 'weapon' ? RARITIES[s.r].color : RARITIES[ROYALE_CONSUMABLES[s.id].rarity].color) : '#e5e7eb'}">${esc(name)}</div>${ammoHtml}<div class="ry-reserve">${reserve}</div>`;
+      this.$('ry-ammo').innerHTML = on ? '' : `<div class="ry-ammo-name">${rar ? `<i style="background:${rar.color}">${rar.name}</i>` : ''}${esc(name)}</div>${ammoHtml}`;
       this._hudDirty = false;
     }
 
     // crosshair bloom
-    const w = s && s.kind === 'weapon' ? ROYALE_WEAPONS[s.id] : null;
+    const w = s && s.kind === 'weapon' && !ROYALE_WEAPONS[s.id].melee ? ROYALE_WEAPONS[s.id] : null;
     let spread = w ? (w.hipSpread && !this.input.ads ? w.hipSpread : (w.spread + this.bloom) * (this.input.ads ? 0.45 : 1)) : 0.02;
     if (me && me.moving) spread *= 1.5;
     const gap = Math.round(6 + spread * 520);
@@ -3211,6 +3610,10 @@ export class CalvanicoRoyaleMode {
     // storm tint + hit flash
     const outside = me && me.alive && me.phase !== 'bus' && Math.hypot(me.x - st.cur.x, me.z - st.cur.z) > st.cur.r;
     this._style('ry-storm-tint', 'opacity', outside ? '1' : '0');
+    if (this.blind || this._hudCache['ry-blind~opacity'] !== '0') {
+      this.blind = Math.max(0, (this.blind || 0) - 0.006);
+      this._style('ry-blind', 'opacity', this.blind ? Math.min(1, this.blind * 2.2).toFixed(2) : '0');
+    }
     this.hitFlash = Math.max(0, this.hitFlash - 0.05);
     this._style('ry-hitflash', 'opacity', (this.hitFlash * 0.6).toFixed(2));
 
@@ -3219,7 +3622,7 @@ export class CalvanicoRoyaleMode {
     const bbOn = bb && now < bb.until;
     this._style('ry-brk', 'display', bbOn ? 'block' : 'none');
     if (bbOn) {
-      const left = bb.piece.dead ? 0 : clamp((bb.piece.shown ?? bb.piece.maxHp) / bb.piece.maxHp, 0.04, 1);
+      const left = bb.piece.dead ? 0 : clamp((bb.piece.build ? bb.piece.hp : bb.piece.shown ?? bb.piece.maxHp) / bb.piece.maxHp, 0.04, 1);
       this._text('ry-brk-n', PIECE_LABEL[bb.piece.kind] || 'Struttura');
       this._style('ry-brk-f', 'width', `${Math.round(left * 100)}%`);
     }
@@ -3568,7 +3971,7 @@ export class CalvanicoRoyaleMode {
   }
 }
 
-Object.assign(CalvanicoRoyaleMode.prototype, RoyalePlay);
+Object.assign(CalvanicoRoyaleMode.prototype, RoyalePlay, RoyaleBuild);
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -3614,9 +4017,27 @@ function rayCylinder(o, d, cx, cz, r, y0, y1) {
   return t;
 }
 
-function weaponIcon(id) {
-  return { ar: '🔫', smg: '⚡', pump: '💥', tactical: '💥', pistol: '🔫', sniper: '🎯', rocket: '🚀' }[id] || '🔫';
-}
+// line icons of the HUD: one stroke weight, no emoji
+const svg = (d, extra = '') => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${extra}>${d}</svg>`;
+const ICO = {
+  time: svg('<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/>'),
+  alive: svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/>'),
+  kill: svg('<circle cx="12" cy="12" r="8"/><path d="M12 1v6M12 17v6M1 12h6M17 12h6"/>'),
+  jump: svg('<path d="M12 19V6M6 12l6-6 6 6M6 21h12"/>'),
+  ads: svg('<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'),
+  build: svg('<path d="M3 21V10l9-7 9 7v11zM9 21v-7h6v7"/>'),
+  edit: svg('<path d="M4 4h16v16H4zM4 9.3h16M4 14.6h16M9.3 4v16M14.6 4v16"/><path d="M9.3 9.3h5.3v5.3H9.3z" fill="currentColor"/>'),
+  reset: svg('<path d="M4 5v5h5"/><path d="M4.6 10A8 8 0 1 1 4 14"/>'),
+  map: svg('<path d="M9 4 3 6.5v13L9 17l6 3 6-2.5v-13L15 7zM9 4v13M15 7v13"/>'),
+  brake: svg('<circle cx="12" cy="12" r="6"/><path d="M12 9v3.5M12 15.2v.1M4 6a10 10 0 0 0 0 12M20 6a10 10 0 0 1 0 12"/>'),
+  w: svg('<path d="M4 4h16v16H4zM4 9.3h16M4 14.6h16M10 4v5.3M15 9.3v5.3M10 14.600V20"/>'),
+  f: svg('<path d="M2 14l10-5 10 5-10 5zM7 11.500l10 5M17 11.500l-10 5"/>'),
+  r: svg('<path d="M3 20h5v-4.500h5V11h4V6.500h4"/><path d="M21 6.500V20H3"/>'),
+  c: svg('<path d="M12 5 2 16l10 4 10-4zM12 5v15"/>'),
+  m_wood: '<svg viewBox="0 0 24 24" aria-hidden="true"><g transform="rotate(-24 12 12)"><rect x="2" y="5" width="20" height="4.200" rx="1" fill="#c08a54"/><rect x="2" y="10" width="20" height="4.200" rx="1" fill="#a87341"/><rect x="2" y="15" width="20" height="4.200" rx="1" fill="#d19d66"/></g></svg>',
+  m_stone: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 13h9v6H2zM12.500 13H22v6h-9.500z" fill="#a9a69d"/><path d="M6 5.500h11v6H6z" fill="#c9c6bd"/></svg>',
+  m_metal: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h14l3 9H2z" fill="#8fa6b7"/><path d="M7.500 5h9L19 9H5z" fill="#c9d9e4"/></svg>',
+};
 
 function makeTag(text, color) {
   const c = document.createElement('canvas');

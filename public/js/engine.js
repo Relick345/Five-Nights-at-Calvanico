@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VIEWMODEL_IDS, createViewmodel, applyLiveryToViewmodel, poseViewmodel } from './weapons3d.js';
 import { buildWallDetails } from './visual_meshes.js';
 import { LightBudget, setCheapShading } from './perf.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -28,37 +29,24 @@ import {
 } from './config.js';
 import { createVantaCarMesh, createSuperbikeMesh } from './racing_engine.js';
 import {
-  applyLiveryToViewmodel,
   buildBlenderGuard,
   buildCalvanicoEntity,
   createAmmoPickup,
   createArcadeMachine,
   createAreaRug,
-  createAutoShotgunViewmodel,
-  createBatViewmodel,
   createBlastDoor,
   createBookshelf,
-  createBowViewmodel,
   createCeilingVentGrate,
   createChalkboard,
   createCoffeePickup,
-  createConsumableViewmodel,
-  createCrowbarViewmodel,
-  createDaggerViewmodel,
-  createDecoyViewmodel,
   createDiningBooth,
-  createDoubleBarrelViewmodel,
-  createEMPViewmodel,
   createExplosionMesh,
   createExtinguisherWallSlot,
   createFilingCabinet,
   createFlashbangBlastMesh,
-  createFlashbangViewmodel,
-  createFlashlightViewmodel,
   createFusePanel,
   createHallBench,
   createKeyPickup,
-  createKnucklesViewmodel,
   createLabBench,
   createLockerMesh,
   createMedkitPickup,
@@ -66,28 +54,21 @@ import {
   createNarrowAlleyArch,
   createPartyChair,
   createPartyTable,
-  createPistolViewmodel,
   createPottedPlant,
-  createRPGViewmodel,
   createRestaurantCounter,
   createKitchenIsland,
   createStoveRange,
   createKitchenFridge,
-  createSMGViewmodel,
   createSchoolDesk,
   createSecurityCameraProp,
   createSecurityDesk,
   createShockTrapMesh,
-  createShotgunViewmodel,
   createStorageShelf,
-  createTaserViewmodel,
   createTeacherDesk,
   createThrowablePropMesh,
   createThrownDecoyMesh,
-  createTrapViewmodel,
   createVendingMachine,
   createVentTile,
-  createWeaponViewmodelById,
   updateAnimatedLiveryMaterials,
 } from './models.js';
 
@@ -359,31 +340,9 @@ export class CalvanicoEngine {
     this.flashVolCone = null;
 
     // All 20 Arsenal First-Person 3D Viewmodels + flashlight fallback
-    this.flashlightVM = createFlashlightViewmodel();
-    this.weaponVMs = {
-      flashlight: this.flashlightVM,
-      shotgun: createShotgunViewmodel(),
-      double_barrel: createDoubleBarrelViewmodel(),
-      auto_shotgun: createAutoShotgunViewmodel(),
-      pistol: createPistolViewmodel(),
-      rpg: createRPGViewmodel(),
-      smg: createSMGViewmodel(),
-      bow: createBowViewmodel(),
-      dagger: createDaggerViewmodel(),
-      knuckles: createKnucklesViewmodel(),
-      bat: createBatViewmodel(),
-      crowbar: createCrowbarViewmodel(),
-      taser: createTaserViewmodel(),
-      flashbang: createFlashbangViewmodel(),
-      trap: createTrapViewmodel(),
-      emp: createEMPViewmodel(),
-      decoy: createDecoyViewmodel(),
-      energy_drink: createConsumableViewmodel('energy_drink'),
-      adrenaline: createConsumableViewmodel('adrenaline'),
-      medkit_bag: createConsumableViewmodel('medkit_bag'),
-      battery_pack: createConsumableViewmodel('battery_pack'),
-      ammo_pouch: createConsumableViewmodel('ammo_pouch'),
-    };
+    this.weaponVMs = {};
+    for (const id of VIEWMODEL_IDS) this.weaponVMs[id] = createViewmodel(id);
+    this.flashlightVM = this.weaponVMs.flashlight;
     Object.values(this.weaponVMs).forEach((vm) => {
       vm.group.visible = false;
       this.camera.add(vm.group);
@@ -617,7 +576,7 @@ export class CalvanicoEngine {
       ring.position.set(0, -0.53, 0);
       this.liveryPreviewGroup.add(studioKey, studioRim, studioFill, ped, ring);
 
-      const vm = createWeaponViewmodelById(weaponId || 'shotgun');
+      const vm = createViewmodel(weaponId || 'shotgun', { arms: false });
       vm.group.visible = true;
       vm.group.position.set(0, 0, 0);
       vm.group.rotation.set(0, 0, 0);
@@ -2399,74 +2358,10 @@ export class CalvanicoEngine {
     const vm = this.weaponVMs[weaponId];
     if (!vm) return;
 
-    const rKickZ = this.weaponRecoil * 0.11;
-    const rKickPitch = this.weaponRecoil * 0.24;
-
-    if (weaponId === 'flashlight') {
-      vm.setState(flashOn, battery);
-      const sw = Math.sin(this.meleeSwing * Math.PI);
-      vm.group.position.set(0.28 + bobX + swayX - sw * 0.22, -0.24 + bobY + swayY + sw * 0.08, -0.45 - sw * 0.18);
-      vm.group.rotation.set(0.06 + swayY * 1.4 - sw * 0.55, -0.08 - swayX * 1.4 + sw * 0.65, sw * 0.55);
-    } else if (weaponId === 'crowbar' || weaponId === 'bat' || weaponId === 'dagger' || weaponId === 'knuckles') {
-      const sw = Math.sin(this.meleeSwing * Math.PI);
-      const jab = weaponId === 'knuckles' || weaponId === 'dagger';
-      vm.group.position.set(
-        0.29 + bobX + swayX - sw * (jab ? 0.16 : 0.36),
-        -0.25 + bobY + swayY + sw * 0.12,
-        -0.43 - sw * (jab ? 0.32 : 0.22)
-      );
-      vm.group.rotation.set(
-        -0.34 + swayY * 1.3 - sw * (jab ? 0.45 : 1.05),
-        -0.18 - swayX * 1.3 + sw * (jab ? 0.35 : 0.92),
-        0.16 + sw * (jab ? 0.2 : 0.78)
-      );
-    } else if (weaponId === 'taser') {
-      vm.update(now, hasAmmo);
-      vm.group.position.set(0.27 + bobX + swayX, -0.23 + bobY + swayY, -0.46 + rKickZ);
-      vm.group.rotation.set(0.04 + swayY * 1.2 + rKickPitch, -0.06 - swayX * 1.2, 0);
-    } else if (weaponId === 'shotgun') {
-      vm.group.position.set(0.24 + bobX + swayX, -0.24 + bobY + swayY, -0.44 + rKickZ * 1.35);
-      vm.group.rotation.set(0.03 + swayY * 1.1 + rKickPitch * 1.25, -0.05 - swayX * 1.1, 0);
-      const pumpWave =
-        this.shotgunPump > 0.2 && this.shotgunPump < 0.72
-          ? Math.sin(((this.shotgunPump - 0.2) / 0.52) * Math.PI)
-          : 0;
-      vm.pump.position.z = -0.26 + pumpWave * 0.11;
-    } else if (weaponId === 'double_barrel' || weaponId === 'auto_shotgun' || weaponId === 'rpg') {
-      vm.group.position.set(0.24 + bobX + swayX, -0.23 + bobY + swayY, -0.43 + rKickZ * 1.45);
-      vm.group.rotation.set(0.03 + swayY * 1.1 + rKickPitch * 1.3, -0.05 - swayX * 1.1, 0);
-      if (weaponId === 'rpg' && vm.warhead) vm.warhead.visible = !!hasAmmo;
-    } else if (weaponId === 'smg') {
-      vm.group.position.set(0.24 + bobX + swayX, -0.22 + bobY + swayY, -0.44 + rKickZ * 0.85);
-      vm.group.rotation.set(
-        0.03 + swayY * 1.15 + rKickPitch * 0.72,
-        -0.05 - swayX * 1.15,
-        (Math.random() - 0.5) * this.weaponRecoil * 0.05
-      );
-    } else if (weaponId === 'pistol') {
-      vm.group.position.set(0.255 + bobX + swayX, -0.21 + bobY + swayY, -0.42 + rKickZ * 0.9);
-      vm.group.rotation.set(0.03 + swayY * 1.1 + rKickPitch * 1.1, -0.05 - swayX * 1.1, 0);
-    } else if (weaponId === 'bow') {
-      vm.group.position.set(0.26 + bobX + swayX, -0.18 + bobY + swayY, -0.48 + rKickZ);
-      vm.group.rotation.set(0.02 + swayY + rKickPitch * 0.5, -0.08 - swayX, -0.18);
-      if (vm.arrow) vm.arrow.visible = !!hasAmmo;
-    } else if (weaponId === 'flashbang' || weaponId === 'decoy') {
-      const throwArc = Math.sin(this.throwAnim * Math.PI);
-      vm.group.position.set(0.28 + bobX + swayX - throwArc * 0.12, -0.24 + bobY + swayY + throwArc * 0.14, -0.45 - throwArc * 0.24);
-      vm.group.rotation.set(0.24 - throwArc * 0.85, -0.2, 0.16);
-      if (vm.bandMat) vm.bandMat.emissiveIntensity = hasAmmo ? 0.65 + Math.sin(now * 0.009) * 0.35 : 0.05;
-    } else if (weaponId === 'emp') {
-      vm.group.position.set(0.28 + bobX + swayX, -0.24 + bobY + swayY, -0.46 + rKickZ);
-      if (vm.r1) vm.r1.rotation.z = now * 0.004;
-      if (vm.r2) vm.r2.rotation.x = now * 0.005;
-    } else if (weaponId === 'trap') {
-      vm.group.position.set(0.28 + bobX + swayX, -0.26 + bobY + swayY, -0.48 + rKickZ);
-      vm.led.material.color.setHex(Math.floor(now / 260) % 2 === 0 ? 0xef4444 : 0xfacc15);
-    } else {
-      // Consumable items (energy_drink, adrenaline, medkit_bag, battery_pack, ammo_pouch)
-      vm.group.position.set(0.28 + bobX + swayX, -0.24 + bobY + swayY + rKickZ * 0.6, -0.45 + rKickZ);
-      vm.group.rotation.set(0.15 + rKickPitch, -0.2, 0.1);
-    }
+    poseViewmodel(vm, {
+      now, dt, recoil: this.weaponRecoil, swing: this.meleeSwing, pump: this.shotgunPump, thrown: this.throwAnim,
+      bobX, bobY, swayX, swayY, hasAmmo, flashOn, battery, aspect: this.camera.aspect,
+    });
 
     // Reload choreography: weapon dips down & tilts while the magazine/cylinder is swapped
     if (reloadPct > 0 && reloadPct < 1) {

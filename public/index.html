@@ -22,54 +22,64 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800;900&family=Chakra+Petch:wght@600;700&family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@500;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./css/style.css?v=20261223a" />
-  <link rel="stylesheet" href="./css/royale.css?v=20261223a" />
+  <link rel="stylesheet" href="./css/style.css?v=20261224a" />
+  <link rel="stylesheet" href="./css/royale.css?v=20261224a" />
   <link rel="preload" as="image" href="./assets/gaudieri.webp" />
-  <link rel="stylesheet" href="./css/cinema.css?v=20261223a" />
+  <link rel="stylesheet" href="./css/cinema.css?v=20261224a" />
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-        "./js/ai.js": "./js/ai.js?v=20261223a",
-        "./js/audio.js": "./js/audio.js?v=20261223a",
-        "./js/car_configurator.js": "./js/car_configurator.js?v=20261223a",
-        "./js/cctv.js": "./js/cctv.js?v=20261223a",
-        "./js/config.js": "./js/config.js?v=20261223a",
-        "./js/engine.js": "./js/engine.js?v=20261223a",
-        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261223a",
-        "./js/game_state.js": "./js/game_state.js?v=20261223a",
-        "./js/hud_editor.js": "./js/hud_editor.js?v=20261223a",
-        "./js/install_app.js": "./js/install_app.js?v=20261223a",
-        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261223a",
-        "./js/minimap.js": "./js/minimap.js?v=20261223a",
-        "./js/mobile_controls.js": "./js/mobile_controls.js?v=20261223a",
-        "./js/sculpt.js": "./js/sculpt.js?v=20261223a",
-        "./js/models.js": "./js/models.js?v=20261223a",
-        "./js/visual_meshes.js": "./js/visual_meshes.js?v=20261223a",
-        "./js/visual_mesh_data.js": "./js/visual_mesh_data.js?v=20261223a",
-        "./js/podium3d.js": "./js/podium3d.js?v=20261223a",
-        "./js/network.js": "./js/network.js?v=20261223a",
-        "./js/perf.js": "./js/perf.js?v=20261223a",
-        "./js/props_combat.js": "./js/props_combat.js?v=20261223a",
-        "./js/racing_engine.js": "./js/racing_engine.js?v=20261223a",
-        "./js/racing_mode.js": "./js/racing_mode.js?v=20261223a",
-        "./js/record_wall.js": "./js/record_wall.js?v=20261223a",
-        "./js/royale_data.js": "./js/royale_data.js?v=20261223a",
-        "./js/royale_lobby.js": "./js/royale_lobby.js?v=20261223a",
-        "./js/royale_mode.js": "./js/royale_mode.js?v=20261223a",
-        "./js/royale_batch.js": "./js/royale_batch.js?v=20261223a",
-        "./js/royale_cars.js": "./js/royale_cars.js?v=20261223a",
-        "./js/royale_fx.js": "./js/royale_fx.js?v=20261223a",
-        "./js/royale_play.js": "./js/royale_play.js?v=20261223a",
-        "./js/royale_models.js": "./js/royale_models.js?v=20261223a",
-        "./js/royale_world.js": "./js/royale_world.js?v=20261223a",
-        "./js/textures.js": "./js/textures.js?v=20261223a",
-        "./js/ui_customizer.js": "./js/ui_customizer.js?v=20261223a",
-        "./js/spotify_embed.js": "./js/spotify_embed.js?v=20261223a",
-        "./js/video_playlist.js": "./js/video_playlist.js?v=20261223a",
-        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261223a"
+        "./js/kit.js": "./js/kit.js?v=20261224a",
+        "./js/people.js": "./js/people.js?v=20261224a",
+        "./js/weapons3d.js": "./js/weapons3d.js?v=20261224a",
+        "./js/ai.js": "./js/ai.js?v=20261224a",
+        "./js/audio.js": "./js/audio.js?v=20261224a",
+        "./js/car_configurator.js": "./js/car_configurator.js?v=20261224a",
+        "./js/cctv.js": "./js/cctv.js?v=20261224a",
+        "./js/config.js": "./js/config.js?v=20261224a",
+        "./js/engine.js": "./js/engine.js?v=20261224a",
+        "./js/firebase_cloud.js": "./js/firebase_cloud.js?v=20261224a",
+        "./js/game_state.js": "./js/game_state.js?v=20261224a",
+        "./js/hud_editor.js": "./js/hud_editor.js?v=20261224a",
+        "./js/install_app.js": "./js/install_app.js?v=20261224a",
+        "./js/lobby_ui.js": "./js/lobby_ui.js?v=20261224a",
+        "./js/minimap.js": "./js/minimap.js?v=20261224a",
+        "./js/mobile_controls.js": "./js/mobile_controls.js?v=20261224a",
+        "./js/sculpt.js": "./js/sculpt.js?v=20261224a",
+        "./js/models.js": "./js/models.js?v=20261224a",
+        "./js/visual_meshes.js": "./js/visual_meshes.js?v=20261224a",
+        "./js/visual_mesh_data.js": "./js/visual_mesh_data.js?v=20261224a",
+        "./js/podium3d.js": "./js/podium3d.js?v=20261224a",
+        "./js/network.js": "./js/network.js?v=20261224a",
+        "./js/perf.js": "./js/perf.js?v=20261224a",
+        "./js/props_combat.js": "./js/props_combat.js?v=20261224a",
+        "./js/racing_engine.js": "./js/racing_engine.js?v=20261224a",
+        "./js/racing_mode.js": "./js/racing_mode.js?v=20261224a",
+        "./js/record_wall.js": "./js/record_wall.js?v=20261224a",
+        "./js/royale_data.js": "./js/royale_data.js?v=20261224a",
+        "./js/royale_lobby.js": "./js/royale_lobby.js?v=20261224a",
+        "./js/royale_pose.js": "./js/royale_pose.js?v=20261224a",
+        "./js/royale_build.js": "./js/royale_build.js?v=20261224a",
+        "./js/look_settings.js": "./js/look_settings.js?v=20261224a",
+        "./js/royale_mode.js": "./js/royale_mode.js?v=20261224a",
+        "./js/surfaces.js": "./js/surfaces.js?v=20261224a",
+        "./js/props_dims.js": "./js/props_dims.js?v=20261224a",
+        "./js/flora.js": "./js/flora.js?v=20261224a",
+        "./js/royale_houses.js": "./js/royale_houses.js?v=20261224a",
+        "./js/royale_batch.js": "./js/royale_batch.js?v=20261224a",
+        "./js/royale_cars.js": "./js/royale_cars.js?v=20261224a",
+        "./js/royale_fx.js": "./js/royale_fx.js?v=20261224a",
+        "./js/royale_play.js": "./js/royale_play.js?v=20261224a",
+        "./js/royale_models.js": "./js/royale_models.js?v=20261224a",
+        "./js/royale_world.js": "./js/royale_world.js?v=20261224a",
+        "./js/textures.js": "./js/textures.js?v=20261224a",
+        "./js/ui_customizer.js": "./js/ui_customizer.js?v=20261224a",
+        "./js/spotify_embed.js": "./js/spotify_embed.js?v=20261224a",
+        "./js/video_playlist.js": "./js/video_playlist.js?v=20261224a",
+        "./js/weapon_icons.js": "./js/weapon_icons.js?v=20261224a"
       }
     }
   </script>
@@ -406,7 +416,7 @@
           <button type="button" class="mode-card mode-card-royale" id="mode-btn-royale" data-mode="royale">
             <span class="mode-card-kicker">BATTLE ROYALE · RANKED</span>
             <strong>Calvanico Royale</strong>
-            <small>Isola 1,2 km · fino a 100 giocatori · Zero Build</small>
+            <small>Isola 1,2 km · fino a 100 giocatori · costruisci e modifica</small>
           </button>
         </div>
       </div>
@@ -1358,6 +1368,6 @@
     </div>
   </div>
 
-  <script type="module" src="./js/main.js?v=20261223a"></script>
+  <script type="module" src="./js/main.js?v=20261224a"></script>
 </body>
 </html>

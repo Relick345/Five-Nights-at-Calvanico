@@ -180,6 +180,9 @@ import {
   PickaxeLocker,
 } from './royale_lobby.js';
 import { createAllTextures } from './textures.js';
+import { loadKit, kitNow } from './kit.js';
+import { setLocalPerson } from './people.js';
+import { loadSurfaces, loadFoliage } from './surfaces.js';
 import {
   acceptCloudFriendRequest,
   adminDeleteCloudUser,
@@ -814,6 +817,7 @@ window.addEventListener('fnac-prefs-changed', () => {
 });
 
 function saveProfile() {
+  setLocalPerson({ skin: profile.skin, custom: profile.custom, name: profile.name });
   if (recordWall) {
     profile.lobbyMusic = recordWall.getPrefs();
     profile.radioPrefsJson = packJson(recordWall.getRadioPrefs(), 1000, profile.radioPrefsJson);
@@ -1722,6 +1726,19 @@ function getActivePreset() {
   profile.arsenalPresets = sanitizeArsenalPresets(profile.arsenalPresets);
   profile.activePresetIdx = Math.max(0, Math.min(2, profile.activePresetIdx || 0));
   return profile.arsenalPresets[profile.activePresetIdx];
+}
+
+/** livery the player gave to a weapon found in Royale: the same gun first, then its family */
+function royaleLivery(id) {
+  const L = profile.liveries || {};
+  const own = { pump: 'shotgun', rocket: 'rpg' }[id] || id;
+  for (const slot of ['weapon1', 'weapon2', 'utility', 'item']) {
+    if (getSlotWeaponIdFromLoadout(profile.loadoutCfg, slot) === own) return L[slot] && L[slot] !== 'default' ? L[slot] : null;
+  }
+  const light = ['pistol', 'smg', 'taser', 'tactical', 'bow'];
+  const melee = ['dagger', 'knuckles', 'bat', 'crowbar'];
+  const l = L[melee.includes(id) ? 'utility' : light.includes(id) ? 'weapon2' : 'weapon1'];
+  return l && l !== 'default' ? l : null;
 }
 
 function getSlotWeaponIdFromLoadout(loadoutCfg, slotKey) {
@@ -3261,7 +3278,7 @@ function showRacePodium(payload = []) {
 }
 
 // =========================================================
-// CALVANICO ROYALE (battle royale, zero build)
+// CALVANICO ROYALE (battle royale with building)
 // =========================================================
 let royaleProfileCacheKey = null;
 let royaleProfileCache = null;
@@ -3287,6 +3304,21 @@ function royaleOtherHumansAlive() {
   return false;
 }
 
+// models and textures of the island: fetched while the player is still in the lobby
+let royaleAssets = null;
+let royaleAssetsReady = false;
+function loadRoyaleAssets() {
+  if (royaleAssets) return royaleAssets;
+  const light = !!mobileControls?.isMobileActive() || ['potato', 'low'].includes(engine?.qualityLevel);
+  const jobs = [loadKit('people'), loadKit('gear'), loadKit('profs'), loadKit('weapons'), loadKit(light ? 'props_lo' : 'props'), loadSurfaces(), loadFoliage()];
+  royaleAssets = Promise.allSettled(jobs).then((r) => {
+    royaleAssetsReady = r.every((x) => x.status === 'fulfilled');
+    if (!royaleAssetsReady) royaleAssets = null; // try again before the next match
+  });
+  return royaleAssets;
+}
+let royaleWaiting = null; // messages that arrive while the island is being prepared
+
 function startRoyaleMatch(initState, hostFlag = false) {
   if (!royaleMode) return;
   draftActive = false;
@@ -3310,9 +3342,24 @@ function startRoyaleMatch(initState, hostFlag = false) {
   isSimHost = !!hostFlag;
   mobileControls?.setScreen('royale');
   mobileControls?.setModalBlocked(false);
-  royaleMode.start({ initState, localCode: profile.code, isSimHost });
   royaleMode.onExitRequest = () => exitRoyaleToLobby();
   safeRequestPointerLock();
+  const token = (royaleWaiting = []);
+  const go = () => {
+    if (royaleWaiting !== token) return; // left in the meantime
+    royaleWaiting = null;
+    $('royale-loading')?.remove();
+    if (screen !== 'royale') return;
+    royaleMode.start({ initState, localCode: profile.code, isSimHost });
+    for (const m of token) royaleMode.handleNetworkMessage(m);
+  };
+  if (royaleAssetsReady) return go();
+  const box = document.createElement('div');
+  box.id = 'royale-loading';
+  box.innerHTML = '<b>CALVANICO ROYALE</b><span>Preparo l\'isola…</span><i></i>';
+  document.body.appendChild(box);
+  // never keep the others waiting: after ten seconds the island starts with what has arrived
+  Promise.race([loadRoyaleAssets(), new Promise((r) => setTimeout(r, 10000))]).then(go);
 }
 
 function exitRoyaleToLobby() {
@@ -5320,6 +5367,8 @@ function returnToLobbyUI() {
   if (racingMode && racingMode.active) {
     racingMode.stop();
   }
+  royaleWaiting = null;
+  $('royale-loading')?.remove();
   if (royaleMode && (royaleMode.active || royaleMode.world)) {
     royaleMode.stop();
   }
@@ -5928,7 +5977,8 @@ function handleNetworkMessage(msg) {
 
   // Calvanico Royale messages
   if (msg.type.startsWith('ROY_')) {
-    if (screen === 'royale' && royaleMode) royaleMode.handleNetworkMessage(msg);
+    if (screen === 'royale' && royaleWaiting) royaleWaiting.push(msg);
+    else if (screen === 'royale' && royaleMode) royaleMode.handleNetworkMessage(msg);
     return;
   }
   // Calvanico GP Racing messages
@@ -10503,6 +10553,7 @@ async function boot() {
     onFeed: (msg) => console.log('[Royale]', msg),
     onFinish: (res) => handleRoyaleFinish(res),
     getPickaxeId: () => getRoyaleProfile().pick,
+    getLivery: royaleLivery,
     isMobile: () => !!mobileControls?.isMobileActive(),
   });
 

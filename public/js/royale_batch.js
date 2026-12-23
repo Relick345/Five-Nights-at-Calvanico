@@ -1,19 +1,25 @@
 // ============================================================================
 // CALVANICO ROYALE — chunked static geometry with per-piece removal.
 // Everything on the island is written into a few big buffers (one per 80 m
-// chunk and layer) that share ONE Lambert material: brick, plaster, planks,
-// roof tiles, asphalt... are drawn by a tiny procedural pattern in the shader,
-// so a whole city block costs a single draw call. Removing a piece just
-// collapses its vertices and re-uploads that slice of the buffer.
+// chunk and layer) that share ONE material. Bricks, plaster, planks, roof
+// tiles... are layers of a texture array (surfaces.js) chosen per vertex, so a
+// whole city block with its furniture costs a couple of draw calls. Removing a
+// piece just collapses its vertices and re-uploads that slice of the buffer.
 // ============================================================================
 import * as THREE from 'three';
+import { LAYER, SURF_GLSL, surfaceUniforms } from './surfaces.js';
+import { kitNow } from './kit.js';
+import { PROP_DIMS } from './props_dims.js';
 
 export const CHUNK = 80;
 
-// surface patterns (must match the shader below)
+// surface patterns: 0 = plain colour, n = texture layer n-1, 30+ = road markings
 export const DET = {
-  flat: 0, plaster: 1, brick: 2, planks: 3, tiles: 4, stone: 5,
-  asphalt: 6, street: 7, paving: 8, zebra: 9, metal: 10, leaf: 11,
+  flat: 0, plaster: LAYER.plaster + 1, brick: LAYER.brick + 1, planks: LAYER.planks + 1, tiles: LAYER.roof + 1, stone: LAYER.stone + 1,
+  asphalt: LAYER.asphalt + 1, paving: LAYER.paving + 1, metal: LAYER.metal + 1, leaf: LAYER.leaf + 1, ceramic: LAYER.tile + 1,
+  concrete: LAYER.concrete + 1, parquet: LAYER.parquet + 1, cobble: LAYER.cobble + 1, bark: LAYER.bark + 1, paint: LAYER.paint + 1,
+  wood: LAYER.wood + 1, fabric: LAYER.fabric + 1, grass: LAYER.grass + 1, dirt: LAYER.dirt + 1, sand: LAYER.sand + 1, rock: LAYER.rock + 1,
+  street: 30, zebra: 31,
 };
 
 export const F_PX = 1;
@@ -37,63 +43,56 @@ export function rgbOf(hex) {
 }
 
 const FRAG_PATTERN = `
+float rdk = floor(vDet.x + 0.5);
+float rRough = 0.8;
 #ifdef ROY_DETAIL
-{
-  float dk = floor(vDet.x + 0.5);
-  vec2 q = vDuv;
-  float fw = max(fwidth(q.x), fwidth(q.y));
-  float fade = 1.0 - smoothstep(0.06, 0.3, fw);
-  if (dk > 0.5) {
-    float m = 1.0;
-    if (dk < 1.5) { m = 0.95 + 0.09 * rNoise(q * 1.7) ; m = mix(1.0, m, 1.0 - smoothstep(0.3, 1.2, fw)); }
-    else if (dk < 2.5) {
-      float row = floor(q.y / 0.22); vec2 b = vec2(q.x / 0.52 + mod(row, 2.0) * 0.5, q.y / 0.22);
-      vec2 f = fract(b); float mortar = step(f.x, 0.05) + step(f.y, 0.1);
-      m = mix(1.0, mix(0.86 + 0.22 * rHash(floor(b)), 1.25, min(mortar, 1.0)), fade);
-    } else if (dk < 3.5) {
-      float row = floor(q.y / 0.24); float f = fract(q.y / 0.24);
-      m = mix(1.0, (0.86 + 0.2 * rHash(vec2(row, floor(q.x / 2.6 + rHash(vec2(row, 3.0)))))) * (f < 0.09 ? 0.62 : 1.0), fade);
-    } else if (dk < 4.5) {
-      vec2 b = q / vec2(0.42, 0.36); b.x += mod(floor(b.y), 2.0) * 0.5; vec2 f = fract(b);
-      m = mix(1.0, (0.82 + 0.26 * rHash(floor(b))) * (0.72 + 0.34 * f.y) , fade);
-    } else if (dk < 5.5) {
-      float row = floor(q.y / 0.55); vec2 b = vec2(q.x / 1.1 + mod(row, 2.0) * 0.5, q.y / 0.55); vec2 f = fract(b);
-      m = mix(1.0, (0.84 + 0.26 * rHash(floor(b))) * ((f.x < 0.04 || f.y < 0.07) ? 0.66 : 1.0), fade);
-    } else if (dk < 6.5) { m = mix(1.0, 0.9 + 0.12 * rNoise(q * 1.3) + 0.16 * (rHash(floor(q * 34.0)) - 0.5) * (1.0 - smoothstep(0.01, 0.05, fw)), fade); }
-    else if (dk < 7.5) {
-      m = mix(1.0, 0.9 + 0.12 * rNoise(q * 1.1) + 0.18 * (rHash(floor(q * 34.0)) - 0.5) * (1.0 - smoothstep(0.01, 0.05, fw)), fade);
-      float aw = max(fwidth(q.x), 0.01);
-      float edge = 1.0 - smoothstep(0.07, 0.07 + aw, abs(abs(q.x) - (vDet.z * 0.05 - 0.45)));
-      float mid = (1.0 - smoothstep(0.08, 0.08 + aw, abs(q.x))) * step(fract(q.y / 6.0), 0.5);
-      m += (edge * 2.2 + mid * 3.4) * (1.0 - smoothstep(0.25, 0.9, aw));
-    } else if (dk < 8.5) {
-      vec2 f = fract(q / 0.8); m = mix(1.0, (0.92 + 0.12 * rHash(floor(q / 0.8))) * ((f.x < 0.05 || f.y < 0.05) ? 0.76 : 1.0), fade);
-    } else if (dk < 9.5) { m = mix(2.4, fract(q.x / 1.0) < 0.5 ? 4.2 : 1.0, 1.0 - smoothstep(0.2, 0.7, fw)); }
-    else if (dk < 10.5) { m = mix(1.0, 0.84 + 0.26 * abs(sin(q.x * 9.0)), fade); }
-    else { m = mix(1.0, 0.72 + 0.5 * rNoise(q * 4.0), 1.0 - smoothstep(0.1, 0.5, fw)); }
-    // Weathering lives in surface coordinates and fades out before it aliases.
-    if (fade > 0.0 && dk < 6.5) {
-      vec2 grain = dk == 3.0 ? vec2(1.6, 52.0) : vec2(18.0);
-      m *= 1.0 + fade * (0.17 * (rNoise(q * grain) - 0.5)
-          + 0.14 * (rNoise(q * vec2(3.2, 0.83)) - 0.5));
-    }
-    diffuseColor.rgb *= m;
-  }
+vec2 rUv = vec2(0.0); float rLay = -1.0;
+if (rdk > 0.5) {
+  rLay = rdk > 29.5 ? ${LAYER.asphalt}.0 : rdk - 1.0;
+  rUv = vDuv * surfM(rLay);
+  vec3 rt = texture(uSurfA, vec3(rUv, rLay)).rgb * 2.0;
+  diffuseColor.rgb *= pow(rt, vec3(rLay > 17.5 && rLay < 18.5 ? 0.5 : rLay < 4.5 && rLay > 3.5 ? 0.8 : 1.45)) * (0.92 + 0.16 * rNoise(vDuv * 0.21));
+}
+#endif
+if (rdk > 29.5) {
+  vec2 q = vDuv; float m = 0.0;
+  float wear = 0.72 + 0.28 * rNoise(q * 3.1);
+  if (rdk < 30.5) {
+    float aw = max(fwidth(q.x), 0.01);
+    float edge = 1.0 - smoothstep(0.07, 0.07 + aw, abs(abs(q.x) - (vDet.z * 0.05 - 0.45)));
+    float mid = (1.0 - smoothstep(0.08, 0.08 + aw, abs(q.x))) * step(fract(q.y / 6.0), 0.5);
+    m = max(edge * 0.8, mid) * (1.0 - smoothstep(0.25, 0.9, aw));
+  } else m = mix(0.4, step(fract(q.x), 0.5), 1.0 - smoothstep(0.2, 0.7, max(fwidth(q.x), fwidth(q.y))));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.61, 0.57), m * wear * 0.9);
+}
+`;
+const FRAG_NORMAL = `
+#ifdef ROY_DETAIL
+if (rLay > -0.5) {
+  vec3 rn = texture(uSurfN, vec3(rUv, rLay)).xyz;
+  rRough = rn.z;
+  normal = surfN(normal, -vViewPosition, rUv, vec2(rn.x, 1.0 - rn.y) * 2.0 - 1.0, rLay > 17.5 && rLay < 18.5 ? 0.25 : rLay > 4.5 && rLay < 5.5 ? 0.38 : 1.0);
 }
 #endif
 `;
 
-// One shared material. `transparent` variant is used for window glass.
-export function makeBatchMaterial({ detail = true, glass = false, finish = false } = {}) {
-  const mat = finish ? new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.18, roughness: 0.36 }) : new THREE.MeshLambertMaterial({ vertexColors: true });
+// One shared material. `transparent` variant is used for window glass; `pbr` adds reflections (high quality).
+export function makeBatchMaterial({ detail = true, glass = false, finish = false, pbr = false } = {}) {
+  const std = finish || pbr;
+  const mat = std ? new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.18, roughness: 0.36 }) : new THREE.MeshLambertMaterial({ vertexColors: true });
   if (glass) {
     mat.transparent = true;
     mat.opacity = 0.42;
     mat.depthWrite = false;
     mat.side = THREE.DoubleSide;
+    if (std) {
+      mat.roughness = 0.05;
+      mat.metalness = 0.3;
+    }
   }
   if (detail && !glass) mat.defines = { ...(mat.defines || {}), ROY_DETAIL: 1 };
   mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, surfaceUniforms);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec4 aDet;\nattribute vec2 aUv;\nvarying vec4 vDet;\nvarying vec2 vDuv;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDet = aDet; vDuv = aUv;');
@@ -104,14 +103,34 @@ export function makeBatchMaterial({ detail = true, glass = false, finish = false
 varying vec4 vDet;
 varying vec2 vDuv;
 float rHash(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-float rNoise(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(rHash(i), rHash(i+vec2(1,0)), f.x), mix(rHash(i+vec2(0,1)), rHash(i+vec2(1,1)), f.x), f.y); }`
+float rNoise(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(rHash(i), rHash(i+vec2(1,0)), f.x), mix(rHash(i+vec2(0,1)), rHash(i+vec2(1,1)), f.x), f.y); }
+${detail && !glass ? SURF_GLSL : ''}`
       )
       .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAG_PATTERN}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${FRAG_NORMAL}`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vColor.rgb * (vDet.y * 0.02);');
+    if (pbr && !glass) {
+      // the normal map also carries the roughness: read it before the light set-up
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = 0.8;')
+        .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vDet.w / 255.0;')
+        .replace('#include <lights_physical_fragment>', 'roughnessFactor = mix(clamp(rRough, 0.08, 1.0), 0.32, metalnessFactor);\n#include <lights_physical_fragment>');
+    }
   };
-  mat.customProgramCacheKey = () => `roybatch|${detail ? 1 : 0}|${glass ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `roybatch2|${detail ? 1 : 0}|${glass ? 1 : 0}|${std ? 1 : 0}|${pbr ? 1 : 0}`;
   return mat;
 }
+
+// how the zones of the Blender props look in the batch: [texture layer, glow, metal]
+const ZONE = {
+  main: [DET.paint, 0, 0], accent: [DET.fabric, 0, 0], wood: [DET.wood, 0, 0], wood2: [DET.wood, 0, 0], pine: [DET.wood, 0, 0], white: [DET.paint, 0, 0], dark: [DET.flat, 0, 40],
+  metal: [DET.paint, 0, 150], steel: [DET.flat, 0, 230], iron: [DET.paint, 0, 120], gold: [DET.flat, 0, 230], ceramic: [DET.flat, 0, 20], stone: [DET.concrete, 0, 0], marble: [DET.plaster, 0, 0],
+  brick: [DET.brick, 0, 0], paper: [DET.fabric, 0, 0], glow: [DET.flat, 45, 0], screen: [DET.flat, 32, 0], leaf: [DET.leaf, 0, 0], straw: [DET.fabric, 0, 0], fire: [DET.flat, 48, 0], water: [DET.flat, 5, 90],
+  concrete: [DET.concrete, 0, 0], bark: [DET.bark, 0, 0],
+};
+const SOFT = new Set(['sofa', 'sofa3', 'armchair', 'bed', 'bed_single', 'bunk', 'chair', 'stool', 'booth', 'theatre_seat', 'curtain', 'office_chair', 'tent', 'scarecrow', 'cafe', 'altar']);
+const ROCKY = /^rock\d/;
+const FALL = { sofa: 0x8c3b34, bed: 0x8a5a34 };
 
 class Buf {
   constructor() {
@@ -122,7 +141,9 @@ class Buf {
     this.col = new Uint8Array(this.cap * 4);
     this.uv = new Float32Array(this.cap * 2);
     this.det = new Uint8Array(this.cap * 4);
-    this.idx = [];
+    this.icap = 4096;
+    this.in = 0;
+    this.idx = new Uint32Array(this.icap);
   }
 
   need(k) {
@@ -140,7 +161,19 @@ class Buf {
     this.det = grow(this.det, Uint8Array, 4);
   }
 
-  vert(x, y, z, nx, ny, nz, r, g, b, u, v, det, emi, extra) {
+  tri(a, b, c) {
+    if (this.in + 3 > this.icap) {
+      this.icap *= 2;
+      const t = new Uint32Array(this.icap);
+      t.set(this.idx);
+      this.idx = t;
+    }
+    this.idx[this.in++] = a;
+    this.idx[this.in++] = b;
+    this.idx[this.in++] = c;
+  }
+
+  vert(x, y, z, nx, ny, nz, r, g, b, u, v, det, emi, extra, met = 0) {
     const i = this.n++;
     this.pos[i * 3] = x;
     this.pos[i * 3 + 1] = y;
@@ -157,20 +190,26 @@ class Buf {
     this.det[i * 4] = det;
     this.det[i * 4 + 1] = emi;
     this.det[i * 4 + 2] = extra;
+    this.det[i * 4 + 3] = met;
     return i;
   }
 }
 
+// small chunks for the things that are only drawn close by
+const SIZE = { inner: 30, detail: 45, car: 45, carfar: 45 };
+
 export class ChunkBatcher {
   constructor() {
-    this.layers = { main: new Map(), detail: new Map(), glass: new Map() };
+    // main = walls and roofs (seen from far), detail = street props, inner = furniture (only close), glass
+    this.layers = { main: new Map(), detail: new Map(), inner: new Map(), car: new Map(), carfar: new Map(), glass: new Map() };
     this.meshes = [];
     this.piece = null; // current piece collecting vertex ranges
   }
 
   _buf(layer, x, z) {
     const m = this.layers[layer];
-    const k = `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
+    const C = SIZE[layer] || CHUNK;
+    const k = `${Math.floor(x / C)},${Math.floor(z / C)}`;
     let b = m.get(k);
     if (!b) m.set(k, (b = new Buf()));
     return b;
@@ -181,19 +220,26 @@ export class ChunkBatcher {
   }
 
   // axis-aligned box; ao darkens the lower edge a little (cheap contact shadow)
-  box(layer, x0, y0, z0, x1, y1, z1, hex, det = 0, { faces = F_ALL, ao = 0, emi = 0, at = null } = {}) {
-    const [r, g, b] = rgbOf(hex);
+  box(layer, x0, y0, z0, x1, y1, z1, hex, det = 0, { faces = F_ALL, ao = 0, emi = 0, at = null, met = 0 } = {}) {
+    let [r, g, b] = rgbOf(hex);
+    if (layer === 'inner') {
+      // rooms get less sky than facades
+      r *= 0.8;
+      g *= 0.8;
+      b *= 0.8;
+    }
     const buf = this._buf(layer, at ? at[0] : (x0 + x1) / 2, at ? at[1] : (z0 + z1) / 2);
     buf.need(24);
     const start = buf.n;
     const lo = 1 - ao;
     const quad = (ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz, ua, va, ub, vb, kLow, kHigh) => {
       const i = buf.n;
-      buf.vert(ax, ay, az, nx, ny, nz, r * kLow, g * kLow, b * kLow, ua, va, det, emi, 0);
-      buf.vert(bx, by, bz, nx, ny, nz, r * kLow, g * kLow, b * kLow, ub, va, det, emi, 0);
-      buf.vert(cx, cy, cz, nx, ny, nz, r * kHigh, g * kHigh, b * kHigh, ub, vb, det, emi, 0);
-      buf.vert(dx, dy, dz, nx, ny, nz, r * kHigh, g * kHigh, b * kHigh, ua, vb, det, emi, 0);
-      buf.idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
+      buf.vert(ax, ay, az, nx, ny, nz, r * kLow, g * kLow, b * kLow, ua, va, det, emi, 0, met);
+      buf.vert(bx, by, bz, nx, ny, nz, r * kLow, g * kLow, b * kLow, ub, va, det, emi, 0, met);
+      buf.vert(cx, cy, cz, nx, ny, nz, r * kHigh, g * kHigh, b * kHigh, ub, vb, det, emi, 0, met);
+      buf.vert(dx, dy, dz, nx, ny, nz, r * kHigh, g * kHigh, b * kHigh, ua, vb, det, emi, 0, met);
+      buf.tri(i, i + 1, i + 2);
+      buf.tri(i, i + 2, i + 3);
     };
     if (faces & F_PX) quad(x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, 1, 0, 0, -z1, y0, -z0, y1, lo, 1);
     if (faces & F_NX) quad(x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, -1, 0, 0, z0, y0, z1, y1, lo, 1);
@@ -227,35 +273,87 @@ export class ChunkBatcher {
     const lv = Math.hypot(vx, vy, vz);
     const t = uv || [0, 0, lu, 0, lu, lv, 0, lv];
     [a, b, c, d].forEach((p, i) => buf.vert(p[0], p[1], p[2], nx, ny, nz, r * k, g * k, bl * k, t[i * 2], t[i * 2 + 1], det, 0, extra));
-    buf.idx.push(start, start + 1, start + 2, start, start + 2, start + 3);
+    buf.tri(start, start + 1, start + 2);
+    buf.tri(start, start + 2, start + 3);
     this._range(buf, start);
   }
 
   // any THREE geometry, already positioned (cylinders, spheres, gables...)
-  geo(layer, g, hex, det = 0, emi = 0) {
+  geo(layer, g, hex, det = 0, emi = 0, met = 0, at = null) {
     const [r, gg, b] = rgbOf(hex);
     const p = g.attributes.position;
     const n = g.attributes.normal;
     g.computeBoundingSphere();
     const c = g.boundingSphere.center;
-    const buf = this._buf(layer, c.x, c.z);
+    const buf = this._buf(layer, at ? at[0] : c.x, at ? at[1] : c.z);
     buf.need(p.count);
     const start = buf.n;
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i);
       const y = p.getY(i);
       const z = p.getZ(i);
-      buf.vert(x, y, z, n.getX(i), n.getY(i), n.getZ(i), r, gg, b, x + z, y, det, emi, 0);
+      const up = Math.abs(n.getY(i)) > 0.8;
+      buf.vert(x, y, z, n.getX(i), n.getY(i), n.getZ(i), r, gg, b, up ? x : x + z, up ? z : y, det, emi, 0, met);
     }
-    if (g.index) for (let i = 0; i < g.index.count; i++) buf.idx.push(start + g.index.getX(i));
-    else for (let i = 0; i < p.count; i++) buf.idx.push(start + i);
+    if (g.index) for (let i = 0; i < g.index.count; i += 3) buf.tri(start + g.index.getX(i), start + g.index.getX(i + 1), start + g.index.getX(i + 2));
+    else for (let i = 0; i < p.count; i += 3) buf.tri(start + i, start + i + 1, start + i + 2);
     this._range(buf, start);
     g.dispose();
   }
 
-  finish(group, { detail = true, shadows = false } = {}) {
-    const solid = makeBatchMaterial({ detail });
-    const glass = makeBatchMaterial({ glass: true });
+  /** a Blender prop: rot about the vertical, s = scale (number or [x,y,z]), colors = { zone: hex }, det = { zone: pattern } */
+  model(layer, part, x, y, z, rot = 0, s = 1, colors = null, det = null) {
+    const recs = (this.lo && kitNow('props_lo')?.get(part)) || (kitNow('props') || kitNow('props_lo'))?.get(part);
+    const S = Array.isArray(s) ? s : [s, s, s];
+    if (!recs) {
+      // the models did not arrive: a plain volume keeps the world playable and equal for everybody
+      const d = PROP_DIMS[part];
+      if (!d) return;
+      const swap = Math.abs(Math.sin(rot)) > 0.7;
+      const w = ((d[3] - d[0]) / 2) * S[0];
+      const e = ((d[5] - d[2]) / 2) * S[2];
+      this.box(layer, x - (swap ? e : w), y + d[1] * S[1], z - (swap ? w : e), x + (swap ? e : w), y + d[4] * S[1], z + (swap ? w : e), colors?.main ?? FALL[part] ?? 0x9a8a74);
+      return;
+    }
+    const c = Math.cos(rot);
+    const q = Math.sin(rot);
+    for (const r of recs) {
+      const glass = r.zone === 'clear';
+      const [r0, g0, b0] = colors?.[r.zone] != null ? rgbOf(colors[r.zone]) : [r.base.r, r.base.g, r.base.b];
+      const zs = ZONE[r.zone] || [DET.paint, 0, 0];
+      const pat = det?.[r.zone] ?? (r.zone === 'main' && SOFT.has(part) ? DET.fabric : r.zone === 'stone' && ROCKY.test(part) ? DET.rock : zs[0]);
+      const buf = this._buf(glass ? 'glass' : layer, x, z);
+      const n = r.pos.length / 3;
+      buf.need(n);
+      const start = buf.n;
+      for (let i = 0; i < n; i++) {
+        const px = r.pos[i * 3] * S[0];
+        const py = r.pos[i * 3 + 1] * S[1];
+        const pz = r.pos[i * 3 + 2] * S[2];
+        let nx = r.nor[i * 4] / 127 / S[0];
+        let ny = r.nor[i * 4 + 1] / 127 / S[1];
+        let nz = r.nor[i * 4 + 2] / 127 / S[2];
+        const L = Math.hypot(nx, ny, nz) || 1;
+        nx /= L;
+        ny /= L;
+        nz /= L;
+        const ax = Math.abs(nx);
+        const ay = Math.abs(ny);
+        const az = Math.abs(nz);
+        const u = ax > ay && ax > az ? pz : px;
+        const v = ay >= ax && ay >= az ? pz : py;
+        buf.vert(x + px * c + pz * q, y + py, z - px * q + pz * c, nx * c + nz * q, ny, -nx * q + nz * c,
+          (r0 * r.col[i * 3]) / 255, (g0 * r.col[i * 3 + 1]) / 255, (b0 * r.col[i * 3 + 2]) / 255, u, v, glass ? 0 : pat, zs[1], 0, zs[2]);
+      }
+      const I = r.idx;
+      for (let i = 0; i < I.length; i += 3) buf.tri(start + I[i], start + I[i + 1], start + I[i + 2]);
+      this._range(buf, start);
+    }
+  }
+
+  finish(group, { detail = true, shadows = false, pbr = false } = {}) {
+    const solid = makeBatchMaterial({ detail, pbr });
+    const glass = makeBatchMaterial({ glass: true, pbr });
     this.materials = [solid, glass];
     for (const [layer, map] of Object.entries(this.layers)) {
       for (const [, b] of map) {
@@ -268,12 +366,12 @@ export class ChunkBatcher {
         g.setAttribute('color', new THREE.BufferAttribute(b.col.slice(0, b.n * 4), 4, true));
         g.setAttribute('aUv', new THREE.BufferAttribute(b.uv.slice(0, b.n * 2), 2));
         g.setAttribute('aDet', new THREE.BufferAttribute(b.det.slice(0, b.n * 4), 4));
-        g.setIndex(new THREE.BufferAttribute(b.n > 65535 ? new Uint32Array(b.idx) : new Uint16Array(b.idx), 1));
+        g.setIndex(new THREE.BufferAttribute(b.n > 65535 ? b.idx.slice(0, b.in) : new Uint16Array(b.idx.subarray(0, b.in)), 1));
         g.computeBoundingSphere();
         const mesh = new THREE.Mesh(g, layer === 'glass' ? glass : solid);
         mesh.matrixAutoUpdate = false;
         mesh.userData.layer = layer;
-        mesh.castShadow = shadows && layer === 'main';
+        mesh.castShadow = shadows && (layer === 'main' || layer === 'detail' || layer === 'car');
         mesh.receiveShadow = shadows && layer !== 'glass';
         if (layer === 'glass') mesh.renderOrder = 2;
         b.mesh = mesh;
@@ -305,11 +403,12 @@ export class ChunkBatcher {
     piece.ranges.length = 0;
   }
 
-  cull(cx, cy, cz, far, detailDist) {
+  cull(cx, cy, cz, far, detailDist, innerDist = 60, carDist = detailDist) {
     for (const m of this.meshes) {
       const s = m.geometry.boundingSphere;
       const d = Math.hypot(s.center.x - cx, s.center.y - cy, s.center.z - cz) - s.radius;
-      m.visible = d < (m.userData.layer === 'main' ? far : detailDist);
+      const l = m.userData.layer;
+      m.visible = d < (l === 'main' ? far : l === 'carfar' ? d >= carDist && d < far ? 1e9 : -1e9 : l === 'inner' ? innerDist : l === 'car' ? carDist : detailDist);
     }
   }
 }

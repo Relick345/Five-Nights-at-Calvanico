@@ -23,6 +23,22 @@ export const AMMO_TYPES = {
   heavy: { name: 'Munizioni Pesanti', short: 'PES.', color: '#fca5a5', stack: 999, pickup: 6 },
   shells: { name: 'Cartucce', short: 'CART.', color: '#fde68a', stack: 999, pickup: 10 },
   rockets: { name: 'Razzi', short: 'RAZZI', color: '#fdba74', stack: 99, pickup: 4 },
+  arrows: { name: 'Frecce', short: 'FRECCE', color: '#d6b98a', stack: 99, pickup: 10 },
+};
+
+// Building materials: harvested with the pickaxe or found on the ground
+export const ROYALE_MATS = {
+  wood: { name: 'Legno', color: '#c9935c', hp0: 90, hp: 150, build: 4, pickup: 30 },
+  stone: { name: 'Pietra', color: '#b9b7b0', hp0: 99, hp: 300, build: 11, pickup: 30 },
+  metal: { name: 'Metallo', color: '#9fb6c6', hp0: 110, hp: 500, build: 18, pickup: 30 },
+};
+export const ROYALE_MAT_IDS = ['wood', 'stone', 'metal'];
+export const ROYALE_MAT_CAP = 500;
+export const ROYALE_BUILD_COST = 10;
+// what a pickaxe gets out of every kind of thing
+export const HARVEST = {
+  tree: 'wood', furn: 'wood', fence: 'wood', crate: 'wood', slab: 'wood', stairs: 'wood', hedge: 'wood', sign: 'wood',
+  wall: 'stone', rock: 'stone', stone: 'stone', roof: 'stone', car: 'metal', metal: 'metal', lamp: 'metal',
 };
 
 // dmg/reload arrays are indexed by rarity (0..4). Spread in radians.
@@ -69,6 +85,46 @@ export const ROYALE_WEAPONS = {
     spread: 0.004, bloom: 0, maxBloom: 0, headMult: 1, falloffStart: 999, falloffEnd: 999, minFalloff: 1,
     rarities: [3, 4], weight: 3, zoom: 1.2, icon: 'rocket', speed: 70,
   },
+  double_barrel: {
+    name: 'Doppietta', cls: 'shotgun', ammo: 'shells', auto: false, pellets: 10,
+    dmg: [104, 108, 113, 118, 124], rate: 1.9, mag: 2, reload: [2.9, 2.8, 2.7, 2.6, 2.4],
+    spread: 0.105, bloom: 0, maxBloom: 0, headMult: 1.5, falloffStart: 5, falloffEnd: 17, minFalloff: 0.18,
+    rarities: [2, 3, 4], weight: 8, zoom: 1.15, icon: 'double_barrel',
+  },
+  auto_shotgun: {
+    name: 'Fucile Automatico', cls: 'shotgun', ammo: 'shells', auto: true, pellets: 8,
+    dmg: [50, 53, 56, 60, 64], rate: 2.8, mag: 10, reload: [3.3, 3.2, 3.1, 3.0, 2.8],
+    spread: 0.095, bloom: 0.01, maxBloom: 0.03, headMult: 1.6, falloffStart: 7, falloffEnd: 22, minFalloff: 0.22,
+    rarities: [1, 2, 3, 4], weight: 10, zoom: 1.15, icon: 'auto_shotgun',
+  },
+  bow: {
+    name: 'Arco Composto', cls: 'bow', ammo: 'arrows', auto: false,
+    dmg: [66, 70, 76, 82, 89], rate: 1.05, mag: 1, reload: [0.9, 0.85, 0.8, 0.75, 0.7],
+    spread: 0.004, bloom: 0, maxBloom: 0, headMult: 1.8, falloffStart: 120, falloffEnd: 260, minFalloff: 0.8,
+    rarities: [1, 2, 3, 4], weight: 8, zoom: 1.6, icon: 'bow',
+  },
+  taser: {
+    name: 'Taser', cls: 'taser', ammo: 'light', auto: false,
+    dmg: [32, 34, 36, 38, 40], rate: 0.9, mag: 3, reload: [2.0, 1.9, 1.8, 1.7, 1.6],
+    spread: 0.01, bloom: 0, maxBloom: 0, headMult: 1, falloffStart: 13, falloffEnd: 16, minFalloff: 0, stun: 1.6,
+    rarities: [0, 1, 2], weight: 7, zoom: 1.15, icon: 'taser',
+  },
+  dagger: {
+    name: 'Pugnale', cls: 'melee', melee: true, dmg: [38, 41, 44, 48, 52], rate: 2.6, reach: 2.5, back: 2,
+    rarities: [0, 1, 2, 3], weight: 7, zoom: 1, icon: 'dagger', wall: 24,
+  },
+  knuckles: {
+    name: 'Tirapugni', cls: 'melee', melee: true, dmg: [30, 33, 36, 39, 43], rate: 3.4, reach: 2.2,
+    rarities: [0, 1, 2, 3], weight: 7, zoom: 1, icon: 'knuckles', wall: 26,
+  },
+  bat: {
+    name: 'Mazza da Baseball', cls: 'melee', melee: true, dmg: [48, 52, 56, 61, 67], rate: 1.7, reach: 3, push: 9,
+    rarities: [0, 1, 2, 3, 4], weight: 8, zoom: 1, icon: 'bat', wall: 48,
+  },
+  crowbar: {
+    name: 'Piede di Porco', cls: 'melee', melee: true, dmg: [42, 45, 49, 53, 58], rate: 1.9, reach: 2.8,
+    rarities: [0, 1, 2, 3, 4], weight: 8, zoom: 1, icon: 'crowbar', wall: 95,
+  },
 };
 
 export const ROYALE_CONSUMABLES = {
@@ -78,6 +134,15 @@ export const ROYALE_CONSUMABLES = {
   shield: { name: 'Pozione Scudo', icon: '🧪', rarity: 2, stack: 3, pickup: 1, use: 5, sh: 50, shCap: 100 },
   espresso: { name: 'Espresso Calvanico', icon: '☕', rarity: 3, stack: 4, pickup: 2, use: 1, hp: 25, sh: 25, hpCap: 100, shCap: 100, split: true },
   grenade: { name: 'Granata', icon: '💣', rarity: 1, stack: 6, pickup: 3, use: 0, throwable: true, dmg: 100, splash: 5.5 },
+  flashbang: { name: 'Accecante', icon: '✴️', rarity: 1, stack: 4, pickup: 2, use: 0, throwable: true, effect: 'flash', splash: 11 },
+  emp: { name: 'Impulso EMP', icon: '📡', rarity: 3, stack: 3, pickup: 1, use: 0, throwable: true, effect: 'emp', splash: 10, dmg: 50 },
+  decoy: { name: 'Esca Sonora', icon: '📢', rarity: 1, stack: 3, pickup: 2, use: 0, throwable: true, effect: 'decoy', splash: 60 },
+  trap: { name: 'Tagliola', icon: '🪤', rarity: 2, stack: 4, pickup: 2, use: 0, throwable: true, effect: 'trap', dmg: 70 },
+  energy_drink: { name: 'Energy Drink', icon: '🥫', rarity: 1, stack: 4, pickup: 2, use: 1.4, sh: 15, shCap: 100, boost: 12 },
+  adrenaline: { name: 'Adrenalina', icon: '💉', rarity: 3, stack: 2, pickup: 1, use: 1.2, hp: 40, hpCap: 100, boost: 16 },
+  medkit_bag: { name: 'Borsa Medica', icon: '🎒', rarity: 3, stack: 1, pickup: 1, use: 6, hp: 100, sh: 50, hpCap: 100, shCap: 100, team: 7 },
+  battery_pack: { name: 'Batteria Scudo', icon: '🔋', rarity: 3, stack: 2, pickup: 1, use: 4, sh: 75, shCap: 100 },
+  ammo_pouch: { name: 'Sacca Munizioni', icon: '🎽', rarity: 1, stack: 2, pickup: 1, use: 1.2, ammo: true },
 };
 
 export const ROYALE_MOVE = {
@@ -118,18 +183,23 @@ export const ROYALE_TEAM_MODES = {
 
 // Points of interest: x/z in metres, r radius, kind drives the building style
 export const ROYALE_POIS = [
-  { id: 'scuola', name: 'Scuola Calvanico', x: -40, z: -30, r: 70, kind: 'school', houses: 4, big: 2 },
-  { id: 'piazza', name: 'Calvanico Centro', x: 140, z: 60, r: 96, kind: 'city', houses: 0, big: 2 },
-  { id: 'castello', name: 'Castello Diruto', x: -260, z: -250, r: 55, kind: 'castle', houses: 3, big: 1 },
-  { id: 'pizzeria', name: 'Pizzeria Zio Benni', x: 270, z: -160, r: 58, kind: 'city', houses: 0, big: 1 },
-  { id: 'cava', name: 'Cava dei Fossi', x: -330, z: 140, r: 60, kind: 'quarry', houses: 4, big: 0 },
-  { id: 'porto', name: 'Porto Vecchio', x: 300, z: 300, r: 66, kind: 'harbor', houses: 6, big: 1 },
-  { id: 'fattoria', name: 'Fattoria Gaudieri', x: -130, z: 300, r: 55, kind: 'farm', houses: 3, big: 1 },
-  { id: 'chiesa', name: 'San Michele', x: 60, z: -300, r: 58, kind: 'city', houses: 0, big: 1 },
-  { id: 'benzina', name: 'Stazione di Servizio', x: 380, z: 20, r: 35, kind: 'gas', houses: 2, big: 1 },
-  { id: 'villette', name: 'Villette Fiorite', x: -250, z: -40, r: 60, kind: 'suburb', houses: 9, big: 0 },
-  { id: 'officina', name: 'Officina GP', x: 120, z: 230, r: 45, kind: 'garage', houses: 2, big: 2 },
-  { id: 'faro', name: 'Faro di Punta Nera', x: -60, z: -460, r: 35, kind: 'lighthouse', houses: 2, big: 0 },
+  { id: 'scuola', name: 'Scuola Calvanico', x: -30, z: -40, r: 66, kind: 'school', houses: 4, big: 2 },
+  { id: 'piazza', name: 'Calvanico Centro', x: 150, z: 60, r: 96, kind: 'city', houses: 0, big: 2 },
+  { id: 'castello', name: 'Castello Diruto', x: -270, z: -250, r: 55, kind: 'castle', houses: 3, big: 1 },
+  { id: 'pizzeria', name: 'Pizzeria Zio Benni', x: 285, z: -170, r: 58, kind: 'city', houses: 0, big: 1 },
+  { id: 'cava', name: 'Cava dei Fossi', x: -350, z: 140, r: 58, kind: 'quarry', houses: 3, big: 0 },
+  { id: 'porto', name: 'Porto Vecchio', x: 300, z: 300, r: 66, kind: 'harbor', houses: 4, big: 1 },
+  { id: 'fattoria', name: 'Fattoria Gaudieri', x: -150, z: 300, r: 58, kind: 'farm', houses: 2, big: 1 },
+  { id: 'chiesa', name: 'San Michele', x: 65, z: -290, r: 58, kind: 'city', houses: 0, big: 1 },
+  { id: 'benzina', name: 'Stazione di Servizio', x: 385, z: 30, r: 35, kind: 'gas', houses: 2, big: 1 },
+  { id: 'villette', name: 'Villette Fiorite', x: -250, z: -50, r: 62, kind: 'suburb', houses: 8, big: 0 },
+  { id: 'officina', name: 'Officina GP', x: 110, z: 250, r: 45, kind: 'garage', houses: 2, big: 2 },
+  { id: 'faro', name: 'Faro di Punta Nera', x: -70, z: -455, r: 32, kind: 'lighthouse', houses: 2, big: 0 },
+  { id: 'lunapark', name: 'Luna Park Freddie', x: -145, z: 125, r: 58, kind: 'fair', houses: 0, big: 2 },
+  { id: 'campeggio', name: 'Campeggio del Bosco', x: -140, z: -180, r: 42, kind: 'camp', houses: 4, big: 0 },
+  { id: 'centrale', name: 'Centrale Elettrica', x: 215, z: -375, r: 44, kind: 'power', houses: 1, big: 1 },
+  { id: 'stadio', name: 'Stadio Irno', x: -390, z: -115, r: 48, kind: 'stadium', houses: 0, big: 1 },
+  { id: 'lago', name: 'Lago dei Sospiri', x: 5, z: 160, r: 44, kind: 'lake', houses: 3, big: 0 },
 ];
 
 export const ROYALE_PICKAXES = [
@@ -299,8 +369,8 @@ export function rollWeapon(rnd, bias = 0) {
 
 export function rollConsumable(rnd, bias = 0) {
   const table = bias >= 1
-    ? [['shield', 18], ['minishield', 26], ['medkit', 14], ['bandage', 16], ['espresso', 10], ['grenade', 16]]
-    : [['bandage', 30], ['minishield', 28], ['shield', 10], ['medkit', 8], ['espresso', 5], ['grenade', 19]];
+    ? [['shield', 18], ['minishield', 26], ['medkit', 14], ['bandage', 16], ['espresso', 9], ['grenade', 13], ['flashbang', 6], ['emp', 4], ['decoy', 4], ['trap', 6], ['energy_drink', 8], ['adrenaline', 5], ['medkit_bag', 4], ['battery_pack', 5], ['ammo_pouch', 7]]
+    : [['bandage', 30], ['minishield', 28], ['shield', 10], ['medkit', 8], ['espresso', 4], ['grenade', 13], ['flashbang', 7], ['emp', 2], ['decoy', 5], ['trap', 6], ['energy_drink', 9], ['adrenaline', 2], ['medkit_bag', 1], ['battery_pack', 2], ['ammo_pouch', 8]];
   const tot = table.reduce((a, b) => a + b[1], 0);
   let x = rnd() * tot;
   for (const [id, w] of table) {
@@ -314,6 +384,7 @@ export function weaponDamage(weaponId, rarity, dist, headshot) {
   const w = ROYALE_WEAPONS[weaponId];
   if (!w) return 0;
   const base = w.dmg[Math.max(0, Math.min(4, rarity))] || w.dmg[0];
+  if (w.melee) return base;
   let fall = 1;
   if (dist > w.falloffStart) {
     const t = Math.min(1, (dist - w.falloffStart) / Math.max(1, w.falloffEnd - w.falloffStart));
@@ -334,6 +405,7 @@ export function applyDamage(hp, sh, dmg) {
 export function applyConsumable(itemId, hp, sh) {
   const c = ROYALE_CONSUMABLES[itemId];
   if (!c || c.throwable) return null;
+  if (c.ammo) return { hp, sh };
   let nhp = hp;
   let nsh = sh;
   if (c.split) {
@@ -347,7 +419,7 @@ export function applyConsumable(itemId, hp, sh) {
     if (c.hp) nhp = Math.max(nhp, Math.min(c.hpCap || 100, nhp + c.hp));
     if (c.sh) nsh = Math.max(nsh, Math.min(c.shCap || 100, nsh + c.sh));
   }
-  if (nhp === hp && nsh === sh) return null;
+  if (nhp === hp && nsh === sh && !c.boost) return null;
   return { hp: nhp, sh: nsh };
 }
 

@@ -188,6 +188,13 @@ export const WEAPON_SVGS = {
   </svg>`,
 };
 
-export function getWeaponSvg(id) {
+// the 3D module registers itself here, so this file stays free of three.js
+let pictures = null;
+export function setPictureSource(ids, tag) {
+  pictures = { ids: new Set(ids), tag };
+}
+/** picture of the real 3D model; the drawing is only for things without a model */
+export function getWeaponSvg(id, livery = null) {
+  if (pictures?.ids.has(id)) return pictures.tag(id, { livery, w: 288, h: 144 });
   return WEAPON_SVGS[id] || WEAPON_SVGS.shotgun;
 }

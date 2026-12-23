@@ -20,7 +20,7 @@ const wrap = (a) => {
 
 export const PIECE_LABEL = {
   wall: 'Muro', glass: 'Vetro', roof: 'Tetto', slab: 'Solaio', stairs: 'Scale', furn: 'Arredo', lamp: 'Lampione', fence: 'Staccionata',
-  hedge: 'Siepe', tree: 'Albero', rock: 'Roccia', car: 'Auto', crate: 'Cassa', metal: 'Metallo', stone: 'Pietra',
+  hedge: 'Siepe', build: 'Costruzione', tree: 'Albero', rock: 'Roccia', car: 'Auto', crate: 'Cassa', metal: 'Metallo', stone: 'Pietra',
 };
 const SOFT = new Set(['fence', 'hedge', 'lamp', 'crate', 'furn', 'glass']); // a car drives straight through these
 
@@ -42,7 +42,7 @@ export const RoyalePlay = {
   _hitPiece(piece, dmg, point) {
     if (!piece || piece.dead || dmg <= 0) return;
     const d = Math.round(dmg);
-    piece.shown = (piece.shown ?? piece.maxHp) - d;
+    if (!piece.build) piece.shown = (piece.shown ?? piece.maxHp) - d;
     this.breakBar = { piece, until: performance.now() + 1600 };
     if (point) this.fx.impact(point.x, point.y, point.z, piece.color);
     this._sendAction({ k: 'brk', id: piece.id, d });
@@ -52,6 +52,7 @@ export const RoyalePlay = {
     const d = clamp(+a.d || 0, 0, 400);
     const v = this.vehicles.get(a.id);
     if (v) return this._hostHitVehicle(v, d, p);
+    if (typeof a.id === 'string') return this._hostHitBuild(this.builds.map.get(a.id), d, p);
     const piece = this.world.pieces[a.id];
     if (!piece || piece.dead) return;
     // you must be somewhere near it (shots reach far, but not across the map)
@@ -61,6 +62,11 @@ export const RoyalePlay = {
   },
 
   _hostBreak(ids, by = null) {
+    const mine = ids.filter((i) => typeof i === 'string');
+    if (mine.length) {
+      this._hostBreakBuilds(mine);
+      ids = ids.filter((i) => typeof i !== 'string');
+    }
     const all = new Set(ids.filter((i) => this.world.pieces[i] && !this.world.pieces[i].dead));
     if (!all.size) return;
     // whatever loses its support comes down too (pretend the pieces are already gone while checking)
@@ -103,7 +109,12 @@ export const RoyalePlay = {
   _hostBlast(x, y, z, rad, dmg, by) {
     const broken = [];
     for (const { piece, dist } of this.world.piecesInSphere(x, y, z, rad)) {
-      piece.hp -= dmg * (1 - (dist / rad) * 0.55);
+      const d = dmg * (1 - (dist / rad) * 0.55);
+      if (piece.build) {
+        this._hostHitBuild(piece, d);
+        continue;
+      }
+      piece.hp -= d;
       if (piece.hp <= 0) broken.push(piece.id);
     }
     if (broken.length) this._hostBreak(broken, by);

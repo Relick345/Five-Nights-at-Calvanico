@@ -2383,8 +2383,8 @@ button:active {
 }
 
 .r6-svg-box {
-  width: 78px;
-  height: 44px;
+  width: 104px;
+  height: 54px;
   flex-shrink: 0;
   background: rgba(6, 9, 16, 0.75);
   border: 1px solid rgba(148, 163, 184, 0.16);
@@ -12047,3 +12047,7 @@ body:not(.perf-high) *::after {
 /* Spotify in the card: its own player is enough, no words of another song */
 .lobby-lyrics-card.has-spotify .llw-lyrics-body, .lobby-lyrics-card.has-spotify .llw-controls { display: none; }
 #lobby-ui .panel-box.lobby-lyrics-card.has-spotify, [data-ui-density="compact"] #lobby-ui .panel-box.lobby-lyrics-card.has-spotify { height: auto; min-height: 0; }
+
+/* pictures of the 3D weapons */
+.wpn-pic { width: 100%; height: 100%; object-fit: contain; display: block; }
+.wpn-pic[data-wpn-pic] { opacity: 0; }

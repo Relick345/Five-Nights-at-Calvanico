@@ -6,6 +6,7 @@
 import { createSuperbikeMesh } from './racing_engine.js';
 import { bevel } from './sculpt.js';
 import * as THREE from 'three';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { visualGeometry } from './visual_meshes.js';
 import { DET, rgbOf, makeBatchMaterial } from './royale_batch.js';
 
@@ -195,12 +196,41 @@ function carParts(type) {
 
 const _m = new THREE.Matrix4();
 const _r = new THREE.Matrix4();
-export function batchCar(batch, type, paint, x, y, z, yaw, layer = 'main') {
+const welded = new Map(); // shared corners: a third of the vertices
+const FAR = {}; // plain shapes seen from far away
+function farCar(type) {
+  if (FAR[type]) return FAR[type];
+  const t = CAR_TYPES[type];
+  const w = t.W / 2;
+  const l = t.L / 2;
+  const bike = type === 'bike';
+  const van = type === 'van';
+  const out = bike ? [[bx(-0.16, 0.5, -0.9, 0.16, 1.05, 0.8), null], [bx(-0.08, 0, -1.4, 0.08, 0.62, 1.4), 0x15171a]] : [
+    [bx(-w, 0.34, -l, w, 0.92, l), null], [bx(-w * 0.98, 0, -l * 0.78, w * 0.98, 0.5, l * 0.78), 0x15171a],
+    [bx(-w * 0.9, 0.92, -l * (van ? 0.8 : 0.36), w * 0.9, t.H - 0.12, l * (van ? 0.96 : 0.6)), van ? null : 0x1d2833], [bx(-w * 0.84, t.H - 0.12, -l * (van ? 0.7 : 0.26), w * 0.84, t.H, l * (van ? 0.92 : 0.5)), null]];
+  return (FAR[type] = out);
+}
+export function batchCar(batch, type, paint, x, y, z, yaw, layer = 'car') {
   _m.makeTranslation(x, y, z).multiply(_r.makeRotationY(yaw));
-  for (const [g, hex, det, emi] of carParts(type)) {
+  if (!welded.has(type)) {
+    welded.set(type, carParts(type).map(([g, hex, det, emi]) => {
+      const c = new THREE.BufferGeometry();
+      c.setAttribute('position', g.attributes.position);
+      c.setAttribute('normal', g.attributes.normal);
+      if (g.index) c.setIndex(g.index);
+      return [mergeVertices(c, 1e-3), hex, det, emi];
+    }));
+  }
+  const at = [x, z];
+  for (const [g, hex, det, emi] of welded.get(type)) {
     const c = g.clone();
     c.applyMatrix4(_m);
-    batch.geo(layer, c, hex === null ? paint : hex, det, emi);
+    batch.geo(layer, c, hex === null ? paint : hex, det, emi, 0, at);
+  }
+  for (const [g, hex] of farCar(type)) {
+    const c = g.clone();
+    c.applyMatrix4(_m);
+    batch.geo('carfar', c, hex === null ? paint : hex, 0, 0, 0, at);
   }
 }
 
