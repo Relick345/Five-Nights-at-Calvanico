@@ -10247,3 +10247,9 @@ body:not(.perf-high) *::after {
 /* pictures of the 3D weapons */
 .wpn-pic { width: 100%; height: 100%; object-fit: contain; display: block; }
 .wpn-pic[data-wpn-pic] { opacity: 0; }
+
+/* small windows: the key chips at the bottom are enough */
+@media (max-width: 1180px) {
+  #controls-hint { display: none; }
+  #pause-banner { max-width: 34vw; font-size: var(--fs-2xs); }
+}

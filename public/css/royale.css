@@ -645,3 +645,7 @@ body.is-mobile #royale-hud .ry-mat svg { width: 17px; height: 17px; }
 #royale-loading b { font-size: clamp(1.4rem, 5vw, 2.6rem); letter-spacing: 0.04em; }
 #royale-loading i { width: 220px; height: 4px; border-radius: var(--r-xs); background: linear-gradient(90deg, var(--c-gold) 40%, transparent 0) 0 0 / 250% 100%; animation: royale-load 1.1s linear infinite; }
 @keyframes royale-load { from { background-position: 100% 0; } to { background-position: -60% 0; } }
+
+@media (max-width: 1240px) {
+  .ry-hint { bottom: auto; top: 14px; }
+}

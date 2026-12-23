@@ -14,6 +14,10 @@ import { playTone, playPropShatter } from './audio.js';
 
 export const TILE = 5;
 export const LEVEL = 3.75;
+// heights count in fifths of a level: a new structure starts at the ground under
+// your feet, everything built next to it keeps the same five-step rhythm
+const UP = 5;
+const STEP = LEVEL / UP;
 const TH = 0.2;
 const T3 = TILE / 3;
 const H3 = LEVEL / 3;
@@ -369,7 +373,7 @@ export class BuildSystem {
 
   /** bounds of a slot */
   static bounds(s) {
-    const y0 = s.iy * LEVEL;
+    const y0 = s.iy * STEP;
     if (s.type === 'w') {
       if (s.axis === 'x') return [s.ix * TILE, y0, s.iz * TILE - TH / 2, (s.ix + 1) * TILE, y0 + LEVEL, s.iz * TILE + TH / 2];
       return [s.ix * TILE - TH / 2, y0, s.iz * TILE, s.ix * TILE + TH / 2, y0 + LEVEL, (s.iz + 1) * TILE];
@@ -398,6 +402,27 @@ export class BuildSystem {
     return ox > 0 && oy > 0 && oz > 0 && Math.max(ox, oy, oz) > 1.2;
   }
 
+  /** level (in steps) an actor builds on: the nearest structure sets the rhythm, else the ground does */
+  baseLevel(x, y, z, dx = 0, dz = 0) {
+    const cx = Math.floor(x / TILE);
+    const cz = Math.floor(z / TILE);
+    let near = null;
+    let nd = 1e9;
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
+      const c = this.cells.get(`${cx + i},${cz + j}`);
+      if (c) for (const q of c) {
+        const d = Math.hypot(q.x - x, q.y - y - 1, q.z - z);
+        if (d < nd) {
+          nd = d;
+          near = q;
+        }
+      }
+    }
+    if (near) return near.iy + Math.floor(((y + 0.5) / STEP - near.iy) / UP) * UP;
+    const h = terrainHeight(x + dx * 3.2, z + dz * 3.2);
+    return Math.floor(((h < y && y - h < 1.6 ? h : y) + 0.1) / STEP);
+  }
+
   /** does the slot rest on the terrain or on something of the map? */
   grounded(s) {
     const b = BuildSystem.bounds(s);
@@ -415,10 +440,14 @@ export class BuildSystem {
     const b = BuildSystem.bounds(s);
     const cx = (b[0] + b[3]) / 2;
     const cz = (b[2] + b[5]) / 2;
-    if (Math.abs(cx) > 760 || Math.abs(cz) > 760 || s.iy > 40) return false;
+    if (Math.abs(cx) > 760 || Math.abs(cz) > 760 || s.iy > 40 * UP) return false;
     if (b[4] < terrainHeight(cx, cz) + 0.35) return false;
     const have = this.map.get(BuildSystem.slot(s));
     if (have) return false;
+    // same place, other rhythm: two structures may touch but not cross
+    const flat = s.type === 'f' ? 3 : UP;
+    const v = s.type === 'r' || s.type === 'c';
+    if (this._near(b, (q) => !q.dead && q.ix === s.ix && q.iz === s.iz && Math.abs(q.iy - s.iy) < flat && (v ? q.type === 'r' || q.type === 'c' : q.type === s.type && q.axis === s.axis))) return false;
     return !!this._near(b, (q) => !q.dead && BuildSystem.touch(b, q.bounds)) || this.grounded(s);
   }
 
@@ -557,7 +586,7 @@ export class BuildSystem {
   static matrix(b, out) {
     const x0 = b.ix * TILE;
     const z0 = b.iz * TILE;
-    const y = b.iy * LEVEL;
+    const y = b.iy * STEP;
     if (b.type === 'w') {
       if (b.axis === 'x') return out.makeTranslation(x0 + TILE / 2, y, z0);
       return out.makeRotationY(Math.PI / 2).setPosition(x0, y, z0 + TILE / 2);
@@ -751,7 +780,7 @@ export const RoyaleBuild = {
     const pz = ez + dz * D;
     const cx = Math.floor(me.x / TILE);
     const cz = Math.floor(me.z / TILE);
-    const cy = Math.floor((me.y + 0.5) / LEVEL);
+    const cy = this.builds.baseLevel(me.x, me.y, me.z, -Math.sin(this.camYaw), -Math.cos(this.camYaw));
     const rot = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 3 : 1) : dz < 0 ? 0 : 2;
     let best = null;
     let bestD = 99;
@@ -770,8 +799,8 @@ export const RoyaleBuild = {
       }
     };
     for (let ly = -1; ly <= 1; ly++) {
-      const iy = cy + ly;
-      const y = iy * LEVEL;
+      const iy = cy + ly * UP;
+      const y = iy * STEP;
       for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
         const ix = cx + i;
         const iz = cz + j;
@@ -813,6 +842,7 @@ export const RoyaleBuild = {
       return;
     }
     if (!this.buildMode || !on) {
+      this._tapPlace = false;
       G.visible = false;
       return;
     }
@@ -839,7 +869,8 @@ export const RoyaleBuild = {
       l.matrixAutoUpdate = false;
       G.add(m, l);
     }
-    if (this.input.fire && now >= this._placeAt) {
+    if ((this.input.fire || this._tapPlace) && now >= this._placeAt) {
+      this._tapPlace = false;
       if (ok) {
         this._placeAt = now + 95; // turbo building while the button is held
         this._place(me, s);
@@ -1148,7 +1179,7 @@ export const RoyaleBuild = {
     if (Math.hypot(dx, dz) < 6) return;
     const ix = Math.floor(a.x / TILE);
     const iz = Math.floor(a.z / TILE);
-    const iy = Math.floor((a.y + 0.5) / LEVEL);
+    const iy = this.builds.baseLevel(a.x, a.y, a.z);
     const ax = Math.abs(dz) > Math.abs(dx);
     const m = ai.mat || (ai.mat = ['wood', 'wood', 'stone', 'metal'][Math.floor(Math.random() * 4)]);
     const w = ax ? { type: 'w', axis: 'x', ix, iy, iz: iz + (dz > 0 ? 1 : 0) } : { type: 'w', axis: 'z', ix: ix + (dx > 0 ? 1 : 0), iy, iz };

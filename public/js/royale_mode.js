@@ -1418,6 +1418,7 @@ export class CalvanicoRoyaleMode {
     if (name.startsWith('piece:') && down) {
       // like on console: one tap picks the piece and puts it down
       this.setBuildMode(true, name.slice(6));
+      this._tapPlace = this.buildMode; // a tap shorter than a frame still counts
       return (this.input.fire = true);
     }
     if (name.startsWith('piece:')) return (this.input.fire = false);
@@ -1432,6 +1433,7 @@ export class CalvanicoRoyaleMode {
     if (!me || !me.alive) return;
     if (me.phase === 'bus') return this._jump();
     this.input.fire = true;
+    this._tapPlace = this.buildMode;
     if (this.buildMode || this.editing) return;
     const s = this._selSlot();
     if (s && s.kind === 'item') {
