@@ -2239,9 +2239,20 @@ export class CalvanicoRoyaleMode {
         p.z = nz;
       }
       if (p.t === 'rocket') {
+        // a rocket covers more than a body's width per frame: test the whole step
+        const step = sp * dt;
         for (const a of this.actors.values()) {
           if (!a.alive || a.id === p.by) continue;
-          if (Math.abs(a.x - p.x) < 0.6 && Math.abs(a.z - p.z) < 0.6 && p.y > a.y && p.y < a.y + 2) explode = true;
+          const back = Math.max(0, Math.min(step, ((p.x - a.x) * p.vx + (p.y - a.y - 1) * p.vy + (p.z - a.z) * p.vz) / sp));
+          const qx = p.x - (p.vx / sp) * back;
+          const qy = p.y - (p.vy / sp) * back;
+          const qz = p.z - (p.vz / sp) * back;
+          if (Math.hypot(a.x - qx, a.z - qz) > 0.65 || qy < a.y || qy > a.y + 2) continue;
+          p.x = qx;
+          p.y = qy;
+          p.z = qz;
+          explode = true;
+          break;
         }
       }
       if ((p.t === 'nade' && age > 2.3) || (['flashbang', 'emp', 'decoy'].includes(p.t) && age > 1.5) || (p.t === 'trap' && age > 4) || (p.t === 'rocket' && age > 6)) explode = true;
@@ -2578,6 +2589,11 @@ export class CalvanicoRoyaleMode {
         this._emit({ k: 'lootGone', id: it.id, by: a.id, it: this._lootWire(it) });
         ai.lootTarget = null;
         ai.stuckCount = 0;
+      } else if (Math.hypot(it.x - a.x, it.z - a.z) < 1) {
+        // right above or below it: another floor, look elsewhere
+        ai.ignoreLoot.add(it.id);
+        ai.lootTarget = null;
+        ai.nextThink = 0;
       }
     }
     // heal finish
